@@ -70,7 +70,7 @@ export function fieldSettings() {
   const { raw, value } = readConfigDocument();
   const config = parseFooterConfig(value), { fields: _fields, bar, ...layout } = config;
   const saved = new Set((config.fields ?? []).map((field) => field.name === 'PR' ? 'PRs' : field.name));
-  const fields = footerCatalog(config).map((field) => ({ ...field, type: fieldType(field), enabled: field.enabled !== false,
+  const fields = footerCatalog(config).map(({ preset: _preset, ...field }) => ({ ...field, type: fieldType(field),
     instructions: field.instructions ?? defaultFieldInstructions(field.name), saved: saved.has(field.name) }));
   // Without a field list, Pi shows the fields a task's own Bar value names; saving must not end that by accident.
   return { raw, footer: { ...layout, bar: bar ?? null, fields, fieldsDefined: config.fields != null } };

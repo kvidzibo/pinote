@@ -123,23 +123,21 @@ try {
   await page.keyboard.type(' more');
   await until(async () => (await saved()).footer.fields[0].label === 'Notes typed more', 'Typing on is saved too');
   assert.equal(await label.inputValue(), 'Notes typed more');
-  // Removing an autosaved preset brings back its disabled default row, as after reopening.
+  // Removing an autosaved preset brings back its row, as after reopening.
   const fieldList = fields.getByRole('group',{name:'Fields',exact:true});
   await fieldList.getByRole('button',{name:/^Worktrees:/}).click();
-  await fields.getByRole('checkbox',{name:'Maintained by agents',exact:true}).check();
-  await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The enabled preset autosaves');
+  await fields.getByRole('button',{name:'Add field Worktrees',exact:true}).click();
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The added preset autosaves');
   await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
-  await fieldList.getByRole('button',{name:'Worktrees: unique list, not maintained by agents, preset',exact:true}).waitFor({timeout:5000});
+  await fieldList.getByRole('button',{name:'Worktrees: unique list, preset, not added',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
   // A row that returns below the selected field joins the order: the field above it can move down.
   await fieldList.getByRole('button',{name:/^PRs:/}).click();
-  const hide = fields.getByRole('checkbox',{name:'Hide from agents',exact:true});
-  await hide.check();
-  assert.equal(await fields.getByRole('checkbox',{name:'Maintained by agents',exact:true}).count(), 0, 'A hidden field offers agents nothing to maintain');
-  await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The changed preset autosaves');
+  await fields.getByRole('button',{name:'Add field PRs',exact:true}).click();
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The second preset autosaves');
   await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
-  await fieldList.getByRole('button',{name:/^PRs: .*preset$/}).waitFor({timeout:5000});
+  await fieldList.getByRole('button',{name:/^PRs: .*preset, not added$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
     const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
     return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Reorder ${chosen}"]`).disabled];

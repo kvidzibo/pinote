@@ -5,7 +5,7 @@ import { mkdirSync, lstatSync, openSync, closeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { hiddenFields, parseFooterConfig, readConfigDocument } from './footer-config.ts';
+import { parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
 import { watcherPullRequests, reviewLinks } from './pull-requests.js';
 import { FAILURE_CAUSES, recheckSeconds } from './pr-batch.js';
@@ -202,8 +202,7 @@ export class FieldAutomation {
   private lifetime = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
-  private configuration: () => { watchers: FieldWatcher[]; privatePR?: boolean };
-  private privatePR = false;
+  private configuration: () => { watchers: FieldWatcher[] };
   private enabled: FieldWatcher[] = [];
   private signature = '';
   private stored?: string;
@@ -285,7 +284,8 @@ export class FieldAutomation {
     const configuration = () => {
       if (options.watchers) return { watchers: options.watchers() };
       const { value } = readConfigDocument();
-      return { watchers: discoverFieldWatchers(value), privatePR: hiddenFields(parseFooterConfig(value)).has('PRs') };
+      parseFooterConfig(value); // Invalid field settings stop automation.
+      return { watchers: discoverFieldWatchers(value) };
     };
     try {
       const automation = new FieldAutomation(db, path, notes, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {}));
@@ -320,8 +320,7 @@ export class FieldAutomation {
     // A new CLI process resolves the profile again. Never use its cursor or
     // results with this cache if a symlink changed while the desktop was open.
     this.notes.assertProfile();
-    const { watchers, privatePR } = this.configuration();
-    this.privatePR = !!privatePR;
+    const { watchers } = this.configuration();
     const enabled = watchers.filter((watcher) => watcher.enabled && !watcher.problem);
     if (enabled.length > 32 || new Set(enabled.map((w) => w.id)).size !== enabled.length) throw new Error('Invalid enabled watchers');
     const signature = JSON.stringify(enabled.map((w) => [w.id, w.path, w.appEvents, w.taskEvents, settings(w), w.timeoutSeconds, w.cooldownSeconds, w.coalesceTaskEvents]));
@@ -546,7 +545,7 @@ export class FieldAutomation {
     let statuses = this.statuses(task);
     // A selected worker tab (including a resumed tab) is not the owner of a
     // managed PR alert. This also fences notices cached by older schedulers.
-    if (!this.privatePR && task.worker_launch_id && statuses.some(s => s.field === 'PR' || s.field === 'PRs')) {
+    if (task.worker_launch_id && statuses.some(s => s.field === 'PR' || s.field === 'PRs')) {
       this.notes.read();
       if (this.notes.managedDispatches().get(task.id) === task.worker_launch_id) {
         statuses = statuses.filter(s => !this.enabled.some(w => w.id === s.watcherId && builtinPR(w)) || (s.field !== 'PR' && s.field !== 'PRs'));
@@ -731,7 +730,7 @@ export class FieldAutomation {
       else if (intake && !more) { this.drained = version; this.drainDue = Date.now() + RECHECK_MS; }
       // A dispatch can inherit a PR with a terminal cached result and no
       // field edit. Obtain fresh evidence for this launch before publication.
-      if (!drained && intake && !this.privatePR) {
+      if (!drained && intake) {
         const launches = this.notes.managedDispatches();
         for (const [id, launch] of launches) {
           const rows = this.db.prepare("SELECT job FROM fw_jobs WHERE task_id=? AND field IN ('PR','PRs')").all(id) as Row[];
@@ -848,7 +847,7 @@ export class FieldAutomation {
       delete job.checkedAt;
       job.githubHost = 'github.com';
     }
-    const managerLaunch = !this.privatePR && builtinPR(watcher) && (event.field === 'PR' || event.field === 'PRs') && task?.worker_launch_id
+    const managerLaunch = builtinPR(watcher) && (event.field === 'PR' || event.field === 'PRs') && task?.worker_launch_id
       ? this.notes.managedDispatches().get(task.id) : undefined;
     if (managerLaunch && task.worker_launch_id !== managerLaunch) return;
     job.managerLaunch = managerLaunch;

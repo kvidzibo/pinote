@@ -821,7 +821,7 @@ test('context sources label existing messages, sections and exact rules without 
   assert.deepEqual(counts(), before);
 });
 
-test('Startup previews follow task, preset tools and field visibility without preparing a turn', { skip: process.platform === 'win32' }, async t => {
+test('Startup previews follow task and preset tools without preparing a turn', { skip: process.platform === 'win32' }, async t => {
   const fields = [{ name: 'PRs', enabled: true, instructions: 'Save PRs.\nOne at a time.' }, { name: 'Worktrees', enabled: true }];
   const h = await extensionHarness(t, { footer: { fields } }, true);
   await h.emit('session_start', { reason: 'startup' });
@@ -840,23 +840,18 @@ test('Startup previews follow task, preset tools and field visibility without pr
   const selected = h.preview()[0].promptGuidelines;
   assert.equal(h.sources().rules[selected.at(-1)], 'CLI instructions');
   assert.deepEqual(selected, unselected);
-  const footer = { fields: [{ ...fields[0], internal: true }, fields[1]] };
-  writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer }));
   const preview = h.preview();
   const rules = preview[0].promptGuidelines;
-  assert.doesNotMatch(rules.join('\n'), /pr ID URL|Updated after selection/);
+  assert.doesNotMatch(rules.join('\n'), /Updated after selection/);
   const current = h.sources().rules;
   assert.equal(current[rules.at(-1)], 'CLI instructions');
-  assert.equal(current[selected.at(-1)], undefined);
-  assert.doesNotMatch(JSON.stringify(current), /Save PRs/);
   assert.match(rules.at(-1), /worktree ID PATH/);
-  assert.deepEqual(h.preview(h.active(), true), [
-    { path, section: 'pinote_cli', content: rules.at(-1) },
-  ]);
+  const [{ content, ...section }] = h.preview(h.active(), true);
+  assert.deepEqual([section, content.replace(/\n/g, ' ')], [{ path, section: 'pinote_cli' }, rules.at(-1)]);
   assert.deepEqual(counts(), before);
-  const options = { promptGuidelines: [] };
+  const options = { promptGuidelines: [] as string[] };
   await h.emit('before_agent_start', { systemPromptOptions: options });
-  assert.deepEqual(preview, [{ path, promptGuidelines: options.promptGuidelines }]);
+  assert.deepEqual(preview, [{ path, promptGuidelines: options.promptGuidelines.map(rule => rule.replace(/\n/g, ' ')) }]);
   assert.equal(h.sent.length, before[2] + 1);
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.text, h.state.task.text);
 });
@@ -912,20 +907,25 @@ test('Direct tools ignore the selection and match previews; switching interfaces
   assert.deepEqual([...h.active()].sort(), [...direct].sort());
 });
 
-test('no session CLI commands without visible fields', { skip: process.platform === 'win32' }, async t => {
-  for (const fields of [[], [{ name: 'PRs', enabled: true, internal: true }]]) await t.test(`${fields.length} fields`, async t => {
-    const h = await extensionHarness(t, { footer: { fields } }, true);
-    await h.emit('session_start', { reason: 'startup' });
-    const options = { promptGuidelines: [] as string[] };
-    await h.emit('before_agent_start', { systemPromptOptions: options });
-    assert.deepEqual(h.preview()[0].promptGuidelines, options.promptGuidelines);
-    assert.doesNotMatch(JSON.stringify([options, h.sources().rules]), /COMMAND/);
-    assert.deepEqual(h.active(), ['read', 'bash']);
-  });
+test('a removed setting that kept a field from agents is named at startup and offers no field tools', async t => {
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs' }, { name: 'Model', internal: true }] } });
+  await h.emit('session_start', { reason: 'startup' });
+  assert.match(h.notices.join('\n'), /Field "Model" in pi-note\.json uses "internal": true, which is no longer supported/);
+  assert.deepEqual([...h.tools.keys()], []);
+});
+
+test('no session CLI commands without fields', { skip: process.platform === 'win32' }, async t => {
+  const h = await extensionHarness(t, { footer: { fields: [] } }, true);
+  await h.emit('session_start', { reason: 'startup' });
+  const options = { promptGuidelines: [] as string[] };
+  await h.emit('before_agent_start', { systemPromptOptions: options });
+  assert.deepEqual(h.preview()[0].promptGuidelines, options.promptGuidelines);
+  assert.doesNotMatch(JSON.stringify([options, h.sources().rules]), /COMMAND/);
+  assert.deepEqual(h.active(), ['read', 'bash']);
 });
 
 test('the same setup gives the same prompt and tools with or without a task', { skip: process.platform === 'win32' }, async t => {
-  const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true, internal: true }, { name: 'Next', instructions: 'Save the next step.' }];
+  const fields = [{ name: 'PRs', enabled: true }, { name: 'Next', instructions: 'Save the next step.' }];
   for (const [agentInterface, shell] of [['cli', true], ['cli', false], ['tools', true]] as const) {
     await t.test(`${agentInterface}${shell ? '' : ' without the session CLI'}`, async t => {
       const h = await extensionHarness(t, { agentInterface, footer: { fields } }, shell);
@@ -939,7 +939,7 @@ test('the same setup gives the same prompt and tools with or without a task', { 
       assert.deepEqual(initial.tools, agentInterface === 'tools' ? ['read', 'bash', 'pinote_add_prs', 'pinote_set_next']
         : shell ? ['read', 'bash', 'pinote_set_next'] : ['read', 'bash', 'pinote_add_prs', 'pinote_set_next']);
       assert.equal(/Only with a selected task.*pr ID URL/.test(initial.rules.join('\n')), agentInterface === 'cli' && shell);
-      assert.doesNotMatch(JSON.stringify(initial), /worktree/i, 'Hidden fields stay hidden');
+      assert.doesNotMatch(JSON.stringify(initial), /worktree/i, 'A preset not added is not offered');
       for (const id of [7, null, 7]) {
         // Mid-run too: the frozen prompt already explains every command.
         h.state.idle = false;
@@ -958,7 +958,7 @@ test('the same setup gives the same prompt and tools with or without a task', { 
 test('tool sets ignore the selection; field tools come from the configuration frozen at session start', async (t) => {
   const rule = 'Save it.';
   const fields = [{ name: 'PRs', enabled: true }, { name: 'Next step', instructions: 'Save the next step.' }, { name: 'Links', type: 'list', instructions: 'Add each link.' },
-    { name: 'Notes', enabled: false, instructions: rule }, { name: 'A b', instructions: rule }, { name: 'a-b', instructions: rule }, { name: '!!!', instructions: rule },
+    { name: 'Notes', instructions: '' }, { name: 'A b', instructions: rule }, { name: 'a-b', instructions: rule }, { name: '!!!', instructions: rule },
     { name: 'x'.repeat(54), instructions: rule }, { name: 'y'.repeat(53), instructions: rule },
     // Without instructions a field gets no tool and no warning, whatever its name.
     { name: 'Blank', type: 'list', instructions: ' ' }, { name: 'Plain' }, { name: '???' }, { name: 'next-step' }];
@@ -999,12 +999,6 @@ test('tool sets ignore the selection; field tools come from the configuration fr
   assert.deepEqual(h.active(), off);
   await h.select(null); await h.select(7);
   assert.deepEqual(h.active(), off, 'Selecting a task does not restore it');
-  // Showing a hidden field again offers its tool again.
-  const save = (internal: boolean) => writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: fields.map(field => field.name === 'PRs' ? { ...field, internal } : field) } }));
-  save(true); await h.emit('agent_settled', { aborted: false });
-  assert.deepEqual(h.active(), off.filter((name) => name !== 'pinote_add_prs'));
-  save(false); await h.emit('agent_settled', { aborted: false });
-  assert.deepEqual([...h.active()].sort(), [...off].sort());
   // Field tools need the selected task; list entries are one nonblank line.
   // Each write names the type its tool was registered with and the task in the latest context message.
   const calls = t.mock.method(PinoteSession.prototype, 'tool', async (name: string, args: unknown) => ({ name, args }));
@@ -1071,37 +1065,6 @@ test('the context budget applies to the delivered, escaped message; an oversized
   await h.emit('before_agent_start', { systemPromptOptions: { sections: {} } });
   assert.equal(h.sent.length, 1);
   assert.match(JSON.parse(h.sent[0].message.content).error, /^UNAVAILABLE/);
-});
-
-for (const mode of ['append-only', 'latest-only']) test(`${mode} rechecks agent visibility on every request in a run`, async (t) => {
-  const h = await extensionHarness(t, { taskContextUpdates: mode });
-  await h.emit('session_start', { reason: 'startup' });
-  const visibleCheck = { field: 'Notes', result: { summary: 'visible' } };
-  h.state.checks = { fields: [visibleCheck, { field: 'PR', result: { summary: 'private check' } }], omitted: 0 };
-  for (const id of [7, 8]) {
-    h.state.task = { ...h.state.task, id, fields: { PR: 'private link', PRs: ['private list'], Notes: String(id) } };
-    await h.select(id);
-  }
-  await h.emit('before_agent_start', { systemPromptOptions: {} });
-  const history = structuredClone(h.messages);
-  const request = async () => (await h.emit('context_with_system', { messages: h.messages }))?.messages ?? h.messages;
-  assert.match(JSON.stringify(await request()), /private list/);
-  const path = join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json');
-  writeFileSync(path, JSON.stringify({ taskContextUpdates: mode, footer: { fields: [{ name: 'PRs', internal: true }, { name: 'Notes', enabled: false }] } }));
-  const filtered = await request();
-  assert.equal(filtered.length, mode === 'append-only' ? 2 : 1);
-  for (const { content } of filtered) {
-    assert.doesNotMatch(content, /private/);
-    const { task, checks } = JSON.parse(content);
-    assert.deepEqual(task.fields, { Notes: String(task.id) });
-    assert.deepEqual(checks, { fields: [visibleCheck], omitted: 0 });
-  }
-  writeFileSync(path, '{');
-  for (const { content } of await request()) {
-    assert.deepEqual(JSON.parse(content).task.fields, {});
-    assert.equal(JSON.parse(content).checks, undefined);
-  }
-  assert.deepEqual(h.messages, history);
 });
 
 for (const mode of [undefined, 'latest-only'] as const) test(`${mode ?? 'default append-only'} model requests preserve history and other messages`, async (t) => {

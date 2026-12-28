@@ -507,7 +507,7 @@ test('PR-only turns use the owner journal, not worker responses; stale launches 
   const config = join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json');
   writeFileSync(config, JSON.stringify({ footer: { fields: [{ name: 'PRs', internal: true }] } }));
   await tick();
-  assert.equal(owner.branch.length, 0, 'a private PR field cannot start a Manager turn');
+  assert.equal(owner.branch.length, 0, 'refused field settings cannot start a Manager turn');
   rmSync(config);
   await tick();
   assert.equal(owner.branch.length, 1);

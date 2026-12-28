@@ -62,22 +62,26 @@ try {
   };
 
   // Definitions with their effective types; unsaved presets follow the saved ones.
-  await list.getByRole('button',{name:/^Notes: text, enabled$/}).waitFor();
+  await list.getByRole('button',{name:/^Notes: text, not maintained by agents$/}).waitFor();
   assert.deepEqual(await list.locator('.tag-choice').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, not maintained by agents, preset']);
+    ['Notes: text, not maintained by agents','Links: list, not maintained by agents','PRs: unique list, maintained by agents','Worktrees: unique list, preset, not added']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
   await capture('fields-760');
+  await list.getByRole('button',{name:/^Worktrees:/}).click();
+  await dialog.getByRole('button',{name:'Add field Worktrees',exact:true}).waitFor();
+  assert.equal(await type.count(),0,'A preset is added before it is edited');
+  await capture('fields-preset-760');
   await list.getByRole('button',{name:/^Links:/}).click();
   assert.equal(await type.inputValue(),'list');
   const format = dialog.getByRole('textbox',{name:'Format',exact:true});
   await type.selectOption('unique-list');
   await status.getByText('Unsaved changes.',{exact:true}).waitFor();
-  await list.getByRole('button',{name:'Links: unique list, enabled',exact:true}).waitFor();
+  await list.getByRole('button',{name:'Links: unique list, not maintained by agents',exact:true}).waitFor();
   await saveAll();
   assert.deepEqual(await saved(),{ handoffPrompt:'Keep me', footer:{ titleWidth:60, fieldWidth:60, maxFields:4, fields:[
-    { name:'Notes', label:'Notes', link:true, format:'<value>', type:'text', enabled:true, instructions:'' },
-    { name:'Links', label:'Links', link:true, format:'<value>', type:'unique-list', enabled:true, instructions:'' },
-    { name:'PRs', label:'PRs', link:true, format:'#<number>', type:'unique-list', enabled:true, instructions:(await saved()).footer.fields[2].instructions }] } },
+    { name:'Notes', label:'Notes', link:true, format:'<value>', type:'text', instructions:'' },
+    { name:'Links', label:'Links', link:true, format:'<value>', type:'unique-list', instructions:'' },
+    { name:'PRs', label:'PRs', link:true, format:'#<number>', type:'unique-list', instructions:(await saved()).footer.fields[2].instructions }] } },
     'Only the footer changes, and the unchanged preset stays out of the file');
   assert.match((await saved()).footer.fields[2].instructions,/Append each PR URL/);
 
@@ -95,7 +99,7 @@ try {
   await list.locator('.tag-choice[data-field="Notes"]').focus(); await page.keyboard.press('ArrowDown');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.field),'Owner','Links and PRs are hidden');
   await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('');
-  await list.getByRole('button',{name:'Owner: text, enabled',exact:true}).waitFor();
+  await list.getByRole('button',{name:'Owner: text, not maintained by agents',exact:true}).waitFor();
   await type.selectOption('list');
   await dialog.getByRole('textbox',{name:'Format',exact:true}).fill('<owner>');
   await status.getByText('Owner: the format supports only <value>, <number> and <url>.',{exact:true}).waitFor();

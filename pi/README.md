@@ -119,7 +119,7 @@ settings still require review and confirmation.
 
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
-**Max fields** caps the bar. Until an order is saved, enabled fields appear in
+**Max fields** caps the bar. Until an order is saved, all saved fields appear in
 definition order. **Field icons** shows [icons](#field-icons) instead of labels.
 This does not change agent instructions.
 
@@ -394,8 +394,8 @@ says where to `read` it. Pinote copies the first 20 images to a
 `pinote-images-…` folder in the system temporary directory, readable only by
 you. It leaves cleanup to the system and restores missing files on the next
 context read.
-Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**
-use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
+Added **PRs** and **Worktrees** unique lists with **Agent instructions**
+use `pr` and `worktree`. Other [fields](#field-types) with instructions
 keep their tools:
 `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
 replaces text. `<name>` is the field name in lowercase, with other
@@ -403,7 +403,7 @@ characters replaced by `_`. A field without instructions gets no tool, so
 field names taken from task data never become tools. Fields without a
 distinct name of at most 64 characters get no tool; Pi warns once.
 Writes use the task's current revision; one rejected by a concurrent edit is
-retried once on a fresh read. Pi rechecks the field’s visibility and type
+retried once on a fresh read. Pi rechecks the field’s type
 after each read. A write goes only to the task in the latest
 context message the model has seen: if the selection changed since, it is
 refused until the model has the new context message.
@@ -411,12 +411,6 @@ refused until the model has the new context message.
 Field commands, tools and instructions are read at session start; changes
 apply to new, resumed or reloaded sessions. After a type change, writes are
 refused until Pi reloads.
-
-Before each model request, Pi removes fields marked **Hide from agents** from every Pinote snapshot it sends, including earlier
-snapshots and their field checks. If Pi cannot read the settings, it omits all
-fields and checks. This does not erase session history, past tool results or
-compaction summaries. The CLI and trusted local integrations can still read the
-stored values.
 
 Selecting a task or changing its instructions sends the full task in a hidden
 conversation message. Updates to the tag, state, fields or [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability)
@@ -452,10 +446,10 @@ reuse a cached task.
 
 ### Automatic field updates
 
-Open **Settings → Fields → Worktrees / PRs** and turn **Enabled** on; both presets
-start disabled. **Add field** creates a definition, not a task value.
+Open **Settings → Fields → Worktrees / PRs** and choose **Add**; both presets
+start off. **Add field** creates a definition, not a task value.
 
-Each enabled field's **Agent instructions** become the rule for its command or tool.
+Each saved field's **Agent instructions** become the rule for its command or tool.
 Worktrees appends each worktree root, PRs
 appends each created PR URL.
 This is model guidance, not a guaranteed hook. It creates no worktrees or PRs and
@@ -473,18 +467,16 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
 | `unique-list` (default for `PRs`, `Worktrees`) | JSON array | `pinote_add_<name>` appends an entry, skipping one already present |
 
 - Definitions saved by earlier versions still load: `choice` and `checkbox`
-  become `text`, and `"disabled": true` becomes `"internal": true` with
-  `"enabled": false`. Task values are unchanged.
+  become `text`. Task values are unchanged.
+- pi-note 0.124.0 removed **Hide from agents** (`"internal"`, `"disabled"`) and
+  **Maintained by agents** (`"enabled"`). While a field still has `"internal": true`,
+  `"disabled": true` or `"enabled": false`, Pi names it in a warning and sends agents
+  no task. Delete that setting or the field; agents then see its saved values.
+  Values already in a session's earlier messages stay there.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions
   drop these settings when saving field definitions.
-- `"internal": true` (**Hide from agents** in the desktop) keeps a field from
-  agents: it gets no tool and its value is left out of the context message.
-  `note agent get` still prints it. A watcher's alert on the field is shown
-  to you, not sent to the agent, and a tool registered before the field was
-  hidden refuses to write. While `pi-note.json` cannot be read, the context
-  is reported unavailable instead.
 - `"icon"` names one of the desktop's shipped icons (such as `"sparkles"`),
   shown before the field name there (pi-note 0.67.0+; an
   earlier version drops it when it saves the settings). With
@@ -499,9 +491,9 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   list is saved. The footer and watchers still see a list as text, one entry per
   line.
 
-Disabling removes the field's tool from the next session; saved values stay visible in Electron's preview.
-Removing a preset restores its disabled default; removing another definition
-keeps saved values. At most 64 definitions; unedited presets do not count.
+Clearing the instructions removes the field's tool from the next session; saved values stay visible in Electron's preview.
+Removing a preset turns it off; removing another definition
+keeps saved values. At most 64 definitions; presets not added do not count.
 
 ### Multiple PRs
 
