@@ -31,7 +31,7 @@ test('the decision model lets a unique task through and names the note a duplica
   assert.equal(JSON.parse(f.ok(...create)).id, 3);
   const asked = f.request();
   assert.match(asked, /^\/\|\n--print\n--provider\nhosted\n--model\norg\/small\n/, 'Runs outside the project and session');
-  for (const flag of ['thinking\noff', 'no-session', 'no-tools', 'no-extensions', 'no-mcp', 'no-skills', 'no-prompt-templates', 'no-context-files', 'no-approve'])
+  for (const flag of ['thinking\nlow', 'no-session', 'no-tools', 'no-extensions', 'no-mcp', 'no-skills', 'no-prompt-templates', 'no-context-files', 'no-approve'])
     assert.ok(asked.includes(`\n--${flag}\n`), `Isolated with --${flag}`);
   assert.ok(asked.endsWith(JSON.stringify({ new_task: 'Write a guide\n\nWith pictures', related_ids: [], open_tasks: [{ id: 1, tag: 'Docs', title: 'Fix backups' }] })));
   for (const [decision, status] of [['duplicate', /tell the user its ID/], ['overlap', /ask the user/]] as const) {

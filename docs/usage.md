@@ -138,7 +138,7 @@ completion; a stale revision fails without changing anything.
   detection** and choose a **Decision model** in
   [Settings → Pi → Agent tasks](electron.md#start-in-kitty). The model gets the new
   task's text and the open notes' IDs, tags and titles in one request through `pi`,
-  without tools, session, extensions or project context. A unique task is created at once.
+  with low thinking and without tools, session, extensions or project context. A unique task is created at once.
   Otherwise nothing is created: the command exits 1 with `outcome: "duplicate"` or
   `"overlap"` and only the matching note, and for an overlap the agent asks you.
   `--checked` skips the model. The agent gets the full list as before if the model fails,
