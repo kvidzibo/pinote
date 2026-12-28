@@ -101,7 +101,8 @@ export const defaultFieldInstructions = (name: string): string => name === "Work
   : name === "PRs" || name === "PR"
     ? "Append each PR URL right after creating it."
     : "";
-export const defaultFieldPresets = (): FooterField[] => ["Worktrees", "PRs"].map((name) => ({
+const presetNames = ["Worktrees", "PRs"];
+export const defaultFieldPresets = (): FooterField[] => presetNames.map((name) => ({
   ...defaultFooterField(name), preset: true, instructions: defaultFieldInstructions(name),
 }));
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -184,7 +185,8 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (seen.has(normalized)) throw new Error("duplicate field name");
       seen.add(normalized);
       return normalized;
-    }).filter((name) => !hiddenNow.has(name));
+    // A hidden preset is still offered, so the bar can show it.
+    }).filter((name) => !hiddenNow.has(name) || presetNames.includes(name));
   } else if (fields && paused.size) bar = [...new Set(fields.map((field) => canonical(field.name)))].filter((name) => !paused.has(name));
   return {
     titleWidth: footer.titleWidth as number | undefined ?? defaultFooterConfig.titleWidth,

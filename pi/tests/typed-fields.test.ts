@@ -61,8 +61,8 @@ test('settings with removed field types and flags still load, keeping hidden fie
   // A disabled flag that cannot be read never makes a field public.
   for (const disabled of ['true', 0, null]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', disabled }] } }), /disabled must be a boolean/);
   for (const fields of [[{ name: 'PRs' }, { name: 'PR', disabled: true }], [{ name: 'PR' }, { name: 'PRs', disabled: true }]]) {
-    const saved = parseFooterConfig({ footer: { fields, bar: ['PRs', 'Notes'] } });
-    assert.deepEqual([saved.fields, saved.bar], [[], ['Notes']]);
+    const saved = parseFooterConfig({ footer: { fields, bar: ['PRs', 'Model'] } });
+    assert.deepEqual([saved.fields, saved.bar], [[], ['PRs', 'Model']], 'The bar can still show a hidden preset');
     raw = saveFooterConfig(saved, raw).raw;
     assert.deepEqual([...hiddenFields(parseFooterConfig(JSON.parse(raw)))], ['PRs', 'PR'], 'Either spelling keeps both hidden once saved');
   }
