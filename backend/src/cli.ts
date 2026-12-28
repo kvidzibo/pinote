@@ -491,7 +491,8 @@ const showsReminder = (args: Arguments) => args.command === 'show' && !args.json
 // tasks or attempt desktop delivery after emitting its JSON. Agents' changes must not
 // reopen a reminder the user dismissed.
 const shouldNotify = (args: Arguments) => showsReminder(args) || MUTATIONS.has(args.command) && !args.no_notify && !args.json && !process.env.PI_SESSION_ID;
-const needsDisplayLock = (args: Arguments) => args.command === 'message' || args.command === 'kitty' || MUTATIONS.has(args.command) || showsReminder(args) || args.command === 'agent' && AGENT_MUTATIONS.has(args.agent_action!);
+// Chain changes must not land while Electron is starting a ready task.
+const needsDisplayLock = (args: Arguments) => args.command === 'chain' && args.chain_action !== 'show' || args.command === 'message' || args.command === 'kitty' || MUTATIONS.has(args.command) || showsReminder(args) || args.command === 'agent' && AGENT_MUTATIONS.has(args.agent_action!);
 async function execute(args: Arguments, paths: Paths, imported: PreparedImport | undefined): Promise<number> {
   const scheduled = args.command === 'schedule' ? parse_reminder_time(args.when!) : undefined;
   // Formatting can fail (e.g. missing system date); do it before committing.

@@ -320,7 +320,7 @@ export class Store {
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
   /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does.
-   *  `keepStarted` rejects adding tasks to a step that has already started, where nothing would start them. */
+   *  `keepStarted` rejects adding tasks to a step whose turn has already come, where nothing would start them. */
   save_chain(steps:Id[][],chain?:Id,options:{keepStarted?:boolean}={}):Id {
     return this.transaction(()=>this.planChain(steps,chain,options.keepStarted)());
   }
@@ -329,12 +329,19 @@ export class Store {
     if(chain!==undefined&&!this.row('SELECT 1 FROM chains WHERE id=?',chain)) throw new NoteError(missingChain);
     if(steps.length<2) throw new NoteError('A task chain needs at least two steps.');
     this.rejectRepeated(steps.flat());
-    const saved=new Map(chain===undefined?[]:this.query('SELECT * FROM chain_tasks WHERE chain_id=?',chain).map(r=>[r.note_id as Id,r]));
-    if(keepStarted) steps.forEach((ids,index)=>{
-      const kept=ids.map(id=>id===null?undefined:saved.get(id)), started=kept.filter(task=>task&&task.status!=='waiting').map(task=>task!.step);
-      if(started.length&&kept.some(task=>!task||task.status==='waiting'&&!started.includes(task.step)))
-        throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
-    });
+    const old:Chain['steps']=chain===undefined?[]:this.chainRows('c.chain_id=?',chain)[0]?.steps??[];
+    const saved=new Map(old.flat().map(task=>[task.id,task]));
+    if(keepStarted) {
+      const started=(ids:(Id|null)[])=>ids.some(id=>(saved.get(id!)?.status??'waiting')!=='waiting');
+      const follows=(ids:(Id|null)[]|undefined)=>!!ids&&ids.every(id=>saved.get(id!)?.state==='done');
+      const before=old.map(step=>step.map(task=>task.id));
+      const reached=new Set<Id|null>(before.flatMap((ids,index)=>started(ids)||follows(before[index-1])?ids:[]));
+      steps.forEach((ids,index)=>{
+        if(ids.every(id=>reached.has(id))) return;
+        if(started(ids)) throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
+        if(follows(steps[index-1])) throw new NoteError(`Step ${index} is already done; a task added after it would never start on its own.`);
+      });
+    }
     const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
       if(id===null) return {id,step,status:'waiting',error:null};
       const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
@@ -367,8 +374,6 @@ export class Store {
     if(other>=0) throw new NoteError(`Notes ${after[linked]} and ${after[other]} are not in the same task chain.`);
     const tasks=this.chainRows('c.chain_id=?',chain)[0].steps;
     const step=tasks.findLastIndex(tasks=>tasks.some(task=>after.includes(task.id)));
-    // Its completion has passed, so nothing would start the new task.
-    if(tasks[step].every(task=>task.state==='done')) throw new NoteError(`Step ${step+1} is already done; a task after it would never start on its own.`);
     const steps:(Id|null)[][]=tasks.map(tasks=>tasks.map(task=>task.id));
     (steps[step+1]??=[]).push(null);
     return this.planChain(steps,chain,true);

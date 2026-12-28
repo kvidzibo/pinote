@@ -48,6 +48,9 @@ test('chain create, show, set and remove keep the given step order and start not
   rejects(/Note 4 is not in a task chain/, 'chain', 'show', '4', '--json');
   ok('done', '3', '--no-notify');
   assert.deepEqual(steps(1)[0], ['3 done']);
+  rejects(/Step 1 is already done/, 'chain', 'set', '1', '3', '4', '1', '--json');
+  rejects(/Step 1 is already done/, 'chain', 'set', '1', '3', '2', '1', '--json');
+  assert.deepEqual(json('chain', 'set', '1', '3', '1', '2', '5,4').steps[1][0].status, 'ready', 'The next task keeps its turn');
   ok('chain', 'remove', '1');
   assert.deepEqual(store.notes({ all_states: true }).map(note => note.state), ['active', 'active', 'done', 'active', 'active', 'removed']);
   for (const args of [[], ['reaction'], ['create'], ['create', '1', '2,'], ['show'], ['show', '1', '2'], ['set', '1']]) assert.throws(() => arguments_(['chain', ...args]));
@@ -73,6 +76,7 @@ test('--after creates the task in the step after the listed tasks, or creates no
   rejects(/Step 2 has already started/, 'add', '--json', '--after=1', 'X');
   ok('done', '3', '--no-notify'); ok('done', '4', '--no-notify');
   rejects(/Step 2 is already done/, ...create, '--after=4');
+  rejects(/Step 2 has already started/, ...create, '--after=3');
   assert.ok(!existsSync(folder));
   assert.throws(() => arguments_([...create, '--after=1', '--cwd', f.root]), /cannot be combined with --cwd/);
 });
