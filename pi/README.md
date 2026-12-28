@@ -383,7 +383,7 @@ Changing settings, such as hiding a field, can still change them.
 In **CLI** mode with Bash, the prompt also gives the regular
 [`add`](../docs/usage.md) command, for use only when you ask for a task.
 It works with or without a selected task and creates an unstarted task with a saved
-tag. If open notes have that tag, the agent compares them first. It needs note 0.83.0+.
+tag. If open notes have that tag, the agent compares them first. It needs note 0.83.0+, or 0.85.0+ to attach images with `--image`.
 
 In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
 `pinote_add_prs` and `pinote_add_worktrees`.
