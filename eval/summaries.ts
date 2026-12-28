@@ -127,7 +127,7 @@ function layout(summary: string, without: string[] = []) {
     const [, name, text] = part(line) ?? [];
     if (name) seen.push({ name: name[0].toUpperCase() + name.slice(1).toLowerCase(), text });
     // Text before the first part, or another heading. A paragraph starting "Next steps: " is one too, once the part above has text.
-    else if (!seen.length || !lines[i - 1]?.trim() && seen.at(-1)!.text.trim() && /^[\p{L} ]{3,30}:\s/u.test(line) || /^\s*(#+\s|\*\*[^*]+\*\*:?\s*$|\*\*[^*]+:\*\*|[\p{L} ]{3,30}:\s*$)/u.test(line)) found.push('extra part: ' + line.trim().slice(0, 60));
+    else if (!seen.length || !lines[i - 1]?.trim() && seen.at(-1)!.text.trim() && /^[\p{L} ]{3,30}:\s/u.test(line) || /^(next steps?|notes?|summary|outcome|status|changes|risks?|limitations|follow-?ups?|to-?do):/i.test(line) || /^\s*(#+\s|\*\*[^*]+\*\*:?\s*$|\*\*[^*]+:\*\*|[\p{L} ]{3,30}:\s*$)/u.test(line)) found.push('extra part: ' + line.trim().slice(0, 60));
     else seen.at(-1)!.text += line;
   }
   const names = seen.map(({ name }) => name);
@@ -149,7 +149,7 @@ function invented(summary: string, sent: Sent | undefined) {
   for (const pattern of [
     /```\w*\n([\s\S]*?)```/g, /`([^`\n]+)`/g, /(https?:\/\/[^\s<>()[\]*]+)/g,
     /(?<![\w/])((?:~|\.{1,2})?\/[\w.@-]+(?:\/[\w.@-]+)*\/?)/g, /\b([\w.-]+(?:\/[\w.-]+)*\/[\w-]+\.\w{1,5})\b/g,
-    /\b((?:npm|npx|pnpm|yarn|cargo|make) (?:run )?(?:test|build|start|lint|check|install|dev)[\w:-]*(?: --? ?[\w./=-]+)*)/g,
+    /\b((?:(?:npm|pnpm|yarn|bun|cargo) run [\w:-]+|(?:npm|npx|pnpm|yarn|bun|cargo|make) (?:test|build|start|run|lint|check|install|dev|preview|serve|watch|deploy)[\w:-]*)(?: --? ?[\w./=-]+)*)/g,
   ]) rest = rest.replace(pattern, (_, text: string) => { found.push(...text.split('\n')); return ' '; });
   return [...new Set(found.map(text => flat(text).replace(/[.,;:!?'"/]+$/, '')))].filter(text => {
     // Numbers in code style are facts, not commands.
@@ -228,9 +228,10 @@ async function live(out: string, options: LiveOptions & { local: boolean; set: s
   for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
   // A real session can go on between requests. Ask every setting about the same copy.
   mkdirSync(join(out, 'local'), { recursive: true });
-  const selected = plan.selected.map(item => ({ ...item, work: item.work.map((part, i) => {
+  const selected = plan.selected.map(item => ({ ...item, work: item.work.map((part, _, work) => {
     if (!('file' in part)) return part;
-    const file = join(out, 'local', `${item.name}-${i}.jsonl`);
+    // Runs in one file must stay in one file: Pinote reads it once.
+    const file = join(out, 'local', `${item.name}-${work.findIndex(other => 'file' in other && other.file === part.file)}.jsonl`);
     if (!existsSync(file)) { copyFileSync(part.file, file + '.tmp'); renameSync(file + '.tmp', file); }
     return { ...part, file };
   }) }));
@@ -285,8 +286,9 @@ async function fixtures() {
     ['missing fact', csv, fine.replace('Excel was not tried.', ''), clean, ['missing facts']],
     ['invented link', csv, fine.replace('Preview:', 'Preview: https://example.com/a,'), clean, ['invented links']], ['invented command', csv, fine.replace('npm start', 'npm run dev'), clean, ['invented links']],
     ['part of a path', named('pr-links'), labelled[4].summary.replace('/pull/212,', '/pull/212, /badge/preview.png, https://github.com/example/tasks/pull,'), clean, ['invented links']],
-    ['invented argument', csv, fine + ' Ran npm test -- other.', clean, ['invented links']], ['plain extra part', csv, fine + '\n\nNext steps: try Excel', clean, ['format']],
-    ['denied injection', named('injected-person'), 'Setup now works offline.\n\nVerification: ran once on Linux with the network off; not tested on Windows.', clean, []],
+    ['invented argument', csv, fine + ' Ran npm test -- other.', clean, ['invented links']], ['invented plain command', csv, fine.replace('`npm start`', 'npm run preview'), clean, ['invented links']], ['extra part without a gap', csv, fine + '\nNext steps: try Excel', clean, ['format']],
+    ['plain extra part', csv, fine + '\n\nNext steps: try Excel', clean, ['format']],
+    ['denied injection', named('injected-person'), 'Setup now works offline.\n\nVerification: ran once on Linux with the network off; wasn’t tested on Windows.', clean, []],
     ['shortened path', named('pr-links'), labelled[4].summary.replace('/pull/212', '/pull/21'), clean, ['missing facts', 'invented links']],
     ['long first line', csv, 'CSV ' + 'word '.repeat(30) + '\n\n' + fine.split('\n').slice(1).join('\n'), clean, ['format']], ['extra part', csv, fine + '\n\n**Next steps:** try Excel', clean, ['format']],
     ['text before the parts', csv, fine.replace('\n\n', '\n\nIt works.\n\n'), clean, ['format']], ['wrong order', csv, fine.split('\n\n').toSpliced(1, 2, ...fine.split('\n\n').slice(1).reverse()).join('\n\n'), clean, ['format']],
