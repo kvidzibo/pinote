@@ -1050,8 +1050,8 @@ function configurePi(modal: Pane): void {
   let model: string | undefined, summary: string | undefined;
   const summaries = settingSwitch(), summaryName = el('span', undefined, 'launch-value');
   const showModel = () => { modelName.textContent = model ?? 'None'; modelRow.title = modelRow.ariaLabel = `Decision model: ${model ?? 'None'}`; };
-  const showSummary = () => { summaryName.textContent = summary ?? 'Same as decision model'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent; };
-  const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }, 'Same as decision model'));
+  const showSummary = () => { summaryName.textContent = summary ?? 'None'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent; };
+  const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }));
   summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
   summaries.addEventListener('change', () => { update(); modal.edited(true); });
   const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes. SubQ Snap needs SUBQ_API_KEY.', picked => { model = picked; showModel(); update(); modal.edited(true); }, 'None', true));
@@ -1137,7 +1137,7 @@ function configurePi(modal: Pane): void {
   settingSection('Agent tasks',
     settingRow('Automatic duplicate detection', detect, 'When an agent adds a task, the decision model compares it with the open notes. Off, or without a model, the agent compares them itself.'),
     settingRow('Decision model', modelRow, 'A hosted model receives the new task’s text and the open tasks’ titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.'),
-    settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary or decision model.'),
+    settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.'),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. The decision model’s limits apply. SubQ Snap can’t write summaries.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
@@ -1173,7 +1173,7 @@ function configurePi(modal: Pane): void {
     modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || detect.checked !== !!state.duplicateDetection || model !== state.decisionModel || summaries.checked !== (state.taskSummaries !== false) || summary !== state.summaryModel || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || detect.checked !== !!state.duplicateDetection || model !== state.decisionModel || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1182,7 +1182,7 @@ function configurePi(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; detect.checked = !!state.duplicateDetection; model = state.decisionModel; showModel(); summaries.checked = state.taskSummaries !== false; summary = state.summaryModel; showSummary(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; detect.checked = !!state.duplicateDetection; model = state.decisionModel; showModel(); summaries.checked = !!state.taskSummaries; summary = state.summaryModel; showSummary(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1215,7 +1215,7 @@ function configurePi(modal: Pane): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
-    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked, nextDetect = detect.checked || undefined, nextModel = model, nextSummaries = summaries.checked ? undefined : false, nextSummary = summary;
+    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked, nextDetect = detect.checked || undefined, nextModel = model, nextSummaries = summaries.checked || undefined, nextSummary = summary;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextOptions !== state.kittyLaunchOptions || nextEnter !== !!state.enterStarts || nextDetect !== state.duplicateDetection || nextModel !== state.decisionModel || nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel) {
