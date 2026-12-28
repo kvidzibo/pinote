@@ -90,7 +90,7 @@ export type FooterField = { name: string; label: string; link: boolean; format: 
   icon?: string };
 /** `fieldIcons` shows a field's icon instead of its label, drawn by the Pinote Icons font. */
 export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null; fieldIcons?: boolean;
-  /** Names of fields earlier versions hid from agents: their values stay out of the context until the field is added again. */
+  /** Names of fields earlier versions hid from agents (`internal` in the file): their values stay out of the context until the field is added again. */
   hidden?: string[] };
 export const defaultFooterConfig: FooterConfig = { titleWidth: 60, fieldWidth: 60, maxFields: 4, fields: null, bar: null };
 export const defaultFooterField = (name: string): FooterField => ({
@@ -109,6 +109,8 @@ const object = (value: unknown): value is Record<string, unknown> =>
 const width = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 3 && Number(value) <= 1000;
 const safeText = (value: unknown): value is string => typeof value === "string" && !/[\x00-\x1f\x7f-\x9f]/u.test(value);
 
+const canonical = (name: string) => name === "PR" ? "PRs" : name;
+
 export function parseFooterConfig(value: unknown): FooterConfig {
   if (!object(value)) throw new Error("expected an object");
   if (value.footer === undefined) return { ...defaultFooterConfig };
@@ -123,9 +125,6 @@ export function parseFooterConfig(value: unknown): FooterConfig {
   }
   if (footer.fieldIcons !== undefined && typeof footer.fieldIcons !== "boolean") throw new Error("fieldIcons must be a boolean");
   let fields: FooterField[] | null = null;
-  if (footer.hidden !== undefined && (!Array.isArray(footer.hidden) || !footer.hidden.every((name) => safeText(name) && name && [...name].length <= 64)))
-    throw new Error("hidden must be an array of field names");
-  const canonical = (name: string) => name === "PR" ? "PRs" : name;
   const hiddenNow = new Set<string>(), paused = new Set<string>();
   if (footer.fields !== undefined && footer.fields !== null) {
     if (!Array.isArray(footer.fields) || footer.fields.length > 64) throw new Error("fields must be null or an array of at most 64 fields");
@@ -151,7 +150,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
       // Settings saved by earlier versions: a choice or checkbox value is plain text, a hidden or disabled one becomes
-      // a name in `hidden`, and one agents did not maintain has blank instructions and stays out of the default bar.
+      // only a name in `hidden`, and one agents did not maintain has blank instructions and stays out of the default bar.
       const type = field.type === "choice" || field.type === "checkbox" ? "text" : field.type;
       if (type !== undefined && !fieldTypes.includes(type as FieldType)) throw new Error("type must be text, list or unique-list");
       if (field.disabled !== undefined && typeof field.disabled !== "boolean") throw new Error("disabled must be a boolean");
@@ -173,10 +172,6 @@ export function parseFooterConfig(value: unknown): FooterConfig {
         ...(field.icon === undefined ? {} : { icon: field.icon as string }) };
     }).filter((field) => !hiddenNow.has(canonical(field.name)));
   }
-  // Adding a field again shows it to agents.
-  const defined = new Set(fields?.map((field) => canonical(field.name)));
-  const hidden = [...new Set([...(footer.hidden as string[] | undefined ?? []).map((name) => canonical(name.normalize("NFC").trim())), ...hiddenNow])].filter((name) => !defined.has(name));
-  if ((fields?.length ?? 0) + hidden.length > 64) throw new Error("fields and hidden can name at most 64 fields together");
   let bar: string[] | null = null;
   if (footer.bar !== undefined && footer.bar !== null) {
     if (!Array.isArray(footer.bar) || footer.bar.length > 64) throw new Error("bar must be null or an array of at most 64 field names");
@@ -196,10 +191,18 @@ export function parseFooterConfig(value: unknown): FooterConfig {
     fieldWidth: footer.fieldWidth as number | undefined ?? defaultFooterConfig.fieldWidth,
     maxFields: footer.maxFields as number | undefined ?? defaultFooterConfig.maxFields, fields, bar,
     ...(footer.fieldIcons === undefined ? {} : { fieldIcons: footer.fieldIcons as boolean }),
-    ...(hidden.length ? { hidden } : {}),
+    ...(hiddenNow.size ? { hidden: [...hiddenNow] } : {}),
   };
 }
 
+/** The footer as pi-note.json stores it: hidden names stay `internal` fields, which earlier versions still running
+ * also keep from agents. Adding a field again ends that. */
+function storedFooter(footer: unknown): unknown {
+  if (!object(footer) || !Array.isArray(footer.hidden)) return footer;
+  const { hidden, ...rest } = footer, fields: unknown[] = Array.isArray(rest.fields) ? rest.fields : [];
+  const defined = new Set(fields.map((field) => object(field) && typeof field.name === "string" ? canonical(field.name.normalize("NFC").trim()) : field));
+  return { ...rest, fields: [...fields, ...hidden.filter((name) => !defined.has(name)).map((name) => ({ name, internal: true }))] };
+}
 function readRaw(): string | null {
   try { return readFileSync(join(getAgentDir(), "pi-note.json"), "utf8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
@@ -254,7 +257,7 @@ export function saveAgentInterface(value: unknown, expectedRaw: string | null) {
 }
 export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
   if (kittyOneTaskPerTab !== undefined) parseKittyOneTaskPerTab({ kittyOneTaskPerTab });
-  const checked = parseFooterConfig({ footer: config });
+  const checked = parseFooterConfig({ footer: storedFooter(config) });
   if (checked.bar == null) delete checked.bar;
   const prompts = {
     ...(handoffPrompt === undefined ? {} : { handoffPrompt: parseHandoffPrompt(handoffPrompt) }),
@@ -265,7 +268,7 @@ export function saveFooterConfig(config: FooterConfig, expectedRaw: string | nul
       root.fieldWatchers = parseFieldWatchers({ fieldWatchers });
       delete root.fieldHandler;
     }
-    return { ...root, ...prompts, ...(kittyOneTaskPerTab === undefined ? {} : { kittyOneTaskPerTab }), footer: checked };
+    return { ...root, ...prompts, ...(kittyOneTaskPerTab === undefined ? {} : { kittyOneTaskPerTab }), footer: storedFooter(checked) };
   });
   return { config: checked, raw };
 }
@@ -283,9 +286,9 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
 /** The desktop's Fields settings: replaces only the footer definitions and layout. */
 export function saveFooterSettings(footer: unknown, expectedRaw: string | null): string {
   if (footer === undefined) throw new Error("footer must be an object");
-  const checked = parseFooterConfig({ footer });
+  const checked = parseFooterConfig({ footer: storedFooter(footer) });
   if (checked.bar == null) delete checked.bar;
-  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, footer: checked }));
+  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, footer: storedFooter(checked) }));
 }
 /** The desktop's Watchers settings: replaces the watcher list and the shared keys its scripts declare. */
 export function saveFieldWatchers(input: unknown, expectedRaw: string | null): string {

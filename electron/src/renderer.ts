@@ -4016,6 +4016,11 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
 }
 const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list']];
 /** Why Pi would reject this footer, or nothing. Pi validates again when saving. */
+/** Saved definitions and the names earlier versions hid share one limit in the file. */
+const savedFields = (footer: FooterSettings, adding?: string): number => {
+  const names = footer.fields.filter(field => field.saved).map(field => field.name);
+  return new Set([...names, ...footer.hidden ?? [], ...adding ? [adding] : []]).size;
+};
 function footerProblem(footer: FooterSettings): string | undefined {
   const control = /[\x00-\x1f\x7f-\x9f]/u, whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
   if (!whole(footer.titleWidth, 3, 1000)) return 'Title width must be a whole number from 3 to 1000.';
@@ -4031,7 +4036,7 @@ function footerProblem(footer: FooterSettings): string | undefined {
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
   }
   if (footer.bar && footer.bar.length > 64) return 'At most 64 fields can be visible in Pi.';
-  return footer.fields.filter(field => field.saved).length > 64 ? 'At most 64 fields can be saved.' : undefined;
+  return savedFields(footer) > 64 ? 'At most 64 fields can be saved.' : undefined;
 }
 function configureFields(modal: Pane): void {
   modal.panel.classList.add('manage-tags', 'watchers', 'fields');
@@ -4074,7 +4079,7 @@ function configureFields(modal: Pane): void {
       problem.textContent = /[\x00-\x1f\x7f-\x9f]/u.test(name) || Array.from(name).length > 64 ? 'A field name takes at most 64 characters on one line.'
         : name === 'Bar' || name === 'PR' ? `${name} is reserved${name === 'PR' ? '; use PRs' : ''}.`
         : draft.fields.some(field => field.name === name) ? `${name} already exists.`
-        : draft.fields.filter(field => field.saved).length + (draft.hidden ?? []).filter(hidden => hidden !== name).length >= 64 ? 'At most 64 fields can be saved.'
+        : savedFields(draft, name) > 64 ? 'At most 64 fields can be saved.'
         : draft.hidden?.includes(name) && warned !== name ? `${reveals(warned = name)} Create it again to confirm.` : '';
       if (problem.textContent) return;
       // After the saved fields: presets not saved yet stay last, as Pi lists them.
@@ -4246,7 +4251,7 @@ function configureFields(modal: Pane): void {
   // The handles order the whole list: a search shows its matches and locks them.
   const drawList = (moved?: string) => {
     const all = draft?.fields ?? [], query = search.value.trim().toLocaleLowerCase(), matches = all.filter(item => item.name.toLocaleLowerCase().includes(query));
-    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used · drag to reorder`;
+    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${savedFields(draft)} of 64 used · drag to reorder`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
     orderedList(list, all.map(item => item.name), name => name, name => {
       const item = all.find(other => other.name === name)!, chosen = !layoutSelected && selected === name;

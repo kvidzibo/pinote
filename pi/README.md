@@ -477,10 +477,10 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
 - pi-note 0.124.0 removed **Maintained by agents** (`"enabled"`) and **Hide from
   agents** (`"internal"`). `"enabled": false` becomes empty instructions, and the
   field stays out of the default footer. A hidden or `"disabled"` field loses its
-  definition, and its name moves to `footer.hidden`: its values stay out of the
-  context, alerts and earlier snapshots. Adding the field again shows them to
-  agents. `note agent get` always prints them. The file changes on the next save;
-  earlier versions ignore `footer.hidden` and drop it when they save.
+  definition and leaves the settings; the file keeps only its name with
+  `"internal": true`. Its values stay out of the context, alerts and earlier
+  snapshots. Adding the field again shows them to agents, after a warning.
+  `note agent get` always prints them.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions

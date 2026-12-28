@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
-import { footerCatalog, footerDisplayFields, hiddenFields, parseFooterConfig } from '../footer-config.ts';
+import { footerCatalog, footerDisplayFields, hiddenFields, parseFooterConfig, saveFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldType } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
@@ -34,7 +34,8 @@ test('a field type is validated, kept, and defaults by name', () => {
   assert.deepEqual(fieldItems(['a\nb', ' a '], true), ['a', 'b']);
 });
 
-test('settings with removed field types and flags still load, keeping hidden fields private and unmaintained ones without a tool', () => {
+test('settings with removed field types and flags still load, keeping hidden fields private and unmaintained ones without a tool', async (t) => {
+  const path = join(await profile(t), 'pi-note.json'), stored = async () => JSON.parse(await readFile(path, 'utf8')).footer;
   const config = parseFooterConfig({ footer: { fields: [
     { name: 'Model', type: 'choice', options: ['a'], composer: true, internal: true },
     { name: 'Child', type: 'checkbox', checkedValue: '--child', composer: true, disabled: true, instructions: 'Check.' },
@@ -49,17 +50,21 @@ test('settings with removed field types and flags still load, keeping hidden fie
   const catalog = footerCatalog(config);
   assert.deepEqual(fieldTools(catalog).tools.map(({ name }) => name), ['pinote_set_next']);
   assert.deepEqual(footerDisplayFields(config, catalog).map(({ name }) => name), ['Notes', 'Next']);
-  assert.deepEqual(parseFooterConfig({ footer: config }), config, 'Saved once, it loads the same');
+  let { raw } = saveFooterConfig(config, null);
+  assert.deepEqual(parseFooterConfig({ footer: await stored() }), config, 'Saved, it loads the same');
+  assert.deepEqual((await stored()).fields.slice(3), ['Model', 'Child', 'PRs'].map((name) => ({ name, internal: true })), 'Earlier versions still running keep them hidden');
   // Adding a hidden field again shows it to agents.
-  assert.deepEqual(parseFooterConfig({ footer: { ...config, fields: [{ name: 'PRs' }, { name: 'Model' }] } }).hidden, ['Child']);
-  assert.throws(() => parseFooterConfig({ footer: { hidden: 'Model' } }), /hidden must be/);
-  assert.throws(() => parseFooterConfig({ footer: { hidden: ['Model'], fields: Array.from({ length: 64 }, (_, i) => `F${i}`) } }), /at most 64 fields together/);
+  raw = saveFieldSettings({ ...config, fields: [{ name: 'PRs' }, { name: 'Model' }] }, raw);
+  assert.deepEqual(parseFooterConfig(JSON.parse(raw)).hidden, ['Child']);
+  assert.throws(() => saveFieldSettings({ hidden: [' '], fields: [] }, raw), /invalid field name/);
+  assert.throws(() => saveFieldSettings({ hidden: ['Model'], fields: Array.from({ length: 64 }, (_, i) => `F${i}`) }, raw), /at most 64 fields/);
   // A disabled flag that cannot be read never makes a field public.
   for (const disabled of ['true', 0, null]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', disabled }] } }), /disabled must be a boolean/);
   for (const fields of [[{ name: 'PRs' }, { name: 'PR', disabled: true }], [{ name: 'PR' }, { name: 'PRs', disabled: true }]]) {
     const saved = parseFooterConfig({ footer: { fields, bar: ['PRs', 'Notes'] } });
     assert.deepEqual([saved.fields, saved.bar], [[], ['Notes']]);
-    assert.deepEqual([...hiddenFields(parseFooterConfig({ footer: saved }))], ['PRs', 'PR'], 'Either spelling keeps both hidden once saved');
+    raw = saveFooterConfig(saved, raw).raw;
+    assert.deepEqual([...hiddenFields(parseFooterConfig(JSON.parse(raw)))], ['PRs', 'PR'], 'Either spelling keeps both hidden once saved');
   }
 });
 

@@ -738,7 +738,10 @@ return {
       cfg.fields ??= catalog.filter((field) => !field.preset);
       const matches = (field: { name: string }) => (field.name === 'PR' ? 'PRs' : field.name) === state.field;
       if (editing && !cfg.fields.some(matches)) cfg.fields.push(catalog.find(matches)!);
-      if (action === 'add-field') cfg.fields.push(defaultFooterField(z.string().parse(value)));
+      if (action === 'add-field') {
+        if (value === 'PR') throw new Error('PR is reserved; use PRs.');
+        cfg.fields.push(defaultFooterField(z.string().parse(value)));
+      }
       else if (action === 'remove-field') {
         cfg.fields = cfg.fields.filter((f) => !matches(f));
         if (cfg.bar) cfg.bar = cfg.bar.filter((entry) => entry !== state.field && !(state.field === 'PRs' && entry === 'PR'));
