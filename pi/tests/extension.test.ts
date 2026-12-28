@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { StaleAction } from '../engine.ts';
@@ -946,6 +946,33 @@ test('the session CLI explains wrong calls before checking the task, and saves o
     assert.deepEqual(await run('pr', '7', value), { code: 0, stdout: '[]\n', stderr: '' });
     assert.deepEqual((h.calls.mock.calls.at(-1)!.arguments as unknown[])[1], { task_id: 7, field: 'PRs', type: 'unique-list', value });
   }
+});
+
+test('one session open in two Pi processes keeps their commands apart', { skip: process.platform === 'win32', timeout: 20_000 }, async t => {
+  const script = `
+    import { execFile } from 'node:child_process';
+    import { sessionCli } from ${JSON.stringify(new URL('../extension/session-cli.ts', import.meta.url).href)};
+    const bash = { name: 'bash', sourceInfo: { source: 'builtin' } }, live = new AbortController();
+    const cli = await sessionCli({ getActiveTools: () => ['bash'], getAllTools: () => [bash] },
+      { sessionManager: { getSessionId: () => 'same' }, signal: live.signal }, { signal: live.signal },
+      [{ command: process.env.FIXTURE, field: 'F', instructions: '' }]);
+    process.on('message', message => message === 'close' ? (live.abort(), process.send('closed')) : execFile('bash', ['-c', cli + ' help'], { env: { ...process.env, PI_SESSION_ID: 'same' } },
+      (error, stdout) => process.send(cli + stdout)));
+    process.send(cli);`;
+  const start = async (name: string) => {
+    const child = spawn(process.execPath, ['--input-type=module-typescript', '-e', script],
+      { cwd: join(import.meta.dirname, '..'), env: { ...process.env, FIXTURE: name }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    t.after(() => child.kill());
+    const reply = () => new Promise<string>((resolve, reject) => { child.once('message', value => resolve(String(value))); child.once('exit', reject); });
+    return { cli: await reply(), send: (message: string) => { const next = reply(); child.send(message); return next; } };
+  };
+  const [a, b] = await Promise.all(['first', 'second'].map(start));
+  assert.equal(a.cli, b.cli);
+  const [one, two] = await Promise.all([a.send('run'), b.send('run')]);
+  assert.match(one, /  first ID/);
+  assert.match(two, /  second ID/);
+  await a.send('close');
+  assert.match(await b.send('run'), /  second ID/, 'Closing one leaves the other usable');
 });
 
 test('a PRs field of another type accepts any entry', async t => {
