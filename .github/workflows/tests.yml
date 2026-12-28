@@ -215,19 +215,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # The app's startup profiles are generated on a computer, not here: this fails when what they were generated from has
-  # changed since. Required, through ci.
-  android-profile:
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: android/scripts/baseline-profile.sh --check
-
   # Cold starts and memory of the release build on an emulator, the pull request's against its base's, in turn on the
   # same emulator. Advisory: emulator times show a change, not the phone's times. android-launch-comment posts the report.
   android-launch:
@@ -502,7 +489,7 @@ jobs:
   # The one required status check. A skipped job passes; `android` and `macos` stay advisory.
   ci:
     if: always() && (github.event_name != 'push' || inputs.target != '')
-    needs: [changes, pi, backend, desktop, electron, android-profile]
+    needs: [changes, pi, backend, desktop, electron]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

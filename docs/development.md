@@ -45,8 +45,8 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 | `backend/**`, `pi/config-path.js`, `pi/extension/local-store.ts`, `pi/extension/pr-events.ts`, `pi/extension/worker-usage.ts`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | Other `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
-| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-profile`, `android-launch`, `android-launch-comment` |
-| `android/**` | `android`, `android-profile`, `android-launch`, `android-launch-comment` |
+| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch`, `android-launch-comment` |
+| `android/**` | `android`, `android-launch`, `android-launch-comment` |
 | `docs/**`, `eval/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
@@ -55,7 +55,7 @@ separate run of `tests.yml` so neither publisher waits for a Mac. The launch
 benchmark and comment are [opt-in](#launch-time) on PRs only.
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
-`backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
+`backend`, `desktop` or `electron` fails or is cancelled, and passes when they
 pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 `macos` are advisory.
 
@@ -75,7 +75,6 @@ When changing CI:
 | `electron` | 24 | E2E split between 1280×900 and 800×600 |
 | `macos` | 24 | [Backend unit tests and two smoke tests](#macos) on affected pushes to `main` only |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
-| `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
@@ -312,20 +311,18 @@ profile lists those of the start alone, which R8 puts first in the APK.
 `scripts/baseline-profile.sh` generates them, and they are committed:
 
 ```sh
-scripts/baseline-profile.sh           # about 8 minutes; needs KVM
-scripts/baseline-profile.sh --check   # as CI
+scripts/baseline-profile.sh   # needs KVM
 ```
 
 - The generator, `baselineprofile/…/Generator.kt`, opens the app and writes a
   task on an emulator Gradle creates and removes itself. It never uses a
   connected device: it installs and removes the app, which on the phone would
   delete the tasks.
-- The script also writes `app/baseline-profile.sha256`: a hash of everything
-  under `android/` that goes into the app or the generator, which leaves out
-  the tests, `scripts/` and Markdown, and a hash of the profiles. The required
-  `android-profile` check fails when either no longer matches, so such a change
-  comes with new profiles.
-- GitHub marks both profiles and the checksum as generated. Local Git diffs
+- Regenerate them after large changes to startup or the editor, or when
+  [launch times](#launch-time) get worse. Other changes do not need it: rules
+  for code that no longer exists are ignored, and new code is only not compiled
+  ahead of time.
+- GitHub marks both profiles as generated. Local Git diffs
   show only that they changed. Use `git diff --text` to inspect their contents.
 
 ### Launch time
