@@ -383,10 +383,8 @@ export const IMAGE_VIEWS = ['window', 'overlay', 'system'] as const;
 export type ImageView = typeof IMAGE_VIEWS[number];
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
-export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
+export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
-  /** Kept from agents: no tool, and the value stays out of their context. */
-  internal?: boolean;
   /** A shipped icon shown beside the field name. */
   icon?: string };
 /** `fieldIcons` shows a field's icon instead of its label in Pi's footer. */

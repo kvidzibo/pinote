@@ -36,7 +36,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
       controls = [...take('titleWidth', 'fieldWidth', 'maxFields', 'fieldIcons'), ...view.controls.filter((c) => c.id.startsWith('bar:'))];
       break;
     case 'fields':
-      title = 'Pinote / Settings / Fields'; body = 'Global disable hides a field without deleting its values. Bottom-bar layout and automatic agent maintenance are separate settings.';
+      title = 'Pinote / Settings / Fields'; body = 'Agents maintain a saved field that has agent instructions. The bottom-bar layout is a separate setting.';
       controls = [group('watchers', 'Watchers…', 'Bundled and custom field watchers; explicitly enable trusted code and automatic worker actions.'),
         ...view.controls.filter((c) => c.id.startsWith('field:')), ...take('add-field')];
       break;
@@ -48,7 +48,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'field':
       title = `Pinote / Settings / Fields / ${clean(String(view.state.field ?? ''))}`;
       body = view.body ?? 'Shared display definition. Task values are unchanged.';
-      controls = take('enabled', 'instructions', 'label', 'format', 'width', 'link', 'remove-field');
+      controls = take('add-preset', 'instructions', 'label', 'format', 'width', 'link', 'remove-field');
       break;
   }
   return { ...view, title, body, controls };

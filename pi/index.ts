@@ -18,7 +18,7 @@ import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.t
 import { LocalStore } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hiddenFields, noteCommand, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
+import { agentMessage, database, noteCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -105,12 +105,6 @@ export default function pinote(pi: ExtensionAPI): void {
     warnedVersion = installed;
     ctx.ui.notify(`Pinote: this session still uses pi-note ${loadedVersion} instructions and commands. Run /reload when ready to use ${installed}.`, 'warning');
   }
-  let hiddenForSources: Set<string> | undefined;
-  function refreshHiddenFields() {
-    try { hiddenForSources = hiddenFields(); }
-    catch { hiddenForSources = new Set(tools?.toolFields.values()); }
-    return hiddenForSources;
-  }
   // Offer direct tools for commands that the current run's prompt did not explain.
   let cliExplained = false;
   // A message sent during a run is appended when its turn ends; until then compare against it.
@@ -130,9 +124,8 @@ export default function pinote(pi: ExtensionAPI): void {
   const applyTools = () => {
     if (!tools || !ready) return;
     const active = pi.getActiveTools(), shell = active.includes('bash') && cliExplained;
-    const { names, toolFields, routine } = tools;
-    const hidden = refreshHiddenFields();
-    const offered = new Set(names.filter(name => !hidden.has(toolFields.get(name) ?? '') && !(shell && routine.has(name))));
+    const { names, routine } = tools;
+    const offered = new Set(names.filter(name => !(shell && routine.has(name))));
     const kept = active.filter(name => !ours.has(name) || offered.has(name));
     const next = [...new Set([...kept, ...[...offered].filter(name => !applied?.has(name))])];
     applied = offered;
@@ -162,7 +155,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const { id, tag, state, fields } = task;
       const update = agentMessage({ task: { id, tag, state, fields }, checks });
       return update === seen ? undefined : { content: update };
-    } finally { applyTools(); } // Field visibility can change between runs.
+    } finally { applyTools(); }
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
   const deliver = (ctx: ExtensionContext, snapshot: Snapshot) => {
@@ -209,7 +202,9 @@ export default function pinote(pi: ExtensionAPI): void {
       const { value } = readConfigDocument();
       agentInterface = parseAgentInterface(value);
       fields = footerCatalog(parseFooterConfig(value));
-    } catch { /* Invalid settings: no field tools. */ }
+    } catch (error) { // Invalid settings: no field tools.
+      if (ctx.hasUI) ctx.ui.notify(clean(`Pinote: ${(error as Error).message}`), 'warning');
+    }
     tools = registerTools(pi, getSession, fields, agentInterface);
     for (const name of tools.names) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
@@ -407,7 +402,6 @@ export default function pinote(pi: ExtensionAPI): void {
       session.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
     }
     cli = session && tools?.agentInterface === 'cli' && tools.commands.length ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
-    hiddenForSources = undefined;
     cliExplained = !!cli;
     // Before the startup card, which resources_discover appends.
     ready = true; applyTools(); await selectionChanged(ctx);
@@ -484,8 +478,6 @@ export default function pinote(pi: ExtensionAPI): void {
     let last = messages.length - 1;
     while (last >= 0 && !isSnapshot(messages[last])) last--;
     if (last === -1 && !messages.some(message => message.role === 'custom' && message.customType === AUTOSTART)) return;
-    let hidden: Set<string> | undefined;
-    try { hidden = hiddenFields(); } catch { /* Redact all fields until settings are readable. */ }
     let changed = false;
     // Keep the current request at its original position, before any user follow-ups.
     const original = latestContextOnly ? lastRequest(messages) : undefined;
@@ -497,11 +489,7 @@ export default function pinote(pi: ExtensionAPI): void {
         changed = true;
         return index === original?.index ? [{ ...message, content: agentMessage({ task: original.request }) }] : [];
       }
-      if (hidden?.size === 0 || typeof message.content !== 'string') return [message];
-      const content = redactHiddenContext(message.content, hidden);
-      if (content === message.content) return [message];
-      changed = true;
-      return [{ ...message, content }];
+      return [message];
     });
     if (changed) return { messages: filtered };
   });
@@ -518,26 +506,24 @@ export default function pinote(pi: ExtensionAPI): void {
   const singleLine = (rule: string) => rule.replace(/\n/g, ' ');
   const path = fileURLToPath(import.meta.url);
   /** The same whether or not a task is selected. */
-  function cliRule(hidden?: Set<string>) {
+  function cliRule() {
     const note = noteCommand(), command = /^[\w./-]+$/.test(note) ? note : `'${note.replaceAll("'", "'\\''")}'`;
     const create = `Pinote: Create a task only when the user asks: \`${command} add --tag TAG TEXT\` (first line of TEXT is the title; \`${command} agent tags\` lists tags).`;
-    const fields = (cli && tools?.commands || []).filter(({ field }) => hidden && !hidden.has(field))
+    const fields = (cli && tools?.commands || [])
       .map(({ command, instructions }) => `\`${command} ID ${command === 'pr' ? 'URL' : 'PATH'}\` – ${instructions}`);
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
   }
 
   // Describe possible contributions, not whether they are active. Never read settings
-  // or probe manager ownership here: use visibility from tool/prompt preparation.
+  // or probe manager ownership here.
   pi.events.on('context:sources-v1', (data) => {
     const { reply } = data as { reply(value: unknown): void };
     const sections = { ...(tools?.agentInterface === 'tools' ? {} : { pinote_cli: 'CLI instructions' }), pinote_manager: 'Manager instructions' };
     const rules: Record<string, string> = {};
     for (const rule of RULES) rules[rule] = 'Rules';
-    for (const [field, rule] of tools?.fieldRules ?? []) {
-      if (!hiddenForSources?.has(field)) rules[singleLine(rule)] = 'Rules';
-    }
+    for (const rule of tools?.fieldRules ?? []) rules[singleLine(rule)] = 'Rules';
     for (const rule of [ownerRule, queueRule]) rules[rule] = sections.pinote_manager;
-    if (sections.pinote_cli) rules[singleLine(cliRule(hiddenForSources))] = sections.pinote_cli;
+    if (sections.pinote_cli) rules[singleLine(cliRule())] = sections.pinote_cli;
     reply({ id: 'pinote', name: 'Pinote', path,
       messages: { [CONTEXT]: 'Task context', [WATCHER]: 'Field watcher', [NOTICE]: 'Child report', [AUTOSTART]: 'Autostart' },
       sections, rules });
@@ -548,7 +534,7 @@ export default function pinote(pi: ExtensionAPI): void {
   function guidance(selectedTools: readonly string[], managerRule?: string) {
     const rules = [...RULES], sections: Record<string, string> = {};
     if (tools?.agentInterface === 'cli' && selectedTools.includes('bash')) {
-      const guide = cliRule(refreshHiddenFields());
+      const guide = cliRule();
       rules.push(guide);
       sections.pinote_cli = guide;
     }

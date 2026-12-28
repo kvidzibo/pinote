@@ -302,11 +302,10 @@ last tabs. Settings reopens on the tab used last.
   value or removing every entry removes the field. Your own edit does not mark
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
-  (`pi-note.json`): name, [type](../pi/README.md#field-types), whether agents
-  maintain it and their instructions, **Hide from agents** (no tool, and the
-  value is left out of the task agents are given), **Icon**, label, format, footer width, link,
+  (`pi-note.json`): name, [type](../pi/README.md#field-types), **Agent instructions**, **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
-  **Maintained by agents** controls automatic maintenance.
+  Agents maintain every field with instructions; leave them empty for a field only
+  you set. **Add** turns on a preset (**PRs**, **Worktrees**).
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order; the bar
   order moves the same way. The format's chips insert its placeholders.
@@ -316,9 +315,8 @@ last tabs. Settings reopens on the tab used last.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Hover to see the field name and full value.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
-  A green dot means **Maintained by agents** is on and the field isn't hidden
-  from agents. Choice and checkbox fields saved by earlier versions become text
-  and keep their task values; disabled ones become **Hide from agents**.
+  A green dot means agents maintain the field. Choice and checkbox fields saved
+  by earlier versions become text and keep their task values.
   Saved commands and prompts that name a formerly disabled field with
   `{field:Name}` now get its task values; remove the placeholder if unwanted. The
   icon, one of the shipped icons below, shows before the field name in the
@@ -832,7 +830,7 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. The chips under it and under the start prompt insert a placeholder at the cursor. |
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
-| Duplicate open tasks | Off by default. If a running Pi has the task selected in any Kitty Pinote can find, **Start in Kitty** leaves that task and session alone and starts a copy in a new tab. The copy has the same text, pictures and tag, and the fields only you set: those with **Hide from agents** on or **Maintained by agents** off, such as Model. PRs, Worktrees and all other fields are left out. **Test run** in the action editor and a Start in Kitty changed to run in the background never copy. Pi in other terminals is not detected, and a tab still starting may not be. On macOS, a task with the same ID open from another Pinote database also counts. Requires pi-note's Kitty tab support and, with an external backend, Pinote 0.77.0+. |
+| Duplicate open tasks | Off by default. If a running Pi has the task selected in any Kitty Pinote can find, **Start in Kitty** leaves that task and session alone and starts a copy in a new tab. The copy has the same text, pictures and tag, and the fields only you set: those without **Agent instructions**. PRs, Worktrees and all other fields are left out. **Test run** in the action editor and a Start in Kitty changed to run in the background never copy. Pi in other terminals is not detected, and a tab still starting may not be. On macOS, a task with the same ID open from another Pinote database also counts. Requires pi-note's Kitty tab support and, with an external backend, Pinote 0.77.0+. |
 | Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | Autostart | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |
 | Autostart without prompt | Off by default. Start with just the task whenever **Autostart** matches. The saved autostart prompt is ignored, even if blank. If a turn has already started, Pi skips the automatic turn. Requires pi-note 0.77.0+; older versions still use the prompt. |
