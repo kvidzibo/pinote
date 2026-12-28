@@ -18,6 +18,9 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
+**Upgrading to 0.89.0:** `chain` is now a command name. Unquoted text starting with
+that word no longer adds a note; use `pinote add "chain ..."`.
+
 **Upgrading to 0.83.0:** `add` accepts `--tag`. From Pi's shell, it marks the task as
 agent-created, records the session and accepts only saved tags.
 
@@ -51,6 +54,8 @@ authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
 pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
 pinote add --tag Website "Fix the menu" # Add with a tag
 pinote add --image before.png --image after.png "Fix overlap" # Attach images
+pinote add --after 12 "Announce it" # Link it into the task chain step after note 12
+pinote chain create 12 13,14 15 # 12 first, then 13 and 14 together, then 15
 pinote add --json "later"  # Save a task and return its details without notifying
 pinote                     # List active notes in the terminal
 pinote edit 2 "new text"   # Replace the text of active or in-progress note 2
@@ -80,8 +85,8 @@ pinote export --all        # Active and done notes; removed/scheduled notes rema
 - Repeating a transition to the current state is a no-op, not a history event.
 - Restore a removed note before marking it done. Removing a completed note is allowed.
 - In-progress tasks stay in the active list, marked **[in progress]**.
-- Command names are reserved: use `pinote add "done"` for the literal text `done`,
-  or `pinote add -- "--starts-with-a-dash"` for leading dashes. Quote shell
+- Command names, including `chain`, are reserved: use `pinote add "done"` for the
+  literal text `done`, or `pinote add -- "--starts-with-a-dash"` for leading dashes. Quote shell
   metacharacters.
 - Notes can contain Unicode, quotes, and newlines, up to 32768 characters. The operating
   system also bounds one command-line argument (commonly 128 KiB on Linux), which
@@ -374,6 +379,31 @@ from Electron, Pi or the CLI, makes the next step ready, and Electron
 [starts its tasks in Kitty](electron.md#task-chains). A delegated task counts once
 its report is accepted. The CLI alone starts nothing: tasks that become ready
 while Electron is closed start when it next opens.
+
+Create and manage chains from the CLI (0.89.0+), also from Pi's shell:
+
+```sh
+pinote chain create 12 13,14 15   # 12 first, then 13 and 14 together, then 15 after both
+pinote chain show 13              # steps of the chain containing task 13
+pinote chain set 13 12 14 13,15   # replace the steps of that chain
+pinote chain remove 13            # unlink the whole chain; its tasks are kept
+pinote add --after 15 --tag Docs "Announce it"
+pinote agent create --after 13,14 --text "Check both" --tag Docs
+```
+
+- Each step is one task ID, or several joined by commas. Steps run in the order given.
+- `show` marks each task `done`, `now` (in progress), `next` (not started, in the earliest
+  step with such a task) or `waiting`. A failed start shows its reason.
+- `--json` works on all four. `create`, `show` and `set` return the chain's `id` and
+  `steps`; each task has `id`, `title`, `state`, `status` (as in `snapshot` below) and
+  `progress` (the mark above). `remove` returns `id` and `removed`.
+- `--after ID[,ID...]` creates the task in the step after the latest one holding a listed
+  task, in parallel with any tasks already there. Listed tasks without a chain
+  become step 1 of a new one. It cannot be combined with `--cwd`.
+- These are rejected without changing or creating anything: unknown or archived tasks,
+  repeated IDs, fewer than two steps, tasks of another chain, and adding a task to a
+  step that has started or after a step that is done. `set` accepts done tasks already in the chain.
+- No chain command starts a task.
 
 Create and edit chains [in Electron](electron.md#task-chains), or through the backend bridge (backend 0.86.0+):
 
