@@ -12,7 +12,7 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, hiddenFields, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, hiddenFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
@@ -732,12 +732,10 @@ return {
       const order = footerBarNames(before.config.config, catalog);
       cfg.bar = order.includes(name) ? order.filter((entry) => entry !== name) : [...order, name];
     } else {
-      const savedNames = new Set((cfg.fields ?? effectiveFooterFields(cfg, fieldTexts(before.task?.agent_notes)))
-        .map((field) => field.name === 'PR' ? 'PRs' : field.name));
       const editing = !['add-field', 'remove-field'].includes(action) ? state.field : undefined;
-      // Offered presets do not consume configuration slots until edited.
+      // Offered presets do not consume configuration slots until added.
       const catalog = fields(cfg, before.task?.agent_notes);
-      cfg.fields ??= catalog.filter((field) => savedNames.has(field.name));
+      cfg.fields ??= catalog.filter((field) => !field.preset);
       const matches = (field: { name: string }) => (field.name === 'PR' ? 'PRs' : field.name) === state.field;
       if (editing && !cfg.fields.some(matches)) cfg.fields.push(catalog.find(matches)!);
       if (action === 'add-field') cfg.fields.push(defaultFooterField(z.string().parse(value)));
