@@ -333,7 +333,8 @@ last tabs. Settings reopens on the tab used last.
   **Pi footer layout** sets the title and field widths, the maximum number of
   fields, the bar order and **Icons instead of labels**, which shows a field's
   icon in place of its label in Pi's footer
-  ([needs the Pinote Icons font](../pi/README.md#field-icons)). Task values are kept when a
+  ([needs the Pinote Icons font](../pi/README.md#field-icons)). **Fields on a new
+  line** shows the fields below the task title. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two

@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
+import { PinoteUI } from '../extension/ui.ts';
+import { NativeFooter } from '../extension/footer.ts';
+import { ViewSchema, type NativeView } from '../extension/protocol.ts';
 import { footerCatalog, parseFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldType } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
@@ -127,6 +130,39 @@ test('Field icons shows a field\'s icon glyph in place of its label', async (t) 
   // Sparkles keeps its code point in the Pinote Icons font; an icon the font lacks keeps the label.
   assert.deepEqual(await texts(), [' · \u{100124} notes', ' · Links: links', ' · Plain: plain']);
   assert.throws(() => parseFooterConfig({ footer: { fieldIcons: 'yes' } }), /fieldIcons must be a boolean/);
+});
+
+test('Fields on a new line shows the fields below the title in both Pi modes', async (t) => {
+  const dir = await profile(t);
+  const client = connectEngine();
+  t.after(() => client.close());
+  let state: Record<string, unknown> = {};
+  const meta = (native = false) => ({ 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state }, 'native-ui/features': { footerNativeActions: native } });
+  const view = async (native = false) => ViewSchema.parse(JSON.parse(await client.readView(meta(native))));
+  state = (await client.act({ revision: (await view()).revision, action: 'add', value: 'Footer task', _meta: meta() })).view.state;
+  for (const name of ['Notes', 'Plain']) await client.callTool({ name: 'update_field', arguments: { task_id: state.selectedId, field: name, type: 'text', value: name.toLowerCase() }, _meta: meta() });
+  const theme = { fg: (_color: string, text: string) => text };
+  for (const fullscreen of [true, false]) for (const fieldsOnNewLine of [true, false]) {
+    await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fieldsOnNewLine, fields: ['Notes', 'Plain'] } }));
+    const session: any = { fullscreen, view: await view(fullscreen) };
+    let widget: any, status: string | undefined;
+    const ui = new PinoteUI({ exec: async () => ({ code: 1, stdout: '' }) } as any, session);
+    ui.attach({ mode: 'tui', ui: { theme, notify() {}, setStatus: (_key: string, text?: string) => { status = text; },
+      setWidget: (_key: string, factory: any) => { widget = factory?.({ mode: fullscreen ? 'fullscreen' : 'regular', requestRender() {} }, theme); } } } as any);
+    const lines = widget.render(80).concat(status ?? []).map((text: string) => text.replace(/^.*Footer task/u, 'Footer task'));
+    assert.deepEqual(lines, fieldsOnNewLine ? ['Footer task', 'Notes: notes · Plain: plain'] : ['Footer task · Notes: notes · Plain: plain']);
+    assert.equal(status === undefined, fullscreen || fieldsOnNewLine, 'Pi flattens status text, so two lines need the widget');
+    ui.detach();
+  }
+  // The unused separator takes no cells from the first field's width.
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fieldsOnNewLine: true, fields: [{ name: 'Notes', label: '', width: 5 }] } }));
+  assert.equal((await view(true)).footer!.find((item) => item.newLine)?.text, 'notes');
+  // Hiding PR counts on a narrow terminal leaves neither a blank line nor a leading separator.
+  const rows = (...rest: NonNullable<NativeView['footer']>) => new NativeFooter(() => [{ uri: 'pinote://ui', view: { version: 1, title: 'Pinote', revision: 'v1', state: {}, controls: [],
+    footer: [{ text: 'Task' }, { text: 'PRs: ', compact: '', newLine: true }, { text: '+1234567890', compact: '' }, ...rest] } }], theme as any, async () => false, () => {}).render(12);
+  assert.deepEqual(rows(), ['Task']);
+  assert.deepEqual(rows({ text: ' · Next: go' }), ['Task', 'Next: go']);
+  assert.throws(() => parseFooterConfig({ footer: { fieldsOnNewLine: 'yes' } }), /fieldsOnNewLine must be a boolean/);
 });
 
 for (const timing of ['initial read', 'retry read after a revision conflict']) {

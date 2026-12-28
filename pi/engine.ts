@@ -203,9 +203,10 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   }));
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
-type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
+type FooterItem = { text: string; newLine?: true; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
 const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
-/** Ordinary field text, including any non-PR lines alongside a PR group. */
+const separator = ' · ';
+/** Ordinary field text without its separator, including any non-PR lines alongside a PR group. */
 function fieldContent(field: FooterField, raw: string | undefined, label: string) {
   if (!raw) return;
   const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
@@ -215,12 +216,12 @@ function fieldContent(field: FooterField, raw: string | undefined, label: string
   const substitutions: Record<string, string> = { value: text, url: url ?? '', number: number ?? '' };
   const format = withoutDiff(field.format);
   if (!format && field.format) return;
-  const rendered = ` · ${label}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
+  const rendered = `${label}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
   const target = field.link && url && url.length <= 2048 ? url : undefined;
   return { rendered, target };
 }
-/** A PR group shares one field width. Retry without counts rather than clip a count or lose a link. */
-function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, field: FooterField, label: string,
+/** A PR group shares one field width; `lead` precedes its label. Retry without counts rather than clip a count or lose a link. */
+function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, field: FooterField, lead: string, label: string,
     width: number, slots: number, features: { fieldEvents?: boolean; footerNativeActions?: boolean }, remainder: ReturnType<typeof fieldContent>) {
   const plainFormat = withoutDiff(field.format);
   function render(expanded: boolean) {
@@ -237,7 +238,7 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       if (!diff && !template && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
       const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
-      const prefix = items.length ? ' ' : ` · ${label}`;
+      const prefix = items.length ? ' ' : `${lead}${label}`;
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
       const parts = diff ? field.format.split('<diff>') : [template];
       const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
@@ -259,7 +260,7 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
     if (expanded && remainder) {
       // The legacy PR text shares this field. Don't let optional counts displace it or its link icon.
       const icon = features.footerNativeActions && remainder.target ? ` ${icons['external-link']}` : '';
-      if (room < Math.max(3, visibleWidth(footerLine(remainder.rendered).slice(0, 20_000)) + visibleWidth(icon)) || items.length + (icon ? 2 : 1) > slots) return;
+      if (room < Math.max(3, visibleWidth(footerLine(separator + remainder.rendered).slice(0, 20_000)) + visibleWidth(icon)) || items.length + (icon ? 2 : 1) > slots) return;
     }
     return { items, room };
   }
@@ -386,8 +387,10 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     if (!task.agent_status) footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
     footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', width: config.config.titleWidth });
   } else footer.push({ text: 'Pinote · no task', width: config.config.titleWidth });
-  const slots = 128;
+  const slots = 128, firstField = footer.length;
   let fieldCount = 0;
+  // The first field on its own line needs no separator, nor any of its width for one.
+  const lead = () => config.config.fieldsOnNewLine && footer.length === firstField ? '' : separator;
   const fieldLabel = (field: { label: string; icon?: string }) => {
     const glyph = config.config.fieldIcons ? fieldGlyph(field.icon) : undefined;
     return glyph ? `${glyph} ` : field.label ? `${field.label}: ` : '';
@@ -407,7 +410,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
       const content = prs.length && !legacyExtra ? undefined : fieldContent(field, raw, label);
       let width = field.width ?? config.config.fieldWidth;
       if (prs.length) {
-        const group = prFooter(data, prs, field, label, width, slots - footer.length, features, content);
+        const group = prFooter(data, prs, field, lead(), label, width, slots - footer.length, features, content);
         footer.push(...group.items);
         width = group.room;
         if (group.items.length) fieldCount++;
@@ -415,7 +418,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
       }
       if (footer.length >= slots) break;
       if (!content) continue;
-      const { rendered, target } = content;
+      const { target } = content, rendered = lead() + content.rendered;
       const status = data.fieldStatuses.find((item) => item.field === (legacyExtra ? 'PR' : field.name))
         ?? (field.name === 'PRs' ? data.fieldStatuses.find((item) => item.field === 'PR') : undefined);
       const style = features.fieldEvents && status ? { ...(status.result.display ?? {}), ...(status.stale ? { color: 'muted' as const } : {}) } : undefined;
@@ -431,6 +434,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
       if (!prs.length) fieldCount++;
     }
   }
+  if (config.config.fieldsOnNewLine && footer[firstField]) footer[firstField].newLine = true;
   const editable = controls.filter((control) => {
     if (typeof control.value !== 'string' || control.value.length <= 20_000) return true;
     body = `${control.label} exceeds the editor limit; edit it outside this UI.\n${body}`;
