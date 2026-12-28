@@ -1639,7 +1639,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   }
   const lost = !sample && active?.lostSessions?.[task.id];
   if (lost) {
-    const plug = button({ src: 'icons/lucide-unplug.svg' }, `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
+    const plug = button({ src: 'icons/lucide-unplug.svg' }, active?.liveSessions?.includes(lost) ? `Pi session still open without task ${task.id} — resume in Kitty…` : `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
     plug.classList.add('lost-session');
     content.insertBefore(plug, content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
   }
@@ -2514,7 +2514,7 @@ function renderTasks(): void {
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery, active?.lostSessions?.[task.id]]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? '')]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -3409,12 +3409,17 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
-/** Resumes `lost`, or asks which of several sessions to resume. */
+/** Resumes `lost`, or asks which of several sessions to resume. One a running Pi moved to other work needs confirmation. */
 async function resumeSession(task: Task, lost?: string): Promise<void> {
   if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
-  const run = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
+  const start = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
     await submit(true, () => api.runAction({ session }, target(current)) as Promise<Result<Mutation>>);
   });
+  const run = async (session: string) => {
+    if (!active?.liveSessions?.includes(session)) return start(session);
+    confirmAction('Session still open', `A running Pi still has this session open. Continue there, selecting task ${task.id} if needed. A second copy would write to the same conversation, and reopening it later shows only the last writer's messages; the rest are under /tree.`,
+      'Open second copy', () => start(session));
+  };
   if (lost || task.pi_sessions.length === 1) return run(lost ?? task.pi_sessions[0]);
   const picker = layer('Resume in Kitty', 'resume', task.id);
   const list = el('div', undefined, 'session-picker scroll');
@@ -3646,7 +3651,10 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // An untouched value is not rewritten, so its stored shape changes only with an edit.
   const pendingFields = (): Record<string, FieldValue> => Object.fromEntries([...fieldValues].map(([name, value]) => [name, value.read(), value.saved()] as const)
     .filter(([, value, saved]) => JSON.stringify(value) !== JSON.stringify(saved)).map(([name, value]) => [name, value]));
-  const dirty = () => editor.value !== savedText || queuedTag !== undefined || Object.keys(pendingFields()).length > 0;
+  const detailsDirty = () => queuedTag !== undefined || Object.keys(pendingFields()).length > 0;
+  const dirty = () => editor.value !== savedText || detailsDirty();
+  // Cleared text is never sent: the backend refuses it, and a refusal would stop autosave for the text typed next.
+  const cleared = () => editor.value !== savedText && /^[\p{White_Space}\x1c-\x1f]*$/u.test(editor.value);
   // Also an entry typed but not added yet (a repeat a unique list already has is not a change).
   const unsaved = () => dirty() || [...adders.values()].some(adder => adder.typed());
   const addEntries = () => fieldsLocked || [...adders.values()].map(adder => adder.add()).every(Boolean);
@@ -3725,8 +3733,8 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
       : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '';
     // A save that worked shows nothing, and with Autosave neither does one under way or about to start: only what
     // stops it is shown. `data-pending` marks those two hidden states for the tests.
-    const writing = saving || !!requested, pending = !readonly && !conflict && (writing || !paused && unsaved()), quiet = autosave();
-    status.textContent = readonly || conflict ? 'Saving paused' : writing ? (quiet ? '' : 'Saving…') : paused ? 'Not saved — retry' : unsaved() && !quiet ? 'Unsaved changes' : '';
+    const writing = saving || !!requested, pending = !readonly && !conflict && (writing || !paused && unsaved() && !cleared()), quiet = autosave();
+    status.textContent = readonly || conflict ? 'Saving paused' : writing ? (quiet ? '' : 'Saving…') : cleared() ? 'Not saved — text is empty' : paused ? 'Not saved — retry' : unsaved() && !quiet ? 'Unsaved changes' : '';
     status.toggleAttribute('data-pending', pending);
     if (readonly || conflict) clearTimeout(timer);
   }
@@ -3750,8 +3758,8 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     if (readonly || (closing && !draining) || conflict || paused || discarded) return Promise.resolve();
     if (!dirty() && state.edits[id]) { delete state.edits[id]; saveSoon(); }
     work = (async () => {
-      while (!readonly && (!closing || draining) && !conflict && !paused && !discarded && dirty()) {
-        const text = editor.value, textChanged = text !== savedText, nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
+      while (!readonly && (!closing || draining) && !conflict && !paused && !discarded && (cleared() ? detailsDirty() : dirty())) {
+        const text = editor.value, textChanged = text !== savedText && !cleared(), nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
         const tagChanged = !textChanged && nextTag !== undefined, fields = pendingFields(), wasRead = !unread(task);
         retain(); saving = true; check();
@@ -3793,7 +3801,6 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
       }
     })().catch(e => { paused = true; report(message(e)); }).finally(() => {
       saving = false; work = undefined; check();
-      if (detached && (paused || conflict)) report('Editor closed with unsaved local changes. Use Menu → Recover edit drafts.');
     });
     return work;
   }
@@ -3816,6 +3823,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     await checkpoint();
     // Every edit has already retained its draft: nothing rewrites it here.
     if (!dirty() && state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
+    if (detached && !readonly && dirty()) report('Editor closed with unsaved local changes. Use Menu → Recover edit drafts.');
   };
   editFlushers.add(flush);
   const close = modal.close;
