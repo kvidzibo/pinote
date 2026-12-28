@@ -1,7 +1,7 @@
 // Task chains in the running desktop: completing a step through the CLI starts the next one in Kitty, once, with the window hidden.
 // Then a chain linked, watched and completed in the window.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -55,6 +55,8 @@ try {
   // The task without a folder is reported, not started, and opens no folder picker.
   await until(async()=>(await page.locator('#notice').textContent()).includes('Task #' + folderless + ' is next in its chain but was not started: Its tag has no folder.'),'The failed start is reported');
   assert.equal(state(folderless),'active');
+  const logs = join(env.XDG_STATE_HOME,'pinote/electron'), log = await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
+  assert.match(log,new RegExp('Chained task #' + folderless + ' was not started\\. Cause: Its tag has no folder\n'));
   assert.equal(await app.evaluate(()=>globalThis.__dialogs),0);
   // The last step becomes ready while Pinote is closed, and starts at the next launch.
   await closeApp(app); app = undefined;

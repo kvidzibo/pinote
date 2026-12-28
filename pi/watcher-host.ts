@@ -6,6 +6,7 @@ import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, w
 import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
 import { getAgentDir } from './config-path.js';
+import { countRepeats } from './failure-cause.ts';
 
 /** The settings file shared with Pi, which the desktop's settings tabs read and write. */
 export const settingsPath = () => join(getAgentDir(), 'pi-note.json');
@@ -15,22 +16,27 @@ export const settingsPath = () => join(getAgentDir(), 'pi-note.json');
  * watcher state, where Pi points to them; no task text, values or tokens are logged. */
 export async function startFieldWatchers(options: { log?: (event: string) => void; publishReview?: PublishReview } = {}) {
   let logPath = '', changes = '';
+  const record = (line: string) => {
+    try { appendFileSync(logPath, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); }
+    catch { options.log?.('watcher log write failed'); }
+  };
+  // A broken scheduler fails the same way on every retry.
+  const failures = countRepeats((line) => { options.log?.(line); record(line); });
   const automation = await FieldAutomation.open({
     publishReview: options.publishReview,
     // Pi sessions watch this file, not the database: lease renewals must not refresh them.
     changed: () => { if (changes) try { writeFileSync(changes, `${Date.now()}\n`, { mode: 0o600 }); } catch { options.log?.('watcher change marker write failed'); } },
     log: (failure) => {
-      options.log?.(failure ? 'watcher check failed' : 'field automation check failed; will retry');
-      if (!failure) return;
-      try { appendFileSync(logPath, `${new Date().toISOString()} watcher check failed ${JSON.stringify(failure)}\n`, { mode: 0o600 }); }
-      catch { options.log?.('watcher log write failed'); }
+      if ('operation' in failure) { failures.log(`field automation check failed; will retry ${JSON.stringify(failure)}`); return; }
+      options.log?.('watcher check failed');
+      record(`watcher check failed ${JSON.stringify(failure)}`);
     },
   });
   logPath = join(dirname(automation.path), 'watchers.log'); changes = automation.changes;
   automation.start();
   return {
     logPath,
-    close: () => automation.close(),
+    close: async () => { try { await automation.close(); } finally { failures.close(); } },
     reviewPRs(id: number, prs: string, legacy: string) {
       const urls = new Set([prs, legacy].flatMap((value) => parsePullRequests(value).map(({ url }) => url)));
       if (!urls.size) return [];

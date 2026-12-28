@@ -47,7 +47,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
   let changes = 0, errors = 0;
   const diagnostics: WatcherFailureLog[] = [];
   const open = () => FieldAutomation.open({ watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] })
-    .map((watcher) => watcher.path === handler ? { ...watcher, bundled: true, name: 'GitHub PR' } : watcher), path, noteCommand: command, changed: () => changes++, log: (failure) => { errors++; if (failure) diagnostics.push(failure); } });
+    .map((watcher) => watcher.path === handler ? { ...watcher, bundled: true, name: 'GitHub PR' } : watcher), path, noteCommand: command, changed: () => changes++, log: (failure) => { errors++; if ('reason' in failure) diagnostics.push(failure); } });
   const forceDue = (field?: string) => {
     const db = new DatabaseSync(path);
     try {

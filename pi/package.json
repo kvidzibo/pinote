@@ -1,6 +1,6 @@
 {
   "name": "pi-note",
-  "version": "0.131.0",
+  "version": "0.132.0",
   "description": "Persistent pinote tasks, Markdown handoffs, and task status for Pi",
   "license": "MIT",
   "type": "module",
@@ -29,6 +29,7 @@
     "index.ts",
     "extension",
     "engine.ts",
+    "failure-cause.ts",
     "field-events.ts",
     "field-values.ts",
     "notes-version.ts",

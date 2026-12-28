@@ -52,7 +52,7 @@ test('one failed check is only logged; two in a row notify once, then clear once
     writeFileSync(note, `#!${process.execPath}\nconst args=process.argv.slice(2); console.log(JSON.stringify(args.includes('field-events') ? {cursor:1,events:Number(args[args.indexOf('--after')+1])===0 ? [{id:1,taskId:1,field:'PRs',event:'added',value:${JSON.stringify(url)},previousValue:null}] : []} : ${JSON.stringify(task)}));`, { mode: 0o700 });
     writeFileSync(script, `#!${process.execPath}\nprocess.stdout.write(require('node:fs').readFileSync(${JSON.stringify(mode)}));`.replace("require('node:fs')", "(await import('node:fs'))"), { mode: 0o700 });
     const logged: WatcherFailureLog[] = [], notices: string[] = [];
-    const open = () => FieldAutomation.open({ path, noteCommand: note, log: (failure) => { if (failure) logged.push(failure); },
+    const open = () => FieldAutomation.open({ path, noteCommand: note, log: (failure) => { if ('reason' in failure) logged.push(failure); },
       watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: script, enabled: true }] }) });
     automation = await open();
     const base: NativeView = { version: 1, title: 'Pinote', revision: 'v1', state: {}, controls: [], footer: [] };
