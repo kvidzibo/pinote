@@ -1,3 +1,10 @@
+# Evals
+
+- [Agent eval](#agent-eval): do agents follow Pinote's guidance?
+- [Duplicate check](#duplicate-check): does the decision model spot repeated tasks?
+
+Neither runs in CI. Both use `shared.ts`.
+
 # Agent eval
 
 Checks how models use Pinote's agent guidance and commands, comparing two
@@ -61,3 +68,66 @@ the added system prompt are at the top of `run.ts`.
 
 Two runs per case only show large effects. `question` and `overlap` match text,
 so read the answers before trusting a close result.
+
+# Duplicate check
+
+Measures which model and thinking level to use for **Automatic duplicate
+detection**, and whether its prompt works. It calls Pinote's real
+`askDecisionModel()`, so the prompt, Pi flags and parsing are tested too. Run it
+when one of those or the recommended model changes.
+
+```sh
+node eval/duplicates.ts fixtures                    # offline: check cases, scorer and request
+node eval/duplicates.ts live --out /tmp/dup-NAME    # ask the models, then score
+node eval/duplicates.ts score --out /tmp/dup-NAME   # offline: score again
+```
+
+| Option | Default |
+|---|---|
+| `--models` | `openai-codex/gpt-6-luna` at `off`, `low` and `medium`. A comma-separated list of `provider/model:thinking` |
+| `--old`, `--new` | `origin/main`, `HEAD`: commits to take the prompt and code from |
+| `--variants` | `new`. Use `old,new` to compare two prompts on the same cases. Commits from before this eval only work at `low` |
+| `--cases`, `--reps` | All, 3 |
+| `--local` | Off. Adds `cases.local.json` |
+| `--cap` | 2 (USD). No new case starts once reached, or after 10 requests without a reported cost |
+
+Needs Pi on `PATH` and signed-in providers. `fixtures` checks the working tree;
+`live` uses commits, so commit first. An interrupted run resumes with the same
+command. Requests use your Pi settings. To keep them from changing during a run,
+set `PI_CODING_AGENT_DIR` to a copy.
+
+Models on your own computer or network are not supported: Pinote asks them
+without Pi, so no cost or thinking level is recorded.
+
+## Cases
+
+`duplicate-cases.ts` has made-up tasks with the answer decided beforehand. The
+first answer is the expected one; any others are also acceptable. `easy` cases
+use 12 open tasks, the rest 62.
+
+Put cases with real titles in `eval/cases.local.json`, which Git ignores. They
+are sent to the chosen provider:
+
+```json
+{
+  "open": [{ "id": 1, "tag": "app", "title": "Export tasks as CSV" }],
+  "cases": [{ "name": "csv", "text": "Add CSV export", "accept": [["duplicate", 1]] }]
+}
+```
+
+`related` lists the IDs of tasks the new one follows. A unique task has
+`"accept": [["unique"]]`.
+
+## Scores
+
+| Column | Meaning |
+|---|---|
+| `wrong duplicate`, `wrong overlap` | A new task is blocked, or the user is asked for no reason. Includes calling an overlap a duplicate |
+| `missed duplicate`, `missed overlap` | Answered unique, so the task is created |
+| `duplicate as overlap` | Right task, but the user is asked instead of told |
+| `wrong note` | Names another open task |
+| `fallback` | No usable answer within 30 seconds, so the agent gets the full list |
+| `stable` | Repeated cases with the same usable answer every time |
+| `median`, `slowest` | Seconds, including Pi's start |
+
+`scores.json` has the same tables. `--out` keeps every session.

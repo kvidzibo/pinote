@@ -30,3 +30,6 @@ gui-filter.json
 .env.*
 *.pem
 *.key
+
+# Eval cases with real task titles
+/eval/cases.local.json
