@@ -29,6 +29,7 @@ async function desktop(t: TestContext) {
     XDG_RUNTIME_DIR: join(root, 'runtime') };
   mkdirSync(env.XDG_RUNTIME_DIR!, { mode: 0o700 }); // dbus-daemon writes its transient services here
   delete env.WAYLAND_DISPLAY;
+  delete env.PI_SESSION_ID; // The reminder ignores changes from an agent shell
   delete env.DBUS_SESSION_BUS_ADDRESS;
   // Never the caller's session bus, however this file is invoked.
   // D-Bus address values percent-escape every byte outside this set.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, chmodSync } from 'node:fs';
+import { mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, rmSync, chmodSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -125,7 +125,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.83.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.83.1\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
@@ -329,6 +329,16 @@ test('bigint output is exact and save precedes notifier failure',t=>{
   const result=f.cli('saved despite failure'); assert.equal(result.status,0);assert.match(result.stdout,/Added note 9223372036854775807/); assert.match(result.stdout,/Notes saved, but desktop refresh failed/);
   assert.match(f.ok(),/saved despite failure/); assert.equal(f.cli('show').status,1);
   assert.match(readFileSync(join(f.root,'state/pinote/app.log'),'utf8'),/desktop unavailable/);
+});
+test('changes from an agent shell leave the desktop reminder alone', t=>{
+  const f=fixture(t);
+  f.env.PI_SESSION_ID='agent-session';
+  f.ok('add','From agent'); f.ok('edit','1','Edited by agent'); f.ok('schedule','1','2099-04-10 12:30');
+  assert.equal(existsSync(f.capture),false);
+  f.ok('show'); assert.equal(existsSync(f.capture),true);
+  rmSync(f.capture);
+  f.env.PI_SESSION_ID=undefined;
+  f.ok('add','From user'); assert.match(readFileSync(f.capture,'utf8'),/From user/);
 });
 test('parallel saves and desktop renders are serialized, with literal escaping', async t=>{
   const f=fixture(t);
