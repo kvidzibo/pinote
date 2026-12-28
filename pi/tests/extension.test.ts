@@ -924,9 +924,9 @@ test('the session CLI explains wrong calls before checking the task, and saves o
   const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } }, true);
   (h.ctx as any).signal = new AbortController().signal;
   await h.emit('session_start', { reason: 'startup' });
-  const [, client, socket] = /`node '([^']+)' (\S+) COMMAND`/.exec(h.preview()[0].promptGuidelines.at(-1))!;
+  const [, client] = /`node '([^']+)' COMMAND`/.exec(h.preview()[0].promptGuidelines.at(-1))!;
   const run = (...args: string[]) => new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) =>
-    execFile(process.execPath, [client, socket, ...args], { env: { ...process.env, PI_SESSION_ID: 'harness' } },
+    execFile(process.execPath, [client, ...args], { env: { ...process.env, PI_SESSION_ID: 'harness' } },
       (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
   const help = "Commands (ID = active task ID):\n  pr ID URL\nFor other task operations, use `'/opt/my notes/work'` (see `'/opt/my notes/work' --help` and `'/opt/my notes/work' agent --help`).\n";
   const url = 'https://github.com/o/r/pull/2';
@@ -991,8 +991,7 @@ test('the same setup gives the same prompt and tools with or without a task', { 
         assert.deepEqual(await setup(), initial);
       }
       await h.emit('session_start', { reason: 'reload' });
-      const reloaded = await setup(), masked = (value: unknown) => JSON.stringify(value).replace(/\/tmp\/pinote-\w+/g, '/tmp/pinote-*');
-      assert.equal(masked(reloaded), masked(initial), 'Starting with a selected task');
+      assert.deepEqual(await setup(), initial, 'Starting with a selected task');
     });
   }
 });
