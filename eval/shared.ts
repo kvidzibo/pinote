@@ -76,7 +76,7 @@ export function median(numbers: number[]) {
 }
 
 /** Reads the options and prepares --out, or resumes it when `setup` and the cases are still the same. */
-export function prepare<C extends { name: string }>(out: string, options: LiveOptions, cases: C[], setup: object = {}) {
+export function prepare<C extends { name: string }>(out: string, options: LiveOptions, cases: C[], setup: object) {
   const variants = [...new Set(options.variants.split(','))] as Variant[], names = options.cases?.split(',');
   if (variants.some(variant => !['old', 'new'].includes(variant))) throw new Error('Use --variants old,new.');
   const settings = variants.flatMap(variant => [...new Set(options.models.split(','))].map((name): Setting => ({ ...parseModel(name), variant })));

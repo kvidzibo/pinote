@@ -32,4 +32,5 @@ gui-filter.json
 *.key
 
 # Eval cases with real task titles or sessions
+/eval/cases.local.json
 /eval/summaries.local.json
