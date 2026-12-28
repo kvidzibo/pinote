@@ -231,7 +231,7 @@ last tabs. Settings reopens on the tab used last.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
   below and the Pi Child worker pickers, and is highlighted while one is set. By default only **Add and start in Kitty**
   uses them; to use them when starting existing tasks too, turn on
-  **Settings → Pi → Always use launch options**. Each of the three can also be a toolbar button of its own.
+  **Settings → Pi → Start in Kitty → Always use launch options**. Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
@@ -336,7 +336,7 @@ last tabs. Settings reopens on the tab used last.
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews and these settings; with none
   only the name shows.
-  **Footer layout** opens that section of **Settings → Pi**. Task values are kept when a
+  **Footer layout** opens that tab of **Settings → Pi**. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two
@@ -892,7 +892,8 @@ Pi sends the autostart **Prompt** as your first message. If **Without prompt** i
 the **Start prompt** in the editor for you to review. A tab keeps its task: starting Pi again in it, or
 `/new`, selects the task unless another Pi pane in the tab already holds it.
 
-**Settings → Pi** has the sections **Start in Kitty**, **Autostart**, **Sessions** and **Footer layout**:
+**Settings → Pi** has the tabs **Start in Kitty**, **Autostart**, **Sessions** and **Footer layout**. They share
+one Save, and Pi reopens on the last one used until Pinote quits:
 
 | Setting | Behavior |
 | --- | --- |

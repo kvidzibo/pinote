@@ -834,6 +834,21 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 .settings-section { display: flex; flex-direction: column; gap: 10px; }
 .settings-section:not(:first-child) { border-top: 1px solid #414b5b; padding-top: 10px; }
 .settings-section > .warning:empty { display: none; }
+/* Tabs above sections shown one at a time. The tab replaces the section's heading. */
+.settings-pane:has(> .section-tabs) { padding-top: 0; }
+.section-tabs { position: sticky; top: 0; z-index: 1; display: flex; flex-shrink: 0; gap: 4px; border-bottom: 1px solid #414b5b; padding-top: 8px; background: #232832; }
+.section-tabs button.labelled { min-height: 34px; border: 0; border-radius: 4px 4px 0 0; padding: 6px 10px; color: #bac4d3; white-space: nowrap; }
+.section-tabs button img { opacity: .8; }
+.section-tabs button[aria-selected="true"] { box-shadow: inset 0 -2px #89b4fa; color: #d4e6ff; font-weight: 600; }
+.section-tabs button[aria-selected="true"] img { opacity: 1; }
+.section-tabs ~ .settings-section { border-top: 0; padding-top: 4px; scroll-margin-top: 43px; }
+.section-tabs ~ .settings-section > .settings-heading { display: none; }
+@media (max-width: 759px) {
+  .section-tabs { gap: 0; }
+  .section-tabs button.labelled { flex: 1; padding-inline: 6px; }
+  .section-tabs button[aria-selected="true"] { flex: 0 0 auto; }
+  .section-tabs button[aria-selected="false"] span { display: none; }
+}
 .settings-list { margin: 0; padding-left: 18px; color: #b6bfce; font-size: 11px; line-height: 1.7; }
 /* A row: the label on the left, its control and hints on the right. Narrow windows stack them. */
 .setting-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; align-items: start; }

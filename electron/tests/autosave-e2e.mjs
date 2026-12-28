@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
-import { setAutosave, settingsSaved } from './autosave.mjs';
+import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -71,6 +71,7 @@ try {
   const openTab = async id => {
     if (!await settings.isVisible()) await page.getByRole('button',{name:'Settings',exact:true}).click();
     await page.locator(`#settings-tab-${id}`).click(); await page.locator(`#settings-pane-${id}`).waitFor();
+    if (id === 'kitty') await piSection(page,'Sessions');
   };
   const tabLabel = id => page.locator(`#settings-tab-${id}`).getAttribute('aria-label');
   const fields = page.locator('#settings-pane-fields'), label = fields.getByRole('textbox',{name:'Label',exact:true});
@@ -201,7 +202,7 @@ try {
 
   // Autosave off: Ctrl+S saves the selected tab with the focus on the tab strip.
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
-  await prompt.fill('Saved from the tab strip');
+  await piSection(page,'Start in Kitty'); await prompt.fill('Saved from the tab strip');
   await page.locator('#settings-tab-kitty').click();
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-tab-kitty');
   await page.keyboard.press('Control+s');
