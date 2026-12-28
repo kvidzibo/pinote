@@ -47,7 +47,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 | `electron/**` | `electron`, `macos` |
 | `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-profile`, `android-launch`, `android-launch-comment` |
 | `android/**` | `android`, `android-profile`, `android-launch`, `android-launch-comment` |
-| `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
+| `docs/**`, `eval/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
 [`macos`](#macos) runs only on pushes to `main` that affect `electron`, in a
@@ -112,6 +112,13 @@ suite's directory as `electron-e2e-<screen>`. Type/unit
 checks run in the 800×600 job and packaged-app validation in the 1280×900 job.
 Pass an unpacked app directory to `test:package` for relocation checks; CI tests
 in place because copying its root-owned SUID sandbox helper would lose ownership.
+
+### Agent eval
+
+[`eval/`](../eval/README.md) checks how real models use the Pi extension's
+guidance and commands. It costs model quota, so CI never runs it. Run its
+offline `fixtures` command after changing `eval/`, the session CLI or the
+agent instructions.
 
 ### macOS
 
