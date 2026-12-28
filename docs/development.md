@@ -119,9 +119,6 @@ guidance and commands. It costs model quota, so CI never runs it. Run its
 offline `fixtures` command after changing `eval/`, the session CLI or the
 agent instructions.
 
-[Duplicate check](../eval/README.md#duplicate-check) measures the decision model.
-Run `node eval/duplicates.ts fixtures` after changing its request or cases.
-
 [Task summaries](../eval/README.md#task-summaries) measures the summary model.
 Run `node eval/summaries.ts fixtures` after changing `backend/src/task-summary.ts`,
 `eval/shared.ts` or its cases.

@@ -3,7 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
-import { SNAP_MODEL, THINKING_LEVELS } from '../../backend/src/launch';
+import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
@@ -1047,17 +1047,12 @@ function configurePi(modal: Pane): void {
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
   // Agent tasks: Electron-only state too, which the CLI reads.
-  const detect = settingSwitch(), modelName = el('span', undefined, 'launch-value');
-  let model: string | undefined, summary: string | undefined;
+  let summary: string | undefined;
   const summaries = settingSwitch(), summaryName = el('span', undefined, 'launch-value');
-  const showModel = () => { modelName.textContent = model ?? 'None'; modelRow.title = modelRow.ariaLabel = `Decision model: ${model ?? 'None'}`; };
   const showSummary = () => { summaryName.textContent = summary ?? 'None'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent; };
   const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }));
   summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
   summaries.addEventListener('change', () => { update(); modal.edited(true); });
-  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes. SubQ Snap needs SUBQ_API_KEY.', picked => { model = picked; showModel(); update(); modal.edited(true); }, true));
-  modelRow.className = 'launch-row'; modelRow.setAttribute('aria-haspopup', 'dialog'); modelRow.append(modelName, el('span', '▾', 'tag-chevron'));
-  detect.addEventListener('change', () => { update(); modal.edited(true); });
   // Pi: shared with Pi settings in pi-note.json.
   const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
@@ -1135,10 +1130,8 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
-    settingRow('Automatic duplicate detection', detect, 'When an agent adds a task, the decision model compares it with the open notes. Off, or without a model, the agent compares them itself.'),
-    settingRow('Decision model', modelRow, 'A hosted model receives the new task’s text and the open tasks’ titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.'),
-    settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. The decision model’s limits apply. SubQ Snap can’t write summaries.')),
+    settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -1166,14 +1159,14 @@ function configurePi(modal: Pane): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
-    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = detect.disabled = modelRow.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
     const failed = failure || loadFailure;
     modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || detect.checked !== !!state.duplicateDetection || model !== state.decisionModel || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1182,7 +1175,7 @@ function configurePi(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; detect.checked = !!state.duplicateDetection; model = state.decisionModel; showModel(); summaries.checked = !!state.taskSummaries; summary = state.summaryModel; showSummary(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; summary = state.summaryModel; showSummary(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1215,13 +1208,13 @@ function configurePi(modal: Pane): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
-    const nextEnter = enter.checked, nextDetect = detect.checked || undefined, nextModel = model, nextSummaries = summaries.checked || undefined, nextSummary = summary;
+    const nextEnter = enter.checked, nextSummaries = summaries.checked || undefined, nextSummary = summary;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
-      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextEnter !== !!state.enterStarts || nextDetect !== state.duplicateDetection || nextModel !== state.decisionModel || nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel) {
-        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.enterStarts, state.duplicateDetection, state.decisionModel, state.taskSummaries, state.summaryModel] as const;
-        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter; state.duplicateDetection = nextDetect; state.decisionModel = nextModel; state.taskSummaries = nextSummaries; state.summaryModel = nextSummary;
-        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.enterStarts, state.duplicateDetection, state.decisionModel, state.taskSummaries, state.summaryModel] = previous; throw error; }
+      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextEnter !== !!state.enterStarts || nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel) {
+        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.enterStarts, state.taskSummaries, state.summaryModel] as const;
+        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter; state.taskSummaries = nextSummaries; state.summaryModel = nextSummary;
+        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.enterStarts, state.taskSummaries, state.summaryModel] = previous; throw error; }
         finally { renderToolbar(); }
       }
       // Only changed values rewrite the file shared with Pi.
@@ -4491,8 +4484,8 @@ function templatesMenu(): void {
     for (const [b, template] of rows) showUse(b, template);
   });
 }
-/** Pi's models with a search, and SubQ Snap if it will do; None picks undefined. */
-function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, snap = false): void {
+/** Pi's models with a search; None picks undefined. */
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
@@ -4506,10 +4499,8 @@ function modelMenu(title: string, chosen: string | undefined, hint: string, pick
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();
     list.replaceChildren(); if (!query) add();
-    // Pi doesn't list decision models.
-    if (snap && SNAP_MODEL.includes(query)) add(SNAP_MODEL);
     if (!names) { list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty')); return; }
-    const matches = names.filter(name => name !== SNAP_MODEL && name.toLocaleLowerCase().includes(query));
+    const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
     matches.forEach(add); if (list.childElementCount === (query ? 0 : 1)) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
   };
   searchableList(search, list, draw);

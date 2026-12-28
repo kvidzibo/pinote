@@ -187,9 +187,6 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}', kittyDuplicateOpen: true, kittyLaunchOptions: true }));
   assert.ok(!validState({ ...initialState(), kittyDuplicateOpen: 'yes' }));
   assert.ok(!validState({ ...initialState(), kittyLaunchOptions: 'yes' }));
-  assert.ok(validState({ ...initialState(), duplicateDetection: true, decisionModel: 'example/org/astra' }));
-  assert.ok(!validState({ ...initialState(), duplicateDetection: 'yes' }));
-  assert.ok(!validState({ ...initialState(), decisionModel: 'no-provider' }));
   for (const kittyStartPrompt of ['', 'Check scope\n\tthen wait 🌱', '🌱'.repeat(4000)]) assert.ok(validState({ ...initialState(), kittyStartPrompt }));
   assert.ok(validState({ ...initialState(), tagBaseFolder: '/home/me/projects' }));
   assert.ok(validState({ ...initialState(), exportFolder: '/home/me/notes' }));
@@ -688,9 +685,9 @@ test('every shipped icon has a glyph in Pi\'s Pinote Icons font', () => {
 });
 
 test('summaries need both their switch and their own model', () => {
-  const state = { ...initialState(), decisionModel: 'example/decide' };
+  const state = initialState();
   assert.equal(summaryModel(state), undefined);
-  assert.equal(summaryModel({ ...state, taskSummaries: true }), undefined, 'The decision model is never used');
+  assert.equal(summaryModel({ ...state, taskSummaries: true }), undefined, 'No model chosen');
   assert.equal(summaryModel({ ...state, summaryModel: 'example/write' }), undefined, 'Off unless turned on');
   assert.equal(summaryModel({ ...state, taskSummaries: true, summaryModel: 'example/write' }), 'example/write');
 });

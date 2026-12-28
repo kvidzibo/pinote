@@ -6,7 +6,7 @@ import { resolveAbsolutePath } from '../../pi/notes-version.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const VERSION = '0.96.0';
+export const VERSION = '0.97.0';
 export type Paths = { data: string; state: string; database: string; log: string };
 export class InputEncodingError extends Error {}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -133,27 +133,11 @@ export function configureLogging(paths: Paths, options: { stderr?: boolean } = {
 export function log(level: string, message: string): void {
   const upper = level.toUpperCase();
   (stderr ? process.stderr : process.stdout).write(`${upper}: ${message}\n`);
-  if (logPaths) appendRotated(logPaths.log, `${new Date().toISOString()} ${upper} ${message}\n`, 1_000_000);
-}
-function appendRotated(path: string, line: string, limit: number): void {
-  if (statSync(path).size >= limit) {
-    if (existsSync(`${path}.3`)) unlinkSync(`${path}.3`);
-    for (let index = 2; index >= 1; index--) if (existsSync(`${path}.${index}`)) renameSync(`${path}.${index}`, `${path}.${index + 1}`);
-    renameSync(path, `${path}.1`); privateFile(path);
-  }
-  appendFileSync(path, line, { mode: 0o600 });
-}
-/** Keeps an automated decision with its input and result for debugging and evals. Unlike app.log, it holds task text. */
-export function logDecision(decision: object): void {
   if (!logPaths) return;
-  let lock: DatabaseSync | undefined;
-  try {
-    const path = join(logPaths.state, 'decisions.jsonl'), lockPath = join(logPaths.state, 'decisions.lock');
-    // Agents check in parallel without the display lock; two rotations at once would lose lines.
-    privateFile(lockPath); lock = new DatabaseSync(lockPath); lock.exec('PRAGMA busy_timeout=2000; BEGIN EXCLUSIVE');
-    privateFile(path); appendRotated(path, `${jsonStringify({ time: new Date().toISOString(), ...decision })}\n`, 10_000_000);
-  } catch (error) {
-    // The note may be saved already, so this must not fail the command; app.log may be unwritable for the same reason.
-    process.stderr.write(`WARNING: Could not log a decision: ${(error as Error).message}\n`);
-  } finally { lock?.close(); }
+  if (statSync(logPaths.log).size >= 1_000_000) {
+    if (existsSync(`${logPaths.log}.3`)) unlinkSync(`${logPaths.log}.3`);
+    for (let index = 2; index >= 1; index--) if (existsSync(`${logPaths.log}.${index}`)) renameSync(`${logPaths.log}.${index}`, `${logPaths.log}.${index + 1}`);
+    renameSync(logPaths.log, `${logPaths.log}.1`); privateFile(logPaths.log);
+  }
+  appendFileSync(logPaths.log, `${new Date().toISOString()} ${upper} ${message}\n`, { mode: 0o600 });
 }

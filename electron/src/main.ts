@@ -247,10 +247,12 @@ async function boot() {
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
     const value: unknown = JSON.parse(raw);
     // Pi Child's separate Light worker was removed.
-    const old = value as { clearedLaunch?: object } | null;
+    const old = value as { clearedLaunch?: object; duplicateDetection?: unknown; decisionModel?: unknown } | null;
     for (const saved of [old, old?.clearedLaunch] as ({ lightModel?: unknown; lightThinking?: unknown } | null | undefined)[])
       if (saved && typeof saved === 'object') { delete saved.lightModel; delete saved.lightThinking; }
     if (old?.clearedLaunch && !Object.keys(old.clearedLaunch).length) delete old.clearedLaunch;
+    // Automatic duplicate detection was removed. Summaries never used its model.
+    if (old) { delete old.duplicateDetection; delete old.decisionModel; }
     if (!validState(value)) throw new Error('Invalid state');
     delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
     delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
