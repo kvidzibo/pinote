@@ -388,8 +388,8 @@ It works with or without a selected task and creates an unstarted task with a sa
 tag. If open notes have that tag, the agent compares them first. It needs note 0.83.0+, or 0.85.0+ to attach images with `--image`.
 With note 0.88.0+, agents can also link tasks into [chains](../docs/usage.md#task-chains):
 `pinote add --after ID` creates a task in the step after another, and `pinote chain`
-creates, shows, changes or removes a chain. Neither starts a task. The prompt doesn't
-mention these commands, so ask for them.
+creates, shows, changes or removes a chain. Neither starts a task. Since pi-note
+0.128.0, the CLI prompt includes `--after` and points to `pinote chain --help`.
 
 In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
 `pinote_add_prs` and `pinote_add_worktrees`.
