@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { restoreEnv } from '../environment.ts';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync, statSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, statSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.93.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.94.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -336,6 +336,55 @@ for (const status of ['working','needs_input']) test(`desktop force complete rel
   assert.equal(local.response(Number(id), 'manager')!.status, 'closed');
   assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
   assert.equal((await force()).error.code, 'invalid');
+});
+
+test('a separate model summarizes settled ordinary work once, without tool output', async t => {
+  const store = new Store(paths.database);
+  t.after(() => store.close());
+  const id = store.add('Fix the build'), file = join(root, 'session.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked');
+  const entry = (at: number, message: object) => JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message }) + '\n';
+  const says = (text: string, stopReason = 'stop') => ({ role: 'assistant', stopReason, content: [{ type: 'text', text }] });
+  writeFileSync(file, entry(500, says('Earlier task')) + entry(1000, { role: 'user', content: 'Please fix it' }) + entry(1100, says('Looking', 'toolUse')) +
+    entry(1200, { role: 'toolResult', content: [{ type: 'text', text: 'secret output' }] }) + entry(1500, says('Fixed. Tests pass.')));
+  mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
+  const answer = (script: string) => writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\n" + script + '\n', { mode: 0o700 });
+  const run = { id: 'one', task: Number(id), file, started: 1000, finished: 2000, usd: 0.1 };
+  LocalStore.recordRun(paths.database, run);
+  const pending = async () => (await call('snapshot', { view: 'active' })).taskRuns[String(id)].pending;
+  const summarize = () => respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths), revision = store.get(id).updated_at;
+  answer('exit 1');
+  assert.equal((await summarize()).ok, false);
+  assert.ok(await pending(), 'A failure can be retried');
+  answer("printf 'Build fixed.\\n\\nVerification: tests pass\\n'");
+  assert.deepEqual((await summarize()).result, { changed: true });
+  assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')), { task: 'Fix the build', fields: {},
+    conversation: [{ from: 'person', text: 'Please fix it' }, { from: 'agent', text: 'Fixed. Tests pass.' }] });
+  assert.deepEqual([store.get(id).agent_report, store.get(id).updated_at], ['Build fixed.\n\nVerification: tests pass', revision]);
+  assert.equal(await pending(), false);
+  rmSync(asked);
+  assert.deepEqual((await summarize()).result, { changed: false });
+  assert.ok(!existsSync(asked), 'Nothing new to summarize');
+  store.query('UPDATE notes SET agent_report=NULL WHERE id=?', id); // As assigning and unassigning does.
+  // Work moves to another session and back; a missing file is never passed off as summarized.
+  const second = join(root, 'second.jsonl');
+  LocalStore.recordRun(paths.database, { ...run, id: 'two', file: second, started: 3000, finished: 4000 });
+  assert.equal((await summarize()).ok, false); assert.ok(await pending());
+  writeFileSync(second, entry(3500, says('Second')));
+  appendFileSync(file, entry(5500, says('Third')));
+  const finished = Date.now();
+  LocalStore.recordRun(paths.database, { ...run, id: 'three', started: 5000, finished });
+  const unsummarized = async () => (await call('snapshot', { view: 'active' })).unsummarized ?? {};
+  assert.deepEqual(await unsummarized(), {}, 'Open work waits for its preview');
+  store.transition(id, 'done');
+  assert.deepEqual(await unsummarized(), { [String(id)]: finished });
+  assert.deepEqual((await summarize()).result, { changed: true });
+  assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')).conversation.map((message: { text: string }) => message.text), ['Please fix it', 'Fixed. Tests pass.', 'Second', 'Third']);
+  assert.deepEqual(await unsummarized(), {});
+  rmSync(asked);
+  LocalStore.recordRun(paths.database, { ...run, id: 'four', started: finished, finished: finished + 1 });
+  assert.ok(store.setSummary(id, 'Worker report', 'Build fixed.\n\nVerification: tests pass'));
+  assert.deepEqual((await summarize()).result, { changed: false });
+  assert.deepEqual([store.get(id).agent_report, existsSync(asked)], ['Worker report', false], 'A report from elsewhere is kept, and nothing is sent');
 });
 
 test('snapshot names the last Pi session of started tasks with no live one', async t => {

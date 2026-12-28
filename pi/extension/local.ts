@@ -46,7 +46,7 @@ export const queueRule = queueSummary + ' ' + ownerRule;
 const idle = (ctx: ExtensionContext) => ctx.isIdle() && !ctx.hasPendingMessages?.() && !ctx.ui.getEditorText?.();
 
 // Match Pi's session stats, including compacted history and nested usage.
-function sessionCost(entries: SessionEntry[]): number | null {
+export function sessionCost(entries: SessionEntry[]): number | null {
   let total = 0, recorded = false;
   for (const entry of entries) {
     let usage;

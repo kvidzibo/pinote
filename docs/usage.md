@@ -677,6 +677,8 @@ notes and times (even with `--all`), agent fields, project selections, and histo
   IDs, tags and titles, raw answer, verdict or error, duration and outcome. Agents'
   `--checked` creations are included, to show overruled verdicts. It rotates at 10 MB,
   keeping three backups. Delete it any time; it is only for debugging and evals.
+- With a [summary or decision model](electron.md#agent-time-cost-and-summary) set, Pinote sends it
+  the task text, fields and your conversation with the agent on that task, never tool output.
 - The display lock lives in the data directory; it serializes mutations and
   notifications. Relative XDG paths are ignored. App directories and new files are private to
   the current user.
