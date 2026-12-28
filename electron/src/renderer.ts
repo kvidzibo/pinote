@@ -2112,12 +2112,15 @@ function openReview(initial: Task, trigger: string): void {
     const row = rowNodes.get(id);
     // The row may have been redrawn, without the control that opened the page.
     if (!row?.contains(document.activeElement)) (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
+    // The filter may hide the row by now.
+    if (document.activeElement === document.body) composer.focus();
   };
 
   let rendered = '', painted = '', request = 0;
   page.update = () => {
     const task = current();
-    if (!task || !visible(task)) {
+    // The page outlasts filters: a question answered elsewhere must not close it while you type.
+    if (!task) {
       if (layers.at(-1) === page) page.close();
       return;
     }
@@ -2138,7 +2141,7 @@ function openReview(initial: Task, trigger: string): void {
         review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
       reply.update(task); drawControls(task);
       fitTitle();
-      if (layers.at(-1) === page && !page.panel.contains(document.activeElement)) back.focus();
+      if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) back.focus();
     }
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? ''), legacy = fieldText(task.agent_notes.PR ?? '');
@@ -2460,9 +2463,11 @@ const UNDO_MS = 5000;
 const undoable = new Map<number, { undo: () => void; cancel: () => void }>();
 type UndoAction = 'done' | 'rm' | 'accept' | 'force_done';
 function offerUndo(task: Task, action: UndoAction, revision: string): void {
-  const row = rowNodes.get(task.id);
   // Multi-select has asked first, and a hidden list has no row to keep.
-  if (!row || exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action !== 'rm') animateDone(task.id); return; }
+  if (exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action !== 'rm') animateDone(task.id); return; }
+  // The filter may hide the row of a task finished from its page.
+  const kept = rowNodes.get(task.id), row = kept ?? el('article');
+  if (!kept) { row.dataset.id = String(task.id); rowNodes.set(task.id, row); ordinary.append(row); }
   if (taskActions?.task.id === task.id) closeTaskActions();
   exiting.add(task.id);
   const done = action !== 'rm', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
@@ -2476,6 +2481,7 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   }), 'Undo');
   content.append(state, ...(task.tag ? [tagBadge(task.tag)] : []), el('span', compactTitle(task.text), 'task-title'), undo);
   row.className = `task-row undoable${done ? '' : ' removed'}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
+  if (!kept) row.scrollIntoView({ block: 'nearest' });
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
 async function restoreArchived(task: Task, revision: string, action: UndoAction): Promise<boolean> {
