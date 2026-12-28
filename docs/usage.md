@@ -50,6 +50,7 @@ authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
 ```sh
 pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
 pinote add --tag Website "Fix the menu" # Add with a tag
+pinote add --image before.png --image after.png "Fix overlap" # Attach images
 pinote add --json "later"  # Save a task and return its details without notifying
 pinote                     # List active notes in the terminal
 pinote edit 2 "new text"   # Replace the text of active or in-progress note 2
@@ -86,6 +87,9 @@ pinote export --all        # Active and done notes; removed/scheduled notes rema
   system also bounds one command-line argument (commonly 128 KiB on Linux), which
   text near that limit made of four-byte characters exceeds. Empty
   notes and terminal control characters are rejected.
+- `add --image FILE` accepts PNG, JPEG, GIF and WebP up to 4 MiB and 4096 pixels per
+  side. Repeat it for more images. They follow the text in order, labelled by file
+  name; an identical image is attached once. If any file is invalid, no note is saved.
 
 ### Agent handoffs
 
