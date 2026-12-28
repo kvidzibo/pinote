@@ -378,7 +378,8 @@ export class Store {
     const other=links.findIndex(link=>link!==chain);
     if(other>=0) throw new NoteError(`Notes ${after[linked]} and ${after[other]} are not in the same task chain.`);
     const tasks=this.chainRows('c.chain_id=?',chain)[0].steps;
-    const step=tasks.findLastIndex(tasks=>tasks.some(task=>after.includes(task.id)));
+    let step=tasks.length-1;
+    while(step>0&&!tasks[step].some(task=>after.includes(task.id))) step--;
     const steps:(Id|null)[][]=tasks.map(tasks=>tasks.map(task=>task.id));
     (steps[step+1]??=[]).push(null);
     return this.planChain(steps,chain,true);
