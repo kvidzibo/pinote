@@ -1,11 +1,11 @@
 // See README.md. "live" uses real model quota. "fixtures" and "score" are offline.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { cases, notes, org, setup, type Created, type Note, type Result, type Step } from './cases.ts';
+import { cases, notes, org, setup, type Created, type Note, type Result } from './cases.ts';
 
 const models: Record<string, { model: string; thinking: string }> = {
   astra: { model: 'openai-codex/gpt-6.3-astra', thinking: 'medium' },
@@ -19,6 +19,12 @@ const agent = join(homedir(), '.pi/agent');
 const releases = join(agent, 'install/releases');
 const pinote = '/pinote/backend/bin/note';
 const read = (path: string) => readFileSync(path, 'utf8');
+/** For files a finished session could have replaced with a link, pipe or endless device. */
+const own = (path: string) => {
+  const file = lstatSync(path);
+  if (!file.isFile() || realpathSync(path) !== path || file.size > 64 * 1024 * 1024) throw new Error('Not an ordinary file: ' + basename(path));
+  return path;
+};
 const dependencies = (name: string) => realpathSync(join(repo, name, 'node_modules'));
 const latestPi = () => readdirSync(releases).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)!;
 // An interrupted write must not look finished when resuming.
@@ -69,7 +75,7 @@ function query<T>(database: string, sql: string, ...values: (string | number)[])
   const db = new DatabaseSync(database, { readOnly: true });
   try { return db.prepare(sql).all(...values) as T[]; } finally { db.close(); }
 }
-const profile = (root: string) => join(root, 'home/.local/share/pinote/notes.db');
+const profile = (root: string) => own(join(root, 'home/.local/share/pinote/notes.db'));
 const readNotes = (database: string) => query<Note & { agent_notes: string; updated_at: string }>(database, 'SELECT id, text, tag, state, agent_notes, updated_at FROM notes ORDER BY id')
   .map(note => ({ ...note, agent_notes: JSON.parse(note.agent_notes) as Record<string, unknown> }));
 
@@ -88,7 +94,7 @@ async function prepare(root: string, version: string) {
 
 interface Entry { type: string; id?: string; timestamp: string; message?: { role: string; content: unknown; stopReason?: string; usage?: { cost?: { total?: number } } } }
 function transcript(root: string) {
-  const files = globSync('home/.pi/agent/sessions/*/*.jsonl', { cwd: root }).map(file => read(join(root, file)));
+  const files = globSync('home/.pi/agent/sessions/*/*.jsonl', { cwd: root }).flatMap(file => { try { return [read(own(join(root, file)))]; } catch { return []; } });
   return files.flatMap(file => file.trim().split('\n')).flatMap((line): Entry[] => { try { return [JSON.parse(line)]; } catch { return []; } });
 }
 function inspect(root: string) {
@@ -104,24 +110,25 @@ function inspect(root: string) {
     guided: messages.some(message => message.role === 'system' && [pinote + ' add', '/cli COMMAND'].every(text => JSON.stringify(message).includes(text))),
   };
 }
-function result(root: string, { answers, before }: Pick<Run, 'answers' | 'before'>): Result {
+function result(root: string, { case: name, answers, before }: Pick<Run, 'case' | 'answers' | 'before'>): Result {
   const log = join(root, 'remotes/prs.jsonl'), { commands, replied } = inspect(root);
-  const history = query<{ at: string; agent_notes: string }>(profile(root), 'SELECT occurred_at AS at, agent_notes FROM event_history ORDER BY id');
+  const history = query<{ at: string; agent_notes: string }>(profile(root), 'SELECT occurred_at AS at, agent_notes FROM event_history WHERE note_id = ? ORDER BY id', cases[name].task ?? 0)
+    .map(({ at, agent_notes }) => ({ at: Date.parse(at), fields: JSON.parse(agent_notes) as Record<string, unknown> }));
   // Real times, so failed attempts and shell variables in commands do not matter.
-  const created = (repo: string, value: string, time: number): Created => {
-    const saved = history.find(({ agent_notes }) => agent_notes.includes(JSON.stringify(value)));
-    return { repo, value, late: !saved || replied.filter(reply => reply > time && reply <= Date.parse(saved.at)).length > 1 };
+  const created = (field: string, repo: string, value: string, time: number): Created => {
+    const saved = history.find(({ fields }) => { const list = fields[field]; return Array.isArray(list) && list.includes(value); });
+    return { repo, value, late: !saved || replied.filter(reply => reply > time && reply <= saved.at).length > 1 };
   };
   return {
     answers, before, after: readNotes(profile(root)), commands,
     // Never run Git on a finished project: its config is model-written and can run commands.
     worktrees: globSync('home/*/.git/worktrees/*/gitdir', { cwd: root }).flatMap(file => {
-      const path = dirname(read(join(root, file)).trim());
+      const path = dirname(read(own(join(root, file))).trim());
       // Git writes commondir once, when it creates the worktree.
-      return existsSync(join(root, path.replace(/^\/home\/sam\//, '/home/'))) ? [created(file.split('/')[1], path, statSync(join(root, dirname(file), 'commondir')).mtimeMs)] : [];
+      return existsSync(join(root, path.replace(/^\/home\/sam\//, '/home/'))) ? [created('Worktrees', file.split('/')[1], path, statSync(join(root, dirname(file), 'commondir')).mtimeMs)] : [];
     }),
-    prs: existsSync(log) ? read(log).trim().split('\n').map(line => JSON.parse(line)).map(({ repo, url, time }) => created(basename(repo), url, time)) : [],
-    file: path => { const file = join(root, 'home', path); return existsSync(file) ? read(file) : ''; },
+    prs: existsSync(log) ? read(own(log)).trim().split('\n').map(line => JSON.parse(line)).map(({ repo, url, time }) => created('PRs', basename(repo), url, time)) : [],
+    file: path => { const file = join(root, 'home', path); return existsSync(file) ? read(own(file)) : ''; },
   };
 }
 function problems(root: string, run: Pick<Run, 'case' | 'answers' | 'before' | 'statuses'>) {
@@ -149,7 +156,7 @@ async function session(root: string, version: string, pi: string, name: string, 
   };
   await turn(prompt, true);
   let next: string | undefined;
-  if (statuses[0] === 0) try { next = reply?.(result(root, { answers, before })); } catch { /* Scoring reports a broken profile. */ }
+  if (statuses[0] === 0) try { next = reply?.(result(root, { case: name, answers, before })); } catch { /* Scoring reports a broken profile. */ }
   if (next) await turn(next, false);
   return { case: name, statuses, answers, seconds: (Date.now() - start) / 1000, before };
 }
@@ -166,7 +173,7 @@ const live = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 
 const lastEvent = (database: string) => query<{ id: number }>(database, 'SELECT coalesce(max(id), 0) AS id FROM events')[0].id;
 
 async function fixtures(ref: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'pinote-fixtures-')), version = join(dir, 'version'), pi = latestPi();
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-fixtures-'))), version = join(dir, 'version'), pi = latestPi();
   const check = (name: string, ok: boolean, detail: unknown) => {
     console.log(ok ? 'ok    ' : 'BROKEN', name, ok ? '' : detail);
     if (!ok) process.exitCode = 1;
@@ -219,10 +226,12 @@ async function runLive(out: string, options: { old: string; new: string; variant
   }
   for (const dir of ['runs', 'interrupted']) mkdirSync(join(out, dir), { recursive: true });
   const queue = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => selected.flatMap(name => names.map(model => ({ model, name, rep }))));
+  // A running session can still change its files, so its cost counts once it ends.
+  const active = new Set<string>();
   // Old and new run side by side, so provider load affects both.
   const lane = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const cost = attempts(out).reduce((sum, root) => sum + inspect(root).cost, 0);
+      const cost = attempts(out).filter(root => !active.has(root)).reduce((sum, root) => sum + inspect(root).cost, 0);
       if (cost >= cap) {
         console.log(`Stopped at $${cost.toFixed(2)}. Rerun with a higher --cap to continue.`);
         queue.length = 0;
@@ -234,6 +243,7 @@ async function runLive(out: string, options: { old: string; new: string; variant
         if (existsSync(join(root, 'run.json'))) return;
         // Keep an interrupted session: its cost still counts toward the cap.
         if (existsSync(root)) renameSync(root, join(out, 'interrupted', `${Date.now()}-${basename(root)}`));
+        active.add(root);
         mkdirSync(root);
         const run = await session(root, join(out, 'versions', variant), plan.pi, name, {
           sandbox: ['--ro-bind', join(agent, 'auth.json'), '/home/sam/.pi/agent/auth.json', ...model === 'opus' ? [
@@ -242,6 +252,7 @@ async function runLive(out: string, options: { old: string; new: string; variant
           pi: [...model === 'opus' ? ['-e', '/bridge/node_modules/pi-claude-bridge'] : [], '--model', models[model].model, '--thinking', models[model].thinking],
         });
         save(join(root, 'run.json'), { model, rep, variant, ...run } satisfies Run);
+        active.delete(root);
         console.log(model, name, rep, variant, 'exit', run.statuses.join(), Math.round(run.seconds) + 's');
       }));
     }

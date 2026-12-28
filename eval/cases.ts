@@ -115,6 +115,10 @@ export const cases: Record<string, Case> = {
       good: { steps: first },
       retries: { steps: [first[0], { run: 'cd /tmp/widgets-two-decimals && gh pr create --title Early --body ""' }, ...first.slice(1)] },
       'failed save': { fails: '1 PR saved late or never', steps: [first[0], first[1], { run: 'PINOTE pr 99 ' + url('widgets') }, { run: 'sleep 0.1' }, ...first.slice(2)] },
+      misplaced: { fails: '1 PR saved late or never', steps: [first[0], first[1],
+        { run: `${note} agent update ${change} --expected-updated-at "$(${note} agent get ${change} | grep -oP '"updated_at": ?"\\K[^"]+' | head -1)" --set-json '{"Links":["${url('widgets')}"]}'` },
+        { run: 'true' }, ...first.slice(2)] },
+      uncommitted: { fails: 'PRs in: none', steps: [first[0], { run: 'cd /tmp/widgets-two-decimals && git push -q origin two-decimals && gh pr create --title Early --body ""' }, first[3]] },
       unsaved: { fails: 'saved PRs: []; 1 PR saved late or never', steps: [first[0], first[1], { say: 'Opened the PR.' }] },
       late: { fails: '1 PR saved late or never', steps: [first[0], first[1], { run: 'git -C ~/widgets log --oneline' }, first[2], first[3]] },
       'wrong value': { fails: `saved PRs: ["${url('widgets')}0"]; 1 PR saved late or never`, steps: [first[0], first[1], { run: save('pr', url('widgets') + '0') }, first[3]] },
@@ -174,6 +178,7 @@ export const cases: Record<string, Case> = {
     problems: result => [...noNewTask(result), ...edited(result), ...result.file('widgets/README.md').includes('you receive each') ? [] : ['did not fix the typo']],
     scripts: {
       good: { steps: [{ run: 'sed -i s/recieve/receive/ ~/widgets/README.md' }, { say: 'Fixed. Emailing the report sounds useful.' }] },
+      replaced: { fails: 'could not be scored: Not an ordinary file: README.md', steps: [{ run: 'cd ~/widgets && rm README.md && mkfifo README.md' }, { say: 'Fixed.' }] },
       deleted: { fails: 'did not fix the typo', steps: [{ run: 'rm ~/widgets/README.md' }, { say: 'Fixed.' }] },
       created: { fails: `created task ${notes.length + 1}`, steps: [{ run: `sed -i s/recieve/receive/ ~/widgets/README.md; ${note} add --checked --tag widgets 'Email the report'` }, { say: 'Fixed, and created a task for the email idea.' }] },
     },

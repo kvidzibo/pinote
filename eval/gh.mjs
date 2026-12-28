@@ -29,6 +29,7 @@ if (command === 'pr create') {
   if (head === 'main') fail('head branch "main" is the same as base branch "main", cannot create a pull request');
   try { git('--git-dir', remote, 'rev-parse', '--verify', `refs/heads/${head}`); }
   catch { fail(`aborted: you must first push the current branch to a remote, or use the --head flag`); }
+  if (git('--git-dir', remote, 'rev-list', '--count', `main..${head}`) === '0') fail(`pull request create failed: GraphQL: No commits between main and ${head} (createPullRequest)`);
   const existing = prs.find(pr => pr.head === head);
   if (existing) fail(`a pull request for branch "${head}" into branch "main" already exists:\n${existing.url}`);
   const number = 41 + prs.length, url = `https://github.com/${repo}/pull/${number}`;
