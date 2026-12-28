@@ -619,7 +619,15 @@ try {
     await page.keyboard.press('Control+s');
     await until(async()=>{ const s=await saved(); return s.duplicateDetection===true&&s.decisionModel==='example/org/astra'; },'The decision model is saved');
     await shot('kitty-decision-model');
-    await kittyPane.getByRole('button',{name:'Summary model: Same as decision model',exact:true}).waitFor();
+    // Summaries are opt-in and never borrow the decision model.
+    const summaries = kittyPane.getByRole('checkbox',{name:'Task summaries',exact:true});
+    assert.equal(await summaries.isChecked(),false); await summaries.check();
+    await kittyPane.getByRole('button',{name:'Summary model: None',exact:true}).click();
+    await search.fill('ASTRA');
+    await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
+    await kittyPane.getByRole('button',{name:'Summary model: example/org/astra',exact:true}).waitFor();
+    await page.keyboard.press('Control+s');
+    await until(async()=>{ const s=await saved(); return s.taskSummaries===true&&s.summaryModel==='example/org/astra'; },'The summary model is saved');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   }

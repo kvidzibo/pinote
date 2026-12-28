@@ -803,10 +803,9 @@ For a task you select in Pi yourself, its preview and expanded Archive entry sho
   A separate model writes it when you open the preview after new work, or once the task is
   completed and its agent has stopped, if Pinote runs within a day. A Manager worker's report is kept. If that fails, choose **Retry summary**.
 
-Summaries need a **Summary model** or **Decision model** in
-[Settings → Pi → Agent tasks](#configuration). A hosted model receives the task's text, its
-fields, your messages and the agent's final replies, not tool output. Turn off
-**Task summaries** there to send nothing. Assigned tasks keep the worker's own report.
+Summaries are off by default. To get them, turn on **Task summaries** and choose a
+**Summary model** in [Settings → Pi → Agent tasks](#configuration). A hosted model receives
+the task's text, its fields, your messages and the agent's final replies, not tool output. Assigned tasks keep the worker's own report.
 
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
@@ -964,8 +963,8 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Automatic duplicate detection | Off by default. When an agent adds a task, the decision model [compares it with the open notes](usage.md#agent-handoffs) instead of the agent. Needs a decision model and, with an external backend, Pinote 0.90.0+. |
 | Decision model | None by default. Choose from Pi's models or [SubQ Snap](usage.md#agent-handoffs), which needs `SUBQ_API_KEY` and, with an external backend, Pinote 0.93.0+. A hosted model receives the new task's text and the open tasks' titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don't work: Pinote runs Pi without extensions, so the agent compares the notes itself. |
-| Task summaries | On by default; needs a summary or decision model. See [agent time, cost and summary](#agent-time-cost-and-summary). |
-| Summary model | The decision model by default, except SubQ Snap, which cannot write text. A hosted model receives the task's text, its fields and your conversation with the agent. The decision model's limits on local models and extensions apply. |
+| Task summaries | Off by default; needs a summary model. See [agent time, cost and summary](#agent-time-cost-and-summary). |
+| Summary model | None by default. SubQ Snap cannot write summaries. A hosted model receives the task's text, its fields and your conversation with the agent. The decision model's limits on local models and extensions apply. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |
