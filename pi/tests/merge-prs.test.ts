@@ -4,7 +4,7 @@ import { initTheme } from '@earendil-works/pi-coding-agent';
 import { mergePRs } from '../extension/merge-prs.ts';
 
 const url = (number: number, name = 'app') => `https://github.com/o/${name}/pull/${number}`;
-const ready = (over = {}) => ({ url: url(1), title: 'Fix it', state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', headRefOid: 'a'.repeat(40),
+const ready = (over = {}) => ({ title: 'Fix it', state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', headRefOid: 'a'.repeat(40),
   headRefName: 'fix', baseRefName: 'main', headRepository: { name: 'app' }, headRepositoryOwner: { login: 'O' }, ...over });
 
 /** `prs` is GitHub's state; `onMerge` runs instead of a successful merge. */
@@ -17,7 +17,7 @@ async function run(links: string[] | null, prs: Record<string, any>, { choice = 
     if (group === 'repo') return ok({ viewerDefaultMergeMethod: 'SQUASH' });
     if (action === 'view') {
       const pr = Array.isArray(prs[target]) ? prs[target].length > 1 ? prs[target].shift() : prs[target][0] : prs[target];
-      return pr ? ok(pr) : { code: 1, stdout: '', stderr: 'HTTP 404' };
+      return pr ? ok({ url: target, ...pr }) : { code: 1, stdout: '', stderr: 'HTTP 404' };
     }
     merges.push(args.slice(2));
     const result = onMerge?.(target);
@@ -59,8 +59,8 @@ test('merges nothing when cancelled, unselected, unlinked or not entirely ready'
     [[url(1), url(2)], { [url(1)]: ready(), [url(2)]: ready({ headRefName: 'next', baseRefName: 'fix' }) }, /app#2: stacked on o\/app#1/],
     [[url(1), url(2)], { [url(1)]: ready({ state: 'CLOSED' }), [url(2)]: ready({ headRefName: 'next', baseRefName: 'fix' }) }, /app#2: stacked on o\/app#1/],
     [[url(1), 'https://github.com/alice/app/pull/2'], { [url(1)]: ready({ headRepositoryOwner: { login: 'Alice' } }),
-      'https://github.com/alice/app/pull/2': ready({ url: 'https://github.com/alice/app/pull/2', baseRefName: 'fix' }) }, /alice\/app#2: stacked on o\/app#1/],
-    [[url(2, 'old'), url(1, 'old')], { [url(1, 'old')]: ready(), [url(2, 'old')]: ready({ headRefName: 'next', baseRefName: 'fix' }) }, /old#2: stacked on o\/old#1/],
+      'https://github.com/alice/app/pull/2': ready({ baseRefName: 'fix' }) }, /alice\/app#2: stacked on o\/app#1/],
+    [[url(2, 'old'), url(1, 'old')], { [url(1, 'old')]: ready({ url: url(1) }), [url(2, 'old')]: ready({ url: url(2), headRefName: 'next', baseRefName: 'fix' }) }, /app#2: stacked on o\/app#1/],
     [Array.from({ length: 21 }, (_, i) => url(i + 1)), {}, /21 linked PRs/],
   ] as const) {
     const { merges, notices, prompts } = await run(links as any, { ...prs });
@@ -78,6 +78,9 @@ test('waits for GitHub to recompute mergeability and stops at the first problem'
   const pushed = await run([url(1), url(2), url(3)], { [url(1)]: ready(), [url(2)]: [ready(), ready({ headRefOid: 'b'.repeat(40) })], [url(3)]: ready() });
   assert.equal(pushed.merges.length, 1);
   assert.match(pushed.notices, /app#1 merged\nStopped at o\/app#2: changed since you confirmed\nNot attempted: o\/app#3/);
+  const moved = await run([url(1, 'old')], { [url(1, 'old')]: ready({ url: 'https://github.com/New/app/pull/1' }), 'https://github.com/new/app/pull/1': ready() });
+  assert.match(moved.prompts[0], /new\/app#1 → main/);
+  assert.match(moved.notices, /new\/app#1 merged/);
   const retargeted = await run([url(1)], { [url(1)]: [ready(), ready({ baseRefName: 'release' })] });
   assert.deepEqual(retargeted.merges, []);
   const failed = await run([url(1)], { [url(1)]: ready() }, { onMerge: () => ({ code: 1, stdout: '', stderr: 'Not allowed' }) });
@@ -89,7 +92,7 @@ test('reports what GitHub did, not gh’s exit code', async () => {
   const late = await run([url(1)], prs, { onMerge: () => { prs[url(1)] = ready({ state: 'MERGED' }); return { code: 1, stdout: '', stderr: 'timeout' }; } });
   assert.match(late.notices, /app#1 merged/);
   for (const [after, message] of [[undefined, /could not be verified/], [ready({ state: 'CLOSED' }), /closed/],
-    [ready(), /not merged yet[^]*Not attempted: o\/app#2/], [ready({ state: 'MERGED', headRefOid: 'b'.repeat(40) }), /merged elsewhere, but changed/]] as const) {
+    [ready(), /not merged yet[^]*Not attempted: o\/app#2/], [ready({ state: 'MERGED', headRefOid: 'b'.repeat(40) }), /merged into main, but changed/]] as const) {
     const all: Record<string, any> = { [url(1)]: ready(), [url(2)]: ready() };
     const lost = await run([url(1), url(2)], all, { onMerge: target => { all[target] = after; return { code: 0, stdout: '', stderr: '' }; } });
     assert.equal(lost.merges.length, 1);

@@ -53,7 +53,10 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   const manual = others.length ? `\nNot on GitHub, merge in the browser:\n${list.length > 8_000 ? `${others.length} PRs, see the task's fields` : list}` : '';
   if (!urls.length) return notify(manual.trim());
 
-  const found = await working(ctx, 'Checking PRs…', () => Promise.all(urls.map(async url => ({ url, pr: await settled(url) })))
+  const found = await working(ctx, 'Checking PRs…', () => Promise.all(urls.map(async link => {
+    const pr = await settled(link);
+    return { url: pr.url.toLowerCase(), pr }; // GitHub's own URL: a link can predate a rename or transfer.
+  }))
     .catch(error => { throw new Error(`${line((error as Error).message, 500)}${manual}`); }), signal);
   if (!found || signal.aborted) return;
   const open = found.filter(({ pr }) => pr.state === 'OPEN');
@@ -61,8 +64,7 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   if (!open.length) return notify(`No open PRs to merge.${skipped}${manual}`, 'info');
   const blocked = open.flatMap(({ url, pr }) => {
     // A stacked PR would land in its parent's branch, even one already merged or closed.
-    // GitHub's own URL: a link can predate a repository rename.
-    const parent = found.find(other => headRepo(other.pr) === repo(pr.url.toLowerCase()) && other.pr.headRefName === pr.baseRefName);
+    const parent = found.find(other => headRepo(other.pr) === repo(url) && other.pr.headRefName === pr.baseRefName);
     const reason = parent ? `stacked on ${name(parent.url)}` : blocker(pr);
     return reason ? [`${name(url)}: ${reason}`] : [];
   });
@@ -76,7 +78,7 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   let failure: string | undefined;
   await working(ctx, 'Merging PRs…', async () => {
     for (const { url, pr: confirmed } of open) {
-      const unchanged = (pr: PR) => { if (pr.headRefOid !== confirmed.headRefOid || pr.baseRefName !== confirmed.baseRefName) throw new Error(`${pr.state === 'MERGED' ? 'merged elsewhere, but ' : ''}changed since you confirmed`); };
+      const unchanged = (pr: PR) => { if (pr.headRefOid !== confirmed.headRefOid || pr.baseRefName !== confirmed.baseRefName) throw new Error(`${pr.state === 'MERGED' ? `merged into ${line(pr.baseRefName, 255)}, but ` : ''}changed since you confirmed`); };
       try {
         signal.throwIfAborted();
         const { viewerDefaultMergeMethod: method } = JSON.parse(await gh('repo', 'view', repo(url), '--json', 'viewerDefaultMergeMethod'));
