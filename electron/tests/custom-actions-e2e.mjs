@@ -44,8 +44,8 @@ await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
-await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
-  {name:'Hidden'}, {name:'Child'}, {name:'Model',internal:true}] } }));
+await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket',instructions:'Save the ticket.'},
+  {name:'Hidden'}, {name:'Child'}, {name:'Model'}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };

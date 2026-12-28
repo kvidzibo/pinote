@@ -994,7 +994,7 @@ function configureKitty(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields maintained by agents.')), ...shared);
+    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')), ...shared);
   let settings: KittySettings | undefined, saving = false, failure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -4044,11 +4044,10 @@ function configureFields(modal: Pane): void {
   let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, layoutSelected = false, busy = false, note = '', error = '';
   // The draft as last seen: any change to it is an edit, however it was made.
   let edited: string | undefined;
-  // The selected field's bar hint follows the draft: it warns only while nothing is saved.
-  let barHint = () => {};
-  // Presets that were never changed stay out of the file.
+  // Presets that were never added stay out of the file.
   const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
+    ...(source.hidden ? { hidden: source.hidden } : {}),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
     ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
@@ -4076,7 +4075,7 @@ function configureFields(modal: Pane): void {
         : draft.fields.filter(field => field.saved).length >= 64 ? 'At most 64 fields can be saved.' : '';
       if (problem.textContent) return;
       // After the saved fields: presets not saved yet stay last, as Pi lists them.
-      draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', enabled: true, link: true, format: '<value>', instructions: '', saved: true });
+      draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', link: true, format: '<value>', instructions: '', saved: true });
       selected = name; layoutSelected = false; search.value = ''; note = ''; dialog.close(); draw();
       editor.querySelector<HTMLSelectElement>('select')?.focus();
     }), 'Create');
@@ -4133,7 +4132,7 @@ function configureFields(modal: Pane): void {
   // The footer layout has its own entry, above the fields.
   const layoutChoice = button('settings', 'Pi footer layout', () => { layoutSelected = true; draw(); }); layoutChoice.append(el('span', 'Pi footer layout'));
   searchBar.append(search, add); sidebar.append(searchBar, count, layoutChoice, list,
-    el('p', 'Green: maintained by agents. This order applies to the task editor and Pi’s default footer. Editing a field keeps saved values.', 'tag-hint'));
+    el('p', 'Green: has instructions, so agents maintain it. This order applies to the task editor and Pi’s default footer. Editing a field keeps saved values.', 'tag-hint'));
   layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, false, revert);
   const locked = () => busy && !autosave();
   const toggle = (text: string, checked: boolean, change: (checked: boolean) => void, ...hint: (HTMLElement | string)[]) => {
@@ -4145,74 +4144,66 @@ function configureFields(modal: Pane): void {
     return settingRow(label, input, ...hint);
   };
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
-    // Any change to a preset saves it as a definition.
-    const touch = () => { item.saved = true; update(); };
+    if (!item.saved) {
+      const line = el('div', undefined, 'controls');
+      line.append(labelled(button('add', `Add field ${item.name}`, () => { item.saved = true; draw(); editor.querySelector<HTMLSelectElement>('select')?.focus(); }), 'Add'));
+      editor.append(withFieldIcon(el('h3', item.name), item), el('p', `Not added yet. Once added, agents maintain it: ${item.instructions}`, 'tag-hint'), line);
+      return;
+    }
     // Rows may join or leave the list after a save: actions find the field when used.
     const at = () => fields.indexOf(item), type = el('select');
     for (const [value, text] of FIELD_TYPES) { const option = el('option', text); option.value = value; type.append(option); }
     type.value = item.type; type.addEventListener('change', () => {
       item.type = type.value as FieldType;
-      touch(); draw(); editor.querySelector<HTMLSelectElement>('select')?.focus();
+      update(); draw(); editor.querySelector<HTMLSelectElement>('select')?.focus();
     });
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');
     // Redrawn for the new icon, focus returns to the icon button.
-    const setIcon = (icon?: string) => { if (icon) item.icon = icon; else delete item.icon; touch(); draw(); editor.querySelector<HTMLButtonElement>('.action-icon-choice button')?.focus(); };
+    const setIcon = (icon?: string) => { if (icon) item.icon = icon; else delete item.icon; update(); draw(); editor.querySelector<HTMLButtonElement>('.action-icon-choice button')?.focus(); };
     iconLine.append(button(iconSrc ? { src: iconSrc } : 'add', 'Choose icon…', () => chooseActionIcon(item.icon ?? '', setIcon, false)),
       el('span', iconSrc ? item.icon : item.icon ? `${item.icon} (not available)` : 'No icon', 'settings-hint'),
       ...item.icon ? [button('close', 'Remove icon', () => setIcon())] : []);
     const taskListOptions = el('div', undefined, 'task-list-options');
     taskListOptions.hidden = !item.taskList;
     taskListOptions.append(
-      toggle('Show icon', !!item.taskListIcon, checked => { item.taskListIcon = checked; touch(); }),
-      toggle('Small size', item.taskListSmall !== false, checked => { item.taskListSmall = checked; touch(); }));
+      toggle('Show icon', !!item.taskListIcon, checked => { item.taskListIcon = checked; update(); }),
+      toggle('Small size', item.taskListSmall !== false, checked => { item.taskListSmall = checked; update(); }));
     const label = el('input'), format = el('input'); label.value = item.label; format.value = item.format;
-    label.addEventListener('input', () => { item.label = label.value; touch(); });
-    format.spellcheck = false; format.addEventListener('input', () => { item.format = format.value; touch(); });
+    label.addEventListener('input', () => { item.label = label.value; update(); });
+    format.spellcheck = false; format.addEventListener('input', () => { item.format = format.value; update(); });
     const instructions = el('textarea');
-    instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; touch(); });
-    // The bar is not part of a definition: choosing it leaves a preset unsaved.
-    const visibleHint = el('p', undefined, 'tag-hint');
-    barHint = () => { visibleHint.textContent = `Shows the saved value in Pi’s bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
-      : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
-    // Pi's default bar follows enabled even for fields hidden from agents.
-    const visible = toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
+    instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; update(); });
+    // Pi's default bar shows every saved field.
+    const visible = toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : true, checked => {
       if (!draft) return;
-      const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
+      const bar = (draft.bar ?? fields.filter(other => other.saved).map(other => other.name)).filter(name => name !== item.name);
       draft.bar = checked ? [...bar, item.name] : bar; update();
-    }, visibleHint);
-    editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
+    }, 'Shows the saved value in Pi’s bottom bar. Order it under Pi footer layout.');
+    editor.append(withFieldIcon(el('h3', item.name), item),
       settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.'),
       settingSection('Agents',
-        toggle('Hide from agents', !!item.internal, checked => {
-          if (checked) item.internal = true; else delete item.internal; touch(); draw();
-        },
-          'Agents get no tool for the field and do not see its value in the task they are given.'),
-        // A hidden field has no tool: there is nothing for agents to maintain.
-        ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
-          settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]));
+        settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions. Leave empty for a field only you set.')));
     const tokens = formatPlaceholders(item.name);
     const display = [
       settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews and this list.'),
       settingRow('Label', label), settingRow('Format', format, placeholderChips(format, tokens),
         "Used for Pi's footer and for list entries in previews." + (tokens.includes('<diff>') ? " <diff> shows lines added and removed in Pi's footer only." : '')),
-      number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
-      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); },
+      number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; update(); }, 'Default'),
+      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; update(); },
         'Set the position and display style for each task state in Actions.'),
       taskListOptions,
-      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
+      toggle('Link URLs', item.link, checked => { item.link = checked; update(); }),
     ];
     editor.append(settingSection('Display', ...display, visible));
-    if (item.saved) {
-      const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
-      explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns with its defaults.', 'tag-hint'));
-      danger.append(explanation, labelled(button('trash', `Remove field ${item.name}`, () => {
-        const index = at(); if (index < 0) return;
-        fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
-        selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
-      }), 'Remove'));
-      editor.append(danger);
-    }
+    const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
+    explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns with its defaults.', 'tag-hint'));
+    danger.append(explanation, labelled(button('trash', `Remove field ${item.name}`, () => {
+      const index = at(); if (index < 0) return;
+      fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
+      selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
+    }), 'Remove'));
+    editor.append(danger);
   };
   const drawLayout = (target: FooterSettings) => {
     editor.append(el('h3', 'Pi footer'),
@@ -4222,8 +4213,8 @@ function configureFields(modal: Pane): void {
       toggle('Icons instead of labels', target.fieldIcons === true, checked => { target.fieldIcons = checked; update(); },
         'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
       toggle('Custom bar order', target.bar !== null, checked => {
-        target.bar = checked ? target.fields.filter(item => item.enabled).map(item => item.name) : null; draw();
-      }, 'Off: enabled fields in definition order.'));
+        target.bar = checked ? target.fields.filter(item => item.saved).map(item => item.name) : null; draw();
+      }, 'Off: all fields in definition order.'));
     const bar = target.bar; if (!bar) return;
     const rows = el('div', undefined, 'field-bar'); rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Bar order');
     orderedList(rows, bar, name => name, name => withFieldIcon(el('span', name, 'action-name'), target.fields.find(item => item.name === name)), locked,
@@ -4233,14 +4224,14 @@ function configureFields(modal: Pane): void {
   };
   // Without rebuilding controls: typing must keep its focus.
   const update = () => {
-    const problem = draft ? footerProblem(draft) : undefined; barHint();
+    const problem = draft ? footerProblem(draft) : undefined;
     for (const row of list.querySelectorAll<HTMLElement>('[data-field]')) {
       const item = draft?.fields.find(field => field.name === row.dataset.field); if (!item) continue;
       const type = FIELD_TYPES.find(([value]) => value === item.type)![1].toLowerCase();
-      const status = item.internal ? 'hidden from agents' : item.enabled ? 'enabled' : 'not maintained by agents';
-      row.querySelector('.watcher-dot')!.className = `watcher-dot ${item.enabled && !item.internal ? 'on' : 'off'}`;
+      const maintained = item.saved && !!item.instructions.trim(), status = maintained ? 'maintained by agents' : 'not maintained by agents';
+      row.querySelector('.watcher-dot')!.className = `watcher-dot ${maintained ? 'on' : 'off'}`;
       row.querySelector('.field-kind')!.textContent = type;
-      row.title = `${item.name}: ${type}, ${status}${item.saved ? '' : ', preset'}`; row.setAttribute('aria-label', row.title);
+      row.title = `${item.name}: ${type}, ${item.saved ? status : 'preset, not added'}`; row.setAttribute('aria-label', row.title);
     }
     modal.busy(busy); modal.dirty(dirty());
     const now = draft && JSON.stringify(input(draft)); if (now !== edited) { edited = now; modal.edited(); }
@@ -4265,7 +4256,7 @@ function configureFields(modal: Pane): void {
     if (moved) focusHandle(list, moved); else if (focused) Array.from(list.querySelectorAll<HTMLElement>('[data-choice]')).find(node => node.dataset.choice === focused)?.focus();
   };
   const draw = () => {
-    error = ''; barHint = () => {}; drawList(); editor.replaceChildren();
+    error = ''; drawList(); editor.replaceChildren();
     if (draft) {
       const item = draft.fields.find(field => field.name === selected);
       if (layoutSelected) drawLayout(draft); else if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));

@@ -82,14 +82,16 @@ export function parseStartPriority(root: Record<string, unknown>): StartSource[]
 }
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
-export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
+export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; instructions?: string; type?: FieldType;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
-  /** Kept from agents: no tool, and the value stays out of the context message. */
-  internal?: boolean;
+  /** Offered by the catalog, not saved yet: agents don't maintain it. Never written. */
+  preset?: true;
   /** The desktop's icon beside the field name: one of its shipped icon names. */
   icon?: string };
 /** `fieldIcons` shows a field's icon instead of its label, drawn by the Pinote Icons font. */
-export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null; fieldIcons?: boolean };
+export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null; fieldIcons?: boolean;
+  /** Names of fields earlier versions hid from agents: their values stay out of the context until the field is added again. */
+  hidden?: string[] };
 export const defaultFooterConfig: FooterConfig = { titleWidth: 60, fieldWidth: 60, maxFields: 4, fields: null, bar: null };
 export const defaultFooterField = (name: string): FooterField => ({
   name, label: name, link: true, format: name === "PR" || name === "PRs" ? "#<number>" : "<value>",
@@ -100,7 +102,7 @@ export const defaultFieldInstructions = (name: string): string => name === "Work
     ? "Append each PR URL right after creating it."
     : "";
 export const defaultFieldPresets = (): FooterField[] => ["Worktrees", "PRs"].map((name) => ({
-  ...defaultFooterField(name), enabled: false, instructions: defaultFieldInstructions(name),
+  ...defaultFooterField(name), preset: true, instructions: defaultFieldInstructions(name),
 }));
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -121,6 +123,10 @@ export function parseFooterConfig(value: unknown): FooterConfig {
   }
   if (footer.fieldIcons !== undefined && typeof footer.fieldIcons !== "boolean") throw new Error("fieldIcons must be a boolean");
   let fields: FooterField[] | null = null;
+  if (footer.hidden !== undefined && (!Array.isArray(footer.hidden) || !footer.hidden.every((name) => safeText(name) && name && [...name].length <= 64)))
+    throw new Error("hidden must be an array of field names");
+  const canonical = (name: string) => name === "PR" ? "PRs" : name;
+  const hiddenNow = new Set<string>(), paused = new Set<string>();
   if (footer.fields !== undefined && footer.fields !== null) {
     if (!Array.isArray(footer.fields) || footer.fields.length > 64) throw new Error("fields must be null or an array of at most 64 fields");
     const seen = new Set<string>();
@@ -144,28 +150,32 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (field.enabled !== undefined && typeof field.enabled !== "boolean") throw new Error("enabled must be a boolean");
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
-      // Settings saved by earlier versions: a choice or checkbox value is plain text, and a disabled field stays hidden from agents and Pi's default bar.
+      // Settings saved by earlier versions: a choice or checkbox value is plain text, a hidden or disabled one becomes
+      // a name in `hidden`, and one agents did not maintain has blank instructions and stays out of the default bar.
       const type = field.type === "choice" || field.type === "checkbox" ? "text" : field.type;
       if (type !== undefined && !fieldTypes.includes(type as FieldType)) throw new Error("type must be text, list or unique-list");
       if (field.disabled !== undefined && typeof field.disabled !== "boolean") throw new Error("disabled must be a boolean");
-      const disabled = field.disabled === true;
       for (const key of ["taskList", "taskListIcon", "taskListSmall"]) {
         if (field[key] !== undefined && typeof field[key] !== "boolean") throw new Error(`${key} must be a boolean`);
       }
       if (field.internal !== undefined && typeof field.internal !== "boolean") throw new Error("internal must be a boolean");
+      if (field.internal || field.disabled) hiddenNow.add(canonical(name));
+      if (field.enabled === false) paused.add(canonical(name));
       if (field.icon !== undefined && (typeof field.icon !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(field.icon) || field.icon.length > 64)) throw new Error("icon must be an icon name: lowercase letters, digits and hyphens, at most 64 characters");
       if (field.width !== undefined && !width(field.width)) throw new Error("field width must be an integer from 3 to 1000");
-      return { name, label, ...(field.enabled === undefined && !disabled ? {} : { enabled: !disabled && field.enabled as boolean }),
-        ...(field.instructions === undefined ? {} : { instructions: field.instructions as string }), link: field.link as boolean | undefined ?? true, format,
+      return { name, label,
+        ...(field.enabled === false ? { instructions: "" } : field.instructions === undefined ? {} : { instructions: field.instructions as string }), link: field.link as boolean | undefined ?? true, format,
         ...(field.width === undefined ? {} : { width: field.width as number }),
         ...(type === undefined ? {} : { type: type as FieldType }),
         ...(field.taskList === undefined ? {} : { taskList: field.taskList as boolean }),
         ...(field.taskListIcon === undefined ? {} : { taskListIcon: field.taskListIcon as boolean }),
         ...(field.taskListSmall === undefined ? {} : { taskListSmall: field.taskListSmall as boolean }),
-        ...(field.internal === undefined && !disabled ? {} : { internal: disabled || field.internal as boolean }),
         ...(field.icon === undefined ? {} : { icon: field.icon as string }) };
-    });
+    }).filter((field) => !hiddenNow.has(canonical(field.name)));
   }
+  // Adding a field again shows it to agents.
+  const defined = new Set(fields?.map((field) => canonical(field.name)));
+  const hidden = [...new Set([...(footer.hidden as string[] | undefined ?? []).map((name) => canonical(name.normalize("NFC").trim())), ...hiddenNow])].filter((name) => !defined.has(name));
   let bar: string[] | null = null;
   if (footer.bar !== undefined && footer.bar !== null) {
     if (!Array.isArray(footer.bar) || footer.bar.length > 64) throw new Error("bar must be null or an array of at most 64 field names");
@@ -178,13 +188,14 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (seen.has(normalized)) throw new Error("duplicate field name");
       seen.add(normalized);
       return normalized;
-    });
-  }
+    }).filter((name) => !hiddenNow.has(name));
+  } else if (fields && paused.size) bar = [...new Set(fields.map((field) => canonical(field.name)))].filter((name) => !paused.has(name));
   return {
     titleWidth: footer.titleWidth as number | undefined ?? defaultFooterConfig.titleWidth,
     fieldWidth: footer.fieldWidth as number | undefined ?? defaultFooterConfig.fieldWidth,
     maxFields: footer.maxFields as number | undefined ?? defaultFooterConfig.maxFields, fields, bar,
     ...(footer.fieldIcons === undefined ? {} : { fieldIcons: footer.fieldIcons as boolean }),
+    ...(hidden.length ? { hidden } : {}),
   };
 }
 
@@ -302,8 +313,6 @@ export function footerCatalog(config: FooterConfig, notes: Record<string, string
   const configured = config.fields === null
     ? effectiveFooterFields(config, notes).filter((entry) => entry.name !== "PR" || Boolean(notes.PR))
     : config.fields;
-  // Either spelling hides the one definition shown, so saving that keeps both hidden.
-  const hidePRs = configured.some((field) => (field.name === "PR" || field.name === "PRs") && field.internal);
   const checked = configured.flatMap((entry) => {
     const field = entry.name === "PR"
       ? { ...entry, name: "PRs", label: entry.label === "PR" ? "PRs" : entry.label } : entry;
@@ -311,23 +320,22 @@ export function footerCatalog(config: FooterConfig, notes: Record<string, string
     try {
       const parsed = parseFooterConfig({ footer: { fields: [field] } }).fields!;
       seen.add(field.name);
-      return field.name === "PRs" && hidePRs ? [{ ...parsed[0], internal: true }] : parsed;
+      return parsed;
     } catch { return []; }
   }).slice(0, 64);
   return [...checked, ...defaultFieldPresets().filter((preset) => !checked.some((field) => field.name === preset.name))];
 }
 
-/** Fields kept from agents: marked internal. PR goes with PRs, which a saved PR is
+/** Fields kept from agents since an earlier version hid them. PR goes with PRs, which a saved PR is
  * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
 export function hiddenFields(config = readFooterDocument().config): Set<string> {
-  const names = (config.fields ?? []).filter((field) => field.internal).map((field) => field.name);
-  return new Set(names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name]));
+  return new Set((config.hidden ?? []).flatMap((name) => name === 'PRs' ? ['PRs', 'PR'] : [name]));
 }
 
 /** Bottom-bar names in display order. */
 export function footerBarNames(config: FooterConfig, catalog: FooterField[]): string[] {
   const known = new Set(catalog.map((field) => field.name));
-  const source = config.bar ?? catalog.filter((field) => field.enabled !== false).map((field) => field.name);
+  const source = config.bar ?? catalog.filter((field) => !field.preset).map((field) => field.name);
   const seen = new Set<string>();
   return source.flatMap((raw) => {
     const name = raw === "PR" ? "PRs" : raw;
@@ -337,7 +345,7 @@ export function footerBarNames(config: FooterConfig, catalog: FooterField[]): st
   });
 }
 
-/** An explicit bar overrides `enabled`. */
+/** Without an explicit bar, every saved field; a preset only when the bar names it. */
 export function footerDisplayFields(config: FooterConfig, catalog: FooterField[]): FooterField[] {
   const byName = new Map(catalog.map((field) => [field.name, field]));
   return footerBarNames(config, catalog).flatMap((name) => byName.has(name) ? [byName.get(name)!] : []);

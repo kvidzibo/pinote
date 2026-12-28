@@ -383,14 +383,12 @@ export const IMAGE_VIEWS = ['window', 'overlay', 'system'] as const;
 export type ImageView = typeof IMAGE_VIEWS[number];
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
-export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
+export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
-  /** Kept from agents: no tool, and the value stays out of their context. */
-  internal?: boolean;
   /** A shipped icon shown beside the field name. */
   icon?: string };
-/** `fieldIcons` shows a field's icon instead of its label in Pi's footer. */
-export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; fieldIcons?: boolean; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
+/** `fieldIcons` shows a field's icon instead of its label in Pi's footer. `hidden` names fields earlier versions kept from agents. */
+export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; fieldIcons?: boolean; hidden?: string[]; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */
 export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */

@@ -32,13 +32,12 @@ function writeTarget(current: PinoteSession, ctx: ExtensionContext): number {
   return id;
 }
 
-/** One tool per enabled field with agent instructions: lists get pinote_add_<slug>, other fields pinote_set_<slug>.
- * An internal field gets none.
+/** One tool per saved field with agent instructions: lists get pinote_add_<slug>, other fields pinote_set_<slug>.
  * Fields without instructions get none: saving legacy Bar display names must not promote those task-derived
  * names into trusted tool names, snippets or rules. Fields whose name gives no slug, a name over 64 characters,
  * or a name another field also gets are skipped. */
 export function fieldTools(fields: readonly FooterField[]): { tools: { field: FooterField; type: FieldType; name: string }[]; skipped: string[] } {
-  const named = fields.filter((field) => field.enabled !== false && !field.internal && (field.instructions ?? defaultFieldInstructions(field.name)).trim()).map((field) => {
+  const named = fields.filter((field) => !field.preset && (field.instructions ?? defaultFieldInstructions(field.name)).trim()).map((field) => {
     const type = fieldType(field), slug = field.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     return { field, type, name: slug ? `pinote_${isListType(type) ? 'add' : 'set'}_${slug}` : '' };
   });

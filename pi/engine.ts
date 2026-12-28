@@ -163,7 +163,7 @@ function actionRevision(data: Snapshot, control: Control): string {
   if (id === 'done' || id === 'force-done' || id === 'accept-done') dependency = data.task && { id: data.task.id, updated_at: data.task.updated_at };
   else if (id.startsWith('select:')) dependency = data.tasks.find((task) => task.id === Number(id.slice(7)));
   else if (!['preview', 'continue', 'clear', 'search', 'add'].includes(id) && !id.startsWith('screen:') && !id.startsWith('field:')) {
-    dependency = { raw: data.config.raw, ...(['add-field', 'remove-field', 'label', 'format', 'width', 'link', 'enabled', 'instructions'].includes(id) ? { fields: fields(data.config.config, data.task?.agent_notes) } : {}) };
+    dependency = { raw: data.config.raw, ...(['add-field', 'remove-field', 'label', 'format', 'width', 'link', 'add-preset', 'instructions'].includes(id) ? { fields: fields(data.config.config, data.task?.agent_notes) } : {}) };
   }
   return createHash('sha256').update(JSON.stringify({ action: id, semantics, state: data.state, dependency })).digest('hex');
 }
@@ -323,7 +323,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
       });
     }
     controls.push({ id: 'add-field', label: 'Add field', icon: icons.add, kind: 'text', value: '', description: 'Unique nonblank field name, at most 64 characters; Bar is reserved. Changes display definitions, not task values.', confirm: 'Add this global footer field?' });
-    fields(config.config, task?.agent_notes).forEach((field) => action(`field:${field.name}`, field.name, { description: `${field.enabled === false ? 'Disabled for agent maintenance' : 'Enabled'} · ${field.label || '(no label)'} · ${field.format}` }));
+    fields(config.config, task?.agent_notes).forEach((field) => action(`field:${field.name}`, field.name, { description: `${field.preset ? 'Preset, not added' : (field.instructions ?? defaultFieldInstructions(field.name)).trim() ? 'Maintained by agents' : 'Not maintained by agents'} · ${field.label || '(no label)'} · ${field.format}` }));
     controls.push({ id: 'add-watcher', label: 'Add watcher file', icon: icons.add, kind: 'text', value: '',
       description: 'Absolute executable path. Added disabled; enable separately after reviewing trusted code.',
       confirm: 'Add this trusted watcher file to shared fieldWatchers (disabled)?' });
@@ -338,13 +338,15 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     const field = fields(config.config, task?.agent_notes).find((f) => f.name === state.field);
     if (!field) throw new Error('Field no longer exists; open Settings again');
     title = `Pinote · ${field.name}`; body = 'Shared field display and agent instructions; affects all connected clients. Saved task values are retained, including in Electron.';
-    controls.push({ id: 'enabled', label: 'Agent maintenance', kind: 'toggle', value: field.enabled !== false, description: 'Ask agents to maintain this field automatically. Bottom-bar display is chosen in Footer layout; until an order is saved, enabled fields appear in definition order. Turning this off retains saved values.', confirm: 'Change this shared field setting?' });
-    controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the enabled field\'s agent tool, applied from the next session start; not task data. A field without instructions gets no agent tool.', confirm: 'Save these shared agent instructions?' });
-    controls.push({ id: 'label', label: 'Label', kind: 'text', value: field.label, description: 'Up to 64 characters; blank hides the label.', confirm: 'Save this global field label?' });
-    controls.push({ id: 'format', label: 'Format', kind: 'text', value: field.format, description: `Up to 4096 characters; placeholders: <value>, <url>, <number>.${field.name === 'PRs' ? ' Use #<number> <diff> for PR line counts from the watcher.' : ''} URL/number formats hide fields without matching values.`, confirm: 'Save this global field format?' });
-    controls.push({ id: 'width', label: 'Width', kind: 'number', value: field.width ?? config.config.fieldWidth, description: `3–1000 terminal cells. ${field.width === undefined ? 'Inherited from Default field width; saving creates an override.' : 'Custom width override; not inherited.'}`, confirm: 'Save this global field width?' });
-    controls.push({ id: 'link', label: 'Link', kind: 'toggle', value: field.link, description: 'Make recognized HTTP(S) URLs clickable.', confirm: 'Change this global link setting?' });
-    action('remove-field', 'Remove field', { confirm: 'Remove this global display definition? Task values are retained.' });
+    if (field.preset) action('add-preset', 'Add field', { icon: icons.add, description: `Not saved yet. Adding it asks agents to maintain it: ${field.instructions}`, confirm: 'Add this shared field?' });
+    else {
+      controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the field\'s agent tool, applied from the next session start; not task data. A field without instructions gets no agent tool.', confirm: 'Save these shared agent instructions?' });
+      controls.push({ id: 'label', label: 'Label', kind: 'text', value: field.label, description: 'Up to 64 characters; blank hides the label.', confirm: 'Save this global field label?' });
+      controls.push({ id: 'format', label: 'Format', kind: 'text', value: field.format, description: `Up to 4096 characters; placeholders: <value>, <url>, <number>.${field.name === 'PRs' ? ' Use #<number> <diff> for PR line counts from the watcher.' : ''} URL/number formats hide fields without matching values.`, confirm: 'Save this global field format?' });
+      controls.push({ id: 'width', label: 'Width', kind: 'number', value: field.width ?? config.config.fieldWidth, description: `3–1000 terminal cells. ${field.width === undefined ? 'Inherited from Default field width; saving creates an override.' : 'Custom width override; not inherited.'}`, confirm: 'Save this global field width?' });
+      controls.push({ id: 'link', label: 'Link', kind: 'toggle', value: field.link, description: 'Make recognized HTTP(S) URLs clickable.', confirm: 'Change this global link setting?' });
+      action('remove-field', 'Remove field', { confirm: 'Remove this global display definition? Task values are retained.' });
+    }
   } else {
     if (task) {
       if (!awaitingWork(task) && config.handoffPrompt.length <= 20_000) action('continue', 'Insert task prompt…', { description: 'Request insertion of the task prompt; never submit it' });
@@ -747,11 +749,11 @@ return {
       else {
         const field = cfg.fields.find(matches)!;
         if (action === 'link') field.link = z.boolean().parse(value);
-        else if (action === 'enabled') field.enabled = z.boolean().parse(value);
         else if (action === 'instructions') field.instructions = z.string().parse(value);
         else if (action === 'width') field.width = z.number().int().parse(value);
         else if (action === 'label' || action === 'format') field[action] = z.string().parse(value);
-        else throw new Error('Unknown action');
+        // Adding a preset only saves its definition, pushed above.
+        else if (action !== 'add-preset') throw new Error('Unknown action');
       }
     }
     signal.throwIfAborted();
