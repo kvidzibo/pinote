@@ -1,7 +1,8 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { LaunchOptions, ChildWorkerOptions } from '../../backend/src/launch.ts';
+import { SNAP_MODEL } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
-import type { TaskCosts } from '../../pi/extension/local-store.ts';
+import type { TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 export type { FieldType, FieldValue };
@@ -17,11 +18,12 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
+export type { TaskRun };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 /** `ready` tasks are about to start; `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; lostSessions?: Record<number, string>; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -74,6 +76,8 @@ export type Operations = {
   phone_transfer: { params: { batch: string; tasks: unknown[]; images?: Record<string, string | null> }; result: { report: PhoneReport | null; missing?: string[] } };
   // Read by the main process for Settings → Data; not exposed to renderers.
   stats: { params: Record<string, never>; result: BackendStats };
+  // Asks a model for up to a minute, so the main process runs it beside the task queue.
+  summarize: { params: { id: number; model: string }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
   tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number }; events: number };
@@ -326,7 +330,7 @@ export type UIState = LaunchSelection & {
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; kittyLaunchOptions?: boolean; duplicateDetection?: boolean; decisionModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; kittyLaunchOptions?: boolean; duplicateDetection?: boolean; decisionModel?: string; taskSummaries?: boolean; summaryModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -356,8 +360,11 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   }
   return undefined;
 }
+/** The model that writes summaries, unless they are off. SubQ Snap only picks from given options. */
+export const summaryModel = (state: UIState): string | undefined => state.taskSummaries === false ? undefined
+  : state.summaryModel ?? (state.decisionModel === SNAP_MODEL ? undefined : state.decisionModel);
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -443,6 +450,7 @@ export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
   piModels(): Promise<string[] | null>;
+  summarize(id: number): Promise<Result<Operations['summarize']['result']>>;
   launchHistory(): Promise<LaunchSelection[]>;
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;

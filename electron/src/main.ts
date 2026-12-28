@@ -22,7 +22,7 @@ import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, va
 import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ChildWorkerOptions } from '../../backend/src/launch.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
@@ -225,6 +225,7 @@ async function boot() {
   const bundle = join(bundles, 'bridge.mjs');
   const command = backendCommand(bundle);
   const backend = new Backend(command.executable, process.env, command.args);
+  const summaries = new Backend(command.executable, process.env, command.args);
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
@@ -537,7 +538,7 @@ async function boot() {
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'summarize' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -700,6 +701,12 @@ async function boot() {
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
     'pi-models': () => piModels(),
+    // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
+    summarize: (_event, id: unknown) => {
+      const model = summaryModel(state);
+      return !model || readonly || state.warning || closing || exiting
+        ? { protocol: 1, ok: false, error: { code: 'invalid', message: 'Summaries are unavailable.' } } : summaries.call('summarize', { id, model });
+    },
     'launch-history': () => state.launchHistory ?? [],
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),

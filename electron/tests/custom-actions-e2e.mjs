@@ -30,6 +30,7 @@ await chmod(join(bin,'kitty'),0o700); await writeFile(env.TEST_KITTY_LS,'[]');
 // Programs named without a folder are found on Pinote's PATH before the tab is asked for.
 await writeFile(join(bin,'show'),'#!/bin/sh\n',{mode:0o700});
 await writeFile(join(bin,'pi'),`#!/bin/sh
+if [ "$1" = "--print" ]; then cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
 [ "$*" = "--list-models" ] && [ "$PWD" = "$HOME" ] && [ -z "$PINOTE_LAUNCH_TASK" ] || exit 1
 echo 'extension diagnostic'
 echo 'provider   model       context  max-out  thinking  images'
@@ -560,8 +561,28 @@ try {
     await page.keyboard.press('Control+s');
     await until(async()=>{ const s=await saved(); return s.duplicateDetection===true&&s.decisionModel==='example/org/astra'; },'The decision model is saved');
     await shot('kitty-decision-model');
+    await kittyPane.getByRole('button',{name:'Summary model: Same as decision model',exact:true}).waitFor();
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  }
+  {
+    // Work on an ordinary task is timed and summarized when its preview opens.
+    const worked = note('agent','create','--text=Summarize me','--tag=work'), file = join(root,'worked.jsonl'), at = Date.now()-60_000;
+    await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
+    LocalStore.recordRun(call('handshake',{}).database,{id:'run',task:worked.id,file,started:at-845_000,finished:at,usd:0.123});
+    await page.locator(`.task-row[data-id="${worked.id}"]`).waitFor();
+    await selectTaskAction(page,worked.id,'Preview');
+    const details = page.locator('.review-page');
+    const retry = details.getByRole('button',{name:'Retry summary',exact:true}); await retry.waitFor();
+    assert.match(await details.locator('.run-time.final').textContent(),/^00:14:05 · finished /);
+    assert.equal(await details.locator('.run-cost').textContent(),'≈$0.123');
+    await writeFile(join(root,'answer'),'Build fixed.\n\nVerification: tests pass\n');
+    await retry.click(); await details.getByText('Build fixed.').waitFor();
+    await details.locator('.summary-status').waitFor({state:'detached'});
+    await shot('ordinary-summary');
+    await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+    const { id, updated_at: revision } = note('agent','get',String(worked.id));
+    call('transition',{id,revision,state:'active',action:'rm'});
   }
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.

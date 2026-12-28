@@ -652,6 +652,8 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-metrics .live { --metric-icon: url(icons/lucide-timer.svg); color: #8adafa; }
 .review-metrics .live::after { content: ''; position: absolute; top: 0; left: 13px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .review-metrics .final { --metric-icon: url(icons/lucide-clock.svg); color: #a0efda; }
+.review-metrics .run-cost::before { display: none; }
+.summary-status { display: flex; align-items: center; gap: 6px; color: #b2bfd3; }
 .review-metrics .light { --metric-icon: url(icons/pi-child-light.svg); }
 .review-metrics .standard { --metric-icon: url(icons/pi-child-standard.svg); }
 .review-metrics :is(.light,.standard)::before { background: #b2bfd3; }

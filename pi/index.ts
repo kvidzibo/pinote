@@ -14,8 +14,8 @@ import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
-import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.ts';
-import { LocalStore } from './extension/local-store.ts';
+import { localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
+import { LocalStore, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
@@ -184,12 +184,37 @@ export default function pinote(pi: ExtensionAPI): void {
     };
     save(40);
   };
+  /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
+  let running = false, run: OrdinaryRun & { entries: number } | undefined;
+  const writeRun = (record: OrdinaryRun, retries = 300) => {
+    // Keep trying for ten minutes: a run without its end would count as still working.
+    try { LocalStore.recordRun(database(), record); }
+    catch { if (retries) setTimeout(() => writeRun(record, retries - 1), 2000).unref(); }
+  };
+  const trackRun = (ctx: ExtensionContext) => {
+    if (!running && !run) return;
+    const state = session?.view?.state;
+    // Completing or clearing the task does not stop its agent: the run lasts until it settles or takes another task.
+    if (running && run && state?.dispatchedId === undefined && typeof state?.selectedId !== 'number') return;
+    const file = ctx.sessionManager.getSessionFile();
+    const task = running && ctx.mode === 'tui' && file && state?.dispatchedId === undefined && typeof state?.selectedId === 'number' ? state.selectedId : undefined;
+    if (task === run?.task) return;
+    if (run) {
+      run.finished = Date.now();
+      try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
+      writeRun(run); run = undefined;
+    }
+    if (task === undefined || !file) return;
+    run = { id: randomUUID(), task, file, started: Date.now(), finished: null, usd: null, entries: ctx.sessionManager.getEntries().length };
+    writeRun(run);
+  };
   /** Refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
     live.check(); local.check();
     const view = session?.view;
     if (!ready || !view) return;
     trackTask(ctx, typeof view.state.selectedId === 'number' ? view.state.selectedId : null);
+    trackRun(ctx);
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
@@ -453,6 +478,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened) trackTask(ctx, null);
+    running = false; trackRun(ctx);
     // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
     clearTimeout(trackRetry); opened = undefined;
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
@@ -471,6 +497,7 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('agent_start', (_event, ctx) => {
     turnStarted = true; watcherDispatchPending = false;
     if (opened) trackTask(ctx, opened, true);
+    running = true; trackRun(ctx);
     session?.recheckPRs();
   });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
@@ -498,6 +525,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
+    running = false; trackRun(ctx);
     checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);

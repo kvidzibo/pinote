@@ -550,7 +550,7 @@ try {
     await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
     const duration = await metrics.locator('.run-time.final').textContent();
     assert.match(duration,/^\d+:\d\d:\d\d$/);
-    assert.deepEqual(await metrics.locator(':scope > span').allTextContents(),[duration,'6','2','×2']);
+    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'6','2','×2']);
     assert.equal(await amounts.nth(3).textContent(), '$0.418');
     assert.equal(await draft.isVisible(),false);
     assert.equal(await row(review).isVisible(),false);
