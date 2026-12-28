@@ -10,6 +10,7 @@ import { commandUsage, CONTEXT, RULES, latestContext, registerTools } from './ex
 import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskContextUpdates, readConfigDocument, type AgentInterface, type StartSource } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
+import { mergePRs } from './extension/merge-prs.ts';
 import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
@@ -227,6 +228,14 @@ export default function pinote(pi: ExtensionAPI): void {
     await ui.open(ctx);
   };
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
+  let merging = false;
+  pi.registerCommand('merge-prs', { description: "Merge the selected task's GitHub PRs after confirmation", handler: async (_args, ctx) => {
+    if (merging) return;
+    merging = true;
+    try { await mergePRs(pi.exec.bind(pi), getSession(), ctx); }
+    catch (error) { if (ctx.hasUI) ctx.ui.notify(clean(`Pinote: ${(error as Error).message}`), 'warning'); }
+    finally { merging = false; }
+  } });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
     live.stop(); local.stop(); phone = undefined; turnStarted = false;
     const manager = queueRequest; queueRequest = undefined;

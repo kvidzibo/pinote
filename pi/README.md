@@ -523,6 +523,20 @@ closed or unavailable.
   links. Watchers check the entire field. Invalid lines are hidden but block review.
 - Alerts are acknowledged per PR.
 
+### Merge a task's PRs
+
+**`/merge-prs`** merges the selected task's open GitHub PRs in linked order, using
+the signed-in `gh` CLI and each repository's default merge method. It lists the
+PRs and asks once, Cancel first.
+
+- Nothing merges unless every open PR is ready: no draft, conflict, missing
+  required review, or failing or pending check, even an optional one. PRs stacked
+  on another linked PR are refused.
+- It stops at the first problem, such as a commit pushed after you confirmed, and
+  reports what merged. Earlier merges stay.
+- Merged and closed PRs are skipped. Forgejo PRs are listed for you to merge in
+  the browser.
+
 ### Field watchers
 
 Open **Settings → Fields → Watchers** to enable bundled watchers or add a trusted

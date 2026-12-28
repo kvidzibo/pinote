@@ -688,7 +688,7 @@ test('extension registers no tools before startup and returns hidden unavailable
     on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler),
   } as any);
   assert.deepEqual(tools, [], 'Tools follow the configuration read at session start');
-  assert.deepEqual(commands, ['pinote']);
+  assert.deepEqual(commands, ['pinote', 'merge-prs']);
   const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
   const messages: any[] = [];
   const ctx = { isIdle: () => false, sessionManager: { getBranch: () => [], buildSessionProjection: () => ({ messages }) } };

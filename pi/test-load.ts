@@ -62,7 +62,7 @@ test('default package loads through Pi and two sessions share real local notes',
     const settings = { footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } };
     writeFileSync(settingsPath, JSON.stringify(settings));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
-    assert.deepEqual([...first.commands.keys()], ['pinote']);
+    assert.deepEqual([...first.commands.keys()], ['pinote', 'merge-prs']);
     assert.deepEqual([...first.tools.keys()], ['pinote_set_next']);
     for (const branch of [entries, otherEntries]) assert.deepEqual(activeTools.get(branch)!(), ['read', 'pinote_set_next'], 'The selection does not change the tools');
     const call = (extension: any, name: string, args: any, context: any) => extension.tools.get(`pinote_${name}`).definition.execute(name, args, undefined, undefined, context);
