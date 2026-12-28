@@ -314,10 +314,17 @@ export class Store {
       AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.chain_id,task.step);
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
+  /** Compare the editor's original step membership and progress inside the write transaction. */
+  private checkChain(chain:Id,expected:string):void {
+    const current=this.chains().find(entry=>entry.id===chain);
+    if(!current||JSON.stringify(current.steps.map(step=>step.map(({id,state,status})=>[Number(id),state,status])))!==expected)
+      throw new NoteError('This chain changed. Close and reopen it to edit.');
+  }
   /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does. */
-  save_chain(steps:Id[][],chain?:Id):Id {
+  save_chain(steps:Id[][],chain?:Id,expected?:string):Id {
     return this.transaction(()=>{
       if(chain!==undefined&&!this.row('SELECT 1 FROM chains WHERE id=?',chain)) throw new NoteError(missingChain);
+      if(chain!==undefined&&expected!==undefined) this.checkChain(chain,expected);
       const saved=new Map(chain===undefined?[]:this.query('SELECT * FROM chain_tasks WHERE chain_id=?',chain).map(r=>[r.note_id as Id,r]));
       const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
         const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
@@ -335,8 +342,9 @@ export class Store {
       return target;
     });
   }
-  remove_chain(chain:Id):boolean {
+  remove_chain(chain:Id,expected?:string):boolean {
     return this.transaction(()=>{
+      if(expected!==undefined) this.checkChain(chain,expected);
       this.run('DELETE FROM chain_tasks WHERE chain_id=?',chain);
       if(!this.run('DELETE FROM chains WHERE id=?',chain).changes) throw new NoteError(missingChain);
       return true;

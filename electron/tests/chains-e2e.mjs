@@ -104,7 +104,10 @@ try {
   assert.equal(await summary.getAttribute('aria-label'),'0 of 4 done · next: Deploy to staging, Update the API client');
   const listed = () => page.locator('.task-row').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.id)));
   assert.deepEqual((await listed()).sort((a,b)=>a-b),[migrate,other]);
-  await page.keyboard.press('Control+f'); await page.keyboard.type('announce'); await row(announce).waitFor(); await page.keyboard.press('Escape'); await row(announce).waitFor({state:'detached'});
+  await page.keyboard.press('Control+f'); await page.keyboard.type('announce'); await row(announce).waitFor();
+  await row(announce).locator('.task-title').click({modifiers:['Control']});
+  assert.ok(await row(announce).getByRole('checkbox').isChecked());
+  await page.keyboard.press('Escape'); await row(announce).waitFor({state:'detached'});
   await page.getByRole('button',{name:/^Filter by tag/}).click(); await page.getByRole('checkbox',{name:/^No tag/}).click(); await page.keyboard.press('Escape');
   await row(migrate).waitFor({state:'detached'}); await row(announce).waitFor(); assert.equal(await line.count(),1);
   await page.getByRole('button',{name:'Show all tasks'}).click(); await row(announce).waitFor({state:'detached'});

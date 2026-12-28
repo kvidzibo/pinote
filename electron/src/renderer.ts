@@ -323,11 +323,12 @@ function chainWaiting(task: Task): boolean {
   const chain = isProgress(task) ? undefined : chainOf(task.id);
   if (!chain) return false;
   const current = currentStep(chain), step = chain.steps.findIndex(tasks => tasks.some(({ id }) => id === task.id));
-  return step > current && chain.steps[step].find(({ id }) => id === task.id)!.status === 'waiting'
+  return current >= 0 && step > current && chain.steps[step].find(({ id }) => id === task.id)!.status === 'waiting'
     && active!.notes.some(note => listed(note) && chain.steps[current].some(({ id }) => id === note.id));
 }
 /** Find also shows waiting tasks. */
-function tucked(task: Task): boolean { return !findQuery && chainWaiting(task); }
+let selectingFromFind = false;
+function tucked(task: Task): boolean { return !findQuery && !selectingFromFind && chainWaiting(task); }
 function filterName(): string {
   const tags = state.filters === null ? '' : state.filters.map(tag => tag || 'No tag').join(', ') || 'In progress only';
   return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
@@ -1687,25 +1688,22 @@ function editChain(tasks: Task[], chain?: Chain): void {
   const stale = (chains: Chain[] = []) => chain
     ? JSON.stringify(chains.find(entry => entry.id === chain.id)) !== JSON.stringify(chain)
     : chains.some(entry => entry.steps.flat().some(member => tasks.some(task => task.id === member.id)));
+  const expected = chain && JSON.stringify(chain.steps.map(step => step.map(({ id, state, status }) => [id, state, status])));
   const run = async (write: () => Promise<unknown>) => {
     saving = true; modal.panel.inert = true;
     let saved: unknown;
     try {
-      // A second client may have changed the chain since the last poll.
-      const latest = await call('snapshot', { view: 'active' });
-      if (!latest) return;
-      if (stale(latest.chains)) { sync(latest.chains ?? []); return; }
       saved = await write();
     } finally { saving = false; modal.panel.inert = false; }
     if (!saved) return;
     close(); if (!chain) selectionMode(false);
     await refreshAfterWrite();
   };
-  const unlink = labelled(button({ src: 'icons/lucide-unlink-2.svg' }, 'Unlink all', () => run(() => call('remove_chain', { chain: chain!.id }))), 'Unlink all');
-  const save = labelled(button('save', 'Save', () => run(() => call('save_chain', { steps: steps.map(step => step.map(({ id }) => id)), ...(chain && { chain: chain.id }) }))), 'Save');
+  const unlink = labelled(button({ src: 'icons/lucide-unlink-2.svg' }, 'Unlink all', () => run(() => call('remove_chain', { chain: chain!.id, expected }))), 'Unlink all');
+  const save = labelled(button('save', 'Save', () => run(() => call('save_chain', { steps: steps.map(step => step.map(({ id }) => id)), ...(chain && { chain: chain.id, expected }) }))), 'Save');
   save.classList.add('primary');
-  const sync = (chains = active?.chains) => {
-    const changed = stale(chains);
+  const sync = () => {
+    const changed = stale(active?.chains);
     // Completing a step only starts its immediate successor, never one beyond a finished step.
     const finished = steps.map(step => step.every(item => item.state === 'done'));
     const gap = finished.some((done, at) => done && at > 0 && !finished[at - 1]);
@@ -1760,6 +1758,7 @@ selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks
 countSelected.setAttribute('role', 'status');
 bulkBar.hidden = true; checklist.before(bulkBar);
 function selectionMode(on: boolean, id?: number, linking = false): void {
+  selectingFromFind = on && !!findQuery;
   closeTaskActions(false); if (on) closeFind(false);
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
@@ -2264,8 +2263,8 @@ function chainLine(chain: Chain): HTMLElement {
   line.key = key; node.className = 'chain-line'; node.dataset.chain = String(chain.id);
   const all = chain.steps.flat(), current = currentStep(chain), open = chain.steps[current].filter(task => task.state !== 'done').length;
   const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
-  const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress';
-  const nextStep = chain.steps.findIndex((step, at) => at > current && step.some(pending));
+  const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress' && task.status !== 'started';
+  const nextStep = current + 1;
   const next = (chain.steps[nextStep] ?? []).filter(pending).map(task => compactTitle(task.title)).join(', ');
   const lead = ` · next${open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
   const summary = button(null, next ? done + lead + next : done, () => {
@@ -2282,7 +2281,7 @@ function chainLine(chain: Chain): HTMLElement {
   if (expanded) {
     const list = el('ul');
     for (const [at, step] of chain.steps.entries()) for (const task of step) {
-      const label = task.state === 'done' ? 'done' : at === current || task.state === 'in_progress' ? 'now' : at === nextStep ? 'next' : 'waiting';
+      const label = task.state === 'done' ? 'done' : at === current || !pending(task) ? 'now' : at === nextStep ? 'next' : 'waiting';
       const item = el('li', undefined, label), image = el('img'), title = el('span', compactTitle(task.title), 'chain-title');
       image.src = iconUrl(label === 'done' ? 'done' : label === 'now' ? 'start' : linkIcon); image.alt = '';
       title.title = task.error ? `${title.textContent}\nNot started: ${task.error}` : title.textContent!;
@@ -2338,7 +2337,7 @@ function renderTasks(): void {
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
   }
-  const chains = (active.chains ?? []).map(chain => ({
+  const chains = (active.chains ?? []).filter(chain => currentStep(chain) >= 0).map(chain => ({
     chain, ids: new Set(chain.steps.flat().map(task => task.id)),
     current: new Set(chain.steps[currentStep(chain)].map(task => task.id)),
   }));

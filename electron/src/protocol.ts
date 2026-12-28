@@ -59,8 +59,8 @@ export type Operations = {
   // Runs an action's command in a Kitty tab. Only the main process sends it.
   kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
-  save_chain: { params: { steps: number[][]; chain?: number }; result: { changed: true; chain: number } };
-  remove_chain: { params: { chain: number }; result: Mutation };
+  save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
+  remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
   // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
   chain_start: { params: LaunchOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[] }; result: Mutation & { error?: string } };
