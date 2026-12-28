@@ -121,6 +121,8 @@ settings still require review and confirmation.
 field to show it next; select it again to hide it. Empty values stay hidden and
 **Max fields** caps the bar. Until an order is saved, all saved fields appear in
 definition order. **Field icons** shows [icons](#field-icons) instead of labels.
+The desktop's **Fields on a new line** (`footer.fieldsOnNewLine`, pi-note 0.127.0+)
+shows the fields on their own line below the task title.
 This does not change agent instructions.
 
 ### Kitty

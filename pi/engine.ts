@@ -203,8 +203,17 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   }));
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
-type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
+type FooterItem = { text: string; newLine?: true; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
 const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+const separator = ' · ';
+/** Start a new footer line at this item, which then needs no separator before it. */
+function startLine(item: FooterItem): FooterItem {
+  const strip = (text: string) => text.startsWith(separator) ? text.slice(separator.length) : text;
+  const text = strip(item.text), removed = item.text.length - text.length;
+  return { ...item, text, newLine: true,
+    ...(item.compact === undefined ? {} : { compact: strip(item.compact) }),
+    ...(item.style?.strikeFrom === undefined ? {} : { style: { ...item.style, strikeFrom: Math.max(0, item.style.strikeFrom - removed) } }) };
+}
 /** Ordinary field text, including any non-PR lines alongside a PR group. */
 function fieldContent(field: FooterField, raw: string | undefined, label: string) {
   if (!raw) return;
@@ -215,7 +224,7 @@ function fieldContent(field: FooterField, raw: string | undefined, label: string
   const substitutions: Record<string, string> = { value: text, url: url ?? '', number: number ?? '' };
   const format = withoutDiff(field.format);
   if (!format && field.format) return;
-  const rendered = ` · ${label}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
+  const rendered = `${separator}${label}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
   const target = field.link && url && url.length <= 2048 ? url : undefined;
   return { rendered, target };
 }
@@ -237,7 +246,7 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       if (!diff && !template && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
       const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
-      const prefix = items.length ? ' ' : ` · ${label}`;
+      const prefix = items.length ? ' ' : `${separator}${label}`;
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
       const parts = diff ? field.format.split('<diff>') : [template];
       const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
@@ -386,7 +395,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     if (!task.agent_status) footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
     footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', width: config.config.titleWidth });
   } else footer.push({ text: 'Pinote · no task', width: config.config.titleWidth });
-  const slots = 128;
+  const slots = 128, firstField = footer.length;
   let fieldCount = 0;
   const fieldLabel = (field: { label: string; icon?: string }) => {
     const glyph = config.config.fieldIcons ? fieldGlyph(field.icon) : undefined;
@@ -431,6 +440,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
       if (!prs.length) fieldCount++;
     }
   }
+  if (config.config.fieldsOnNewLine && footer[firstField]) footer[firstField] = startLine(footer[firstField]);
   const editable = controls.filter((control) => {
     if (typeof control.value !== 'string' || control.value.length <= 20_000) return true;
     body = `${control.label} exceeds the editor limit; edit it outside this UI.\n${body}`;

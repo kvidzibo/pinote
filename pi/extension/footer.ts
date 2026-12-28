@@ -1,4 +1,4 @@
-// Clickable fullscreen footer row.
+// Footer rows; clickable in fullscreen.
 import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type TuiMouseEventResult } from '@earendil-works/pi-tui';
 import { clean, footerText, strikeText, type NativeView } from './protocol.ts';
@@ -48,10 +48,18 @@ export class NativeFooter implements Component {
 
   render(width: number): string[] {
     this.hits = [];
-    return this.rows().filter(({ view }) => view.footer?.length).map(({ uri, view }, y) => {
-      let rendered = '', x = 0;
-      const compact = view.footer?.some(item => item.compact !== undefined) && visibleWidth(footerText(view, truncateToWidth)) > width;
+    const lines = this.rows().flatMap(({ uri, view }) => {
+      const split: Item[][] = [];
       for (const item of view.footer ?? []) {
+        if (item.newLine || !split.length) split.push([]);
+        split.at(-1)!.push(item);
+      }
+      return split.map((items, index) => ({ uri, view, items, first: index === 0 }));
+    });
+    return lines.map(({ uri, view, items, first }, y) => {
+      let rendered = '', x = 0;
+      const compact = items.some(item => item.compact !== undefined) && visibleWidth(footerText({ ...view, footer: items }, truncateToWidth)) > width;
+      for (const item of items) {
         if (x >= width) break;
         if (compact && item.compact === '') continue;
         // Kitty draws the glyph over the first space. The second separates it from the title.
@@ -74,7 +82,7 @@ export class NativeFooter implements Component {
         x = end;
       }
       const hovered = this.hits.find((hit) => hit.uri === uri && hit.uri === this.hover?.uri && hit.item === this.hover.item);
-      if (hovered || this.pending) {
+      if (first && (hovered || this.pending)) {
         const hint = this.pending ? 'Working…' : hovered?.item.managed ? `Managed · ${line(hovered.item.managed)}` : `Open ${line(view.title)}`;
         const remaining = width - x - 3;
         if (remaining >= 12) rendered += this.theme.fg('muted', ` · ${truncateToWidth(hint, remaining)}`);
