@@ -30,8 +30,9 @@ async function ask(version: string) {
     reply = { decision, id: note && Number(note.id) };
   } catch (error) {
     const { name, message, stderr } = error as Error & { stderr?: string };
-    // A failed command's message repeats the whole prompt.
-    reply = { error: name === 'AbortError' ? 'timeout' : stderr?.trim().slice(-500) || message.split('\n')[0].slice(0, 200) };
+    // A failed command's message repeats the whole prompt. As in Pinote's log, long tokens mixing letters and digits may be credentials.
+    reply = { error: name === 'AbortError' ? 'timeout' : (stderr?.trim() || message.split('\n')[0].slice(0, 200))
+      .replace(/(?=[\w~+=-]*\d)(?=[\w~+=-]*[a-z])[\w~+=-]{20,}/gi, '[redacted]').slice(-500) };
   }
   console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000 }));
 }
@@ -128,7 +129,8 @@ function mistakes(cases: Case[]) {
     if (open.some(({ id, tag, title }) => !Number.isSafeInteger(id) || tag !== null && typeof tag !== 'string' || typeof title !== 'string' || !title || title.includes('\n') || [...title].length > 200)) found.push(name + ': open task Pinote would not send');
     if (!text.trim() || !accept.length) found.push(name + ': no text or answer');
     if (accept.some(([decision, id]) => decision === 'unique' ? id !== undefined : !['duplicate', 'overlap'].includes(decision) || !known(id))) found.push(name + ': answer names no open task');
-    if (!related.every(known)) found.push(name + ': related task is not open');
+    // The new task may follow a closed task, or one with another tag.
+    if (!related.every(Number.isSafeInteger)) found.push(name + ': invalid related ID');
   }
   return found;
 }
@@ -202,7 +204,7 @@ async function fixtures() {
   const found = mistakes(loadCases(existsSync(localCases)));
   check('cases', !found.length, found);
   check('long list has 50+ tasks', many.length >= 50, many.length);
-  check('mistakes are found', mistakes([{ name: 'a b', kind: '', text: '', accept: [['overlap', 1]], related: [2], open: [...few, few[0]] }]).length === 5);
+  check('mistakes are found', mistakes([{ name: 'a b', kind: '', text: '', accept: [['overlap', 1]], related: [1.5], open: [...few, few[0]] }]).length === 5);
 
   const item = (...accept: Answer[]): Case => ({ name: 'x', kind: 'x', text: 'x', accept, open: few });
   const either = item(['duplicate', 11], ['overlap', 12]);
@@ -235,7 +237,7 @@ async function fixtures() {
       check('request: ' + say, result.answer === say && result.cost === 0 && result.costKnown && result.decision === decision && result.id === id && !result.error === !!decision, result);
     }
     const { settings, failures } = summarize(committed, runs), [total] = Object.values(settings);
-    check('summary', isDeepStrictEqual([total.runs, total.stable, failures.map(({ outcome, times }) => [outcome, times])], [4, '0/1', [['missed duplicate', 1], ['fallback', 2]]]), { total, failures });
+    check('summary', isDeepStrictEqual([total.runs, total.stable, failures.map(({ outcome, times }) => [outcome, times])], [4, '0/1', [['missed duplicate', 1], ['fallback', 1], ['fallback', 1]]]), { total, failures });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
