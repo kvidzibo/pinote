@@ -134,27 +134,6 @@ completion; a stale revision fails without changing anything.
   the agent repeats the command with `--checked` right after the command name.
   `pinote agent open [--tag TAG]` returns the same list. Your own commands and
   Electron are unaffected.
-- **A decision model can compare instead** (0.90.0+). Turn on **Automatic duplicate
-  detection** and choose a **Decision model** in
-  [Settings → Pi → Agent tasks](electron.md#start-in-kitty). The model gets the new
-  task's text and the open notes' IDs, tags and titles in one request through `pi`,
-  with low thinking and without tools, session, extensions or project context. A unique task is created at once.
-  Otherwise nothing is created: the command exits 1 with `outcome: "duplicate"` or
-  `"overlap"` and only the matching note, and for an overlap the agent asks you.
-  `--checked` skips the model. The agent gets the full list as before if the model fails,
-  takes over 30 seconds or answers anything else, or if the list of open notes changed meanwhile.
-  A model on your computer or private network is asked directly, and only while llama.cpp
-  has it loaded and needs no API key; Pinote never loads one. Hosted models may cost money.
-- **SubQ Snap** (`subq/subq-snap-1.3`, 0.93.0+) is a decision model that Pinote asks directly,
-  without `pi`. The new task's text, the IDs of tasks it follows and the open notes' IDs, tags and
-  titles go to SubQ (`api.subq.ai`) with `store: false`, which
-  [asks SubQ not to store them](https://docs.subq.ai/using-the-api/data-retention/). It costs
-  $0.04 per million input tokens (December 2026), about $0.0001 per check with 60 open notes.
-  Pinote reads the key only from the `SUBQ_API_KEY` environment variable and never saves it. It must
-  be set where the agent runs: for Start in Kitty that is your desktop session, not just `~/.bashrc`.
-  The agent gets the full list if the key is missing, or if Snap finds text that seems meant to
-  steer the check. One open title with such text affects every check, so rename it.
-  Each check is [logged](#data-privacy-and-backup) for debugging and evals (0.92.0+).
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.
@@ -670,13 +649,8 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 | Electron drafts and UI state; window geometry | `electron/state.json` and `electron/window.json` beside `notes.db` ([details](electron.md#shared-tasks-separate-ui-state-and-recovery)) |
 | Phone link pairing key and port | `electron/phone.json` beside `notes.db` ([details](phone-link.md)); receipts for imports from the phone are in `notes.db` |
 | Logs, warnings, unexpected failures | stdout and `$XDG_STATE_HOME/pinote/app.log` (default `~/.local/state/pinote/app.log`) |
-| Automatic duplicate checks | `$XDG_STATE_HOME/pinote/decisions.jsonl` (default `~/.local/state/pinote/decisions.jsonl`) |
 
 - `app.log` rotates at 1 MB, keeping three backups. Note text is not routinely logged there.
-- `decisions.jsonl` has one line per check: model, prompt, new task text, open notes'
-  IDs, tags and titles, raw answer, verdict or error, duration and outcome. Agents'
-  `--checked` creations are included, to show overruled verdicts. It rotates at 10 MB,
-  keeping three backups. Delete it any time; it is only for debugging and evals.
 - With [task summaries](electron.md#agent-time-cost-and-summary) on, Pinote sends the summary model
   the task text, fields and your conversation with the agent on that task, never tool output.
 - The display lock lives in the data directory; it serializes mutations and

@@ -605,25 +605,14 @@ try {
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
   {
-    // The CLI reads both from the saved state.
+    // Summaries are opt-in.
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
-    const detect = kittyPane.getByRole('checkbox',{name:'Automatic duplicate detection',exact:true});
-    await until(async()=>!await detect.isDisabled(),'Agent task settings load');
-    assert.equal(await detect.isChecked(),false); await detect.check();
-    await kittyPane.getByRole('button',{name:'Decision model: None',exact:true}).click();
-    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('SNAP');
-    await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'subq/subq-snap-1.3',exact:true}).waitFor(); await search.fill('ASTRA');
-    await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
-    const chosen = kittyPane.getByRole('button',{name:'Decision model: example/org/astra',exact:true}); await chosen.waitFor();
-    await page.keyboard.press('Control+s');
-    await until(async()=>{ const s=await saved(); return s.duplicateDetection===true&&s.decisionModel==='example/org/astra'; },'The decision model is saved');
-    await shot('kitty-decision-model');
-    // Summaries are opt-in and never borrow the decision model.
     const summaries = kittyPane.getByRole('checkbox',{name:'Task summaries',exact:true});
+    await until(async()=>!await summaries.isDisabled(),'Agent task settings load');
     assert.equal(await summaries.isChecked(),false); await summaries.check();
     await kittyPane.getByRole('button',{name:'Summary model: None',exact:true}).click();
-    await search.fill('ASTRA');
+    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('ASTRA');
     await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     await kittyPane.getByRole('button',{name:'Summary model: example/org/astra',exact:true}).waitFor();
     await page.keyboard.press('Control+s');

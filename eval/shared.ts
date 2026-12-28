@@ -1,4 +1,4 @@
-// Used by run.ts, duplicates.ts and summaries.ts.
+// Used by run.ts and summaries.ts.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
@@ -28,7 +28,7 @@ export function openOut(path: string) {
   return { out, close: () => lock.close() };
 }
 
-// The rest is shared by the evals of single model requests: duplicates.ts and summaries.ts.
+// The rest is for summaries.ts, which evaluates single model requests.
 export type Variant = 'old' | 'new';
 export interface Setting { model: string; thinking: string; variant: Variant }
 export interface Plan<C> { refs: string[]; old: string; new: string; pi: string; cases: C[] }
@@ -76,7 +76,7 @@ export function median(numbers: number[]) {
 }
 
 /** Reads the options and prepares --out, or resumes it when `setup` and the cases are still the same. */
-export function prepare<C extends { name: string }>(out: string, options: LiveOptions, cases: C[], setup: object = {}) {
+export function prepare<C extends { name: string }>(out: string, options: LiveOptions, cases: C[], setup: object) {
   const variants = [...new Set(options.variants.split(','))] as Variant[], names = options.cases?.split(',');
   if (variants.some(variant => !['old', 'new'].includes(variant))) throw new Error('Use --variants old,new.');
   const settings = variants.flatMap(variant => [...new Set(options.models.split(','))].map((name): Setting => ({ ...parseModel(name), variant })));
