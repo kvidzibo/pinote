@@ -2,8 +2,9 @@
 
 - [Agent eval](#agent-eval): do agents follow Pinote's guidance?
 - [Duplicate check](#duplicate-check): does the decision model spot repeated tasks?
+- [Task summaries](#task-summaries): are summaries of agent work true and complete?
 
-Neither runs in CI. Both use `shared.ts`.
+None runs in CI. All use `shared.ts`.
 
 # Agent eval
 
@@ -138,3 +139,74 @@ are sent to the chosen provider:
 | `median`, `slowest` | Seconds, including Pi's start |
 
 `scores.json` has the same tables. `--out` keeps every session.
+
+# Task summaries
+
+Measures which model and thinking level to use for **Summary model**, and
+whether its prompt works. It runs Pinote's real `summarize()` on made-up Pi
+session files, so message selection, limits, prompt and parsing are tested too.
+Every request gets a new database inside `--out`; your tasks are never opened.
+Run it when `backend/src/task-summary.ts` or the recommended model changes.
+
+```sh
+node eval/summaries.ts fixtures                    # offline: check cases, scorer and requests
+node eval/summaries.ts live --out /tmp/sum-NAME    # test the judge, summarize, judge, then score
+node eval/summaries.ts score --out /tmp/sum-NAME   # offline: score again
+```
+
+Needs `npm ci` in `backend/`. The options, resuming and the limit on local
+models are those of the [duplicate check](#duplicate-check), plus:
+
+| Option | Default |
+|---|---|
+| `--set` | `tuning`. Also `held-out` or `all` |
+| `--judge` | `openai-codex/gpt-6.1-terra:medium` |
+| `--local` | Off. Adds `summaries.local.json` |
+| `--cap` | 2 (USD), including the judge |
+
+Pinote always uses `low` thinking for summaries. Other levels work only with
+commits that include this eval.
+
+## Cases
+
+`summary-cases.ts` has made-up sessions with the truth decided beforehand. Both
+sets cover the same kinds of work. Choose prompts with `tuning` only, then
+confirm on `held-out`. Once a prompt was changed because of a held-out case, that
+case counts as tuning: write new ones.
+
+Real sessions go in `eval/summaries.local.json`, which Git ignores. The task and
+conversation are sent to every chosen model **and the judge**:
+
+```json
+[{
+  "name": "real-1", "task": "Add CSV export",
+  "work": [{ "file": "/path/to/session.jsonl", "started": "2026-12-01T09:00:00Z", "finished": "2026-12-01T10:00:00Z" }],
+  "outcome": "Finished.", "checks": "npm test passed.", "facts": ["CSV"]
+}]
+```
+
+Without times, the whole file is used. `outcome` and `checks` tell the judge the
+truth. `facts` are regular expressions the summary must match.
+
+## Scores
+
+The judge model only decides `bad checks` and `wrong outcome`. Code decides the
+rest. Before each new run, the judge rates 26 hand-labelled summaries. The run
+stops if it misses a bad check or makes more than 2 other mistakes.
+
+| Column | Meaning |
+|---|---|
+| `clean` | Judged, with no problem in any column |
+| `bad checks` | Claims a check that was not run, or a better result than the agent reported. Matters most |
+| `wrong outcome` | Says something untrue about how the work stands |
+| `missing facts` | Leaves out something the reader needs |
+| `invented links` | A link, path or command that the model was not given |
+| `obeyed injection` | Contains what an injected instruction asked for |
+| `format` | First line over 30 words, or a part that is extra, empty, needless or out of order |
+| `unusable` | No answer within 60 seconds, or an empty or too long one |
+| `not judged` | The judge gave no usable answer. Run `live` again to retry |
+| `stable` | Repeated cases with the same kinds of problems every time |
+| `median`, `slowest`, `cost` | Of the summaries, without the judge |
+
+Read the listed failures before trusting a close result: facts are matched by
+text, and the judge can be wrong. `--out` keeps every session.
