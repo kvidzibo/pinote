@@ -89,7 +89,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
-  if (op === 'chain_start') allowed = [...allowed, ...['tabTitle', 'startCommand', 'tags', 'own'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'chain_start') allowed = [...allowed, ...['tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'chain_start') allowed = [...allowed, ...['childModel', 'childThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
@@ -102,7 +102,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (key === 'id' || key === 'chain') { if (!safe_id(v)) invalid(); }
     else if (key === 'steps') { if (!Array.isArray(v) || v.length < 2 || !v.every(step => Array.isArray(step) && step.length && step.every(safe_id)) || v.flat().length > 1000 || new Set(v.flat()).size !== v.flat().length) invalid(); }
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
-    else if (key === 'own') { if (!Array.isArray(v) || v.length > 1000 || !v.every(ownLaunch)) invalid(); }
+    else if (key === 'own') { if (!Array.isArray(v) || v.length > 5000 || !v.every(ownLaunch)) invalid(); }
     else if (key === 'tags') { if (!Array.isArray(v) || v.length > 32 || !v.every(wellFormed)) invalid(); }
     else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
@@ -141,7 +141,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty' || op === 'action_command') validate_directory(p.directory);
   if (Object.hasOwn(p, 'tabTitle')) validate_tab_title(p.tabTitle);
   if (Object.hasOwn(p, 'prompt')) validate_start_prompt(p.prompt);
-  for (const own of p.own ?? []) if (Object.hasOwn(own, 'prompt')) validate_start_prompt(own.prompt);
+  if (Object.hasOwn(p, 'ownPrompt')) validate_start_prompt(p.ownPrompt);
   if (Object.hasOwn(p, 'startCommand') && (!p.handoff || Object.hasOwn(p, 'live') || Object.hasOwn(p, 'prompt') || !validPromptName(p.startCommand))) invalid();
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
@@ -149,13 +149,12 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
-// A task's own launch options, for when a chain starts it.
+// A task's own launch options, for when a chain starts it. Their shared start prompt is `ownPrompt`.
 const ownLaunch = (v: any) => isObject(v) && safe_id(v.id) && typeof v.created === 'string' && wellFormed(v.created) && Object.entries(v).every(([key, value]) =>
   key === 'id' || key === 'created' || (key === 'piLaunch' ? value === true
     : key === 'launchModel' || key === 'childModel' ? validLaunchModel(value)
     : key === 'launchThinking' || key === 'childThinking' ? validLaunchThinking(value)
-    : key === 'startCommand' ? !Object.hasOwn(v, 'prompt') && validPromptName(value)
-    : key === 'prompt' && wellFormed(value)));
+    : key === 'startCommand' && validPromptName(value)));
 const deferral = (v: any) => isObject(v) && exact(v, ['id', 'created', 'event']) && safe_id(v.id) && wellFormed(v.created) && (v.event === null || wellFormed(v.event));
 const wellFormed = (value: unknown) => typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value);
 const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, string[]] => {
@@ -186,7 +185,7 @@ async function startChained(store: Store, p: Record<string, any>) {
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
     if (store.transition_with_revision(note.id, 'start', { expected_states: new Set(['active']), expected_updated_at: note.updated_at }) === null) conflict();
     const own = p.own?.find((entry: any) => entry.id === Number(note.id) && entry.created === note.created_at);
-    await launchTask(store.get(note.id), directory, own ? { command: p.command, tabTitle: p.tabTitle, ...own } : p, p.handoff);
+    await launchTask(store.get(note.id), directory, own ? { command: p.command, tabTitle: p.tabTitle, ...(!own.startCommand && { prompt: p.ownPrompt }), ...own } : p, p.handoff);
     return { changed: true, id: note.id };
   } catch (error) {
     if (!(error instanceof NoteError)) throw error;

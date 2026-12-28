@@ -786,8 +786,8 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   const [before, own] = [Number((await call('add', { text: 'Before', tag: null })).id), Number((await call('add', { text: 'Own options', tag: 'work' })).id)];
   await call('save_chain', { steps: [[before], [own]] }); await done(before, 'active');
   const { created_at: created } = (await call('snapshot', { view: 'active' })).notes.find((n: any) => Number(n.id) === own);
-  assert.deepEqual(await call('chain_start', { ...start, own: [{ id: own, created, launchThinking: 'high', piLaunch: true }] }), { changed: true, id: BigInt(own) });
-  assert.match(launches().at(-1)!, /:--thinking :high/); assert.doesNotMatch(launches().at(-1)!, /--model|PI_CHILD_LAUNCH/);
+  assert.deepEqual(await call('chain_start', { ...start, own: [{ id: own, created, launchThinking: 'high', piLaunch: true }], ownPrompt: 'Own prompt' }), { changed: true, id: BigInt(own) });
+  assert.match(launches().at(-1)!, /:--thinking :high/); assert.match(launches().at(-1)!, /Own prompt/); assert.doesNotMatch(launches().at(-1)!, /--model|PI_CHILD_LAUNCH/);
 });
 test('an uncertain chained launch stays in progress and is never repeated', async () => {
   const bin = join(root, 'bin'); mkdirSync(bin);

@@ -45,7 +45,7 @@ const workerOptions = {
   childThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
 const ownLaunch: Record<string, (v: unknown) => boolean> = { ...workerOptions, id, created: v => str(v, 128),
-  prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v), startCommand: v => v === undefined || validPromptName(v),
+  startCommand: v => v === undefined || validPromptName(v),
   piLaunch: v => v === undefined || v === true, launchModel: workerOptions.childModel, launchThinking: workerOptions.childThinking };
 const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Object.hasOwn(v, 'created') &&
   Object.entries(v).every(([key, option]) => Object.hasOwn(ownLaunch, key) && ownLaunch[key](option));
@@ -84,7 +84,8 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     tags: v => v === undefined || Array.isArray(v) && v.length <= CUSTOM_ACTION_LIMITS.tags && v.every(tag => str(tag, 256)),
-    own: v => v === undefined || Array.isArray(v) && v.length <= 1000 && v.every(validOwnLaunch) },
+    own: v => v === undefined || Array.isArray(v) && v.length <= TASK_LAUNCH_LIMIT && v.every(validOwnLaunch),
+    ownPrompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },

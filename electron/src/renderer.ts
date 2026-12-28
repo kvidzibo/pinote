@@ -3388,7 +3388,8 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       break;
     }
     case 'resume': await resumeSession(task); break;
-    case 'launch': launchMenu({ values: () => taskLaunch(task), set: options => setTaskLaunch(task, options) }); break;
+    // A closed editor may still be saving the options picked there.
+    case 'launch': await closedEdits.get(task.id); launchMenu({ values: () => taskLaunch(task), set: options => setTaskLaunch(task, options) }); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
@@ -3680,7 +3681,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     queuedLaunch = options; retain(); check();
     if (autosave() && !paused) void track(save());
   } }));
-  launchButton.classList.add('edit-launch'); launchButton.setAttribute('aria-haspopup', 'dialog'); launchButton.hidden = !!task.agent_status;
+  launchButton.setAttribute('aria-haspopup', 'dialog'); launchButton.hidden = !!task.agent_status;
   header.insertBefore(tagControl, header.lastChild); header.insertBefore(launchButton, header.lastChild);
   const footer = el('div', undefined, 'edit-footer');
   const feedback = el('div', undefined, 'edit-feedback');

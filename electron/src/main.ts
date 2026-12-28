@@ -543,11 +543,11 @@ async function boot() {
     const own = (saved.taskLaunch ? chainNotes.chainTasks() : []).flatMap(id => {
       const created = saved.taskLaunch![id]?.created;
       if (created === undefined) return [];
-      const { command: _shared, ...options } = resolved(launchSelection(id, created, saved));
+      const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
       return [{ id, created, ...options }];
     });
     return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
-      handoff: action.handoff, ...resolved(saved), ...(own.length && { own }), ...(action.tags && { tags: action.tags }),
+      handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
@@ -859,7 +859,6 @@ async function boot() {
       const tabTitle = state.kittyTabTitle, launch = launchSelection(settled.launchTask, settled.created), options = actionOptions(action, launch);
       const own = settled.launchTask === undefined ? undefined : state.taskLaunch?.[settled.launchTask];
       if (own?.created === settled.created) log(`Task launch uses its own options: ${Object.keys(own.options).join(', ')}`);
-      if (closing) throw new Error('Invalid action');
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...workerOptions(action, launch), ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };

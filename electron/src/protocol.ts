@@ -66,8 +66,8 @@ export type Operations = {
   // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
   chain_start: { params: LaunchOptions & ChildWorkerOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[];
-    /** Tasks with their own launch options: the ones they start with, in place of the shared ones. */
-    own?: (LaunchOptions & ChildWorkerOptions & { id: number; created: string; prompt?: string; startCommand?: string; piLaunch?: boolean })[] }; result: Mutation & { error?: string } };
+    /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
+    own?: (LaunchOptions & ChildWorkerOptions & { id: number; created: string; startCommand?: string; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
