@@ -1128,7 +1128,7 @@ try {
     await page.keyboard.press('End'); await focusReturns(bar.getByRole('button',{name:'Remove to archive',exact:true}));
     await page.keyboard.press('ArrowRight'); await focusReturns(bar.getByRole('button',{name:'Edit text…',exact:true}));
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Home');
-    for(let i=0;i<7;i++) await page.keyboard.press('ArrowRight');
+    for(let i=0;i<8;i++) await page.keyboard.press('ArrowRight');
     await focusReturns(bar.getByRole('button',{name:'Copy note',exact:true})); await page.keyboard.press('Enter');
     const expectedCopy=call('snapshot',{view:'active'}).notes.find(n=>n.id===first).text;
     await expectClipboard(expectedCopy);
@@ -1239,7 +1239,7 @@ try {
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','link','resume','delegate','copy','duplicate','export','preview','archive'];
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
     const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start')},
@@ -1378,7 +1378,7 @@ try {
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
-    const customMenu=['edit','schedule','start','tag','done','copy','kitty','link','resume','delegate','duplicate','export','preview','archive'];
+    const customMenu=['edit','schedule','start','tag','done','copy','kitty','launch','link','resume','delegate','duplicate','export','preview','archive'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
