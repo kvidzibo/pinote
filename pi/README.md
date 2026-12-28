@@ -275,8 +275,9 @@ disable autostart. A handoff that omits `prompt` only selects the task.
 ### Start with a Pi command
 
 Electron’s **Start command** picker (desktop 0.118.0+, pi-note 0.113.0+)
-overrides the last-line command, autostart and draft on each fresh **Start
-in Kitty**, unless you change the [Start priority](#start-priority). It runs the selected personal prompt template without arguments
+overrides the last-line command, autostart and draft on each fresh **Add and
+start in Kitty**, and on every **Start in Kitty** with **Settings → Kitty → Use
+launch options for every start** on, unless you change the [Start priority](#start-priority). It runs the selected personal prompt template without arguments
 and keeps the full task text. If the template is unavailable or shadowed,
 Pi warns instead of running a different command. Right-click the picker or
 choose **None** to return to the behavior below.
@@ -363,8 +364,9 @@ or adding command instructions to the prompt. Both modes use the local
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
 The CLI prefix runs the packaged Node client through a private Unix socket in
-a temporary directory. Pi closes it when the session stops. Commands require
-the matching Pi session ID during a run. Writes to a selected task require
+a temporary directory, which Pi's shell passes on in its environment. The
+prefix stays the same after a reload or resume, so the prompt cache survives.
+Pi closes the socket when the session stops. Commands require the matching Pi session ID during a run. Writes to a selected task require
 its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
 reply is lost, check the task before retrying. Run it without arguments or with

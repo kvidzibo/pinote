@@ -375,7 +375,9 @@ cursor: close the desktop and back up or reset this state before restarting.
 **Intake.** Monitoring needs no open Pi session; it pauses while the desktop is
 closed and catches up on the next start. History is read after `notes.db`
 changes and at least once a minute, at most 25 rows per tick, and superseded
-pending changes are coalesced. A due check that sees a different autosaved
+pending changes are coalesced. Enabling a watcher or changing its settings
+reads history from the start; the bundled PR watchers instead check the PRs of
+open tasks and continue from the latest event. A due check that sees a different autosaved
 value waits for the original value to return or a committed change to replace
 the job. This is a **current-field automation API, not a
 lossless audit hook**: intermediate values may never reach the script. A

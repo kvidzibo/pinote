@@ -194,8 +194,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     assert.ok(!validState({ ...initialState(), clearedLaunch }));
   for (const kittyStartCommand of [null, false, '', '/go', 'go arg', 'x'.repeat(129)])
     assert.ok(!validState({ ...initialState(), kittyStartCommand }));
-  assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}', kittyDuplicateOpen: true }));
+  assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}', kittyDuplicateOpen: true, kittyLaunchOptions: true }));
   assert.ok(!validState({ ...initialState(), kittyDuplicateOpen: 'yes' }));
+  assert.ok(!validState({ ...initialState(), kittyLaunchOptions: 'yes' }));
   for (const kittyStartPrompt of ['', 'Check scope\n\tthen wait 🌱', '🌱'.repeat(4000)]) assert.ok(validState({ ...initialState(), kittyStartPrompt }));
   assert.ok(validState({ ...initialState(), tagBaseFolder: '/home/me/projects' }));
   assert.ok(validState({ ...initialState(), exportFolder: '/home/me/notes' }));

@@ -69,6 +69,18 @@ export function notesVersion() {
       return new Map(db.prepare(`SELECT note_id,launch_id FROM agent_dispatches
         WHERE manager_session<>'' AND pi_session_id IS NOT NULL`).all().map(row => [Number(row.note_id), String(row.launch_id)]));
     },
+    /** The last event and each open task's committed fields; undefined means the caller must read history.
+     * Editor drafts are left out: undoing one emits no event. */
+    openFields() {
+      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return;
+      // Read first, so that a change committed in between is delivered again rather than missed.
+      const cursor = Number(db.prepare('SELECT COALESCE(MAX(id),0) AS id FROM events').get()!.id);
+      const tasks = db.prepare(`SELECT e.id,e.note_id,f.value FROM notes n
+        JOIN events e ON e.id=(SELECT MAX(id) FROM events WHERE note_id=n.id)
+        JOIN field_versions f ON f.id=e.fields_id WHERE n.state IN ('active','in_progress') ORDER BY e.id`).all()
+        .map(row => ({ eventId: Number(row.id), taskId: Number(row.note_id), fields: JSON.parse(String(row.value)) as Record<string, string | string[]> }));
+      return { cursor, tasks };
+    },
     // Read only the fields needed to check the gate, never the private report.
     // Wait for any editor draft to be checkpointed before freezing it for review.
     pendingReviews() {

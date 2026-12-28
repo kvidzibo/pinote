@@ -43,15 +43,22 @@ export async function sessionCli(pi: ExtensionAPI, ctx: ExtensionContext, curren
       }
     });
   });
-  const close = () => server.close(() => {
-    try { rmdirSync(directory); } catch { /* Never remove other files. */ }
-  });
+  // The prompt only names the packaged client, so it stays identical across
+  // reloads and resumes. Shell commands inherit the private socket path instead.
+  const variable = 'PINOTE_CLI_' + Buffer.from(session).toString('hex');
+  const close = () => {
+    if (process.env[variable] === path) delete process.env[variable];
+    server.close(() => {
+      try { rmdirSync(directory); } catch { /* Never remove other files. */ }
+    });
+  };
   try {
     server.listen(path);
     await once(server, 'listening');
   } catch (error) { close(); throw error; }
   if (current.signal.aborted) { close(); return; }
   server.unref();
+  process.env[variable] = path;
   current.signal.addEventListener('abort', close, { once: true });
-  return `node '${client.replaceAll("'", "'\\''")}' ${path}`;
+  return `node '${client.replaceAll("'", "'\\''")}'`;
 }

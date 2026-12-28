@@ -22,7 +22,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -488,17 +488,19 @@ async function boot() {
   };
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Expansion stays in the backend, with the checked task revision.
-  const actionOptions = (action: CustomAction) => {
+  // Start in Kitty on an existing task uses the launch options only when Settings → Kitty says so.
+  const actionOptions = (action: CustomAction, fromComposer = false) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
-    const startCommand = start && action.mode === 'kitty' && action.handoff ? state.kittyStartCommand : undefined;
-    const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(state.launchModel || state.launchThinking);
+    const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || state.kittyLaunchOptions ? state : {};
+    const startCommand = start && action.mode === 'kitty' && action.handoff ? kittyStartCommand : undefined;
+    const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(launchModel || launchThinking);
     const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? state.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     return {
       command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
       ...(piLaunch && { piLaunch }),
-      ...(state.launchModel && (piLaunch || model) && { launchModel: state.launchModel }),
-      ...(state.launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking: state.launchThinking }),
+      ...(launchModel && (piLaunch || model) && { launchModel }),
+      ...(launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking }),
     };
   };
   // Remember the saved path even when it is unavailable and a native pick is needed.
@@ -765,7 +767,7 @@ async function boot() {
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },
-    'run-action': async (_event, id: unknown, target: unknown) => {
+    'run-action': async (_event, id: unknown, target: unknown, fromComposer: unknown) => {
       if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.
       const task = (target as { id: number }).id, settled = actionFolders.get(task);
@@ -781,7 +783,7 @@ async function boot() {
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
-      const tabTitle = state.kittyTabTitle, options = await actionOptions(action);
+      const tabTitle = state.kittyTabTitle, options = await actionOptions(action, fromComposer === true);
       if (closing) throw new Error('Invalid action');
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });

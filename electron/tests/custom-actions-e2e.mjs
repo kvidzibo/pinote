@@ -240,6 +240,10 @@ try {
   // Model, thinking and command share one menu beside Start in Kitty.
   const launchOptions = page.getByRole('button',{name:'Launch options',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
   assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
+  for (const half of ['#add-start','#launch-options']) {
+    await page.locator(half).hover();
+    assert.deepEqual(await page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).backgroundColor)),['rgb(55, 65, 81)','rgb(55, 65, 81)'],`Hovering ${half} highlights both halves`);
+  }
   await launchOptions.click();
   await launchModel.click();
   const models = page.getByRole('dialog',{name:'Launch model',exact:true});
@@ -257,6 +261,10 @@ try {
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
+  // Start in Kitty and its options look like one button.
+  const splitColours = () => page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }));
+  const splitIs = async (background,border,message) => assert.deepEqual(await splitColours(),[[background,border],[background,border]],message);
+  await splitIs('rgb(53, 76, 107)','rgb(137, 180, 250)','Chosen options colour both halves');
   // A custom toolbar may still show the separate pickers.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
   for (const name of ['Start command','Launch model','Launch thinking']) await page.getByLabel(`Show ${name} in the toolbar`,{exact:true}).setChecked(true);
@@ -293,11 +301,11 @@ try {
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(shipped.slice(-5),[`:${join(bin,'pi')}`,':--model',':example/org/astra',':--thinking',':low']);
+  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`,'Without the setting, an existing task starts without the launch options');
   assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
   const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
-  assert.equal(shippedRequest.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
-  assert.equal(shippedRequest.startCommand,'review');
+  assert.equal(shippedRequest.startCommand,undefined);
+  assert.match(shippedRequest.prompt,/^Ticket T-1; hidden: /);
   assert.equal(current().text,'Run me');
 
   // Add and start: the draft becomes a task in progress with a Kitty tab; an empty draft adds nothing.
@@ -321,7 +329,13 @@ try {
   assert.deepEqual([direct.state,direct.tag,direct.agent_status??null],['in_progress','work',null]);
   const directLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
   assert.equal(directLaunch.length,1);
-  assert.equal(JSON.parse(directLaunch[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,direct.id);
+  const withOptions = (args,id) => {
+    const request = JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
+    assert.deepEqual(args.slice(-5),[`:${join(bin,'pi')}`,':--model',':example/org/astra',':--thinking',':low']);
+    assert.deepEqual([request.task_id,request.startCommand],[id,'review']);
+    assert.equal(request.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
+  };
+  withOptions(directLaunch[0],direct.id);
   assert.equal(await draft.textContent(),'Add a task…');
   // A right-click makes Enter add and start, also after a restart; another returns Enter to only adding.
   const launches = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(line=>line.includes('"launch"')).length;
@@ -340,6 +354,7 @@ try {
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'true');
   assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
+  await splitIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours both halves');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
   assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the right-click');
   assert.equal(tasks().length,beforeToggle,'A right-click adds nothing');
@@ -373,20 +388,34 @@ try {
   assert.equal((await enter('Only added with Enter')).state,'active');
   assert.equal(await launches(),1,'Only one Enter started a task');
   await until(async()=>(await saved()).enterStarts===false,'The cleared Enter choice is saved');
-  // Hiding the button turns the choice off for good.
+  const setKitty = async (label,on,key) => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+    const toggle = kittyPane.getByRole('checkbox',{name:label,exact:true});
+    await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
+    assert.equal(await toggle.isChecked(),!on); await toggle.setChecked(on);
+    await until(async()=>!!(await saved())[key]===on,`${label} is saved`);
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  };
+  // The choice is also in Settings, so it stays while the button is hidden.
   await addStart.click({button:'right'});
   const showAddStart = async shown => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
     await page.getByLabel('Show Add and start in Kitty in the toolbar',{exact:true}).setChecked(shown);
     await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
-    assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds · Shift+Enter newline');
     await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   };
   await showAddStart(false);
+  assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
+  await draft.focus(); assert.deepEqual(await editorColours(),green,'The editor stays green with the button hidden');
+  await setKitty('Enter adds and starts',false,'enterStarts');
+  assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds · Shift+Enter newline');
   assert.equal((await enter('Added with the button hidden')).state,'active');
   await showAddStart(true);
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   assert.equal(await launches(),1);
+  await setKitty('Enter adds and starts',true,'enterStarts');
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await setKitty('Enter adds and starts',false,'enterStarts');
   // Another client's edit right after the add is not launched.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
@@ -410,6 +439,12 @@ try {
   assert.equal(tasks().find(note=>note.id===raced.id).state,'active');
   assert.equal(await readFile(kittyLog,'utf8'),'');
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+
+  // With the setting on, an existing task starts with the launch options too.
+  await setKitty('Use launch options for every start',true,'kittyLaunchOptions');
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
+  withOptions((await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch')),task.id);
 
   // The model and command can have different last-used thinking levels.
   await startCommand.click();
