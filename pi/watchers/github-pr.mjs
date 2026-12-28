@@ -176,17 +176,19 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   if (manager) metadata.observation = observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
   if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...metadata, display: { strikethrough: false, color: 'accent' } };
   if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...metadata, display: { strikethrough: false, color: 'muted' } };
-  const conflict = pr.mergeable === 'CONFLICTING';
   const failed = checks.filter((check) => check.failed);
+  const alertKey = (state) => `pr:${owner}/${repo}:${number}:${createHash('sha256').update(JSON.stringify([
+    pr.headRefOid.toLowerCase(), state,
+    failed.map((check) => JSON.stringify(check.fingerprint)).sort(),
+  ])).digest('hex')}`;
+  const previous = event.previousResult?.items ? event.previousResult.items.find((item) => item.url === url) : event.previousResult;
+  // GitHub reports UNKNOWN while it recalculates: that is no recovery from the same conflict on the same commit.
+  const conflict = pr.mergeable === 'CONFLICTING' || pr.mergeable === 'UNKNOWN' && previous?.notification?.key === alertKey('conflict');
   if (conflict || failed.length) {
     const state = conflict ? 'conflict' : 'failed';
-    const fingerprint = createHash('sha256').update(JSON.stringify([
-      pr.headRefOid.toLowerCase(), state,
-      failed.map((check) => JSON.stringify(check.fingerprint)).sort(),
-    ])).digest('hex');
     return { state, summary: `${summary} ${conflict ? 'has merge conflicts' : 'checks failed'}`,
       ...metadata, display: { strikethrough: false, color: 'error' },
-      notification: { key: `pr:${owner}/${repo}:${number}:${fingerprint}`, message: conflict ? 'PR has merge conflicts' : 'PR checks failed' },
+      notification: { key: alertKey(state), message: conflict ? 'PR has merge conflicts' : 'PR checks failed' },
       recheckAfterSeconds: 60 };
   }
   const result = (pending, text) => ({ state: pending ? 'pending' : 'passing', summary: `${summary} ${text}`,
@@ -194,7 +196,6 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   if (!checks.length && pr.mergeable === 'MERGEABLE') {
     // Checks may not have been queued yet. Only the same empty observation of this head on two consecutive checks means there are none.
     const head = `(head ${pr.headRefOid.toLowerCase().slice(0, 12)})`;
-    const previous = event.previousResult?.items ? event.previousResult.items.find((item) => item.url === url) : event.previousResult;
     const confirmed = [`${summary} awaiting checks ${head}`, `${summary} has no checks ${head}`].includes(previous?.summary);
     return confirmed ? result(false, `has no checks ${head}`) : result(true, `awaiting checks ${head}`);
   }

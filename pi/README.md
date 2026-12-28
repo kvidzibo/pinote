@@ -546,7 +546,8 @@ and Pi shows their results and delivers their alerts.
 - **Forgejo PR** uses configured HTTPS instances and API tokens from the
   desktop's environment.
 - Both trigger the owning Pi worker to investigate and fix failed CI or merge
-  conflicts. Unchanged failures are deduplicated, and busy workers wait until
+  conflicts. Unchanged failures are deduplicated, also while GitHub recalculates
+  mergeability, and busy workers wait until
   idle. Polling normally stops once every PR is closed or merged. If an
   [agent report](../docs/usage.md#interactive-manager) is waiting, closed PRs
   are rechecked in case they reopen. Only confirmed merges release the report;

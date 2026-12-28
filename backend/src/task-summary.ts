@@ -52,7 +52,7 @@ async function conversation(runs: Run[]): Promise<Message[]> {
 }
 
 /** Whether a summary was saved. Runs that finish while the model answers stay unsummarized. */
-export async function summarize(database: string, id: number, model: string): Promise<boolean> {
+export async function summarize(database: string, id: number, model: string, thinking?: string): Promise<boolean> {
   const { runs, reports } = LocalStore.settledRuns(database, id);
   if (!runs.some(run => run.fresh)) return false;
   const finished = Math.max(...runs.map(run => run.finished)), messages = await conversation(runs);
@@ -68,7 +68,7 @@ export async function summarize(database: string, id: number, model: string): Pr
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;
-    try { report = await askModel(model, PROMPT, input, { timeout: 60_000, maxTokens: 800 }); }
+    try { report = await askModel(model, PROMPT, input, { timeout: 60_000, maxTokens: 800, thinking }); }
     catch (error) {
       if ((error as Error).name === 'AbortError') throw error;
       throw new NoteError('The summary model did not answer.'); // Its message can quote the conversation.

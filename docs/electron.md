@@ -346,11 +346,14 @@ last tabs. Settings reopens on the tab used last.
   next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two
   autosaves.
+- **Empty text** is never saved. The editor says so, and autosave continues once
+  you type new text.
 - **Failed saves** pause autosave and offer an explicit retry; unknown outcomes
   need the [recovery acknowledgement](#shared-tasks-separate-ui-state-and-recovery)
   first. If another client changed the task, the editor becomes read-only: close
   it, use **Menu → Recover edit drafts…** to copy or discard your text, then
   reopen the task. Recovered drafts never autosave merely because they are opened.
+  Closing an editor with unsaved changes shows where to recover them.
 
 ### Images
 
@@ -824,7 +827,10 @@ An amber plug marks a started task that no open Pi session has selected: Pi
 was closed, crashed or moved to another task. Click it to resume the task's most
 recently used session, without the picker, with `continue` drafted in an empty
 editor: press Enter to send it. Resuming that session from **Resume in Kitty…**
-drafts it too. This needs pi-note 0.131.0+. The plug disappears once a session has
+drafts it too. This needs pi-note 0.131.0+. If a running Pi still has that session
+open, on another task or none, the plug says so and asks before opening a second
+copy; select the task in that Pi instead. Without a task, this needs pi-note
+0.133.1+. The plug disappears once a session has
 the task again. An idle session still counts as open. The plug needs backend
 0.79.0+ and pi-note 0.118.0+ and tracks interactive sessions only. Restart Pi
 sessions opened before the update. Tasks never opened in a tracked session, and

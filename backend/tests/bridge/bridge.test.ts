@@ -406,7 +406,7 @@ test('snapshot names the last Pi session of started tasks with no live one', asy
   row('two', 2, 1, 2147483647);
   assert.equal(await lost(), undefined, 'a second process ending leaves the first');
   row('one', Date.now() + 60_000, 0);
-  LocalStore.openTask(paths.database, 'two', file, null);
+  LocalStore.openTask(paths.database, 'two', file, undefined);
   assert.equal(await lost(), 'one', 'closing an idle session is not using it');
   store.transition(id, 'reset');
   assert.equal(await lost(), undefined);

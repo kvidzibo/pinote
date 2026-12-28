@@ -2242,6 +2242,12 @@ try {
     assert.ok(await editDialog.isVisible(),'Autosave keeps the editor open');
     await editDialog.getByRole('button',{name:'Undo text edit (Ctrl+Z)',exact:true}).click();
     await saved(); assert.equal(snapshot().text,original,'Undo after autosave writes the reverted source');
+    await text.fill('');
+    await editDialog.getByText('Not saved — text is empty',{exact:true}).waitFor();
+    await page.waitForTimeout(900);
+    assert.equal(snapshot().text,original,'Cleared text is not saved');
+    await text.fill('Rewritten after clearing');
+    await saved(); assert.equal(snapshot().text,'Rewritten after clearing','Autosave continues after the text was cleared');
     const delayedEditReady=async value=>{
       for(let i=0;i<200;i++) {
         if(await readFile(editMarker,'utf8').catch(()=>null)===value) return;
@@ -2268,7 +2274,9 @@ try {
     assert.equal(snapshot().text,'Newer typing during save','Failed edits must never replay on a later poll');
     assert.equal(snapshot().tag,null);
     assert.equal((await page.evaluate(()=>window.pinote.loadState())).edits[String(added.id)].pendingTag,'Work','The tag accepted during an in-flight failed write must be retained');
+    await page.getByRole('button',{name:'Dismiss notice',exact:true}).evaluate(node=>node.click());
     await page.keyboard.press('Escape'); await editDialog.waitFor({state:'detached'});
+    await page.getByText(/^Editor closed with unsaved local changes/).waitFor();
     await selectTaskAction(page, added.id, 'Edit text…');
     await editDialog.getByRole('button',{name:'Change tag: Work (not saved)',exact:true}).waitFor();
     await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
