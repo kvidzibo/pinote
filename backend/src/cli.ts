@@ -369,7 +369,9 @@ async function checkWithModel(args: Arguments, database: string, decision: Decis
   } catch (error) {
     // A failed command's message repeats its arguments; its stderr has the cause. An abort's cause tells a timeout from a cancellation.
     const { stderr, cause, message } = error as Error & { stderr?: string };
-    decision.error = (stderr?.trim() || (cause instanceof Error ? cause.message : message)).slice(0, 2000);
+    // Long tokens mixing letters and digits may be credentials.
+    decision.error = (stderr?.trim() || (cause instanceof Error ? cause.message : message))
+      .replace(/(?=[\w~+=-]*\d)(?=[\w~+=-]*[a-z])[\w~+=-]{20,}/gi, '[redacted]').slice(0, 2000);
     checkCancelled();
     // Without details: a failed command's message includes its arguments and output.
     log('warning', 'The decision model gave no answer; listing the open notes instead.');
@@ -569,7 +571,8 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
     try {
       if (needsLock) store.activate_due();
       else if (!['events', 'field-events', 'task-events'].includes(args.command) && store.has_due()) await withDisplayLock(paths, true, () => { store.activate_due(); });
-      if (compares && !(args.request_id && store.has_follow_up_request(args.request_id))) {
+      const replay = !!args.request_id && store.has_follow_up_request(args.request_id);
+      if (compares && !replay) {
         const open = openNotes(store, args.tag === undefined ? null : explicitTag(args.tag));
         // A verdict counts only while the notes it compared are unchanged. Every writer needs the lock held here.
         const verdict = open && check?.notes === jsonStringify(open.notes) ? check.verdict : undefined;
@@ -579,7 +582,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
       switch (args.command) {
         case 'agent': {
           const id = execute_agent(args, store, paths.database);
-          if (args.agent_action === 'create') Object.assign(decision, { outcome: 'created', created_id: id });
+          if (args.agent_action === 'create') Object.assign(decision, { outcome: replay ? 'already_created' : 'created', created_id: id });
           break;
         }
         case 'chain': execute_chain(args, store); break;

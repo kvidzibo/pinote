@@ -81,15 +81,20 @@ test('each decision is logged with its request, raw answer and outcome', t => {
   assert.equal(statSync(log).mode & 0o777, 0o600);
   f.answer('no idea'); f.cli(...create);
   assert.deepEqual([last().response, last().outcome, last().verdict], ['no idea', 'check_open_notes', undefined]); assert.ok(last().error);
-  f.answer('', 'echo "No API key" >&2; exit 1'); f.cli(...create);
-  assert.deepEqual([last().error, last().outcome], ['No API key', 'check_open_notes']);
+  f.answer('', 'echo "Bad key sk-abcdefgh1234567890XYZ" >&2; exit 1'); f.cli(...create);
+  assert.deepEqual([last().error, last().outcome], ['Bad key [redacted]', 'check_open_notes']);
+  writeFileSync(join(f.agent, 'models.json'), '{"apiKey": sk-secret}'); f.cli(...create); rmSync(join(f.agent, 'models.json'));
+  assert.equal(last().error, 'Invalid models.json.');
   f.answer('{"decision":"unique","task_id":null}'); f.ok(...create);
   assert.deepEqual([last().outcome, last().created_id], ['created', 3]);
   f.ok('add', '--checked', 'Anyway');
   assert.deepEqual([last().checked, last().input.new_task, last().outcome, last().created_id], [true, 'Anyway', 'created', 4]);
+  const retried = ['agent', 'create', '--checked', '--text=Next', '--tag=Docs', '--follow-up-to=1', '--request-id', randomUUID()];
+  f.ok(...retried); assert.equal(last().outcome, 'created'); f.ok(...retried); assert.equal(last().outcome, 'already_created');
   const lines = () => readFileSync(log, 'utf8').split('\n').length, before = lines();
   f.person('add', '--json', 'Mine'); assert.equal(lines(), before, 'Only agents are checked');
-  rmSync(log); mkdirSync(log); f.ok('add', '--checked', 'Unwritable log');
+  rmSync(log); mkdirSync(log); assert.match(f.cli('add', '--checked', 'Unwritable log').stderr, /Could not log a decision/);
+  assert.equal(f.count(), 7);
 });
 test('a local model is asked only while llama.cpp has it loaded', async t => {
   const f = modelFixture(t), saved = { ...process.env };

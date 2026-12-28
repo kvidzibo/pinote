@@ -35,9 +35,12 @@ function configuredUrl(model: string): string | undefined {
   try { raw = readFileSync(join(getAgentDir(), 'models.json'), 'utf8'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
   // Like Pi, allow // comments and trailing commas.
-  const config: unknown = JSON.parse(raw.replace(/^\uFEFF/, '')
-    .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, part => part[0] === '"' ? part : '')
-    .replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (part, tail) => tail ?? (part[0] === '"' ? part : '')));
+  let config: unknown;
+  try {
+    config = JSON.parse(raw.replace(/^\uFEFF/, '')
+      .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, part => part[0] === '"' ? part : '')
+      .replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (part, tail) => tail ?? (part[0] === '"' ? part : '')));
+  } catch { throw new Error('Invalid models.json.'); } // The parser's message can quote an API key.
   const slash = model.indexOf('/'), id = model.slice(slash + 1);
   const providers = record(config) && record(config.providers) ? config.providers : {}, provider = providers[model.slice(0, slash)];
   if (!record(provider)) return undefined;

@@ -146,8 +146,14 @@ function appendRotated(path: string, line: string, limit: number): void {
 /** Keeps an automated decision with its input and result for debugging and evals. Unlike app.log, it holds task text. */
 export function logDecision(decision: object): void {
   if (!logPaths) return;
+  let lock: DatabaseSync | undefined;
   try {
-    const path = join(logPaths.state, 'decisions.jsonl');
+    const path = join(logPaths.state, 'decisions.jsonl'), lockPath = join(logPaths.state, 'decisions.lock');
+    // Agents check in parallel without the display lock; two rotations at once would lose lines.
+    privateFile(lockPath); lock = new DatabaseSync(lockPath); lock.exec('PRAGMA busy_timeout=2000; BEGIN EXCLUSIVE');
     privateFile(path); appendRotated(path, `${jsonStringify({ time: new Date().toISOString(), ...decision })}\n`, 10_000_000);
-  } catch (error) { log('warning', `Could not log a decision: ${(error as Error).message}`); }
+  } catch (error) {
+    // The note may be saved already, so this must not fail the command; app.log may be unwritable for the same reason.
+    process.stderr.write(`WARNING: Could not log a decision: ${(error as Error).message}\n`);
+  } finally { lock?.close(); }
 }
