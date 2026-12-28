@@ -103,21 +103,22 @@ const SNAP_QUESTIONS = {
 };
 /** Asks SubQ Snap, which picks from given options instead of writing text. The key is only ever read from the environment. */
 async function askSnap(id: string, text: string, related: bigint[], notes: OpenNote[], signal: AbortSignal, trace: Record<string, unknown>): Promise<Verdict> {
-  trace.prompt = SNAP_QUESTIONS;
+  const state = { new_task: { quoted_text: text }, related_ids: related, open_tasks: notes };
+  // A choice needs at least two options.
+  const questions = { ...SNAP_QUESTIONS, ...notes.length > 1 && { match: { type: 'choice', instructions: SNAP_DATA + ' Which open task would do the most of new_task?',
+    criteria: Object.fromEntries(notes.map(({ id, title }) => [String(id), title])) } } };
+  Object.assign(trace, { prompt: questions, input: state });
   const key = process.env.SUBQ_API_KEY;
   if (!key) throw new Error('SUBQ_API_KEY is not set.');
-  const reply = await read('https://api.subq.ai/v1/systemone', signal, { model: id, store: false,
-    state: { new_task: { quoted_text: text }, related_ids: related, open_tasks: notes },
-    // A choice needs at least two options.
-    questions: { ...SNAP_QUESTIONS, ...notes.length > 1 && { match: { type: 'choice', instructions: SNAP_DATA + ' Which open task would do the most of new_task?',
-      criteria: Object.fromEntries(notes.map(({ id, title }) => [String(id), title])) } } },
-  }, { authorization: `Bearer ${key}` });
+  // fetch would quote an invalid header, and so the key, in its error.
+  if (!/^[\x21-\x7e]+$/.test(key)) throw new Error('SUBQ_API_KEY is invalid.');
+  const reply = await read('https://api.subq.ai/v1/systemone', signal, { model: id, store: false, state, questions }, { authorization: `Bearer ${key}` });
   const { answers, usage } = record(reply) ? reply : {};
   Object.assign(trace, { response: JSON.stringify(answers), usage });
   const { decision, guard, match } = record(answers) ? answers : {};
   if (!record(decision) || !record(guard) || typeof guard.noul !== 'number') throw new Error('Invalid answer.');
   if (guard.noul >= 0.5) throw new Error('A task may contain text meant to steer the check.');
-  const closest = notes.length > 1 ? Number(record(match) ? match.choice : undefined) : notes[0]?.id;
+  const closest = notes.length > 1 ? notes.find(note => record(match) && match.choice === String(note.id))?.id : notes[0]?.id;
   return parseVerdict(jsonStringify({ decision: decision.choice, task_id: decision.choice === 'unique' ? null : closest }), notes);
 }
 function parseVerdict(output: string, notes: OpenNote[]): Verdict {
