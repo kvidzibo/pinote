@@ -169,7 +169,7 @@ export class LocalStore {
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
       CREATE INDEX IF NOT EXISTS task_run ON task_runs(task_id);
-      CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT);`);
+      CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);`);
   }
 
   private static path(database: string, create: boolean) {
@@ -266,21 +266,29 @@ export class LocalStore {
     return runs;
   }
 
-  // A task's settled runs, marking those since its last summary, and that summary's text.
+  // A task's settled runs, marking those since its last summary, and the texts a summary may have left on the task.
   static settledRuns(database: string, task: number) {
     const store = LocalStore.open(database);
     try {
-      const last = store?.db.prepare('SELECT finished,report FROM task_summaries WHERE task_id=?').get(task);
+      const last = store?.db.prepare('SELECT finished,report,previous FROM task_summaries WHERE task_id=?').get(task);
       const rows = store?.db.prepare('SELECT file,started,finished FROM task_runs WHERE task_id=? AND finished IS NOT NULL').all(task) ?? [];
-      return { report: (last?.report ?? null) as string | null, runs: rows.map(row => ({ file: String(row.file), started: Number(row.started),
+      return { reports: [last?.report, last?.previous], runs: rows.map(row => ({ file: String(row.file), started: Number(row.started),
         finished: Number(row.finished), fresh: Number(row.finished) > Number(last?.finished ?? 0) })) };
     } finally { store?.close(); }
   }
-  static summarized(database: string, task: number, finished: number, report: string | null) {
+  // Noted before the task gets the summary, so an interrupted save is not mistaken for a worker's report.
+  static summarizing(database: string, task: number, report: string, previous: string | null) {
     const store = LocalStore.open(database);
     try {
-      store?.write(() => store.db.prepare(`INSERT INTO task_summaries VALUES(?,?,?)
-        ON CONFLICT(task_id) DO UPDATE SET finished=max(finished,excluded.finished),report=excluded.report`).run(task, finished, report));
+      store?.write(() => store.db.prepare(`INSERT INTO task_summaries VALUES(?,0,?,?)
+        ON CONFLICT(task_id) DO UPDATE SET report=excluded.report,previous=excluded.previous`).run(task, report, previous));
+    } finally { store?.close(); }
+  }
+  static summarized(database: string, task: number, finished: number) {
+    const store = LocalStore.open(database);
+    try {
+      store?.write(() => store.db.prepare(`INSERT INTO task_summaries(task_id,finished) VALUES(?,?)
+        ON CONFLICT(task_id) DO UPDATE SET finished=max(finished,excluded.finished)`).run(task, finished));
     } finally { store?.close(); }
   }
 

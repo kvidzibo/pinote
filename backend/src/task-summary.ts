@@ -53,10 +53,10 @@ async function conversation(runs: Run[]): Promise<Message[]> {
 
 /** Whether a summary was saved. Runs that finish while the model answers stay unsummarized. */
 export async function summarize(database: string, id: number, model: string): Promise<boolean> {
-  const { runs, report: previous } = LocalStore.settledRuns(database, id);
+  const { runs, reports } = LocalStore.settledRuns(database, id);
   if (!runs.some(run => run.fresh)) return false;
   const finished = Math.max(...runs.map(run => run.finished)), messages = await conversation(runs);
-  let saved = false, latest = previous;
+  let saved = false;
   if (messages.some(message => message.from === 'agent')) {
     const read = new Store(database, { timeout: 1, readOnly: true });
     let input: string, replaced: string | null;
@@ -64,7 +64,7 @@ export async function summarize(database: string, id: number, model: string): Pr
       const note = read.get(BigInt(id));
       if (note.agent_status) return false;
       replaced = note.agent_report;
-      if (replaced !== null && replaced !== previous) { LocalStore.summarized(database, id, finished, previous); return false; } // A worker's report stays.
+      if (replaced !== null && !reports.includes(replaced)) { LocalStore.summarized(database, id, finished); return false; } // A worker's report stays.
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;
@@ -75,11 +75,11 @@ export async function summarize(database: string, id: number, model: string): Pr
     }
     try { report = validate_text(report); } catch { report = ''; }
     if (!report || report.length > MAX_REPORT) throw new NoteError('The summary model gave an unusable answer.');
+    LocalStore.summarizing(database, id, report, replaced);
     const store = new Store(database, { timeout: 2 });
     try { saved = store.setSummary(BigInt(id), report, replaced); } finally { store.close(); }
     if (!saved) return false;
-    latest = report;
   }
-  LocalStore.summarized(database, id, finished, latest);
+  LocalStore.summarized(database, id, finished);
   return saved;
 }

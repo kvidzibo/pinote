@@ -186,9 +186,10 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
   let running = false, run: OrdinaryRun & { entries: number } | undefined;
-  const writeRun = (record: OrdinaryRun, retries = 40) => {
+  const writeRun = (record: OrdinaryRun, retries = 300) => {
+    // Keep trying for ten minutes: a run without its end would count as still working.
     try { LocalStore.recordRun(database(), record); }
-    catch { if (retries) setTimeout(() => writeRun(record, retries - 1), 250).unref(); }
+    catch { if (retries) setTimeout(() => writeRun(record, retries - 1), 2000).unref(); }
   };
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;
