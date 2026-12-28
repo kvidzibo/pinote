@@ -12,6 +12,7 @@ import { FAILURE_CAUSES, recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
 import { LocalStore } from './extension/local-store.ts';
 import { getStateDir } from './config-path.js';
+import { describeFailure } from './failure-cause.ts';
 import { fieldText, type FieldValue } from './field-values.ts';
 
 const exec = promisify(execFile);
@@ -51,7 +52,10 @@ type FieldEvent = z.infer<typeof Event>;
 type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; /** Consecutive failed checks, including failed items. */ failures?: number; checkedAt?: string; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
 export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; causes?: string[]; lastSuccess: string | null; retryAt: string | null };
+/** The scheduler itself failed, rather than one check. `error` comes from describeFailure. */
+export type SchedulerFailureLog = { operation: 'step' | 'task event intake' | 'watcher run'; watcher?: string; watcherId?: string; error: string };
 class FieldHandlerFailure extends Error {}
+class NoteCommandFailure extends Error {}
 export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; stale: boolean };
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
@@ -227,16 +231,15 @@ export class FieldAutomation {
   private taskQueue: { subscription: string; event: TaskEvent }[] = [];
   // Watchers whose last invocation was a task event: field work goes next, so neither backlog starves the other.
   private taskTurn = new Set<string>();
-  private taskEventsFailed = false;
   private noteCommand: string;
   private publishReview?: PublishReview;
   private reviewsDirty = false;
   private changed: () => void;
-  private log: (failure?: WatcherFailureLog) => void;
+  private log: (failure: WatcherFailureLog | SchedulerFailureLog) => void;
   readonly path: string;
   /** Touched by the scheduler's host whenever saved results change; lease renewals do not count. */
   readonly changes: string;
-  private constructor(db: DatabaseSync, path: string, notes: ReturnType<typeof notesVersion>, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
+  private constructor(db: DatabaseSync, path: string, notes: ReturnType<typeof notesVersion>, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure: WatcherFailureLog | SchedulerFailureLog) => void) {
     this.notes = notes;
     this.db = db; this.path = path; this.changes = join(dirname(path), 'changed'); this.configuration = configuration; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
@@ -269,7 +272,7 @@ export class FieldAutomation {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
-  static async open(options: { publishReview?: PublishReview; watchers?: () => FieldWatcher[]; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
+  static async open(options: { publishReview?: PublishReview; watchers?: () => FieldWatcher[]; path?: string; noteCommand?: string; changed?: () => void; log?: (failure: WatcherFailureLog | SchedulerFailureLog) => void } = {}): Promise<FieldAutomation> {
     const notes = notesVersion();
     const namespace = createHash('sha256').update(notes.database).digest('hex').slice(0, 16);
     const path = options.path ?? join(getStateDir(), 'field-events', namespace, 'state.db');
@@ -295,10 +298,16 @@ export class FieldAutomation {
     catch (error) { db.close(); throw error; }
   }
   private async note(args: string[]): Promise<unknown> {
-    const { stdout } = await exec(this.noteCommand, ['--no-notify', ...args], {
-      env: { ...process.env, PINOTE_WATCHER_DATABASE: this.notes.database },
-      signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024,
-    });
+    let stdout: string;
+    try {
+      ({ stdout } = await exec(this.noteCommand, ['--no-notify', ...args], {
+        env: { ...process.env, PINOTE_WATCHER_DATABASE: this.notes.database },
+        signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024,
+      }));
+    } catch (error) {
+      // exec's own stack holds only Node's frames; this one shows which read failed. Keeps its code and output.
+      throw Object.assign(new NoteCommandFailure('Note command failed'), error);
+    }
     return JSON.parse(stdout);
   }
   private leased(): boolean {
@@ -604,9 +613,9 @@ export class FieldAutomation {
     const schedule = () => {
       if (this.lifetime.signal.aborted) return;
       let delay = 1000;
-      this.work = this.step().catch(() => {
+      this.work = this.step().catch((error) => {
         if (this.lifetime.signal.aborted) return; // Closing cancels the tick in flight; that is not a failed check.
-        delay = 30_000; this.log();
+        delay = 30_000; this.log({ operation: 'step', error: describeFailure(error) });
       }).finally(() => {
         this.work = undefined;
         if (!this.lifetime.signal.aborted) { this.timer = setTimeout(schedule, delay); this.timer.unref(); }
@@ -691,14 +700,13 @@ export class FieldAutomation {
             if (batch.cursor !== cursor) more = true;
             for (const key of keys) this.taskCursors.set(key, batch.cursor);
           }
-          this.taskEventsFailed = false;
         } catch (error) {
           if (this.lifetime.signal.aborted) throw error;
           this.notes.assertProfile();
           // A passing failure keeps the cursor, so changes made meanwhile still run. History that no longer
           // reaches it (a replaced database) starts again from the tail rather than replaying.
           if (/Invalid task event cursor|Cursor is ahead/.test(`${(error as Error).message} ${(error as { stderr?: unknown }).stderr ?? ''}`)) { this.taskCursors.clear(); this.taskBacklog.clear(); this.taskQueue = []; }
-          if (!this.taskEventsFailed) { this.taskEventsFailed = true; this.log(); }
+          this.log({ operation: 'task event intake', error: describeFailure(error) });
         }
       }
       try {
@@ -800,8 +808,8 @@ export class FieldAutomation {
       if (!work) continue;
       this.admitted = watcher.id;
       const controller = new AbortController(), start = work;
-      const promise = (async () => { await start(controller.signal); })().catch(() => {
-        if (!controller.signal.aborted && !this.lifetime.signal.aborted) this.log();
+      const promise = (async () => { await start(controller.signal); })().catch((error) => {
+        if (!controller.signal.aborted && !this.lifetime.signal.aborted) this.log({ operation: 'watcher run', watcher: watcher.name, watcherId: watcher.id, error: describeFailure(error) });
       }).finally(() => {
         this.running.delete(watcher.id);
         if (this.running.size) return;
@@ -825,7 +833,8 @@ export class FieldAutomation {
     return !signal.aborted && !this.lifetime.signal.aborted && this.leased();
   }
   private failure(run: { result: FieldResult } | { error: unknown }): string {
-    return 'error' in run && run.error instanceof FieldHandlerFailure ? run.error.message : 'Watcher check failed';
+    if (!('error' in run)) return 'Watcher check failed';
+    return run.error instanceof FieldHandlerFailure ? run.error.message : `Watcher check failed: ${describeFailure(run.error)}`;
   }
   private async runStartup(watcher: FieldWatcher, signal: AbortSignal): Promise<void> {
     const run = await this.invoke(watcher, { version: 1, scope: 'app', eventId: `startup:${this.owner}`, event: 'startup' }, signal);

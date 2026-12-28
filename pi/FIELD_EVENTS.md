@@ -438,7 +438,10 @@ lists the categories of the PR lookups that failed: `timeout` (including PRs the
 batch deadline left unchecked), `authentication`, `rate limit`, `network`,
 `not found`, `server error`, `invalid response`, `configuration` (`gh` could not
 be started or `pi-note.json` is invalid) or `other`. Field values, URLs, script
-output and credentials are never copied. To debug, run the script manually with synthetic input.
+output and credentials are never copied. When the scheduler itself fails,
+`operation` names the part (`step`, `task event intake` or `watcher run`) and
+`error` gives the error's class, codes and file positions; an identical failure is
+logged once, then as an hourly count. To debug, run the script manually with synthetic input.
 
 ## Read field history locally
 

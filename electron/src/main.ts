@@ -10,6 +10,7 @@ import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
 import { piModels } from './pi-models.ts';
 import { piPromptNames } from './pi-prompts.ts';
+import { countRepeats, describeFailure } from '../../pi/failure-cause.ts';
 import { notesVersion } from '../../pi/notes-version.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
@@ -79,6 +80,9 @@ const log = (message: string) => {
     appendFileSync(path, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
   } catch { console.log('Cannot write Electron diagnostics.'); }
 };
+const failures = countRepeats(log);
+// The cause never includes an error's message, which can hold task text.
+const logFailure = (message: string, error: unknown) => failures.log(`${message} Cause: ${describeFailure(error)}`);
 
 async function atomic(path: string, content: unknown) {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -294,7 +298,7 @@ async function boot() {
       });
       log('Pinote field watchers started');
       return { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
-    } catch { log('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.'); }
+    } catch (error) { logFailure('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.', error); }
   })();
   const styleNonce = randomUUID();
   const assets = new Set(['index.html','renderer.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
@@ -366,10 +370,10 @@ async function boot() {
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   let managerWork: ReturnType<Backend['call']> | undefined;
-  window.webContents.on('render-process-gone', () => {
+  window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
     if (exiting) return;
     activeMenu?.closePopup(window);
-    log('Renderer exited unexpectedly; drafts and any uncertain operation were preserved.');
+    log(`Renderer exited unexpectedly; drafts and any uncertain operation were preserved. Cause: ${reason}, exit code ${exitCode}`);
     state.warning = warning; uncertain = true; closing = true;
     void (async () => {
       // Revoke Pi's database access before recovery can block on tasks or a draft prompt.
@@ -470,7 +474,7 @@ async function boot() {
       handle: request => phoneOn && phone?.key === paired ? phoneHandle(request) : Promise.resolve({ ok: false, error: 'Phone link closed.' }), latest: phone.latest,
       // Saved, so that a request captured earlier is still refused after the link or Pinote starts again.
       onTaken: async ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; await savePhone(); } }, idleMs: PHONE_IDLE_MS, keepOpen: () => !!liveTasks, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
-    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
+    catch (error) { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; logFailure('Phone link cannot listen.', error); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
     showPhoneStatus();
   };
   // By the switch, or after the idle time: the pairing stays.
@@ -583,6 +587,8 @@ async function boot() {
   let chainWork = false, chainRetry = 0;
   // A read can meet another client's exclusive lock: the next tick tries again.
   const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
+  // The backend's reasons can hold paths, titles or Kitty's output: only these fixed openings are logged.
+  const chainCause = (error: string) => /^(?:Its tag has no folder|Its tag folder is unavailable|Start in Kitty (?:is not available|cannot find|on macOS needs TMPDIR)|Kitty remote control failed|Cannot start|The command has no program|A command argument cannot hold|The Kitty (?:tab name|start prompt) must be)/.exec(error)?.[0] ?? 'other';
   const startChained = async () => {
     if (chainWork || Date.now() < chainRetry) return;
     chainWork = true; const started: number[] = [], failed: string[] = [];
@@ -591,16 +597,18 @@ async function boot() {
         const response = await callBackend('chain_start', chainParams()) as Result<Operations['chain_start']['result']>;
         if (!response.ok) {
           // Another client holds the lock only briefly. Anything else needs the user or time.
-          if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
+          if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`); }
           break;
         }
         const { changed, id, error } = response.result;
         if (!changed) break;
-        if (error) failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`); else started.push(id!);
+        if (error) {
+          failures.log(`Chained task #${id} was not started. Cause: ${chainCause(error)}`);
+          failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`);
+        } else started.push(id!);
       }
-    } catch { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
+    } catch (error) { chainRetry = Date.now() + 60_000; logFailure('Cannot start the next task of a chain.', error); }
     finally { chainWork = false; }
-    if (failed.length) log('A chained task was not started.');
     if ((started.length || failed.length) && window && !window.isDestroyed()) window.webContents.send('chain-launched', started, failed.join('\n'));
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
@@ -1029,6 +1037,7 @@ app.on('will-quit', event => {
   event.preventDefault();
   void stopWatchers().then(() => app.quit());
 });
-process.on('uncaughtException', () => { log('Unexpected Electron failure; check saved state before retrying.'); void stopWatchers().then(() => app.exit(1)); });
-process.on('unhandledRejection', () => { log('Unexpected Electron operation failure; check saved state before retrying.'); });
+app.on('quit', () => failures.close());
+process.on('uncaughtException', error => { logFailure('Unexpected Electron failure; check saved state before retrying.', error); void stopWatchers().then(() => app.exit(1)); });
+process.on('unhandledRejection', error => { logFailure('Unexpected Electron operation failure; check saved state before retrying.', error); });
 void boot().catch(error => { log(error instanceof Error ? error.message : 'Cannot start Pinote Electron'); void stopWatchers().then(() => app.exit(1)); });

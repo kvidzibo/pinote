@@ -54,6 +54,11 @@ Pi sessions read watcher results and alerts from the shared watcher state.
 - **Logs:** start and stop lines go to the desktop's `app.log`. Beside the watcher
   state, `watchers.log` records failed checks and [`github-requests.log`](../pi/FIELD_EVENTS.md#github-pr)
   records each GitHub PR lookup. If watchers cannot start, the desktop stays usable.
+  Unexpected desktop errors and phone link, task chain, watcher startup and watcher
+  scheduler failures name their cause without the error's message, which can hold
+  task text: usually its class, codes and file positions. An identical failure is
+  logged once, then as an hourly count. Errors that stop the desktop from starting
+  are logged with their message.
 - **Settings → Watchers** adds a script, chooses the app, task and field events it
   listens for, names its fields, fills in the
   [parameters it declares](../pi/FIELD_EVENTS.md#watcher-settings), and sets its

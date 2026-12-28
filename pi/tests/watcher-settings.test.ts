@@ -225,7 +225,7 @@ setTimeout(()=>{fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({name:
     { path: script('cool'), enabled: true, taskEvents: ['completed'], cooldownSeconds: 2 }, { path: script('other'), enabled: true, taskEvents: ['started'] },
   ].map((entry) => ({ ...entry, fieldEvents: [] }));
   const failures: WatcherFailureLog[] = [];
-  const open = () => FieldAutomation.open({ path: join(dir, 'state.db'), noteCommand: note, log: (failure) => { if (failure) failures.push(failure); },
+  const open = () => FieldAutomation.open({ path: join(dir, 'state.db'), noteCommand: note, log: (failure) => { if ('reason' in failure) failures.push(failure); },
     watchers: () => discoverFieldWatchers({ fieldWatchers: entries }) });
   let automation = await open();
   t.after(() => automation.close());
