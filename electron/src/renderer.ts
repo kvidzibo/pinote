@@ -3,7 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
-import { THINKING_LEVELS } from '../../backend/src/launch';
+import { SNAP_MODEL, THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
@@ -1049,7 +1049,7 @@ function configurePi(modal: Pane): void {
   const detect = settingSwitch(), modelName = el('span', undefined, 'launch-value');
   let model: string | undefined;
   const showModel = () => { modelName.textContent = model ?? 'None'; modelRow.title = modelRow.ariaLabel = `Decision model: ${model ?? 'None'}`; };
-  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes.', picked => { model = picked; showModel(); update(); modal.edited(true); }));
+  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes. SubQ Snap needs SUBQ_API_KEY.', picked => { model = picked; showModel(); update(); modal.edited(true); }));
   modelRow.className = 'launch-row'; modelRow.setAttribute('aria-haspopup', 'dialog'); modelRow.append(modelName, el('span', '▾', 'tag-chevron'));
   detect.addEventListener('change', () => { update(); modal.edited(true); });
   // Pi: shared with Pi settings in pi-note.json.
@@ -4338,7 +4338,7 @@ function templatesMenu(): void {
     for (const [b, template] of rows) showUse(b, template);
   });
 }
-/** Pi's models with a search; None picks undefined. */
+/** Models that can check for duplicates, with a search; None picks undefined. */
 function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
@@ -4353,9 +4353,11 @@ function modelMenu(title: string, chosen: string | undefined, hint: string, pick
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();
     list.replaceChildren(); if (!query) add();
+    // Pi doesn't list decision models.
+    if (SNAP_MODEL.includes(query)) add(SNAP_MODEL);
     if (!names) { list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty')); return; }
-    const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
-    matches.forEach(add); if (!matches.length) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
+    const matches = names.filter(name => name !== SNAP_MODEL && name.toLocaleLowerCase().includes(query));
+    matches.forEach(add); if (list.childElementCount === (query ? 0 : 1)) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
   };
   searchableList(search, list, draw);
   void api.piModels().then(found => { names = found; if (menu.panel.isConnected) draw(); });

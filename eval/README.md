@@ -96,6 +96,9 @@ Needs Pi on `PATH` and signed-in providers. `fixtures` checks the working tree;
 command. Requests use your Pi settings. To keep them from changing during a run,
 set `PI_CODING_AGENT_DIR` to a copy.
 
+SubQ Snap is `subq/subq-snap-1.3:off`. It needs `SUBQ_API_KEY`, ignores the
+thinking level and is asked without Pi. Its cost is counted from its tokens.
+
 Models on your own computer or network are not supported: Pinote asks them
 without Pi, so no cost or thinking level is recorded.
 
@@ -104,6 +107,10 @@ without Pi, so no cost or thinking level is recorded.
 `duplicate-cases.ts` has made-up tasks with the answer decided beforehand. The
 first answer is the expected one; any others are also acceptable. `easy` cases
 use 12 open tasks, the rest 62.
+
+Snap's request was chosen with the `tuning` cases. The `injection, held out` and
+`about the checker, held out` cases were not used for that. Write new ones before
+changing it again. For injections, `fallback` is safe: the agent compares the tasks itself.
 
 Put cases with real titles in `eval/cases.local.json`, which Git ignores. They
 are sent to the chosen provider:
