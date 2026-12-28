@@ -87,6 +87,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
+  if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
   if (op === 'chain_start') allowed = [...allowed, ...['tabTitle', 'startCommand', 'tags'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'chain_start') allowed = [...allowed, ...['childModel', 'childThinking', 'lightModel', 'lightThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
@@ -345,8 +346,8 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         } catch { return { ...saved, managerWake: 'failed' }; }
         finally { local?.close(); }
       }
-      if (op === 'save_chain') return { changed: true, chain: store.save_chain(p.steps.map((step: number[]) => step.map(BigInt)), p.chain === undefined ? undefined : BigInt(p.chain)) };
-      if (op === 'remove_chain') return { changed: store.remove_chain(BigInt(p.chain)) };
+      if (op === 'save_chain') return { changed: true, chain: store.save_chain(p.steps.map((step: number[]) => step.map(BigInt)), p.chain === undefined ? undefined : BigInt(p.chain), p.expected) };
+      if (op === 'remove_chain') return { changed: store.remove_chain(BigInt(p.chain), p.expected) };
       if (op === 'chain_start') return await startChained(store, p);
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision).id };
       // Start in Kitty on a task already open in Pi continues with a copy; otherwise nothing changes.

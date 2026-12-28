@@ -250,8 +250,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'kitty' ? ['kitty', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'kitty' ? ['kitty', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -411,7 +411,7 @@ test('queued tasks inherit the old active layout once, including styles and hidd
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','start','done','kitty','resume','delegate','copy','duplicate','export','preview','archive']);
+  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','start','done','kitty','link','resume','delegate','copy','duplicate','export','preview','archive']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','assigned','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
@@ -441,7 +441,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const custom = [{ id: 'a1' }] as CustomAction[];
   for (const state of TASK_ACTION_STATES) {
     assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state).slice(0, -1), 'custom:a1', 'archive'], 'Archive stays last');
-    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order);
+    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order.flatMap(id => id === 'kitty' ? ['kitty', 'link'] : [id]));
   }
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
@@ -636,11 +636,12 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   assert.deepEqual(settings.marked.row, ['unmark', 'task-tag', 'task-text']); assert.deepEqual(settings.in_progress.row, ['task-tag', 'task-text']);
 });
 
-test('selection toolbars accept saved orders from before Move to Later, but not missing or duplicate actions', () => {
+test('selection toolbars accept saved orders from before Move to Later and Link, but not missing or duplicate actions', () => {
   const accepts = (order: string[], hidden: string[] = []) => validState({ ...initialState(), bulkActions: { order, hidden } });
   const old = ['phone', 'edit', 'archive', 'done'];
   assert.ok(accepts(old, ['edit']));
   assert.ok(accepts(['later', ...old], ['later']));
+  assert.ok(accepts(['link', 'later', ...old], ['link']));
   assert.ok(!accepts(['later', ...old.slice(1)]));
   assert.ok(!accepts([...old, 'edit']));
   assert.ok(!accepts(old, ['later']));

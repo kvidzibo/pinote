@@ -375,11 +375,14 @@ from Electron, Pi or the CLI, makes the next step ready, and Electron
 its report is accepted. The CLI alone starts nothing: tasks that become ready
 while Electron is closed start when it next opens.
 
-Chains are saved through the backend bridge (backend 0.86.0+); there is no editor yet:
+Create and edit chains [in Electron](electron.md#task-chains), or through the backend bridge (backend 0.86.0+):
 
 - `save_chain` with `steps` (at least two lists of task IDs) creates a chain and
   returns its ID as `chain`; adding that `chain` replaces its steps. Saving starts nothing.
 - `remove_chain` with `chain` deletes the chain and keeps its tasks.
+- When replacing or removing a chain, backend 0.88.0+ accepts `expected`: the
+  compact JSON string of the original steps with each task represented by
+  `[id,state,status]`. A mismatch cancels the write.
 - `snapshot` lists unfinished chains as `chains`: each step's tasks, done ones
   included, with `id`, `title`, `state` and `status` (`waiting`, `ready`,
   `started`, or `failed` with an `error`).

@@ -581,7 +581,7 @@ async function boot() {
   const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
   const startChained = async () => {
     if (chainWork || Date.now() < chainRetry) return;
-    chainWork = true; const failed: string[] = [];
+    chainWork = true; const started: number[] = [], failed: string[] = [];
     try {
       while (!closing && !exiting && !readonly && !state.warning && chainReady()) {
         const response = await callBackend('chain_start', chainParams()) as Result<Operations['chain_start']['result']>;
@@ -592,11 +592,12 @@ async function boot() {
         }
         const { changed, id, error } = response.result;
         if (!changed) break;
-        if (error) failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`);
+        if (error) failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`); else started.push(id!);
       }
     } catch { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
     finally { chainWork = false; }
-    if (failed.length && window && !window.isDestroyed()) { log('A chained task was not started.'); window.webContents.send('chain-failed', failed.join('\n')); }
+    if (failed.length) log('A chained task was not started.');
+    if ((started.length || failed.length) && window && !window.isDestroyed()) window.webContents.send('chain-launched', started, failed.join('\n'));
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
