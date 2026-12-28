@@ -26,7 +26,7 @@ async function ask(version: string) {
   const start = performance.now();
   let reply: Omit<Reply, 'seconds'>;
   try {
-    const { decision, note } = await askDecisionModel(model, text, (related ?? []).map(BigInt), open.map(({ id, tag, title }) => ({ id: BigInt(id), tag, title })), thinking);
+    const { decision, note } = await askDecisionModel(model, text, (related ?? []).map(BigInt), open.map(({ id, tag, title }) => ({ id: BigInt(id), tag, title })), {}, thinking);
     reply = { decision, id: note && Number(note.id) };
   } catch (error) {
     const { name, message, stderr } = error as Error & { stderr?: string };

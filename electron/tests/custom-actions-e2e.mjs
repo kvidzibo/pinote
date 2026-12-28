@@ -788,6 +788,7 @@ try {
   assert.equal(await picker.count(),0);
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
+  assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{

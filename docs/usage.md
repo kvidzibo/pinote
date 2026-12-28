@@ -145,6 +145,7 @@ completion; a stale revision fails without changing anything.
   takes over 30 seconds or answers anything else, or if the list of open notes changed meanwhile.
   A model on your computer or private network is asked directly, and only while llama.cpp
   has it loaded and needs no API key; Pinote never loads one. Hosted models may cost money.
+  Each check is [logged](#data-privacy-and-backup) for debugging and evals (0.92.0+).
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.
@@ -660,8 +661,13 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 | Electron drafts and UI state; window geometry | `electron/state.json` and `electron/window.json` beside `notes.db` ([details](electron.md#shared-tasks-separate-ui-state-and-recovery)) |
 | Phone link pairing key and port | `electron/phone.json` beside `notes.db` ([details](phone-link.md)); receipts for imports from the phone are in `notes.db` |
 | Logs, warnings, unexpected failures | stdout and `$XDG_STATE_HOME/pinote/app.log` (default `~/.local/state/pinote/app.log`) |
+| Automatic duplicate checks | `$XDG_STATE_HOME/pinote/decisions.jsonl` (default `~/.local/state/pinote/decisions.jsonl`) |
 
-- Logs rotate at 1 MB, keeping three backups. Note text is not routinely logged.
+- `app.log` rotates at 1 MB, keeping three backups. Note text is not routinely logged there.
+- `decisions.jsonl` has one line per check: model, prompt, new task text, open notes'
+  IDs, tags and titles, raw answer, verdict or error, duration and outcome. Agents'
+  `--checked` creations are included, to show overruled verdicts. It rotates at 10 MB,
+  keeping three backups. Delete it any time; it is only for debugging and evals.
 - The display lock lives in the data directory; it serializes mutations and
   notifications. Relative XDG paths are ignored. App directories and new files are private to
   the current user.
