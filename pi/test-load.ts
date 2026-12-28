@@ -108,20 +108,11 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(await turnContext(), undefined);
     assert.deepEqual(await runner.emitContext(modelMessages), [modelMessages[1]], 'Pi sends only the newest snapshot in latest-only mode');
     assert.equal(modelMessages.length, 2, 'Both snapshots remain in session history');
-    const internal = { footer: { fields: [{ ...settings.footer.fields[0], internal: true }] } };
-    writeFileSync(settingsPath, JSON.stringify(internal));
-    assert.doesNotMatch(JSON.stringify(await runner.emitContext(modelMessages)), /Continue elsewhere/, 'Latest-only hides the old value before a fresh snapshot');
-    assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read']);
-    writeFileSync(settingsPath, JSON.stringify(settings));
-    assert.equal(JSON.parse((await turnContext()).content).task.fields.Next, 'Continue elsewhere');
-    writeFileSync(settingsPath, JSON.stringify(internal));
-    assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read'], 'A running Pi stops offering the hidden tool');
-    const filtered = await runner.emitContext(modelMessages);
-    assert.equal(filtered.length, modelMessages.length, 'Append-only still keeps the previous snapshots');
-    assert.ok(filtered.every((message: any) => !message.content.includes('Continue elsewhere')));
-    assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere', 'Redaction does not rewrite history');
+    // A setting that kept a field from agents is refused: nothing of the task is sent until the user removes it.
+    writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...settings.footer.fields[0], internal: true }] } }));
+    const refused = (await turnContext()).content;
+    assert.equal(JSON.parse(refused).task, undefined);
+    assert.doesNotMatch(refused, /Continue elsewhere|Shared task/);
     await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
     // Load a shell-enabled session against the same profile and a real CLI.
     if (process.platform !== 'win32') {
@@ -205,12 +196,6 @@ test('default package loads through Pi and two sessions share real local notes',
       modelMessages = [];
       await assert.rejects(run(['pr', id, 'not shown']), /active Pinote task changed/);
       modelMessages = shown;
-      writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...fields[0], internal: true }, ...fields.slice(1)] } }));
-      const hiddenOptions = { cwd: temp, selectedTools: activeTools.get(entries)!() };
-      await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: hiddenOptions });
-      assert.doesNotMatch(buildSystemPrompt(hiddenOptions), /pr ID URL/);
-      await assert.rejects(run(['pr', id, 'hidden']));
-      assert.deepEqual(get(task.id).agent_notes.PRs, [url]);
       await event(shell, 'session_shutdown', shellCtx, { reason: 'reload' });
       await assert.rejects(run(['pr', id, url]), /unavailable/);
       extensions.pop();

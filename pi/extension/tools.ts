@@ -64,7 +64,7 @@ export async function runCommand(current: PinoteSession, ctx: ExtensionContext, 
 /** Registers tools for the configuration read at session start. The set never depends on the selection:
  * each tool says when it applies and rejects other calls. */
 export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[], agentInterface: AgentInterface = 'cli') {
-  const fieldRules = new Map<string, string>();
+  const fieldRules: string[] = [];
   const { tools, skipped } = fieldTools(fields);
   const commands: CommandField[] = [], routine = new Set<string>();
   for (const { field, type, name } of tools) {
@@ -75,7 +75,7 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
       routine.add(name);
     }
     const guideline = `${name} (only with an active Pinote task): ${instructions}`;
-    fieldRules.set(field.name, guideline);
+    fieldRules.push(guideline);
     pi.registerTool<TSchema>({
       name, label: `Pinote ${add ? 'add' : 'set'} ${field.name}`, namespace, defaultActive: false,
       description: add ? `Add one entry to the active Pinote task's ${field.name}.${type === 'unique-list' ? ' Existing entries are skipped.' : ''}`
@@ -94,5 +94,5 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     });
   }
   return { agentInterface, names: tools.map((tool) => tool.name),
-    fieldRules, skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
+    fieldRules, skipped, routine, commands };
 }

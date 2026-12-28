@@ -316,9 +316,7 @@ last tabs. Settings reopens on the tab used last.
   empty fields. Hover to see the field name and full value.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
   A green dot means agents maintain the field. Choice and checkbox fields saved
-  by earlier versions become text and keep their task values. For fields that were
-  hidden, disabled or not maintained by agents, see
-  [Field types](../pi/README.md#field-types).
+  by earlier versions become text and keep their task values.
   Saved commands and prompts that name a formerly disabled field with
   `{field:Name}` now get its task values; remove the placeholder if unwanted. The
   icon, one of the shipped icons below, shows before the field name in the

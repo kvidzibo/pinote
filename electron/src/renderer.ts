@@ -4016,11 +4016,6 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
 }
 const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list']];
 /** Why Pi would reject this footer, or nothing. Pi validates again when saving. */
-/** Saved definitions and the names earlier versions hid share one limit in the file. */
-const savedFields = (footer: FooterSettings, adding?: string): number => {
-  const names = footer.fields.filter(field => field.saved).map(field => field.name);
-  return new Set([...names, ...footer.hidden ?? [], ...adding ? [adding] : []]).size;
-};
 function footerProblem(footer: FooterSettings): string | undefined {
   const control = /[\x00-\x1f\x7f-\x9f]/u, whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
   if (!whole(footer.titleWidth, 3, 1000)) return 'Title width must be a whole number from 3 to 1000.';
@@ -4036,7 +4031,7 @@ function footerProblem(footer: FooterSettings): string | undefined {
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
   }
   if (footer.bar && footer.bar.length > 64) return 'At most 64 fields can be visible in Pi.';
-  return savedFields(footer) > 64 ? 'At most 64 fields can be saved.' : undefined;
+  return footer.fields.filter(field => field.saved).length > 64 ? 'At most 64 fields can be saved.' : undefined;
 }
 function configureFields(modal: Pane): void {
   modal.panel.classList.add('manage-tags', 'watchers', 'fields');
@@ -4052,7 +4047,6 @@ function configureFields(modal: Pane): void {
   // Presets that were never added stay out of the file.
   const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
-    ...(source.hidden ? { hidden: source.hidden } : {}),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
     ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
@@ -4067,20 +4061,17 @@ function configureFields(modal: Pane): void {
     draw();
   };
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
-  const reveals = (name: string) => `An earlier version hid ${name} from agents. Adding it shows its saved values to them.`;
   // A new field is named in its own dialog, like a new tag.
   const add = button('add', 'Add field', () => {
     if (!draft || busy && !autosave()) return;
     const dialog = layer('New field'), named = field('Name'), problem = el('p', undefined, 'warning'); problem.setAttribute('role', 'alert'); named.input.spellcheck = false;
-    let warned = '';
     const submit = labelled(button('done', 'Create field', () => {
       const name = named.input.value.normalize('NFC').trim();
       if (!draft || !name) return;
       problem.textContent = /[\x00-\x1f\x7f-\x9f]/u.test(name) || Array.from(name).length > 64 ? 'A field name takes at most 64 characters on one line.'
         : name === 'Bar' || name === 'PR' ? `${name} is reserved${name === 'PR' ? '; use PRs' : ''}.`
         : draft.fields.some(field => field.name === name) ? `${name} already exists.`
-        : savedFields(draft, name) > 64 ? 'At most 64 fields can be saved.'
-        : draft.hidden?.includes(name) && warned !== name ? `${reveals(warned = name)} Create it again to confirm.` : '';
+        : draft.fields.filter(field => field.saved).length >= 64 ? 'At most 64 fields can be saved.' : '';
       if (problem.textContent) return;
       // After the saved fields: presets not saved yet stay last, as Pi lists them.
       draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', link: true, format: '<value>', instructions: '', saved: true });
@@ -4131,7 +4122,7 @@ function configureFields(modal: Pane): void {
         const next = written.fields.slice(at + 1).map(field => target.fields.findIndex(other => other.name === field.name)).find(index => index >= 0);
         target.fields.splice(next ?? target.fields.length, 0, structuredClone(item));
       });
-      target.fieldsDefined = written.fieldsDefined; target.hidden = written.hidden;
+      target.fieldsDefined = written.fieldsDefined;
     }
     if (JSON.stringify(draft.fields.map(item => item.name)) === rows) return;
     if (layoutSelected || draft.fields.some(item => item.name === selected)) drawList();
@@ -4155,8 +4146,7 @@ function configureFields(modal: Pane): void {
     if (!item.saved) {
       const line = el('div', undefined, 'controls');
       line.append(labelled(button('add', `Add field ${item.name}`, () => { item.saved = true; draw(); editor.querySelector<HTMLSelectElement>('select')?.focus(); }), 'Add'));
-      editor.append(withFieldIcon(el('h3', item.name), item), el('p', `Not added yet. Once added, agents maintain it: ${item.instructions}`, 'tag-hint'),
-        ...draft?.hidden?.includes(item.name) ? [el('p', reveals(item.name), 'warning')] : [], line);
+      editor.append(withFieldIcon(el('h3', item.name), item), el('p', `Not added yet. Once added, agents maintain it: ${item.instructions}`, 'tag-hint'), line);
       return;
     }
     // Rows may join or leave the list after a save: actions find the field when used.
@@ -4251,7 +4241,7 @@ function configureFields(modal: Pane): void {
   // The handles order the whole list: a search shows its matches and locks them.
   const drawList = (moved?: string) => {
     const all = draft?.fields ?? [], query = search.value.trim().toLocaleLowerCase(), matches = all.filter(item => item.name.toLocaleLowerCase().includes(query));
-    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${savedFields(draft)} of 64 used · drag to reorder`;
+    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used · drag to reorder`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
     orderedList(list, all.map(item => item.name), name => name, name => {
       const item = all.find(other => other.name === name)!, chosen = !layoutSelected && selected === name;

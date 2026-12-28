@@ -12,7 +12,7 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, hiddenFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
@@ -322,7 +322,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
           : `Hide ${field.name} from the bottom bar and renumber the remaining fields?`,
       });
     }
-    controls.push({ id: 'add-field', label: 'Add field', icon: icons.add, kind: 'text', value: '', description: 'Unique nonblank field name, at most 64 characters; Bar is reserved. Changes display definitions, not task values.', confirm: `Add this global footer field?${config.config.hidden ? ` Agents can't see these fields, hidden by an earlier version; adding one shows its saved values to them: ${config.config.hidden.join(', ')}.` : ''}` });
+    controls.push({ id: 'add-field', label: 'Add field', icon: icons.add, kind: 'text', value: '', description: 'Unique nonblank field name, at most 64 characters; Bar is reserved. Changes display definitions, not task values.', confirm: 'Add this global footer field?' });
     fields(config.config, task?.agent_notes).forEach((field) => action(`field:${field.name}`, field.name, { description: `${field.preset ? 'Preset, not added' : (field.instructions ?? defaultFieldInstructions(field.name)).trim() ? 'Maintained by agents' : 'Not maintained by agents'} · ${field.label || '(no label)'} · ${field.format}` }));
     controls.push({ id: 'add-watcher', label: 'Add watcher file', icon: icons.add, kind: 'text', value: '',
       description: 'Absolute executable path. Added disabled; enable separately after reviewing trusted code.',
@@ -338,7 +338,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     const field = fields(config.config, task?.agent_notes).find((f) => f.name === state.field);
     if (!field) throw new Error('Field no longer exists; open Settings again');
     title = `Pinote · ${field.name}`; body = 'Shared field display and agent instructions; affects all connected clients. Saved task values are retained, including in Electron.';
-    if (field.preset) action('add-preset', 'Add field', { icon: icons.add, description: `Not saved yet. Adding it asks agents to maintain it: ${field.instructions}`, confirm: `Add this shared field?${config.config.hidden?.includes(field.name) ? ' An earlier version hid it from agents; adding it shows its saved values to them.' : ''}` });
+    if (field.preset) action('add-preset', 'Add field', { icon: icons.add, description: `Not saved yet. Adding it asks agents to maintain it: ${field.instructions}`, confirm: 'Add this shared field?' });
     else {
       controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the field\'s agent tool, applied from the next session start; not task data. A field without instructions gets no agent tool.', confirm: 'Save these shared agent instructions?' });
       controls.push({ id: 'label', label: 'Label', kind: 'text', value: field.label, description: 'Up to 64 characters; blank hides the label.', confirm: 'Save this global field label?' });
@@ -433,9 +433,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
   });
   if (scoped) for (const control of editable) control.revision = actionRevision(data, control);
   const pr = features.fieldEvents ? prStatus(data) : undefined;
-  // An alert on a field kept from agents is shown, not handed to the agent.
-  const internal = hiddenFields(data.config.config);
-  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state, ...(task && awaitingWork(task) && { reviewing: true }), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
+  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state, ...(task && awaitingWork(task) && { reviewing: true }), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers ? { triggerWorker: true } : {}) })) } : {}) };
   // JSON escaping and expanded footer formats can exceed the host budget even
   // with bounded row counts. Preserve navigation/filter controls ahead of rows.
   let shortened = false;
@@ -508,22 +506,6 @@ export function agentMessage(context: { task: AgentTask | TaskMetadata | TaskReq
   if (content.length > contextLimit) throw new Error('Pinote agent context exceeds 64000 characters');
   return content;
 }
-/** Redact structured snapshots for a model request without rewriting saved session history. */
-export function redactHiddenContext(content: string, hidden: ReadonlySet<string> | undefined): string {
-  let snapshot: { service: string; task?: AgentTask | null; checks?: AgentChecks };
-  try { snapshot = JSON.parse(content); } catch { return content; }
-  if (snapshot?.service !== 'pinote' || !snapshot.task?.fields) return content;
-  const original = Object.entries(snapshot.task.fields);
-  // If settings could not be read, no field or check is known to be visible.
-  const fields = original.filter(([name]) => hidden && !hidden.has(name));
-  const checks = snapshot.checks?.fields.filter(({ field }) => hidden && !hidden.has(field));
-  if (fields.length === original.length && checks?.length === snapshot.checks?.fields.length) return content;
-  snapshot.task.fields = Object.fromEntries(fields);
-  if (checks?.length) snapshot.checks!.fields = checks;
-  else delete snapshot.checks;
-  return encodeContext(snapshot);
-}
-export { hiddenFields } from './footer-config.ts';
 /** Pending PRs use the warning colour even when no action is needed. */
 function needsAttention(result: FieldResult): boolean {
   return result.state !== 'error' && (result.notification !== undefined || result.state === 'failed' || result.state === 'conflict'
@@ -554,7 +536,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     await note(['agent', 'tags'], signal);
     return { task: null };
   }
-  const hidden = hiddenFields();
+  readFooterDocument(); // Invalid field settings report unavailable context.
   let text = task.text;
   if (state.launchCommandHash) {
     const description = launchDescription(text);
@@ -565,7 +547,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   }
   const images = await imageFiles(task.text, signal); // Including those in a launch command left out above.
   let data: AgentTask = { id: task.id, text, ...(images && { images }), tag: task.tag, state: task.state,
-    fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
+    fields: task.agent_notes };
   const original = data; // Truncation replaces data, leaving the complete request here.
   const feedback = task.agent_feedback;
   if (state.dispatchedId === task.id && state.worker?.reviewFeedbackHash && typeof feedback === 'string' && reviewFeedbackHash(feedback) === state.worker.reviewFeedbackHash) {
@@ -583,7 +565,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     agentMessage({ task: data }); // Fields too large on their own fail closed.
   }
   const statuses = (automation?.statuses(task) ?? [])
-    .filter((status) => !status.stale && status.result.state !== 'error' && !hidden.has(status.field))
+    .filter((status) => !status.stale && status.result.state !== 'error')
     .flatMap((status) => {
       if (!status.result.items) return needsAttention(status.result) ? [status] : [];
       const items = status.result.items.filter(needsAttention);
@@ -738,10 +720,7 @@ return {
       cfg.fields ??= catalog.filter((field) => !field.preset);
       const matches = (field: { name: string }) => (field.name === 'PR' ? 'PRs' : field.name) === state.field;
       if (editing && !cfg.fields.some(matches)) cfg.fields.push(catalog.find(matches)!);
-      if (action === 'add-field') {
-        if (value === 'PR') throw new Error('PR is reserved; use PRs.');
-        cfg.fields.push(defaultFooterField(z.string().parse(value)));
-      }
+      if (action === 'add-field') cfg.fields.push(defaultFooterField(z.string().parse(value)));
       else if (action === 'remove-field') {
         cfg.fields = cfg.fields.filter((f) => !matches(f));
         if (cfg.bar) cfg.bar = cfg.bar.filter((entry) => entry !== state.field && !(state.field === 'PRs' && entry === 'PR'));
@@ -796,7 +775,6 @@ return {
         if (!task) throw new Error('No task is selected');
         if (task.id !== args.task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
         const current = readFooterDocument().config;
-        if (hiddenFields(current).has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
         // The definition can change during either task read, including the one after a conflict.
         const definition = fields(current).find((field) => field.name === args.field) ?? defaultFooterField(args.field);
         const type = fieldType(definition);

@@ -759,7 +759,7 @@ async function boot() {
       // Reported as a refusal: nothing was written yet.
       try { ({ footer } = (await watcherHost()).fieldSettings() as { footer: FooterSettings }); }
       catch { return { protocol:1,ok:false,error:{code:'invalid',message:'Cannot read the field settings to copy this open task.'} }; }
-      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: [...footer.hidden ?? [], ...footer.fields.filter(field => !field.instructions.trim()).map(field => field.name)].filter(name => !['PRs', 'Worktrees'].includes(name)) }) as Result<Operations['duplicate_open']['result']>;
+      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: footer.fields.filter(field => !field.instructions.trim() && !['PRs', 'Worktrees'].includes(field.name)).map(field => field.name) }) as Result<Operations['duplicate_open']['result']>;
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },

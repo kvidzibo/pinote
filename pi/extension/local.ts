@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry, ToolExecutionStartEv
 import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { LocalStore, workerReview, type Binding, type Outcome } from './local-store.ts';
-import { hiddenFields } from '../footer-config.ts';
+import { readFooterDocument } from '../footer-config.ts';
 import type { KittyPane } from './kitty.ts';
 import type { PinoteSession } from './session.ts';
 import { WorkerMetrics } from './worker-metrics.ts';
@@ -648,7 +648,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         if (worker?.session.view?.reviewing) return;
         let prs = listener.prNotices(database, manager);
         if (prs.length) {
-          try { if (hiddenFields().has('PRs')) prs = []; }
+          try { readFooterDocument(); }
           catch { prs = []; } // Hold PR data while settings are unreadable, not unrelated wakes.
         }
         const events = [...listener.notifications(manager), ...listener.queueNotices(database, manager, token), ...prs];

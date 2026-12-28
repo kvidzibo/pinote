@@ -78,7 +78,6 @@ export function inputValue(control: NativeControl, text: string, view: NativeVie
       return parseFieldWatchers({ fieldWatchers: [{ path: text, enabled: false }] })[0].path;
     case 'add-field': {
       const field = parseFooterConfig({ footer: { fields: [defaultFooterField(text)] } }).fields![0];
-      if (field.name === 'PR') throw new Error('PR is reserved; use PRs.');
       const fields = view.controls.filter((c) => c.id.startsWith('field:'));
       if (fields.some((c) => c.id === `field:${field.name}`)) throw new Error('A field with this name already exists.');
       return field.name;

@@ -412,12 +412,6 @@ Field commands, tools and instructions are read at session start; changes
 apply to new, resumed or reloaded sessions. After a type change, writes are
 refused until Pi reloads.
 
-Before each model request, Pi removes fields [hidden by earlier versions](#field-types) from every Pinote snapshot it sends, including earlier
-snapshots and their field checks. If Pi cannot read the settings, it omits all
-fields and checks. This does not erase session history, past tool results or
-compaction summaries. The CLI and trusted local integrations can still read the
-stored values.
-
 Selecting a task or changing its instructions sends the full task in a hidden
 conversation message. Updates to the tag, state, fields or [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability)
 send only the task ID and current metadata. After compaction Pinote restores
@@ -474,13 +468,10 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
 
 - Definitions saved by earlier versions still load: `choice` and `checkbox`
   become `text`. Task values are unchanged.
-- pi-note 0.124.0 removed **Maintained by agents** (`"enabled"`) and **Hide from
-  agents** (`"internal"`). `"enabled": false` becomes empty instructions, and the
-  field stays out of the default footer. A hidden or `"disabled"` field loses its
-  definition and leaves the settings; the file keeps only its name with
-  `"internal": true`. Its values stay out of the context, alerts and earlier
-  snapshots. Adding the field again shows them to agents, after a warning.
-  `note agent get` always prints them.
+- pi-note 0.124.0 removed **Hide from agents** (`"internal"`, `"disabled"`) and
+  **Maintained by agents** (`"enabled"`). While a field still has `"internal": true`,
+  `"disabled": true` or `"enabled": false`, Pi names it in a warning and sends agents
+  no task. Delete that setting or the field; agents then see its saved values.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions

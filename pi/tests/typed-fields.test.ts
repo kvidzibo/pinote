@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
-import { footerCatalog, footerDisplayFields, hiddenFields, parseFooterConfig, saveFooterConfig } from '../footer-config.ts';
+import { footerCatalog, parseFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldType } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
@@ -34,48 +34,22 @@ test('a field type is validated, kept, and defaults by name', () => {
   assert.deepEqual(fieldItems(['a\nb', ' a '], true), ['a', 'b']);
 });
 
-test('settings with removed field types and flags still load, keeping hidden fields private and unmaintained ones without a tool', async (t) => {
-  const path = join(await profile(t), 'pi-note.json'), stored = async () => JSON.parse(await readFile(path, 'utf8')).footer;
-  const config = parseFooterConfig({ footer: { fields: [
-    { name: 'Model', type: 'choice', options: ['a'], composer: true, internal: true },
-    { name: 'Child', type: 'checkbox', checkedValue: '--child', composer: true, disabled: true, instructions: 'Check.' },
-    { name: 'PR', enabled: true, disabled: true }, { name: 'Notes', disabled: false, internal: false },
-    { name: 'Owner', enabled: false, instructions: 'Set it.' }, { name: 'Next', enabled: true, instructions: 'Save it.' }] } });
+test('settings with the removed field types still load, and those that kept a field from agents are refused', () => {
+  const { fields } = parseFooterConfig({ footer: { fields: [{ name: 'Model', type: 'choice', options: ['a'], composer: true }, { name: 'Child', type: 'checkbox' }, { name: 'Notes', enabled: true, internal: false, disabled: false }] } });
   const plain = { link: true, format: '<value>' };
-  assert.deepEqual(config.fields, [
-    { name: 'Notes', label: 'Notes', ...plain },
-    { name: 'Owner', label: 'Owner', instructions: '', ...plain },
-    { name: 'Next', label: 'Next', instructions: 'Save it.', ...plain }]);
-  assert.deepEqual([...hiddenFields(config)].sort(), ['Child', 'Model', 'PR', 'PRs']);
-  const catalog = footerCatalog(config);
-  assert.deepEqual(fieldTools(catalog).tools.map(({ name }) => name), ['pinote_set_next']);
-  assert.deepEqual(footerDisplayFields(config, catalog).map(({ name }) => name), ['Notes', 'Next']);
-  let { raw } = saveFooterConfig(config, null);
-  assert.deepEqual(parseFooterConfig({ footer: await stored() }), config, 'Saved, it loads the same');
-  assert.deepEqual((await stored()).fields.slice(3), ['Model', 'Child', 'PRs'].map((name) => ({ name, internal: true })), 'Earlier versions still running keep them hidden');
-  // Adding a hidden field again shows it to agents.
-  raw = saveFieldSettings({ ...config, fields: [{ name: 'PRs' }, { name: 'Model' }] }, raw);
-  assert.deepEqual(parseFooterConfig(JSON.parse(raw)).hidden, ['Child']);
-  assert.throws(() => saveFieldSettings({ hidden: [' '], fields: [] }, raw), /invalid field name/);
-  assert.throws(() => saveFieldSettings({ hidden: ['Model'], fields: Array.from({ length: 64 }, (_, i) => `F${i}`) }, raw), /at most 64 fields/);
-  // A disabled flag that cannot be read never makes a field public.
-  for (const disabled of ['true', 0, null]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', disabled }] } }), /disabled must be a boolean/);
-  for (const fields of [[{ name: 'PRs' }, { name: 'PR', disabled: true }], [{ name: 'PR' }, { name: 'PRs', disabled: true }]]) {
-    const saved = parseFooterConfig({ footer: { fields, bar: ['PRs', 'Model'] } });
-    assert.deepEqual([saved.fields, saved.bar], [[], ['PRs', 'Model']], 'The bar can still show a hidden preset');
-    raw = saveFooterConfig(saved, raw).raw;
-    assert.deepEqual([...hiddenFields(parseFooterConfig(JSON.parse(raw)))], ['PRs', 'PR'], 'Either spelling keeps both hidden once saved');
-  }
+  assert.deepEqual(fields, [{ name: 'Model', label: 'Model', ...plain, type: 'text' }, { name: 'Child', label: 'Child', ...plain, type: 'text' }, { name: 'Notes', label: 'Notes', ...plain }]);
+  for (const removed of [{ internal: true }, { disabled: true }, { disabled: 'true' }, { enabled: false }])
+    assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', ...removed }] } }), /Field "Notes" in pi-note\.json uses .* no longer supported/);
 });
 
 test('the desktop reads every definition with effective values and saves only the footer', async (t) => {
   const dir = await profile(t), path = join(dir, 'pi-note.json');
-  await writeFile(path, JSON.stringify({ handoffPrompt: 'Keep', footer: { maxFields: 2, fields: [{ name: 'Notes', enabled: false }] } }));
+  await writeFile(path, JSON.stringify({ handoffPrompt: 'Keep', footer: { maxFields: 2, fields: [{ name: 'Notes' }] } }));
   const settings = fieldSettings();
   assert.deepEqual(settings.footer.fields.map(({ name, type, saved }) => [name, type, saved]),
     [['Notes', 'text', true], ['Worktrees', 'unique-list', false], ['PRs', 'unique-list', false]]);
   assert.match(settings.footer.fields[1].instructions, /worktree root/);
-  assert.deepEqual([settings.footer.maxFields, settings.footer.bar, settings.footer.fieldsDefined], [2, [], true]);
+  assert.deepEqual([settings.footer.maxFields, settings.footer.bar, settings.footer.fieldsDefined], [2, null, true]);
   const footer = { ...settings.footer, bar: ['Links'], fields: [{ name: 'Links', label: 'Links', type: 'list', link: true, format: '<value>', instructions: '' }] };
   assert.throws(() => saveFieldSettings({ ...footer, fields: [{ name: 'Links', type: 'set' }] }, settings.raw), /type must be/);
   const raw = saveFieldSettings(footer, settings.raw);

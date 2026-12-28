@@ -15,13 +15,13 @@ test("footer config validates fields and bar order, and saves without losing unr
     assert.throws(() => parseFooterConfig({ footer }));
   }
   const ordered = parseFooterConfig({ footer: {
-    fields: [{ name: "A", enabled: false }, "B", "C"], bar: ["C", "PR"],
+    fields: ["A", "B", "C"], bar: ["C", "PR"],
   } });
   assert.deepEqual(ordered.bar, ["C", "PRs"]);
   const multiline = { name: "Worktree", instructions: "Save root\nafter choosing it." };
   const configured = parseFooterConfig({ footer: { fields: [multiline] } });
   assert.equal(configured.fields![0].instructions, multiline.instructions);
-  for (const entry of [{ enabled: "yes" }, { instructions: "x".repeat(4097) }, { instructions: "bad\x1bvalue" }]) {
+  for (const entry of [{ instructions: "x".repeat(4097) }, { instructions: "bad\x1bvalue" }]) {
     assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: "Worktree", ...entry }] } }));
   }
   for (const name of ["PR", "PRs"]) {

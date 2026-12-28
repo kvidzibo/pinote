@@ -29,7 +29,7 @@ const saved = async () => JSON.parse(await readFile(settingsFile,'utf8'));
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,50)); } assert.fail(text); };
 // A field stored by name only: the file written by a save normalises it differently from the draft.
-await writeFile(settingsFile, JSON.stringify({ footer:{ fields:[{name:'Notes'},{name:'Links',type:'list'},{name:'Secret',internal:true}] } }));
+await writeFile(settingsFile, JSON.stringify({ footer:{ fields:[{name:'Notes'},{name:'Links',type:'list'}] } }));
 const task = note('add','--json','--','Autosave task');
 const current = () => note('agent','get',String(task.id));
 // A second task with a recovered draft: its editor opens paused.
@@ -145,16 +145,6 @@ try {
   await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowDown');
   assert.deepEqual(await fields.evaluate(pane => [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field).slice(-2)), ['PRs','Worktrees']);
   await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowUp');
-  // Adding a field an earlier version hid says that agents will see it; removing it again does not hide it again.
-  const secret = async () => (await saved()).footer.fields.find(field => field.name === 'Secret');
-  assert.deepEqual(await secret(), {name:'Secret',internal:true}, 'Autosaving keeps the hidden name');
-  const creating = page.getByRole('dialog',{name:'New field',exact:true}), named = creating.getByRole('textbox',{name:'Name',exact:true});
-  await fields.getByRole('button',{name:'Add field',exact:true}).click(); await named.fill('Secret'); await named.press('Enter');
-  await creating.getByText(/hid Secret from agents/).waitFor(); await named.press('Enter'); await creating.waitFor({state:'detached'});
-  await until(async () => { const field = await secret(); return field && !field.internal; }, 'The hidden field is added');
-  await page.waitForTimeout(300);
-  await fields.getByRole('button',{name:'Remove field Secret',exact:true}).click();
-  await until(async () => !await secret(), 'It is removed, not hidden again');
   // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   await fieldList.getByRole('button',{name:/^Notes:/}).click();
   await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');
