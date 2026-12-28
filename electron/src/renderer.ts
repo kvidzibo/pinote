@@ -14,6 +14,7 @@ import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -492,21 +493,21 @@ templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'))
 // Set while Settings → Editor is open: its toolbar preview copies the pickers.
 let refreshToolbarPreview: (() => void) | undefined;
 const launchPickers = {
-  startCommand: launchPicker('kittyStartCommand', 'Start command', 'square-terminal', 'personal prompts',
+  startCommand: launchPicker('kittyStartCommand', 'Start command', 'slash-command', 'personal prompts',
     'By default it runs instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
-  launchModel: launchPicker('launchModel', 'Launch model', 'cpu', 'Pi models',
+  launchModel: launchPicker('launchModel', 'Launch model', 'lucide-cpu', 'Pi models',
     'Overrides the model for Start in Kitty. None uses Pi’s default.', () => api.piModels()),
-  launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
+  launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
 // Pi Child's workers, chosen only in Launch options.
 const workerHint = 'Overrides Pi Child for Start in Kitty. None uses the level saved in /pi-child. The model must support the level.';
 const workerModelHint = 'Overrides Pi Child for Start in Kitty. None uses the model saved in /pi-child.';
 const workerPickers = {
-  standard: [launchPicker('childModel', 'Standard worker model', 'cpu', 'Pi models', workerModelHint, () => api.piModels()),
-    launchPicker('childThinking', 'Standard worker thinking', 'brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
-  light: [launchPicker('lightModel', 'Light worker model', 'cpu', 'Pi models', workerModelHint, () => api.piModels()),
-    launchPicker('lightThinking', 'Light worker thinking', 'brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
+  standard: [launchPicker('childModel', 'Standard worker model', 'lucide-cpu', 'Pi models', workerModelHint, () => api.piModels()),
+    launchPicker('childThinking', 'Standard worker thinking', 'lucide-brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
+  light: [launchPicker('lightModel', 'Light worker model', 'lucide-cpu', 'Pi models', workerModelHint, () => api.piModels()),
+    launchPicker('lightThinking', 'Light worker thinking', 'lucide-brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
 };
 const launchControl = button(null, 'Launch options', launchMenu);
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
@@ -1405,6 +1406,21 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
   return badge;
 }
 
+// Show the saved command, not a promise that Pi will run it. A one-line command is already the title.
+function appendSlashCommand(content: HTMLElement, task: Task, preferences: TaskActionPreferences): void {
+  if (preferences.hideSlashCommand) return;
+  const text = launchDescription(task.text), at = text.lastIndexOf('\n');
+  if (at < 0 || text[at + 1] !== '/' || text.length - at - 1 > 4000) return;
+  const line = text.slice(at + 1);
+  if (/[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) return;
+  const name = /^\/([\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.:-]*)(?: |$)/u.exec(line.trimEnd())?.[1];
+  if (!name) return;
+  const chip = el('span', undefined, 'command-chip');
+  chip.title = line;
+  chip.append(el('span', name));
+  content.append(chip);
+}
+
 function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
   // A lower-cased title of another length has other offsets: such a title is listed without the mark.
@@ -1488,6 +1504,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     node.dataset.rowElement = id;
     if (sample) node.tabIndex = -1;
     content.append(node);
+    if (id === 'task-text') appendSlashCommand(content, task, preferences);
   }
   const lost = !sample && active?.lostSessions?.[task.id];
   if (lost) {
@@ -1509,6 +1526,8 @@ function fitTaskRows(): void {
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
     const labels = Array.from(content.querySelectorAll<HTMLElement>('.task-field'));
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
+    const command = content.querySelector<HTMLElement>('.command-chip');
+    if (command) command.hidden = false;
     const characterCount = content.querySelector<HTMLElement>('.character-count');
     if (characterCount) characterCount.hidden = false;
     const taskId = content.querySelector<HTMLElement>('.task-id');
@@ -1543,9 +1562,10 @@ function fitTaskRows(): void {
     // A tag and a Reply or Review badge can still crowd out the menu at minimum width.
     if (characterCount && content.scrollWidth > content.clientWidth) characterCount.hidden = true;
     if (taskId && content.scrollWidth > content.clientWidth) taskId.hidden = true;
+    if (command && content.scrollWidth > content.clientWidth) command.hidden = true;
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
-    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
+    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
     row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
     row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
     if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
@@ -1681,8 +1701,10 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   });
   label.append(box);
   for (const id of preferences.row) {
-    if (id === 'task-text') label.append(el('span', compactTitle(task.text), 'task-title'));
-    else if (id === 'task-id') label.append(el('span', `#${task.id}`, 'task-id'));
+    if (id === 'task-text') {
+      label.append(el('span', compactTitle(task.text), 'task-title'));
+      appendSlashCommand(label, task, preferences);
+    } else if (id === 'task-id') label.append(el('span', `#${task.id}`, 'task-id'));
     else if (id === 'agent-status' && showAgentBadge(task, preferences)) label.append(agentBadge(task, false));
     else if (id === 'task-tag' || isLayoutField(id)) {
       const item = taskRowLabel(task, id, preferences);
@@ -2470,8 +2492,8 @@ function configureTaskActions(modal: Pane): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, styles, hideAgentOrigin } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort(), hideAgentOrigin];
+      const { order, hidden, row, styles, hideAgentOrigin, hideSlashCommand } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -2575,6 +2597,17 @@ function configureTaskActions(modal: Pane): void {
     const taskId = el('label');
     taskId.append(name('task-id'), inRow('task-id'));
     styles.append(taskId);
+    const command = el('label'), icon = el('img');
+    icon.src = launchPickers.startCommand.icon.src; icon.alt = '';
+    const caption = el('span', undefined, 'action-name');
+    caption.append(icon, 'Slash command');
+    command.title = 'Show the slash command from the last line of the task.';
+    command.append(caption, check('Show Slash command in row', !preferences.hideSlashCommand, shown => {
+      if (shown) delete preferences.hideSlashCommand;
+      else preferences.hideSlashCommand = true;
+      drawPreview();
+    }));
+    styles.append(command);
     if (selected !== 'assigned') {
       const label = el('label');
       label.title = 'Show the robot on agent-created tasks. Agent status stays visible.';
@@ -2602,7 +2635,7 @@ function configureTaskActions(modal: Pane): void {
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row\nDetails', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\n/review', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
@@ -3869,7 +3902,7 @@ function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K]) {
 }
 function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: string, searchFor: string, hint: string,
   load: () => Promise<readonly NonNullable<UIState[K]>[] | null>) {
-  const icon = { src: `icons/lucide-${iconName}.svg` };
+  const icon = { src: `icons/${iconName}.svg` };
   const node = button(icon, label, open);
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
