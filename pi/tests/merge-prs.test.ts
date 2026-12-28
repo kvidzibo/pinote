@@ -66,7 +66,9 @@ test('merges nothing when cancelled, unselected, unlinked or not entirely ready'
     assert.deepEqual([merges, prompts], [[], []]);
     assert.match(notices, message);
   }
-  await assert.rejects(run([url(1)], {}), /HTTP 404/);
+  const forgejo = 'http://127.0.0.1:3000/o/r/pulls/4';
+  assert.ok((await run([url(1), forgejo], { [url(1)]: ready({ isDraft: true }) })).notices.includes(forgejo));
+  await assert.rejects(run([url(1), forgejo], {}), /HTTP 404[^]*pulls\/4/);
 });
 
 test('waits for GitHub to recompute mergeability and stops at the first problem', async () => {
@@ -75,6 +77,8 @@ test('waits for GitHub to recompute mergeability and stops at the first problem'
   const pushed = await run([url(1), url(2), url(3)], { [url(1)]: ready(), [url(2)]: [ready(), ready({ headRefOid: 'b'.repeat(40) })], [url(3)]: ready() });
   assert.equal(pushed.merges.length, 1);
   assert.match(pushed.notices, /app#1 merged\nStopped at o\/app#2: changed since you confirmed\nNot attempted: o\/app#3/);
+  const retargeted = await run([url(1)], { [url(1)]: [ready(), ready({ baseRefName: 'release' })] });
+  assert.deepEqual(retargeted.merges, []);
   const failed = await run([url(1)], { [url(1)]: ready() }, { onMerge: () => ({ code: 1, stdout: '', stderr: 'Not allowed' }) });
   assert.match(failed.notices, /Stopped at o\/app#1: Not allowed/);
 });

@@ -49,10 +49,12 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   if (!links.length) return notify(`Task #${task.id} has no linked PRs.`);
   if (links.length > maxLinks) return notify(`Task #${task.id} has ${links.length} linked PRs; /merge-prs handles up to ${maxLinks}.`);
   const urls = links.filter(url => url.startsWith('https://github.com/')), others = links.filter(url => !urls.includes(url));
-  const manual = others.length ? `\nNot on GitHub, merge in the browser:\n${others.join('\n')}` : '';
+  const list = others.join('\n');
+  const manual = others.length ? `\nNot on GitHub, merge in the browser:\n${list.length > 8_000 ? `${others.length} PRs, see the task's fields` : list}` : '';
   if (!urls.length) return notify(manual.trim());
 
-  const found = await working(ctx, 'Checking PRs…', () => Promise.all(urls.map(async url => ({ url, pr: await settled(url) }))), signal);
+  const found = await working(ctx, 'Checking PRs…', () => Promise.all(urls.map(async url => ({ url, pr: await settled(url) })))
+    .catch(error => { throw new Error(`${line((error as Error).message, 500)}${manual}`); }), signal);
   if (!found || signal.aborted) return;
   const open = found.filter(({ pr }) => pr.state === 'OPEN');
   const skipped = found.filter(({ pr }) => pr.state !== 'OPEN').map(({ url, pr }) => `\n${name(url)} already ${pr.state.toLowerCase()}`).join('');
@@ -63,7 +65,7 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
     const reason = parent ? `stacked on ${name(parent.url)}` : blocker(pr);
     return reason ? [`${name(url)}: ${reason}`] : [];
   });
-  if (blocked.length) return notify(`Nothing merged. Not ready:\n${blocked.join('\n')}`);
+  if (blocked.length) return notify(`Nothing merged. Not ready:\n${blocked.join('\n')}${manual}`);
 
   const accept = `Merge ${open.length} PR${open.length === 1 ? '' : 's'}`;
   const summary = open.map(({ url, pr }) => `${name(url)} → ${line(pr.baseRefName, 255)}: ${line(pr.title, 100)}`).join('\n');
@@ -75,13 +77,14 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
     for (const { url, pr: confirmed } of open) {
       try {
         signal.throwIfAborted();
+        const { viewerDefaultMergeMethod: method } = JSON.parse(await gh('repo', 'view', repo(url), '--json', 'viewerDefaultMergeMethod'));
+        if (!['MERGE', 'SQUASH', 'REBASE'].includes(method)) throw new Error('unknown default merge method');
+        // Last read before merging: gh can pin the commit, but not the base branch.
         const pr = await settled(url);
         if (pr.state === 'MERGED') { done.push(`${name(url)} merged`); continue; }
         const reason = pr.state !== 'OPEN' ? pr.state.toLowerCase()
           : pr.headRefOid !== confirmed.headRefOid || pr.baseRefName !== confirmed.baseRefName ? 'changed since you confirmed' : blocker(pr);
         if (reason) throw new Error(reason);
-        const { viewerDefaultMergeMethod: method } = JSON.parse(await gh('repo', 'view', repo(url), '--json', 'viewerDefaultMergeMethod'));
-        if (!['MERGE', 'SQUASH', 'REBASE'].includes(method)) throw new Error('unknown default merge method');
         signal.throwIfAborted();
         let error: unknown;
         await gh('pr', 'merge', url, `--${method.toLowerCase()}`, '--match-head-commit', confirmed.headRefOid).catch(reason => { error = reason; });
