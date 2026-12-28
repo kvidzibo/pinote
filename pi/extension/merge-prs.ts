@@ -5,12 +5,12 @@ import { working } from './dialogs.ts';
 import { clean } from './protocol.ts';
 import type { PinoteSession } from './session.ts';
 
-type PR = { title: string; state: string; isDraft: boolean; mergeStateStatus: string; headRefOid: string; headRefName: string; baseRefName: string;
+type PR = { url: string; title: string; state: string; isDraft: boolean; mergeStateStatus: string; headRefOid: string; headRefName: string; baseRefName: string;
   headRepository: { name: string } | null; headRepositoryOwner: { login: string } | null };
 const line = (text: string, length: number) => clean(text).replace(/\n/g, ' ').slice(0, length);
 /** Keeps every PR visible in the one confirmation. */
 const maxLinks = 20;
-const prFields = 'title,state,isDraft,mergeStateStatus,headRefOid,headRefName,baseRefName,headRepository,headRepositoryOwner';
+const prFields = 'url,title,state,isDraft,mergeStateStatus,headRefOid,headRefName,baseRefName,headRepository,headRepositoryOwner';
 const name = (url: string) => url.replace(/^https:\/\/github\.com\/(.+)\/pull\/(\d+)$/, '$1#$2');
 const repo = (url: string) => url.replace(/\/pull\/\d+$/, '');
 const headRepo = (pr: PR) => `https://github.com/${pr.headRepositoryOwner?.login}/${pr.headRepository?.name}`.toLowerCase();
@@ -61,7 +61,8 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   if (!open.length) return notify(`No open PRs to merge.${skipped}${manual}`, 'info');
   const blocked = open.flatMap(({ url, pr }) => {
     // A stacked PR would land in its parent's branch, even one already merged or closed.
-    const parent = found.find(other => headRepo(other.pr) === repo(url) && other.pr.headRefName === pr.baseRefName);
+    // GitHub's own URL: a link can predate a repository rename.
+    const parent = found.find(other => headRepo(other.pr) === repo(pr.url.toLowerCase()) && other.pr.headRefName === pr.baseRefName);
     const reason = parent ? `stacked on ${name(parent.url)}` : blocker(pr);
     return reason ? [`${name(url)}: ${reason}`] : [];
   });
@@ -75,26 +76,26 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   let failure: string | undefined;
   await working(ctx, 'Merging PRs…', async () => {
     for (const { url, pr: confirmed } of open) {
+      const unchanged = (pr: PR) => { if (pr.headRefOid !== confirmed.headRefOid || pr.baseRefName !== confirmed.baseRefName) throw new Error(`${pr.state === 'MERGED' ? 'merged elsewhere, but ' : ''}changed since you confirmed`); };
       try {
         signal.throwIfAborted();
         const { viewerDefaultMergeMethod: method } = JSON.parse(await gh('repo', 'view', repo(url), '--json', 'viewerDefaultMergeMethod'));
         if (!['MERGE', 'SQUASH', 'REBASE'].includes(method)) throw new Error('unknown default merge method');
         // Last read before merging: gh can pin the commit, but not the base branch.
         const pr = await settled(url);
+        unchanged(pr);
         if (pr.state === 'MERGED') { done.push(`${name(url)} merged`); continue; }
-        const reason = pr.state !== 'OPEN' ? pr.state.toLowerCase()
-          : pr.headRefOid !== confirmed.headRefOid || pr.baseRefName !== confirmed.baseRefName ? 'changed since you confirmed' : blocker(pr);
+        const reason = pr.state !== 'OPEN' ? pr.state.toLowerCase() : blocker(pr);
         if (reason) throw new Error(reason);
         signal.throwIfAborted();
         let error: unknown;
         await gh('pr', 'merge', url, `--${method.toLowerCase()}`, '--match-head-commit', confirmed.headRefOid).catch(reason => { error = reason; });
         // gh can fail after the merge happened, or succeed by only adding the PR to a merge queue.
-        const state = (await view(url).catch(() => undefined))?.state;
-        if (state !== 'MERGED') {
-          if (error) throw error;
-          if (state !== 'OPEN') throw new Error(state ? state.toLowerCase() : 'merge requested, but its result could not be verified');
-        }
-        done.push(`${name(url)} ${state === 'MERGED' ? 'merged' : 'accepted by GitHub, not merged yet (merge queue?)'}`);
+        const after = await view(url).catch(() => undefined);
+        if (after?.state !== 'MERGED') throw error ?? new Error(!after ? 'merge requested, but its result could not be verified'
+          : after.state === 'OPEN' ? 'accepted by GitHub, not merged yet (merge queue?)' : after.state.toLowerCase());
+        unchanged(after);
+        done.push(`${name(url)} merged`);
       } catch (error) { failure = `${name(url)}: ${line((error as Error).message, 500)}`; return; }
     }
   }, signal);

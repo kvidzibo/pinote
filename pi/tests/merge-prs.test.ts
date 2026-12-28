@@ -4,7 +4,7 @@ import { initTheme } from '@earendil-works/pi-coding-agent';
 import { mergePRs } from '../extension/merge-prs.ts';
 
 const url = (number: number, name = 'app') => `https://github.com/o/${name}/pull/${number}`;
-const ready = (over = {}) => ({ title: 'Fix it', state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', headRefOid: 'a'.repeat(40),
+const ready = (over = {}) => ({ url: url(1), title: 'Fix it', state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', headRefOid: 'a'.repeat(40),
   headRefName: 'fix', baseRefName: 'main', headRepository: { name: 'app' }, headRepositoryOwner: { login: 'O' }, ...over });
 
 /** `prs` is GitHub's state; `onMerge` runs instead of a successful merge. */
@@ -59,7 +59,8 @@ test('merges nothing when cancelled, unselected, unlinked or not entirely ready'
     [[url(1), url(2)], { [url(1)]: ready(), [url(2)]: ready({ headRefName: 'next', baseRefName: 'fix' }) }, /app#2: stacked on o\/app#1/],
     [[url(1), url(2)], { [url(1)]: ready({ state: 'CLOSED' }), [url(2)]: ready({ headRefName: 'next', baseRefName: 'fix' }) }, /app#2: stacked on o\/app#1/],
     [[url(1), 'https://github.com/alice/app/pull/2'], { [url(1)]: ready({ headRepositoryOwner: { login: 'Alice' } }),
-      'https://github.com/alice/app/pull/2': ready({ baseRefName: 'fix' }) }, /alice\/app#2: stacked on o\/app#1/],
+      'https://github.com/alice/app/pull/2': ready({ url: 'https://github.com/alice/app/pull/2', baseRefName: 'fix' }) }, /alice\/app#2: stacked on o\/app#1/],
+    [[url(2, 'old'), url(1, 'old')], { [url(1, 'old')]: ready(), [url(2, 'old')]: ready({ headRefName: 'next', baseRefName: 'fix' }) }, /old#2: stacked on o\/old#1/],
     [Array.from({ length: 21 }, (_, i) => url(i + 1)), {}, /21 linked PRs/],
   ] as const) {
     const { merges, notices, prompts } = await run(links as any, { ...prs });
@@ -87,9 +88,8 @@ test('reports what GitHub did, not gh’s exit code', async () => {
   const prs: Record<string, any> = { [url(1)]: ready() };
   const late = await run([url(1)], prs, { onMerge: () => { prs[url(1)] = ready({ state: 'MERGED' }); return { code: 1, stdout: '', stderr: 'timeout' }; } });
   assert.match(late.notices, /app#1 merged/);
-  const queued = await run([url(1)], { [url(1)]: ready() }, { onMerge: () => ({ code: 0, stdout: '', stderr: '' }) });
-  assert.match(queued.notices, /not merged yet/);
-  for (const [after, message] of [[undefined, /could not be verified/], [ready({ state: 'CLOSED' }), /closed/]] as const) {
+  for (const [after, message] of [[undefined, /could not be verified/], [ready({ state: 'CLOSED' }), /closed/],
+    [ready(), /not merged yet[^]*Not attempted: o\/app#2/], [ready({ state: 'MERGED', headRefOid: 'b'.repeat(40) }), /merged elsewhere, but changed/]] as const) {
     const all: Record<string, any> = { [url(1)]: ready(), [url(2)]: ready() };
     const lost = await run([url(1), url(2)], all, { onMerge: target => { all[target] = after; return { code: 0, stdout: '', stderr: '' }; } });
     assert.equal(lost.merges.length, 1);

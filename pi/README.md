@@ -533,8 +533,8 @@ PRs and asks once, Cancel first.
 - Nothing merges unless every open PR is ready: no draft, conflict, missing
   required review, or failing or pending check, even an optional one. PRs stacked
   on another linked PR are refused, as are tasks with more than 20 linked PRs.
-- It stops at the first problem, such as a commit pushed after you confirmed, and
-  reports what merged. Earlier merges stay.
+- It stops at the first problem, such as a commit pushed after you confirmed or a
+  PR left in a merge queue, and reports what merged. Earlier merges stay.
 - Merged and closed PRs are skipped. Forgejo PRs are listed for you to merge in
   the browser.
 
