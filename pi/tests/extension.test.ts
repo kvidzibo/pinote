@@ -849,9 +849,9 @@ test('Startup previews follow task and preset tools without preparing a turn', {
   const [{ content, ...section }] = h.preview(h.active(), true);
   assert.deepEqual([section, content.replace(/\n/g, ' ')], [{ path, section: 'pinote_cli' }, rules.at(-1)]);
   assert.deepEqual(counts(), before);
-  const options = { promptGuidelines: [] };
+  const options = { promptGuidelines: [] as string[] };
   await h.emit('before_agent_start', { systemPromptOptions: options });
-  assert.deepEqual(preview, [{ path, promptGuidelines: options.promptGuidelines }]);
+  assert.deepEqual(preview, [{ path, promptGuidelines: options.promptGuidelines.map(rule => rule.replace(/\n/g, ' ')) }]);
   assert.equal(h.sent.length, before[2] + 1);
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.text, h.state.task.text);
 });
@@ -910,7 +910,7 @@ test('Direct tools ignore the selection and match previews; switching interfaces
 test('a removed setting that kept a field from agents is named at startup and offers no field tools', async t => {
   const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs' }, { name: 'Model', internal: true }] } });
   await h.emit('session_start', { reason: 'startup' });
-  assert.match(h.notices.join('\n'), /Field "Model" in pi-note\.json uses "internal", which is no longer supported/);
+  assert.match(h.notices.join('\n'), /Field "Model" in pi-note\.json uses "internal": true, which is no longer supported/);
   assert.deepEqual([...h.tools.keys()], []);
 });
 

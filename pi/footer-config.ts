@@ -142,8 +142,8 @@ export function parseFooterConfig(value: unknown): FooterConfig {
         throw new Error(`format supports only ${tokens.join(", ")}`);
       }
       // Removed settings that kept a field from agents: refuse them, so nothing is sent until the user decides.
-      const removed = field.internal ? '"internal"' : field.disabled ? '"disabled"' : field.enabled === false ? '"enabled": false' : undefined;
-      if (removed) throw new Error(`Field ${JSON.stringify(name)} in pi-note.json uses ${removed}, which is no longer supported. Agents see every field and maintain those with instructions. Delete that setting or the field.`);
+      const removed = ["internal", "disabled", "enabled"].find((key) => field[key] !== undefined && field[key] !== (key === "enabled"));
+      if (removed) throw new Error(`Field ${JSON.stringify(name)} in pi-note.json uses "${removed}": ${JSON.stringify(field[removed])}, which is no longer supported. Agents see every field and maintain those with instructions. Delete that setting or the field.`);
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
       // Settings saved by earlier versions: a choice or checkbox value is plain text.

@@ -38,7 +38,7 @@ test('settings with the removed field types still load, and those that kept a fi
   const { fields } = parseFooterConfig({ footer: { fields: [{ name: 'Model', type: 'choice', options: ['a'], composer: true }, { name: 'Child', type: 'checkbox' }, { name: 'Notes', enabled: true, internal: false, disabled: false }] } });
   const plain = { link: true, format: '<value>' };
   assert.deepEqual(fields, [{ name: 'Model', label: 'Model', ...plain, type: 'text' }, { name: 'Child', label: 'Child', ...plain, type: 'text' }, { name: 'Notes', label: 'Notes', ...plain }]);
-  for (const removed of [{ internal: true }, { disabled: true }, { disabled: 'true' }, { enabled: false }])
+  for (const removed of [{ internal: true }, { disabled: true }, { disabled: 'true' }, { internal: null }, { enabled: false }, { enabled: 'false' }])
     assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', ...removed }] } }), /Field "Notes" in pi-note\.json uses .* no longer supported/);
 });
 

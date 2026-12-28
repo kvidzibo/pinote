@@ -203,7 +203,6 @@ test('default package loads through Pi and two sessions share real local notes',
       t.mock.timers.tick(60_000);
       assert.equal(warnings().length, 2, 'Shutdown cancels the old session’s check');
       t.mock.timers.reset();
-      writeFileSync(settingsPath, JSON.stringify({ footer: { fields } }));
       for (const reason of ['reload', 'startup']) {
         const { extension } = await load(entries, true, installed);
         await event(extension, 'session_start', shellCtx, { reason });
