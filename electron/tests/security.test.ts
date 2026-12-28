@@ -502,8 +502,10 @@ test('stats is a read-only operation with a validated result', () => {
     tasks: { active: 3, in_progress: 1, scheduled: 0, done: 2, removed: 0 }, images: { count: 1, bytes: 120 }, files: { count: 0, bytes: 0 }, events: 9 };
   assert.ok(validParams('stats', {}) && !validParams('stats', { path: '/etc/passwd' }) && !mutating('stats'));
   assert.ok(validEnvelope('stats', { protocol: 1, ok: true, result }));
+  const { files: _files, ...older } = result;
+  assert.ok(validEnvelope('stats', { protocol: 1, ok: true, result: older }), 'Backends before 0.98.0 count no Markdown files');
   for (const bad of [{ ...result, database: { ...result.database, path: 'notes.db' } }, { ...result, database: { ...result.database, modified: 'yesterday' } }, { ...result, log: { ...result.log, bytes: -1 } },
-    { ...result, tasks: { ...result.tasks, done: 1.5 } }, { ...result, images: { count: 1 } }, { ...result, files: undefined }, { ...result, events: undefined }, { ...result, extra: 1 }])
+    { ...result, tasks: { ...result.tasks, done: 1.5 } }, { ...result, images: { count: 1 } }, { ...result, files: { count: 1 } }, { ...result, events: undefined }, { ...result, extra: 1 }])
     assert.ok(!validEnvelope('stats', { protocol: 1, ok: true, result: bad }));
 });
 test('template uses are a read-only operation with a validated result', () => {

@@ -280,11 +280,11 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'handshake') return result.protocol === 1 && str(result.version,128) && absolute(result.database);
   if (operation === 'stats') {
     const { database, log, tasks, images, files } = result;
-    return exact(result, ['database','log','tasks','images','files','events']) && count(result.events) &&
+    return exact(result, ['database','log','tasks','images','events', ...(files === undefined ? [] : ['files'])]) && count(result.events) &&
       exact(database, ['path','bytes','modified']) && absolute(database.path) && count(database.bytes) && str(database.modified,128) && !Number.isNaN(Date.parse(database.modified as string)) &&
       exact(log, ['path','bytes']) && absolute(log.path) && (log.bytes === null || count(log.bytes)) &&
       exact(tasks, ['active','in_progress','scheduled','done','removed']) && Object.values(tasks).every(count) &&
-      [images, files].every(stored => exact(stored, ['count','bytes']) && count(stored.count) && count(stored.bytes));
+      [images, ...(files === undefined ? [] : [files])].every(stored => exact(stored, ['count','bytes']) && count(stored.count) && count(stored.bytes));
   }
   if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {

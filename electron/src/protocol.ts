@@ -81,7 +81,9 @@ export type Operations = {
   summarize: { params: { id: number; model: string }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
-  tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number }; files: { count: number; bytes: number }; events: number };
+  tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number };
+  /** Attached Markdown files; absent before backend 0.98.0. */
+  files?: { count: number; bytes: number }; events: number };
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
 type PhoneEntry = { id: number; text: string };

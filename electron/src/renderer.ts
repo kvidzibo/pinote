@@ -1483,7 +1483,7 @@ function configureData(modal: Pane): void {
     tasks.append(...counts.flatMap(([name, count], index) => [...index ? [' '] : [], el('span', `${count} ${name}${index < counts.length - 1 ? ' ·' : ''}`)]));
     const numbers = el('div', undefined, 'data-grid');
     numbers.append(label('Size'), value(formatBytes(stats.database.bytes)), label('Tasks'), tasks, label('Images'), value(`${stats.images.count} · ${formatBytes(stats.images.bytes)}`),
-      label('Markdown files'), value(`${stats.files.count} · ${formatBytes(stats.files.bytes)}`),
+      ...(stats.files ? [label('Markdown files'), value(`${stats.files.count} · ${formatBytes(stats.files.bytes)}`)] : []),
       label('History'), value(`${stats.events} events`), label('Modified'), value(new Date(stats.database.modified).toLocaleString()));
     database.replaceChildren(database.firstElementChild!, settingRow('File', pathField(path(stats.database.path),
       button('copy', 'Copy database path', () => api.copy(stats.database.path)), button('folder', 'Show database in folder', () => api.showDataFile('database')))), numbers);

@@ -16,7 +16,7 @@ import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, def
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
-import { launchDescription } from './extension/task-images.ts';
+import { launchDescription, taskImages } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
 
 const CONTEXT = 'native-ui/context';
@@ -473,16 +473,15 @@ export const requestHash = ({ id, text, images, files, requestChangesFeedback }:
   createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback, ...(images ? [images] : []), ...(files ? [files] : [])])).digest('hex');
 const imageLimit = 20, fileLimit = 10; // Every context read looks up the files that are missing.
 /** Copy referenced images and attached Markdown files to private files, so the model can open them with its ordinary read tool.
- * A hash that is linked but never shown as an image is a Markdown file. Its stored type can be unavailable, and the task message must not depend on that.
+ * The stored type decides which it is. Until that is known, or if the file is gone, a hash that is linked but never shown as an image counts as Markdown.
  * Paths depend only on the database and hash: a new path would make the task message look changed.
  * Runs with every context read, which restores files a temporary-directory cleanup removed. */
 async function storedFiles(text: string, signal: AbortSignal): Promise<Pick<AgentTask, 'images' | 'files'>> {
   const hashes = [...new Set([...text.matchAll(/pinote:sha256-([0-9a-f]{64})/g)].map((match) => match[1]))];
   if (!hashes.length) return {};
-  const references = [...text.matchAll(/(!?)\[(?:\\.|[^\\[\]])*\]\(pinote:sha256-([0-9a-f]{64})/g)];
-  const shown = new Set(references.filter((match) => match[1]).map((match) => match[2]));
-  const linked = new Set(references.map((match) => match[2]).filter((hash) => !shown.has(hash)));
-  const images = hashes.filter((hash) => !linked.has(hash)), files = [...linked];
+  const shown = new Set(taskImages(text).map(({ hash }) => hash));
+  const markdown = new Set(taskImages(text, 'link').map(({ hash }) => hash).filter((hash) => !shown.has(hash)));
+  const images = hashes.filter((hash) => !markdown.has(hash)), files = [...markdown];
   const uid = process.getuid?.(), profile = createHash('sha256').update(database()).digest('hex').slice(0, 12);
   const directory = join(tmpdir(), `pinote-images-${uid ?? 'user'}-${profile}`);
   try {
@@ -492,21 +491,25 @@ async function storedFiles(text: string, signal: AbortSignal): Promise<Pick<Agen
     if (!stat.isDirectory() || uid !== undefined && (stat.uid !== uid || stat.mode & 0o077)) return {};
   } catch { return {}; }
   await Promise.all([...images.slice(0, imageLimit), ...files.slice(0, fileLimit)].map(async (hash) => {
-    const path = join(directory, linked.has(hash) ? `${hash}.md` : hash), partial = `${path}.${randomUUID()}`;
-    if (await fs.access(path).then(() => true, () => false)) return;
+    const path = join(directory, hash), partial = `${path}.${randomUUID()}`;
+    const exists = (path: string) => fs.access(path).then(() => true, () => false);
+    if (await exists(path)) { markdown.delete(hash); return; }
+    if (await exists(`${path}.md`)) { markdown.add(hash); return; }
     try {
       const image = await storedImage(hash, signal);
       if (typeof image?.data !== 'string') return;
       await fs.writeFile(partial, Buffer.from(image.data, 'base64'), { mode: 0o600, flag: 'wx' });
-      await fs.rename(partial, path);
+      const isMarkdown = image.mime === 'text/markdown';
+      await fs.rename(partial, isMarkdown ? `${path}.md` : path);
+      if (isMarkdown) markdown.add(hash); else markdown.delete(hash);
     } catch {
       await fs.rm(partial, { force: true }).catch(() => {});
       signal.throwIfAborted(); // Otherwise an unreadable image must not hide the task; the next read retries.
     }
   }));
   return {
-    ...(images.length && { images: `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.${images.length > imageLimit ? ` Only the first ${imageLimit} images are provided.` : ''}` }),
-    ...(files.length && { files: `Read the attached Markdown file (not an image) linked as pinote:sha256-HASH from ${join(directory, 'HASH.md')}. If there is no such file, the attachment is unavailable.${files.length > fileLimit ? ` Only the first ${fileLimit} Markdown files are provided.` : ''}` }),
+    ...(hashes.some((hash) => !markdown.has(hash)) && { images: `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.${images.length > imageLimit ? ` Only the first ${imageLimit} images are provided.` : ''}` }),
+    ...(markdown.size && { files: `Read the attached Markdown file (not an image) linked as pinote:sha256-HASH from ${join(directory, 'HASH.md')}. If there is no such file, the attachment is unavailable.${files.length > fileLimit ? ` Only the first ${fileLimit} Markdown files are provided.` : ''}` }),
   };
 }
 /** Null when it was deleted or never stored in this database. */
