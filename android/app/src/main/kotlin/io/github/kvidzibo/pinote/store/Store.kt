@@ -80,6 +80,11 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
     /** A number no task has had: safe to call from any thread. */
     fun newId(): Long = issued.incrementAndGet()
 
+    /** Keeps a number that an earlier process gave out from being given out again. */
+    fun reserve(id: Long) {
+        issued.accumulateAndGet(id, ::maxOf)
+    }
+
     /** What was written last, or nothing yet. */
     fun read(): Saved = written
 

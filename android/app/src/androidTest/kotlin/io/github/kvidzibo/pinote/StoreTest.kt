@@ -219,6 +219,31 @@ class StoreTest {
         assertEquals(saved, model.snapshot())
     }
 
+    @Test fun aPhotoForABlankTaskAttachesAfterTheProcessEndedButNotToTheNextTask() = runBlocking(Dispatchers.Main) {
+        TaskStore(dir).write(two)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun model() = Model(dir, context.getSharedPreferences(dir.name, android.content.Context.MODE_PRIVATE)).apply { message = null }
+        val bytes = byteArrayOf(1)
+        val hash = bytes.digest()
+        val blank = model().run { next(); id }
+
+        val replaced = model()
+        replaced.reopen(blank, true, Screen.EDITOR, TextRange(2))
+        replaced.next()
+        // The activity alone is created again: its old task does not take the editor back.
+        replaced.reopen(blank, true, Screen.EDITOR, TextRange(2))
+        replaced.attach(blank, bytes, hash)
+        assertEquals("Task changed. Choose the image again.", replaced.message)
+        assertEquals("# ", replaced.editor.text)
+
+        val restored = model()
+        restored.reopen(blank, true, Screen.EDITOR, TextRange(2))
+        restored.attach(blank, bytes, hash)
+        assertEquals(null, restored.message)
+        restored.leave()
+        assertEquals("# ![image](pinote:sha256-$hash)", TaskStore(dir).read().tasks.single { it.id == blank }.text)
+    }
+
     @Test fun attachmentsSurviveRestartAndDriveRestore() {
         val bytes = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
         val hash = bytes.digest()
