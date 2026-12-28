@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.87.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.88.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -698,7 +698,7 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   await call('create_tag', { name: 'work', folder: project });
   const ids: number[] = [];
   for (const [text, tag] of [['First', null], ['Second', 'work'], ['No folder', null], ['Other tag', 'work'], ['Last', 'work']]) ids.push(Number((await call('add', { text, tag })).id));
-  const [first, second, folderless, , last] = ids, start = { database: paths.database, later: [], command: ['pi'], handoff: true, launchModel: 'example/model', piLaunch: true };
+  const [first, second, folderless, , last] = ids, start = { database: paths.database, later: [], command: ['pi'], handoff: true, launchModel: 'example/model', piLaunch: true, childModel: 'example/worker' };
   for (const steps of [[], [[first]], [[first], []], [[first], [first]], [[first], ['2']], [first, second]]) assert.throws(() => validate(request('save_chain', { steps })));
   for (const patch of [{ later: [{ id: second }] }, { directory: project }, { command: [] }, { tags: 'work' }]) assert.throws(() => validate(request('chain_start', { ...start, ...patch })));
   const { chain } = await call('save_chain', { steps: [[first], [second, folderless], [last]] });
@@ -712,6 +712,7 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
     assert.equal((await respond(request(op, params), paths)).ok, false, 'The chain advanced before the write');
   }
   assert.deepEqual(await call('chain_start', start), { changed: true, id: BigInt(second) });
+  assert.match(launches()[0], /PI_CHILD_LAUNCH=\{"model":"example\/worker"\}/);
   assert.equal(launches().length, 1);
   assert.match(launches()[0], new RegExp(`--cwd=${project} .*"task_id":${second},.*:--model :example/model`, 's'));
   assert.deepEqual(await call('chain_start', start), { changed: true, id: BigInt(folderless), error: 'Its tag has no folder.' });
@@ -722,9 +723,8 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   await done(second, 'in_progress'); await done(folderless, 'active');
   assert.equal((await respond(request('chain_start', { ...start, database: join(root, 'other.db') }), paths)).error.code, 'conflict');
   // Nothing opened: the task is not started again and says why.
-  process.env.PATH = join(root, 'empty');
-  const failed = await call('chain_start', start);
-  assert.match(failed.error, /cannot find kitty/);
+  const failed = await call('chain_start', { ...start, command: ['missing-pi'] });
+  assert.match(failed.error, /cannot find missing-pi on PATH/);
   const [note] = (await call('snapshot', { view: 'active' })).notes.filter((n: any) => Number(n.id) === last);
   assert.equal(note.state, 'active');
   assert.deepEqual(await call('chain_start', start), { changed: false });

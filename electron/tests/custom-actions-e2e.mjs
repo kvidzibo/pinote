@@ -258,9 +258,14 @@ try {
   await commandPicker.getByRole('button',{name:'/review',exact:true}).waitFor();
   await page.keyboard.press('Enter');
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
+  for (const [picker,choice] of [['Standard worker model','example/org/astra'],['Standard worker thinking','high'],['Light worker model','other/mini'],['Light worker thinking','low']]) {
+    await launchDialog.getByRole('button',{name:new RegExp(`^${picker}:`)}).click();
+    await page.getByRole('dialog',{name:picker,exact:true}).getByRole('button',{name:choice,exact:true}).click();
+  }
+  await until(async()=>(await saved()).lightThinking==='low','Worker choices are saved');
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
+  assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low · Standard worker model: example/org/astra · Standard worker thinking: high · Light worker model: other/mini · Light worker thinking: low');
   // Start in Kitty and its options look like one button.
   const splitColours = () => page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }));
   const splitIs = async (background,border,message) => assert.deepEqual(await splitColours(),[[background,border],[background,border]],message);
@@ -444,7 +449,14 @@ try {
   await setKitty('Use launch options for every start',true,'kittyLaunchOptions');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
-  withOptions((await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch')),task.id);
+  const optionsLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  withOptions(optionsLaunch,task.id);
+  assert.deepEqual(JSON.parse(optionsLaunch.find(arg=>arg.startsWith(':PI_CHILD_LAUNCH=')).slice(':PI_CHILD_LAUNCH='.length)),
+    {model:'example/org/astra',thinking:'high',light:{model:'other/mini',thinking:'low'}});
+  await launchOptions.click();
+  for (const picker of await launchDialog.getByRole('group',{name:'Pi Child workers'}).getByRole('button').all()) await picker.click({button:'right'});
+  await until(async()=>{ const state = await saved(); return !['childModel','childThinking','lightModel','lightThinking'].some(key=>key in state); },'Worker choices are cleared');
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
 
   // The model and command can have different last-used thinking levels.
   await startCommand.click();

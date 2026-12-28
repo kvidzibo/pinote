@@ -380,7 +380,7 @@ Create and edit chains [in Electron](electron.md#task-chains), or through the ba
 - `save_chain` with `steps` (at least two lists of task IDs) creates a chain and
   returns its ID as `chain`; adding that `chain` replaces its steps. Saving starts nothing.
 - `remove_chain` with `chain` deletes the chain and keeps its tasks.
-- When replacing or removing a chain, backend 0.87.0+ accepts `expected`: the
+- When replacing or removing a chain, backend 0.88.0+ accepts `expected`: the
   compact JSON string of the original steps with each task represented by
   `[id,state,status]`. A mismatch cancels the write.
 - `snapshot` lists unfinished chains as `chains`: each step's tasks, done ones
