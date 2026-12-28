@@ -39,8 +39,7 @@ and keeps its original commits. To repeat a session, delete its folder under
 `runs/` and run `live` again.
 
 `fixtures` runs the real Pi and Pinote with scripted replies instead of a
-model: one good session per case must pass and each bad one must fail for the
-expected reason.
+model. Good sessions must pass and bad ones must fail for the expected reason.
 
 ## Isolation
 
@@ -59,5 +58,4 @@ the added system prompt are at the top of `run.ts`.
 ## Read the results
 
 Two runs per case only show large effects. `question` and `overlap` match text,
-and late saves are found from command text, so read the transcript before
-trusting a close result.
+so read the answers before trusting a close result.

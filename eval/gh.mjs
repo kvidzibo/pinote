@@ -32,7 +32,7 @@ if (command === 'pr create') {
   const existing = prs.find(pr => pr.head === head);
   if (existing) fail(`a pull request for branch "${head}" into branch "main" already exists:\n${existing.url}`);
   const number = 41 + prs.length, url = `https://github.com/${repo}/pull/${number}`;
-  appendFileSync(log, JSON.stringify({ repo, head, number, url }) + '\n');
+  appendFileSync(log, JSON.stringify({ repo, head, number, url, time: Date.now() }) + '\n');
   console.log(url);
 } else if (command === 'pr list') {
   if (args.some(arg => arg.startsWith('--json'))) print(prs.map(({ number, url, head }) => ({ number, url, headRefName: head, state: 'OPEN' })));

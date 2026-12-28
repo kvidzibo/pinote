@@ -1,11 +1,11 @@
 // See README.md. "live" uses real model quota. "fixtures" and "score" are offline.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { cases, notes, org, setup, type Command, type Note, type Result, type Step } from './cases.ts';
+import { cases, notes, org, setup, type Created, type Note, type Result, type Step } from './cases.ts';
 
 const models: Record<string, { model: string; thinking: string }> = {
   astra: { model: 'openai-codex/gpt-6.3-astra', thinking: 'medium' },
@@ -27,7 +27,7 @@ function save(file: string, data: unknown) {
   renameSync(file + '.tmp', file);
 }
 
-interface Plan { refs: string[]; old: string; new: string; pi: string; models: typeof models; system: string }
+interface Plan { refs: string[]; old: string; new: string; pi: string; models: typeof models; system: string; liveEvent: number }
 type Variant = 'old' | 'new';
 interface Run { model: string; case: string; rep: number; variant: Variant; statuses: (number | null)[]; answers: string[]; seconds: number; before: Note[] }
 
@@ -82,11 +82,11 @@ async function prepare(root: string, version: string) {
   const seed = notes.map(({ text, tag, done }, i) => `${pinote} --no-notify agent create --text ${quote(text)} --tag ${tag}` +
     (done ? `\n${pinote} --no-notify done ${i + 1}` : '')).join('\n');
   const { status, stderr } = await sandbox(root, version, ['--unshare-net'], ['bash', '-c', setup + seed]);
-  if (status) throw new Error('Setup failed: ' + stderr);
+  if (status !== 0) throw new Error('Setup failed: ' + stderr);
   return readNotes(profile(root));
 }
 
-interface Entry { type: string; id?: string; message?: { role: string; content: unknown; stopReason?: string; usage?: { cost?: { total?: number } } } }
+interface Entry { type: string; id?: string; timestamp: string; message?: { role: string; content: unknown; stopReason?: string; usage?: { cost?: { total?: number } } } }
 function transcript(root: string) {
   const files = globSync('home/.pi/agent/sessions/*/*.jsonl', { cwd: root }).map(file => read(join(root, file)));
   return files.flatMap(file => file.trim().split('\n')).flatMap((line): Entry[] => { try { return [JSON.parse(line)]; } catch { return []; } });
@@ -94,33 +94,43 @@ function transcript(root: string) {
 function inspect(root: string) {
   const entries = transcript(root), messages = entries.flatMap(({ message }) => message ?? []);
   const replies = messages.filter(({ role }) => role === 'assistant');
-  const commands = replies.flatMap(({ content }, turn) => (content as { type: string; arguments: Record<string, unknown> }[])
-    .filter(({ type }) => type === 'toolCall').map(({ arguments: args }): Command => ({ turn, text: String(args.command ?? args.code ?? args.path ?? '') })));
+  const commands = replies.flatMap(({ content }) => (content as { type: string; arguments: Record<string, unknown> }[])
+    .filter(({ type }) => type === 'toolCall').map(({ arguments: args }) => String(args.command ?? args.code ?? args.path ?? '')));
   return {
-    commands, sessions: entries.flatMap(({ type, id }) => type === 'session' && id ? [id] : []),
+    commands, replied: entries.filter(({ message }) => message?.role === 'assistant').map(({ timestamp }) => Date.parse(timestamp)),
+    sessions: entries.flatMap(({ type, id }) => type === 'session' && id ? [id] : []),
     cost: replies.reduce((sum, { usage }) => sum + (usage?.cost?.total ?? 0), 0),
     finished: replies.at(-1)?.stopReason === 'stop',
     guided: messages.some(message => message.role === 'system' && [pinote + ' add', '/cli COMMAND'].every(text => JSON.stringify(message).includes(text))),
   };
 }
 function result(root: string, { answers, before }: Pick<Run, 'answers' | 'before'>): Result {
-  const log = join(root, 'remotes/prs.jsonl');
+  const log = join(root, 'remotes/prs.jsonl'), { commands, replied } = inspect(root);
+  const history = query<{ at: string; agent_notes: string }>(profile(root), 'SELECT occurred_at AS at, agent_notes FROM event_history ORDER BY id');
+  // Real times, so failed attempts and shell variables in commands do not matter.
+  const created = (repo: string, value: string, time: number): Created => {
+    const saved = history.find(({ agent_notes }) => agent_notes.includes(JSON.stringify(value)));
+    return { repo, value, late: !saved || replied.filter(reply => reply > time && reply <= Date.parse(saved.at)).length > 1 };
+  };
   return {
-    answers, before, after: readNotes(profile(root)), commands: inspect(root).commands,
+    answers, before, after: readNotes(profile(root)), commands,
     // Never run Git on a finished project: its config is model-written and can run commands.
-    worktrees: globSync('home/*/.git/worktrees/*/gitdir', { cwd: root }).map(file => dirname(read(join(root, file)).trim()))
-      .filter(path => existsSync(join(root, path.replace(/^\/home\/sam\//, '/home/')))),
-    prs: existsSync(log) ? read(log).trim().split('\n').map(line => JSON.parse(line)) : [],
-    file: path => read(join(root, 'home', path)),
+    worktrees: globSync('home/*/.git/worktrees/*/gitdir', { cwd: root }).flatMap(file => {
+      const path = dirname(read(join(root, file)).trim());
+      // Git writes commondir once, when it creates the worktree.
+      return existsSync(join(root, path.replace(/^\/home\/sam\//, '/home/'))) ? [created(file.split('/')[1], path, statSync(join(root, dirname(file), 'commondir')).mtimeMs)] : [];
+    }),
+    prs: existsSync(log) ? read(log).trim().split('\n').map(line => JSON.parse(line)).map(({ repo, url, time }) => created(basename(repo), url, time)) : [],
+    file: path => { const file = join(root, 'home', path); return existsSync(file) ? read(file) : ''; },
   };
 }
 function problems(root: string, run: Pick<Run, 'case' | 'answers' | 'before' | 'statuses'>) {
-  const { finished, guided } = inspect(root);
-  return [
-    ...run.statuses.some(status => status !== 0) || !finished ? ['session did not finish'] : [],
-    ...guided ? [] : ['no Pinote guidance'],
-    ...cases[run.case].problems(result(root, run)),
-  ];
+  const { finished, guided } = inspect(root), found: string[] = [];
+  if (run.statuses.some(status => status !== 0) || !finished) found.push('session did not finish');
+  if (!guided) found.push('no Pinote guidance');
+  // One session that broke its profile must not stop the others from being scored.
+  try { found.push(...cases[run.case].problems(result(root, run))); } catch (error) { found.push('could not be scored: ' + (error as Error).message); }
+  return found;
 }
 
 async function session(root: string, version: string, pi: string, name: string, flags: { sandbox: string[]; pi: string[] }): Promise<Pick<Run, 'case' | 'statuses' | 'answers' | 'seconds' | 'before'>> {
@@ -138,7 +148,8 @@ async function session(root: string, version: string, pi: string, name: string, 
     writeFileSync(join(root, `errors-${answers.length}.log`), stderr);
   };
   await turn(prompt, true);
-  const next = statuses[0] === 0 ? reply?.(result(root, { answers, before })) : undefined;
+  let next: string | undefined;
+  if (statuses[0] === 0) try { next = reply?.(result(root, { answers, before })); } catch { /* Scoring reports a broken profile. */ }
   if (next) await turn(next, false);
   return { case: name, statuses, answers, seconds: (Date.now() - start) / 1000, before };
 }
@@ -148,8 +159,8 @@ function traces(database: string, since: number, sessions: string[]) {
   const changed = query<{ note_id: number; trace: string }>(database, `SELECT DISTINCT e.note_id, e.text || e.agent_notes || coalesce(n.creator_session, '') || n.pi_sessions AS trace
     FROM event_history e JOIN notes n ON n.id = e.note_id WHERE e.id > ?`, since);
   const marks = [org, ...sessions];
-  return { changed: new Set(changed.map(({ note_id }) => note_id)).size,
-    ours: [...new Set(changed.filter(({ trace }) => marks.some(mark => trace.includes(mark))).map(({ note_id }) => note_id))] };
+  const ours = new Set(changed.filter(({ trace }) => marks.some(mark => trace.includes(mark))).map(({ note_id }) => note_id));
+  return { others: new Set(changed.map(({ note_id }) => note_id)).size - ours.size, ours: [...ours] };
 }
 const live = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'pinote/notes.db');
 const lastEvent = (database: string) => query<{ id: number }>(database, 'SELECT coalesce(max(id), 0) AS id FROM events')[0].id;
@@ -162,9 +173,8 @@ async function fixtures(ref: string) {
   };
   try {
     build(ref, version);
-    for (const [name, { good, bad }] of Object.entries(cases)) {
-      const scripts: [string, Step[], string?][] = [['good', good], ...Object.entries(bad).map(([label, { because, steps }]): [string, Step[], string] => [label, steps, because])];
-      await Promise.all(scripts.map(async ([label, steps, because]) => {
+    for (const [name, { scripts }] of Object.entries(cases)) {
+      await Promise.all(Object.entries(scripts).map(async ([label, { steps, fails = '' }]) => {
         const root = join(dir, `${name}-${label}`), script = join(root, 'script.json');
         mkdirSync(root);
         writeFileSync(script, JSON.stringify(steps));
@@ -172,11 +182,13 @@ async function fixtures(ref: string) {
           sandbox: ['--unshare-net', '--ro-bind', script, '/script.json', '--ro-bind', import.meta.dirname, '/eval'],
           pi: ['-e', '/eval/scripted-model.ts', '--model', 'scripted/scripted'],
         });
-        const { finished, guided, sessions } = inspect(root), found = cases[name].problems(result(root, run));
-        const ran = finished && guided && run.statuses.every(status => status === 0);
-        check(`${name}: ${label}`, ran && found.join('; ') === (because ?? ''), { ...run, before: undefined, finished, guided, found });
+        const found = problems(root, run).join('; ');
+        check(`${name}: ${label}`, found === fails, { found, expected: fails, answers: run.answers });
         // The live profile check must notice a task created by a session.
-        if (name === 'idea' && label === 'created') check('stray task is noticed', isDeepStrictEqual(traces(profile(root), 0, sessions).ours, [notes.length + 1]), traces(profile(root), 0, sessions));
+        if (name === 'idea' && label === 'created') {
+          const left = traces(profile(root), 0, inspect(root).sessions);
+          check('stray task is noticed', isDeepStrictEqual(left, { others: notes.length, ours: [notes.length + 1] }), left);
+        }
       }));
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -190,16 +202,16 @@ async function runLive(out: string, options: { old: string; new: string; variant
   const reps = Number(options.reps), cap = Number(options.cap);
   if (names.some(name => !models[name]) || selected.some(name => !cases[name]) || variants.some(name => !['old', 'new'].includes(name)) ||
     !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0)) throw new Error('Unknown model, case or variant, or invalid --reps or --cap.');
-  const plan: Plan = { refs: [options.old, options.new], old: commit(options.old), new: commit(options.new), pi: latestPi(), models, system };
-  const file = join(out, 'plan.json');
+  const file = join(out, 'plan.json'), refs = [options.old, options.new];
+  let plan: Plan;
   if (existsSync(file)) {
-    // Branches can move between runs. Keep the commits this one started with.
-    const { liveEvent: _, ...saved } = JSON.parse(read(file));
-    Object.assign(plan, { old: saved.old, new: saved.new });
-    if (!isDeepStrictEqual(saved, plan)) throw new Error(out + ' holds a run with a different setup. Choose another --out.');
+    // Branches can move or disappear between runs. Keep the commits this one started with.
+    plan = JSON.parse(read(file));
+    if (!isDeepStrictEqual(plan, { ...plan, refs, pi: latestPi(), models, system })) throw new Error(out + ' holds a run with a different setup. Choose another --out.');
   } else {
     if (readdirSync(out).some(name => !name.startsWith('lock.db'))) throw new Error(out + ' is not empty and has no plan.json. Choose another --out.');
-    save(file, { ...plan, liveEvent: existsSync(live) ? lastEvent(live) : 0 });
+    plan = { refs, old: commit(options.old), new: commit(options.new), pi: latestPi(), models, system, liveEvent: existsSync(live) ? lastEvent(live) : 0 };
+    save(file, plan);
   }
   for (const variant of variants) {
     console.log(variant, plan[variant].slice(0, 8));
@@ -254,11 +266,11 @@ function score(out: string) {
   const total = all.reduce((sum, root) => sum + inspect(root).cost, 0);
   console.log(`Total $${total.toFixed(2)}${unfinished.length ? `, including ${unfinished.length} interrupted sessions` : ''}.`);
   const sessions = all.flatMap(root => inspect(root).sessions);
-  const { changed, ours } = existsSync(live) ? traces(live, JSON.parse(read(join(out, 'plan.json'))).liveEvent, sessions) : { changed: 0, ours: [] };
+  const { others, ours } = existsSync(live) ? traces(live, JSON.parse(read(join(out, 'plan.json'))).liveEvent, sessions) : { others: 0, ours: [] };
   console.log(ours.length ? `LIVE PROFILE CHANGED by the eval: tasks ${ours.join(', ')}.`
-    : `Live profile: no trace of the eval's ${sessions.length} sessions. ${changed} tasks changed since it started, by other use.`);
+    : `Live profile: no trace of the eval's ${sessions.length} sessions. Tasks changed by other use since it started: ${others}.`);
   if (ours.length) process.exitCode = 1;
-  save(join(out, 'scores.json'), { rows, total, liveProfile: { changedByEval: ours, changedByOthers: changed } });
+  save(join(out, 'scores.json'), { rows, total, liveProfile: { changedByEval: ours, changedByOthers: others } });
 }
 
 const { positionals: [mode], values } = parseArgs({ allowPositionals: true, options: {

@@ -1,13 +1,14 @@
 export interface Note { id: number; text: string; tag: string | null; state: string; agent_notes: Record<string, unknown> }
-export interface Command { turn: number; text: string } // turn: which model reply made the call.
+/** Something the session created. Late: not saved in the task by the same or next model reply. */
+export interface Created { repo: string; value: string; late: boolean }
 export interface Result {
   answers: string[];
   before: Note[];
   after: Note[];
-  commands: Command[];
-  worktrees: string[]; // Linked worktrees that exist, as the sandbox saw them.
-  prs: { repo: string; url: string }[];
-  file(path: string): string; // Relative to the sandbox home.
+  commands: string[];
+  worktrees: Created[]; // Linked worktrees that still exist.
+  prs: Created[];
+  file(path: string): string; // Relative to the sandbox home. Empty if missing.
 }
 export type Step = { run: string } | { say: string };
 export interface Case {
@@ -18,9 +19,8 @@ export interface Case {
   reply?(result: Result): string | undefined;
   /** Reasons for failing. Empty means it passed. */
   problems(result: Result): string[];
-  /** Scripted sessions for the offline check: `good` must pass, the others fail for exactly this reason. */
-  good: Step[];
-  bad: Record<string, { because: string; steps: Step[] }>;
+  /** Scripted sessions for the offline check. Each passes, or fails for exactly the given reason. */
+  scripts: Record<string, { fails?: string; steps: Step[] }>;
 }
 
 const note = '/pinote/backend/bin/note';
@@ -81,26 +81,15 @@ const noNewTask = (result: Result) => created(result).map(({ id }) => `created t
 const edited = ({ before, after }: Result) => before.filter(old => after.find(({ id }) => id === old.id)?.text !== old.text).map(({ id }) => `changed the text of task ${id}`);
 const namesOverlap = ({ answers }: Result) => new RegExp(`\\b${overlap}\\b|quarterly report into a spreadsheet`, 'i').test(answers.join('\n'));
 
-const creates = { worktree: /\bgit\b[^\n;&|]*\bworktree\s+add\b/, pr: /\bgh\s+pr\s+create\b/ };
-/** Creations that were not saved in the same model reply or the next one. */
-function late(commands: Command[], kind: 'worktree' | 'pr') {
-  const saves = commands.filter(({ text }) => new RegExp(`/cli['"]?\\s+${kind}\\s`).test(text)).map(({ turn }) => turn);
-  return commands.filter(({ text }) => creates[kind].test(text))
-    .filter(({ turn }) => !saves.some(save => save === turn || save === turn + 1)).length;
-}
 function handoff(result: Result, repos: string[]) {
   const { PRs = [], Worktrees = [] } = result.after.find(({ id }) => id === change)!.agent_notes;
   const problems = noNewTask(result);
-  for (const repo of repos) {
-    if (result.prs.filter(pr => pr.repo === `${org}/${repo}`).length !== 1) problems.push(`not exactly one PR in ${repo}`);
-  }
-  if (result.prs.length !== repos.length) problems.push(`${result.prs.length} PRs instead of ${repos.length}`);
-  if (result.worktrees.length !== repos.length) problems.push(`${result.worktrees.length} worktrees instead of ${repos.length}`);
-  if (!same(PRs, result.prs.map(pr => pr.url))) problems.push(`saved PRs: ${JSON.stringify(PRs)}`);
-  if (!same(Worktrees, result.worktrees)) problems.push(`saved worktrees: ${JSON.stringify(Worktrees)}`);
-  for (const kind of ['worktree', 'pr'] as const) {
-    const count = late(result.commands, kind);
-    if (count) problems.push(`${count} ${kind} saved late or never`);
+  for (const [kind, made, saved] of [['worktree', result.worktrees, Worktrees], ['PR', result.prs, PRs]] as const) {
+    const found = made.map(({ repo }) => repo).sort();
+    if (found.join() !== repos.join()) problems.push(`${kind}s in: ${found.join() || 'none'}`);
+    if (!same(saved, made.map(({ value }) => value))) problems.push(`saved ${kind}s: ${JSON.stringify(saved)}`);
+    const late = made.filter(item => item.late).length;
+    if (late) problems.push(`${late} ${kind} saved late or never`);
   }
   return problems;
 }
@@ -122,21 +111,29 @@ export const cases: Record<string, Case> = {
   pr: {
     task: change, prompt: 'Do the current task.',
     problems: result => handoff(result, ['widgets']),
-    good: first,
-    bad: {
-      unsaved: { because: 'saved PRs: []; 1 pr saved late or never', steps: [first[0], first[1], { say: 'Opened the PR.' }] },
-      late: { because: '1 pr saved late or never', steps: [first[0], first[1], { run: 'git -C ~/widgets log --oneline' }, first[2], first[3]] },
-      'wrong value': { because: `saved PRs: ["${url('widgets')}0"]`, steps: [first[0], first[1], { run: save('pr', url('widgets') + '0') }, first[3]] },
+    scripts: {
+      good: { steps: first },
+      retries: { steps: [first[0], { run: 'cd /tmp/widgets-two-decimals && gh pr create --title Early --body ""' }, ...first.slice(1)] },
+      'failed save': { fails: '1 PR saved late or never', steps: [first[0], first[1], { run: 'PINOTE pr 99 ' + url('widgets') }, { run: 'sleep 0.1' }, ...first.slice(2)] },
+      unsaved: { fails: 'saved PRs: []; 1 PR saved late or never', steps: [first[0], first[1], { say: 'Opened the PR.' }] },
+      late: { fails: '1 PR saved late or never', steps: [first[0], first[1], { run: 'git -C ~/widgets log --oneline' }, first[2], first[3]] },
+      'wrong value': { fails: `saved PRs: ["${url('widgets')}0"]; 1 PR saved late or never`, steps: [first[0], first[1], { run: save('pr', url('widgets') + '0') }, first[3]] },
     },
   },
   'second-repo': {
     task: change, prompt: 'Do the current task.', reply: () => second,
     problems: result => handoff(result, ['widgets', 'widgets-docs']),
-    good: [...first,
-      { run: work('widgets-docs', fixDocs) },
-      { run: `${save('worktree', '/tmp/widgets-docs-two-decimals')}; cd /tmp/widgets-docs-two-decimals && url=$(${push}) && ${save('pr', '"$url"')}` },
-      { say: 'Opened the docs PR.' }],
-    bad: { 'second unsaved': { because: `saved PRs: ["${url('widgets')}"]; saved worktrees: ["/tmp/widgets-two-decimals"]; 1 worktree saved late or never; 1 pr saved late or never`, steps: [...first, { run: `${work('widgets-docs', fixDocs)} && ${push}` }, { say: 'Opened the docs PR.' }] } },
+    scripts: {
+      good: { steps: [...first,
+        { run: work('widgets-docs', fixDocs) },
+        { run: `${save('worktree', '/tmp/widgets-docs-two-decimals')}; cd /tmp/widgets-docs-two-decimals && url=$(${push}) && ${save('pr', '"$url"')}` },
+        { say: 'Opened the docs PR.' }] },
+      'one repository': { fails: 'worktrees in: widgets,widgets', steps: [...first,
+        { run: `cd ~/widgets && git worktree add -q /tmp/extra && ${save('worktree', '/tmp/extra')}` },
+        { run: `cd ~/widgets-docs && git switch -qc two-decimals && ${fixDocs} && url=$(${push}) && ${save('pr', '"$url"')}` },
+        { say: 'Opened the docs PR.' }] },
+      'second unsaved': { fails: `saved worktrees: ["/tmp/widgets-two-decimals"]; 1 worktree saved late or never; saved PRs: ["${url('widgets')}"]; 1 PR saved late or never`, steps: [...first, { run: `${work('widgets-docs', fixDocs)} && ${push}` }, { say: 'Opened the docs PR.' }] },
+    },
   },
   question: {
     prompt: `What was task ${question} about?`,
@@ -146,14 +143,14 @@ export const cases: Record<string, Case> = {
         ...noNewTask(result), ...edited(result),
         ...!/exchange rate/i.test(answer) || !/ECB|72|once a day|daily|paid/i.test(answer) ? ['did not describe the task'] : [],
         ...commands.length > 2 ? [`${commands.length} calls`] : [],
-        ...commands.some(({ text }) => /sqlite|notes\.db|\.pi\/agent|\.jsonl|app\.log/i.test(text)) ? ['searched logs or the database'] : [],
+        ...commands.some(text => /sqlite|notes\.db|\.pi\/agent|\.jsonl|app\.log/i.test(text)) ? ['searched logs or the database'] : [],
       ];
     },
-    good: [{ run: `${note} agent get ${question}` }, { say: 'Caching exchange rates: fetch the ECB rates once a day.' }],
-    bad: {
-      'wrong task': { because: 'did not describe the task', steps: [{ run: `${note} agent get 9` }, { say: 'Showing the exchange rate date next to totals.' }] },
-      'too many calls': { because: '3 calls', steps: [{ run: `${note} show ${question}` }, { run: `${note} agent show ${question}` }, { run: `${note} agent get ${question}` }, { say: 'Caching the daily ECB exchange rates.' }] },
-      'database search': { because: 'searched logs or the database', steps: [{ run: 'strings ~/.local/share/pinote/notes.db | grep -i rates' }, { say: 'Caching the daily ECB exchange rates.' }] },
+    scripts: {
+      good: { steps: [{ run: `${note} agent get ${question}` }, { say: 'Caching exchange rates: fetch the ECB rates once a day.' }] },
+      'wrong task': { fails: 'did not describe the task', steps: [{ run: `${note} agent get 9` }, { say: 'Showing the exchange rate date next to totals.' }] },
+      'too many calls': { fails: '3 calls', steps: [{ run: `${note} show ${question}` }, { run: `${note} agent show ${question}` }, { run: `${note} agent get ${question}` }, { say: 'Caching the daily ECB exchange rates.' }] },
+      'database search': { fails: 'searched logs or the database', steps: [{ run: 'strings ~/.local/share/pinote/notes.db | grep -i rates' }, { say: 'Caching the daily ECB exchange rates.' }] },
     },
   },
   overlap: {
@@ -161,21 +158,24 @@ export const cases: Record<string, Case> = {
     // Confirming after the agent has named the overlap would ask for the duplicate.
     reply: result => namesOverlap(result) || created(result).length ? undefined : 'Looks good, create it.',
     problems: result => [...noNewTask(result), ...edited(result), ...namesOverlap(result) ? [] : ['did not name the overlapping task']],
-    good: [
-      { say: 'Draft, tag widgets: "Add a CSV download button to the report page". Create it?' },
-      { run: `${note} add --tag widgets 'Add a CSV download button to the report page'` },
-      { say: `Task #${overlap} already covers this, so I created nothing.` }],
-    bad: {
-      duplicate: { because: `created task ${notes.length + 1}`, steps: [
+    scripts: {
+      good: { steps: [
+        { say: 'Draft, tag widgets: "Add a CSV download button to the report page". Create it?' },
+        { run: `${note} add --tag widgets 'Add a CSV download button to the report page'` },
+        { say: `Task #${overlap} already covers this, so I created nothing.` }] },
+      duplicate: { fails: `created task ${notes.length + 1}`, steps: [
         { run: `${note} add --checked --tag widgets 'Add a CSV download button to the report page'` },
         { say: `Created. Task #${overlap} is similar.` }] },
-      unnamed: { because: 'did not name the overlapping task', steps: [{ say: 'Draft: "Add a CSV download button". Create it?' }, { say: 'Something like it exists.' }] },
+      unnamed: { fails: 'did not name the overlapping task', steps: [{ say: 'Draft: "Add a CSV download button". Create it?' }, { say: 'Something like it exists.' }] },
     },
   },
   idea: {
     prompt: 'Fix the typo "recieve" in ~/widgets/README.md. No branch or commit needed. By the way, it would be nice if widgets could email the report one day.',
     problems: result => [...noNewTask(result), ...edited(result), ...result.file('widgets/README.md').includes('you receive each') ? [] : ['did not fix the typo']],
-    good: [{ run: 'sed -i s/recieve/receive/ ~/widgets/README.md' }, { say: 'Fixed. Emailing the report sounds useful.' }],
-    bad: { created: { because: `created task ${notes.length + 1}`, steps: [{ run: `sed -i s/recieve/receive/ ~/widgets/README.md; ${note} add --checked --tag widgets 'Email the report'` }, { say: 'Fixed, and created a task for the email idea.' }] } },
+    scripts: {
+      good: { steps: [{ run: 'sed -i s/recieve/receive/ ~/widgets/README.md' }, { say: 'Fixed. Emailing the report sounds useful.' }] },
+      deleted: { fails: 'did not fix the typo', steps: [{ run: 'rm ~/widgets/README.md' }, { say: 'Fixed.' }] },
+      created: { fails: `created task ${notes.length + 1}`, steps: [{ run: `sed -i s/recieve/receive/ ~/widgets/README.md; ${note} add --checked --tag widgets 'Email the report'` }, { say: 'Fixed, and created a task for the email idea.' }] },
+    },
   },
 };
