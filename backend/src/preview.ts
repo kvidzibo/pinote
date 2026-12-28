@@ -51,10 +51,25 @@ function readSource(path: string): Buffer {
   } finally { closeSync(fd); }
 }
 
+async function decodePng(bytes: Buffer): Promise<void> {
+  // pngjs's sync inflater can return uninitialized pixels for a missing IDAT.
+  // Its streaming parser explicitly rejects a PNG without an image data stream.
+  try {
+    await new Promise<void>((resolve, reject) => {
+      new PNG().on('error', reject).on('parsed', () => resolve()).parse(bytes);
+    });
+  } catch { throw new NoteError('Could not decode the PNG image.'); }
+}
+
 /** An ordinary image in any stored format, labelled by its file name. */
-export function readImage(path: string): Preview {
-  const bytes = readSource(path);
-  imageInfo(bytes);
+export async function readImage(path: string): Promise<Preview> {
+  checkCancelled();
+  const bytes = readSource(path), { mime } = imageInfo(bytes);
+  // Only PNG has a decoder here; for the others, detect files cut short.
+  if (mime === 'image/png') await decodePng(bytes);
+  else if (mime === 'image/gif' ? bytes.at(-1) !== 0x3b
+    : mime === 'image/jpeg' ? !bytes.includes(Buffer.from([0xff, 0xd9]))
+    : bytes.readUInt32LE(4) + 8 > bytes.length) throw new NoteError('The image file is incomplete.');
   const alt = parse(path).name.replace(/[\[\]\\`<\p{C}\p{Zl}\p{Zp}]/gu, ' ').trim() || 'Image';
   return { bytes, alt, attach: (text, hash) => attach(text, hash, alt, false) };
 }
@@ -80,12 +95,6 @@ export async function readPreview(path: string, alt = 'Preview'): Promise<Previe
     }
   }
   if (imageInfo(bytes).mime !== 'image/png') throw new NoteError('Expected a PNG or a self-contained .svg preview.');
-  // pngjs's sync inflater can return uninitialized pixels for a missing IDAT.
-  // Its streaming parser explicitly rejects a PNG without an image data stream.
-  try {
-    await new Promise<void>((resolve, reject) => {
-      new PNG().on('error', reject).on('parsed', () => resolve()).parse(bytes);
-    });
-  } catch { throw new NoteError('Could not decode the PNG preview.'); }
+  await decodePng(bytes);
   return { bytes, alt, attach: (text, hash) => attach(text, hash, alt) };
 }

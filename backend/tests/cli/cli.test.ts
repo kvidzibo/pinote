@@ -389,12 +389,14 @@ test('cancellation during a large synchronous import rolls back every imported n
 });
 const previewPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==', 'base64');
 test('add attaches images after the text in order and saves nothing if one is invalid', t => {
-  const f = fixture(t), png = join(f.root, 'before [1].png'), gif = join(f.root, 'after.gif'), bad = join(f.root, 'bad.png');
-  const gifBytes = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
+  const f = fixture(t), png = join(f.root, 'before [1].png'), gif = join(f.root, 'after.gif'), bad = join(f.root, 'bad.png'), cut = join(f.root, 'cut.png'), cutGif = join(f.root, 'cut.gif');
+  const gifBytes = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
   writeFileSync(png, previewPng); writeFileSync(gif, gifBytes); writeFileSync(bad, 'text');
+  writeFileSync(cut, previewPng.subarray(0, 40)); writeFileSync(cutGif, gifBytes.subarray(0, 20));
   const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-  for (const file of [bad, join(f.root, 'missing.png')]) assert.equal(f.cli('add', '--json', '--image', png, '--image', file, 'Broken').status, 1);
+  for (const file of [bad, cut, cutGif, join(f.root, 'missing.png')]) assert.equal(f.cli('add', '--json', '--image', png, '--image', file, 'Broken').status, 1);
   assert.equal(f.cli('add', '--image', png).status, 2);
+  assert.equal(f.cli('add', ...Array(21).fill(`--image=${png}`), 'Too many').status, 2);
   const note = JSON.parse(f.ok('add', '--json', '--image', png, `--image=${gif}`, 'Fix', 'overlap'));
   assert.equal(note.id, 1);
   assert.equal(note.text, `Fix overlap\n\n![before  1](pinote:sha256-${hash(previewPng)})\n\n![after](pinote:sha256-${hash(gifBytes)})`);

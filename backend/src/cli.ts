@@ -156,7 +156,9 @@ export function arguments_(input: string[]): Arguments {
           if (!/^[1-9]\d*$/.test(value!) || !Number.isSafeInteger(Number(value))) throw new ArgumentError('--max-parallel requires a positive safe integer');
           args.max_parallel = Number(value); break;
         case '--remove': args.remove.push(value!); break;
-        case '--image': (args.image ??= []).push(value!); break;
+        case '--image': (args.image ??= []).push(value!);
+          if (args.image.length > 20) throw new ArgumentError('--image accepts at most 20 files');
+          break;
         case '--text': args.agent_text = value; break;
         case '--related-task-id': args.related_task_id = safeTaskId(value!); break;
         case '--follow-up-to': args.follow_up_to = safeTaskId(value!); break;
@@ -668,7 +670,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--image FILE]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for more\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
+    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--image FILE]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
@@ -706,7 +708,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (args.image) {
       const { readImage } = await import('./preview.ts');
-      args.images = args.image.map(readImage);
+      args.images = [];
+      for (const path of args.image) args.images.push(await readImage(path));
     }
     if (args.command === 'import') {
       const source = realpathUtf8(expandHome(args.path!));

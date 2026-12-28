@@ -88,7 +88,7 @@ pinote export --all        # Active and done notes; removed/scheduled notes rema
   text near that limit made of four-byte characters exceeds. Empty
   notes and terminal control characters are rejected.
 - `add --image FILE` accepts PNG, JPEG, GIF and WebP up to 4 MiB and 4096 pixels per
-  side. Repeat it for more images. They follow the text in order, labelled by file
+  side. Repeat it for up to 20 images. They follow the text in order, labelled by file
   name; an identical image is attached once. If any file is invalid, no note is saved.
 
 ### Agent handoffs
