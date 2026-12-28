@@ -359,6 +359,9 @@ export class Store {
       const target=chain??this.run('INSERT INTO chains DEFAULT VALUES').lastInsertRowid as Id;
       this.run('DELETE FROM chain_tasks WHERE chain_id=?',target);
       for(const {id,step,status,error} of tasks) this.run('INSERT INTO chain_tasks(note_id,chain_id,step,status,error) VALUES (?,?,?,?,?)',id??created!,target,step,status,error);
+      // --after never moves existing tasks. Keep pending launches even if removal
+      // left a ready task first and rewriting the steps closed the gap.
+      if(created!==undefined) return target;
       // A task about to start still does only if the step now before it is completed.
       this.run(`UPDATE chain_tasks AS c SET status='waiting' WHERE chain_id=? AND status='ready' AND (step=0
         OR EXISTS(SELECT 1 FROM chain_tasks p JOIN notes n ON n.id=p.note_id WHERE p.chain_id=c.chain_id AND p.step=c.step-1 AND n.state<>'done'))`,target);

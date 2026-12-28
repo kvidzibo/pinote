@@ -87,6 +87,15 @@ test('--after creates the task in the step after the listed tasks, or creates no
   assert.throws(() => arguments_([...create, '--after=1', '--cwd', f.root]), /cannot be combined with --cwd/);
 });
 
+test('--after preserves a pending start when the completed predecessor was removed', t => {
+  const { ok, json, store } = chains(t, 2);
+  json('chain', 'create', '1', '2');
+  ok('done', '1', '--no-notify');
+  ok('rm', '1', '--no-notify');
+  json('add', '--after=2', 'Next');
+  assert.equal(store.ready_task([])?.id, 2n);
+});
+
 test('an agent links the task it creates, after comparing the open notes', t => {
   const f = chains(t, 1), { ok, steps } = f;
   ok('agent', 'create', '--text=Parent', '--tag=Docs');
