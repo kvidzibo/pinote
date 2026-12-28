@@ -453,6 +453,29 @@ function settingSection(title: string, ...content: HTMLElement[]): HTMLElement {
   section.append(el('h3', title, 'settings-heading'), ...content); return section;
 }
 let settingIds = 0;
+/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name. */
+function sectionTabs(title: string, name: string, icons: IconSource[], sections: HTMLElement[], opened: (section: string) => void) {
+  const bar = el('div', undefined, 'section-tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', title);
+  const names = sections.map(section => section.getAttribute('aria-label')!);
+  const show = (section: string) => {
+    const chosen = Math.max(0, names.indexOf(section));
+    tabs.forEach((tab, index) => { tab.setAttribute('aria-selected', String(index === chosen)); tab.tabIndex = index === chosen ? 0 : -1; sections[index].hidden = index !== chosen; });
+    if (bar.parentElement) bar.parentElement.scrollTop = 0;
+    opened(names[chosen]);
+  };
+  const tabs = names.map((text, index) => {
+    const tab = labelled(button(icons[index], text, () => show(text)), text); tab.id = `${name}-tab-${index}`; tab.setAttribute('role', 'tab');
+    sections[index].id = `${name}-section-${index}`; sections[index].setAttribute('role', 'tabpanel'); tab.setAttribute('aria-controls', sections[index].id);
+    tab.addEventListener('keydown', event => {
+      const count = names.length, next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+        : event.key === 'ArrowRight' ? (index + 1) % count : event.key === 'ArrowLeft' ? (index + count - 1) % count : undefined;
+      if (next === undefined) return;
+      event.preventDefault(); show(names[next]); tabs[next].focus();
+    });
+    bar.append(tab); return tab;
+  });
+  return { bar, show };
+}
 /** The label names `control`; text after it is a hint. */
 function settingRow(label: string, control: HTMLElement, ...rest: (HTMLElement | string)[]): HTMLElement {
   const row = el('div', undefined, 'setting-row'), name = el('label', label), box = el('div');
@@ -726,7 +749,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // Tabs sharing pi-note.json pass `saved` the revision they replaced and the one they wrote. `rebase` gives it to
 // the other tabs: one holding the replaced revision takes the new one and keeps its draft, any other stays stale.
 // Fields and Pi each edit a part of `footer`, so they also pass what they wrote and take the other's part from it.
-// `go` shows a section of another tab.
+// `go` shows a section of another tab; a tab that shows one section at a time opens it with `show`.
 // `saveWith` registers a tab's Save button (Ctrl+S anywhere on the page clicks the selected tab's). With Autosave on it is
 // hidden and clicked after `edited`, unless `manual`; a disabled button (an invalid value) is not clicked. A save covers the
 // edits made before it started. Saves run one at a time, so each gets the revision the previous one wrote.
@@ -734,7 +757,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // `saveWith` puts Save there, after `discard`, which drops the unsaved changes; other buttons join `footer` before them.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
   saved: (from: string | null, to: string, footer?: FooterSettings) => void; rebase?: (from: string | null, to: string, footer?: FooterSettings) => void;
-  go: (tab: SettingsTab, section: string) => void;
+  go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement) => void;
   footer: HTMLElement; note: (text: string, problem?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
@@ -854,7 +877,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
         },
         saved: (from, to, footer) => { for (const other of panes.values()) if (other !== own) other.rebase?.(from, to, footer); },
         go: (id, section) => {
-          select(id);
+          select(id); panes.get(id)?.show?.(section);
           const target = panels[settingsTabs.findIndex(([value]) => value === id)].querySelector<HTMLElement>(`section[aria-label="${section}"]`);
           if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'start' }); }
         },
@@ -1018,6 +1041,8 @@ function configureComposer(modal: Pane): void {
     slash.value = savedSlash(); draft = state.toolbar; draw(); mark();
   }));
 }
+// The section Settings → Pi last showed, until Pinote quits.
+let piSection = 'Start in Kitty';
 function configurePi(modal: Pane): void {
   // Start in Kitty: Electron-only working state.
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
@@ -1088,7 +1113,7 @@ function configurePi(modal: Pane): void {
   };
   const footerChanged = () => !!footer && JSON.stringify(footerInput(footerDraft(footer))) !== JSON.stringify(footerInput(footer.footer));
   const layoutProblem = () => footer && footerLayoutProblem(footerDraft(footer));
-  modal.panel.append(settingSection('Start in Kitty',
+  const sections = [settingSection('Start in Kitty',
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
@@ -1114,7 +1139,9 @@ function configurePi(modal: Pane): void {
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
-    settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow));
+    settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
+  const { bar: sectionBar, show } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
+  modal.panel.append(sectionBar, ...sections); modal.show = show; show(piSection);
   let settings: KittySettings | undefined, saving = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -4269,7 +4296,7 @@ function launchMenu(): void {
     workers.append(el('span', tier === 'light' ? 'Light' : 'Standard', `launch-worker ${tier}`), ...pair.map(row => row.line));
     rows.push(...pair);
   }
-  menu.panel.append(...lines, workers, el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Pi.', 'tag-hint'));
+  menu.panel.append(...lines, workers, el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Pi → Start in Kitty.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
 }

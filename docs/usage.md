@@ -136,7 +136,7 @@ completion; a stale revision fails without changing anything.
   Electron are unaffected.
 - **A decision model can compare instead** (0.90.0+). Turn on **Automatic duplicate
   detection** and choose a **Decision model** in
-  [Settings → Pi](electron.md#start-in-kitty). The model gets the new
+  [Settings → Pi → Agent tasks](electron.md#start-in-kitty). The model gets the new
   task's text and the open notes' IDs, tags and titles in one request through `pi`,
   without tools, session, extensions or project context. A unique task is created at once.
   Otherwise nothing is created: the command exits 1 with `outcome: "duplicate"` or

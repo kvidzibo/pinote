@@ -548,6 +548,7 @@ try {
   {
     // The CLI reads both from the saved state.
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
     const detect = kittyPane.getByRole('checkbox',{name:'Automatic duplicate detection',exact:true});
     await until(async()=>!await detect.isDisabled(),'Agent task settings load');
     assert.equal(await detect.isChecked(),false); await detect.check();
@@ -557,7 +558,8 @@ try {
     const chosen = kittyPane.getByRole('button',{name:'Decision model: example/org/astra',exact:true}); await chosen.waitFor();
     await page.keyboard.press('Control+s');
     await until(async()=>{ const s=await saved(); return s.duplicateDetection===true&&s.decisionModel==='example/org/astra'; },'The decision model is saved');
-    await chosen.scrollIntoViewIfNeeded(); await shot('kitty-decision-model');
+    await shot('kitty-decision-model');
+    await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   }
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
