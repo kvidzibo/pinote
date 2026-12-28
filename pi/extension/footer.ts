@@ -1,4 +1,4 @@
-// Clickable fullscreen footer row.
+// Footer rows; clickable in fullscreen.
 import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type TuiMouseEventResult } from '@earendil-works/pi-tui';
 import { clean, footerText, strikeText, type NativeView } from './protocol.ts';
@@ -48,12 +48,26 @@ export class NativeFooter implements Component {
 
   render(width: number): string[] {
     this.hits = [];
-    return this.rows().filter(({ view }) => view.footer?.length).map(({ uri, view }, y) => {
-      let rendered = '', x = 0;
-      const compact = view.footer?.some(item => item.compact !== undefined) && visibleWidth(footerText(view, truncateToWidth)) > width;
+    const lines = this.rows().flatMap(({ uri, view }) => {
+      const split: Item[][] = [];
       for (const item of view.footer ?? []) {
+        if (item.newLine || !split.length) split.push([]);
+        split.at(-1)!.push(item);
+      }
+      return split.flatMap((all, index) => {
+        const first = index === 0;
+        const compact = all.some(item => item.compact !== undefined) && visibleWidth(footerText({ ...view, footer: all }, truncateToWidth)) > width;
+        const items = compact ? all.filter(item => item.compact !== '') : all;
+        if (!first && !items.length) return [];
+        // The field that led this line is hidden: the next one starts it, without a separator.
+        if (!first && items[0] !== all[0]) items[0] = { ...items[0], text: items[0].text.replace(/^ · /, '') };
+        return [{ uri, view, items, first, compact }];
+      });
+    });
+    return lines.map(({ uri, view, items, first, compact }, y) => {
+      let rendered = '', x = 0;
+      for (const item of items) {
         if (x >= width) break;
-        if (compact && item.compact === '') continue;
         // Kitty draws the glyph over the first space. The second separates it from the title.
         const display: Item = this.pinnedNote && item.openApp
           ? { text: `${String.fromCodePoint(PINNED_NOTE)}  `, width: item.width, style: { color: 'accent' } }
@@ -74,7 +88,7 @@ export class NativeFooter implements Component {
         x = end;
       }
       const hovered = this.hits.find((hit) => hit.uri === uri && hit.uri === this.hover?.uri && hit.item === this.hover.item);
-      if (hovered || this.pending) {
+      if (first && (hovered || this.pending)) {
         const hint = this.pending ? 'Working…' : hovered?.item.managed ? `Managed · ${line(hovered.item.managed)}` : `Open ${line(view.title)}`;
         const remaining = width - x - 3;
         if (remaining >= 12) rendered += this.theme.fg('muted', ` · ${truncateToWidth(hint, remaining)}`);

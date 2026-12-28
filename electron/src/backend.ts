@@ -7,9 +7,14 @@ export class Backend {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(readonly executable: string, private env: NodeJS.ProcessEnv = process.env, private args: string[] = []) {}
   idle() { return this.tail; }
+  /** A function supplies the parameters once the calls queued before this one have finished. */
   call(operation: Operation, params: unknown): Promise<Result<unknown>> {
-    if (!validParams(operation, params)) return Promise.resolve({ protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } });
-    const run = this.tail.then(() => this.run(operation, params));
+    const invalid: Result<unknown> = { protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } };
+    if (typeof params !== 'function' && !validParams(operation, params)) return Promise.resolve(invalid);
+    const run = this.tail.then(() => {
+      const current = typeof params === 'function' ? params() : params;
+      return current === params || validParams(operation, current) ? this.run(operation, current) : invalid;
+    });
     this.tail = run.catch(() => {});
     return run;
   }
@@ -30,7 +35,7 @@ export class Backend {
         child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
       };
       // Queuing an assignment can also reconnect the manager in Kitty.
-      const kitty = operation === 'kitty' || operation === 'duplicate_open' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
+      const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'duplicate_open' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
         operation === 'add' && (params as { assign?: boolean }).assign ||
         operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
       const timer = setTimeout(() => stop('Backend response timed out.'), kitty ? 30000 : 10000);

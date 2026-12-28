@@ -146,6 +146,23 @@ export function migratePendingReviews(db: import('node:sqlite').DatabaseSync) {
   `);
 }
 
+// `ready` is set only when a task's completion finishes the step before it, and
+// cleared by the one start that follows, so no client can start a task twice.
+export function migrateChains(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    CREATE TABLE chains (id INTEGER PRIMARY KEY AUTOINCREMENT);
+    CREATE TABLE chain_tasks (
+      note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+      chain_id INTEGER NOT NULL REFERENCES chains(id),
+      step INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('waiting','ready','started','failed')),
+      error TEXT CHECK ((error IS NOT NULL) = (status='failed'))
+    );
+    CREATE INDEX chain_steps ON chain_tasks(chain_id,step);
+    PRAGMA user_version=17;
+  `);
+}
+
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
   // SCHEMA already includes migration 2.
   const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

@@ -804,7 +804,7 @@ export class LocalStore {
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null; needs_slot: number })[];
     try {
       notes.exec('BEGIN');
-      if (![13, 14, 15, 16].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
+      if (![13, 14, 15, 16, 17].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
       pending = notes.prepare(`SELECT n.id AS task_id, d.launch_id, n.agent_status='assigned' AS needs_slot,
         CASE WHEN n.agent_status='assigned' AND d.pi_session_id IS NULL THEN 'assigned' ELSE 'reply' END AS outcome,
         coalesce(d.reply_revision,n.updated_at) AS revision,

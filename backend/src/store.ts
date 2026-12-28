@@ -4,7 +4,7 @@ import { privateDirectory, privateFile, resolvePath, checkCancelled, log } from 
 import { NoteError, strip, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews } from './schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
@@ -31,11 +31,18 @@ export interface PhoneTransfer {
   batch:string;
   tasks:{id:number;text:string;tag:string|null;state:'open'|'in_progress'|'done'}[];
 }
+export type ChainStatus = 'waiting'|'ready'|'started'|'failed';
+export interface Chain { id:Id; steps:{id:Id;title:string;state:NoteState;status:ChainStatus;error?:string}[][] }
+/** A task deferred on this desktop without a date, as Electron saves it: see its inLater(). */
+export interface Deferral { id:number; created:string; event:string|null }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
 type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null};
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
+const missingChain='This task chain no longer exists.';
+const titleSQL=(text:string)=>`substr(${text},1,instr(${text}||char(10),char(10))-1)`;
+const shortTitle=(title:string)=>[...title].slice(0,200).join('');
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
 function noteFromRow({agent_accepted,...row}:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
 
@@ -62,12 +69,12 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==16n) {
+      if(this.row('PRAGMA user_version')!.user_version!==17n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===16) return;
-          if(version<0||version===10||version>16) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===17) return;
+          if(version<0||version===10||version>17) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
           if(version<9) migrateHistory(this.connection);
           if(version<11) migrateAgentTasks(this.connection);
@@ -75,7 +82,8 @@ export class Store {
           if(version<13) migrateQueue(this.connection);
           if(version<14) migrateReviews(this.connection);
           if(version<15) migrateCompletionKind(this.connection);
-          migratePendingReviews(this.connection);
+          if(version<16) migratePendingReviews(this.connection);
+          migrateChains(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -287,7 +295,90 @@ export class Store {
         remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes,completion_kind});
     }
     if(!live(target)||review?.status==='assigned') this.run('DELETE FROM agent_selections WHERE note_id=?',id);
+    this.advanceChain(id,target);
     return when;
+  }
+  // Every completion, start and removal passes through changeState, whichever client made it.
+  private advanceChain(id:Id,target:string):void {
+    const task=this.row('SELECT chain_id,step FROM chain_tasks WHERE note_id=?',id); if(!task) return;
+    if(target==='removed') { this.run('DELETE FROM chain_tasks WHERE note_id=?',id); this.pruneChain(task.chain_id); return; }
+    // Restoring keeps `started`: neither this task nor the ones after it start again. Those not started yet wait for its next completion.
+    if(target!=='done') this.run(`UPDATE chain_tasks SET status='waiting' WHERE chain_id=? AND status='ready'
+      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?)`,task.chain_id,task.chain_id,task.step);
+    if(target==='scheduled') { this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=? AND status='ready'",id); return; }
+    if(target==='active') return;
+    this.run("UPDATE chain_tasks SET status='started',error=NULL WHERE note_id=?",id);
+    if(target!=='done'||this.row("SELECT 1 FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.chain_id=? AND c.step=? AND n.state<>'done'",task.chain_id,task.step)) return;
+    this.run(`UPDATE chain_tasks SET status='ready',error=NULL WHERE chain_id=?
+      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?) AND status IN ('waiting','failed')
+      AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.chain_id,task.step);
+  }
+  private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
+  /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does. */
+  save_chain(steps:Id[][],chain?:Id):Id {
+    return this.transaction(()=>{
+      if(chain!==undefined&&!this.row('SELECT 1 FROM chains WHERE id=?',chain)) throw new NoteError(missingChain);
+      const saved=new Map(chain===undefined?[]:this.query('SELECT * FROM chain_tasks WHERE chain_id=?',chain).map(r=>[r.note_id as Id,r]));
+      const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
+        const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
+        if(!note) throw new NoteError(`No note with ID ${id}.`);
+        if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
+        if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
+        return {id,step,status:kept?.status??(note.state==='in_progress'?'started':'waiting'),error:kept?.error??null};
+      }));
+      const target=chain??this.run('INSERT INTO chains DEFAULT VALUES').lastInsertRowid as Id;
+      this.run('DELETE FROM chain_tasks WHERE chain_id=?',target);
+      for(const {id,step,status,error} of tasks) this.run('INSERT INTO chain_tasks(note_id,chain_id,step,status,error) VALUES (?,?,?,?,?)',id,target,step,status,error);
+      // A task about to start still does only if the step now before it is completed.
+      this.run(`UPDATE chain_tasks AS c SET status='waiting' WHERE chain_id=? AND status='ready' AND (step=0
+        OR EXISTS(SELECT 1 FROM chain_tasks p JOIN notes n ON n.id=p.note_id WHERE p.chain_id=c.chain_id AND p.step=c.step-1 AND n.state<>'done'))`,target);
+      return target;
+    });
+  }
+  remove_chain(chain:Id):boolean {
+    return this.transaction(()=>{
+      this.run('DELETE FROM chain_tasks WHERE chain_id=?',chain);
+      if(!this.run('DELETE FROM chains WHERE id=?',chain).changes) throw new NoteError(missingChain);
+      return true;
+    });
+  }
+  /** Chains with a task left to complete; the others have ended. */
+  chains():Chain[] {
+    const chains=new Map<Id,{chain:Chain;step:Id}>();
+    for(const r of this.query(`SELECT c.*,n.state,${titleSQL('n.text')} AS title FROM chain_tasks c JOIN notes n ON n.id=c.note_id
+      WHERE c.chain_id IN (SELECT o.chain_id FROM chain_tasks o JOIN notes t ON t.id=o.note_id WHERE t.state<>'done')
+      ORDER BY c.chain_id,c.step,c.note_id`)) {
+      let entry=chains.get(r.chain_id);
+      if(!entry) chains.set(r.chain_id,entry={chain:{id:r.chain_id,steps:[]},step:-1n});
+      if(entry.step!==r.step) { entry.step=r.step; entry.chain.steps.push([]); }
+      entry.chain.steps.at(-1)!.push({id:r.note_id,title:shortTitle(r.title),state:r.state,status:r.status,...(r.error===null?{}:{error:r.error})});
+    }
+    return [...chains.values()].map(entry=>entry.chain);
+  }
+  /** The next task to start, after clearing ready tasks that must now wait for the user. */
+  ready_task(later:Deferral[]):Note|null {
+    const deferred=new Map(later.map(entry=>[BigInt(entry.id),entry]));
+    return this.transaction(()=>{
+      for(const r of this.query(`SELECT c.*,n.state,n.agent_status,n.created_at,
+        (SELECT occurred_at FROM events WHERE note_id=n.id AND action IN ('schedule','remind','done','rm') ORDER BY id DESC LIMIT 1) AS event
+        FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.status='ready' ORDER BY c.chain_id,c.step,c.note_id`)) {
+        const entry=deferred.get(r.note_id);
+        if(r.state==='active'&&!r.agent_status&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
+        this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=?",r.note_id);
+      }
+      return null;
+    });
+  }
+  /** Returns a task that could not be launched to not started, with the reason. */
+  chain_failed(id:Id,error:string):void {
+    // The start is already saved, so outwait another reader instead of leaving the task in progress.
+    this.connection.exec('PRAGMA busy_timeout = 5000');
+    this.transaction(()=>{
+      const note=this.get(id);
+      if(note.agent_status||!['active','in_progress'].includes(note.state)) return;
+      if(note.state==='in_progress') this.changeState(id,'reset',note.state,'active');
+      this.run("UPDATE chain_tasks SET status='failed',error=? WHERE note_id=?",error,id);
+    });
   }
   private capacity() {
     // Count reservations before Pi attaches, and include work started manually
@@ -583,8 +674,8 @@ export class Store {
   /** Open notes by ID, tag and title, narrowed to the saved tag that a new note would get. */
   open_notes(tag:string|null):{id:Id;tag:string|null;title:string}[] {
     if(tag!==null) { const tags=this.tags(); if(!tags.includes(tag)) tag=tags.find(n=>caseFold(n)===caseFold(tag!))??tag; }
-    return this.query("SELECT id,tag,substr(text,1,instr(text||char(10),char(10))-1) AS title FROM notes WHERE state IN ('active','in_progress','scheduled')"+(tag===null?'':' AND tag=?')+' ORDER BY id',...(tag===null?[]:[tag]))
-      .map(({id,tag,title})=>({id,tag,title:[...title as string].slice(0,200).join('')}));
+    return this.query(`SELECT id,tag,${titleSQL('text')} AS title FROM notes WHERE state IN ('active','in_progress','scheduled')`+(tag===null?'':' AND tag=?')+' ORDER BY id',...(tag===null?[]:[tag]))
+      .map(({id,tag,title})=>({id,tag,title:shortTitle(title)}));
   }
   get(note_id:Id):Note {
     const row=this.row(`SELECT notes.*,

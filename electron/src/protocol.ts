@@ -18,7 +18,10 @@ export type Task = {
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
-export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, AgentRun>; lostSessions?: Record<number, string>; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+/** `ready` tasks are about to start; `failed` ones could not and wait for a manual start. */
+export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
+export type Chain = { id: number; steps: ChainTask[][] };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; lostSessions?: Record<number, string>; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -55,6 +58,12 @@ export type Operations = {
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
   kitty: { params: ActionParams & ChildWorkerOptions & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
+  // Creates a chain, or replaces the steps of the named one.
+  save_chain: { params: { steps: number[][]; chain?: number }; result: { changed: true; chain: number } };
+  remove_chain: { params: { chain: number }; result: Mutation };
+  // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
+  chain_start: { params: LaunchOptions & ChildWorkerOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
+    prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[] }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -411,8 +420,8 @@ export type FieldDefinition = { name: string; label: string; type: FieldType; li
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** A shipped icon shown beside the field name. */
   icon?: string };
-/** `fieldIcons` shows a field's icon instead of its label in Pi's footer. */
-export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; fieldIcons?: boolean; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
+/** `fieldIcons` shows a field's icon instead of its label in Pi's footer; `fieldsOnNewLine` puts the fields below the title. */
+export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; fieldIcons?: boolean; fieldsOnNewLine?: boolean; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */
 export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */
@@ -491,6 +500,8 @@ export type PinoteApi = BackendApi & {
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
+  /** Chained tasks that could not start, for the user to start manually. */
+  onChainFailed(callback: (problem: string) => void): void;
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;

@@ -242,7 +242,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : handoff && resume ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, resume })
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
-  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] 
+  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`]
     // The shell keeps env from reading a program path that contains "=" as another variable.
     : children ? ['/usr/bin/env', `PI_CHILD_LAUNCH=${children}`, '/bin/sh', '-c', 'exec "$@"', 'sh'] : [];
   const run = custom_command([...profile, program, ...command.slice(1)], handoff, cli?.dispatch ? cli.launch_id : undefined);

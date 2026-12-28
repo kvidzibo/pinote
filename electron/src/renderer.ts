@@ -4203,6 +4203,7 @@ function configureFields(modal: Pane): void {
   // Presets that were never added stay out of the file.
   const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
+    ...(source.fieldsOnNewLine === undefined ? {} : { fieldsOnNewLine: source.fieldsOnNewLine }),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
     ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
@@ -4367,6 +4368,8 @@ function configureFields(modal: Pane): void {
       number('Max fields', target.maxFields, value => { target.maxFields = value ?? NaN; update(); }, '', 'Caps the bottom bar (0–64); empty values stay hidden.'),
       toggle('Icons instead of labels', target.fieldIcons === true, checked => { target.fieldIcons = checked; update(); },
         'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
+      toggle('Fields on a new line', target.fieldsOnNewLine === true, checked => { target.fieldsOnNewLine = checked; update(); },
+        'Shows the fields below the task title instead of beside it.'),
       toggle('Custom bar order', target.bar !== null, checked => {
         target.bar = checked ? target.fields.filter(item => item.saved).map(item => item.name) : null; draw();
       }, 'Off: all fields in definition order.'));
@@ -4838,6 +4841,7 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
+api.onChainFailed(problem => { report(problem); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

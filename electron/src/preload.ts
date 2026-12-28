@@ -49,6 +49,7 @@ const api: PinoteApi = {
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
   onPhoneReceived: callback => { ipcRenderer.removeAllListeners('phone-received'); ipcRenderer.on('phone-received', (_event, report, warning) => callback(report, warning)); },
+  onChainFailed: callback => { ipcRenderer.removeAllListeners('chain-failed'); ipcRenderer.on('chain-failed', (_event, problem) => callback(problem)); },
   onPhoneStatus: callback => { ipcRenderer.removeAllListeners('phone-status'); ipcRenderer.on('phone-status', (_event, status) => callback(status)); },
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: unsaved => ipcRenderer.invoke('finish-close', unsaved),

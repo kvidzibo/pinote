@@ -366,6 +366,24 @@ give a one-line summary of at most 30 words, then a separate `Preview:`
 section and any `Verification:` evidence. The estimate appears in the
 Electron task preview instead.
 
+#### Task chains
+
+A chain is an ordered list of steps, each with one or more tasks; a task is in at
+most one chain. Start the first step as usual. Completing every task of a step,
+from Electron, Pi or the CLI, makes the next step ready, and Electron
+[starts its tasks in Kitty](electron.md#task-chains). A delegated task counts once
+its report is accepted. The CLI alone starts nothing: tasks that become ready
+while Electron is closed start when it next opens.
+
+Chains are saved through the backend bridge (backend 0.86.0+); there is no editor yet:
+
+- `save_chain` with `steps` (at least two lists of task IDs) creates a chain and
+  returns its ID as `chain`; adding that `chain` replaces its steps. Saving starts nothing.
+- `remove_chain` with `chain` deletes the chain and keeps its tasks.
+- `snapshot` lists unfinished chains as `chains`: each step's tasks, done ones
+  included, with `id`, `title`, `state` and `status` (`waiting`, `ready`,
+  `started`, or `failed` with an `error`).
+
 #### Start in Kitty
 
 With pinote 0.50.0+ and pi-note 0.84.0+, use `pinote kitty` (or `note kitty`)
@@ -657,10 +675,10 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 16 requires CLI 0.59.0+ and Electron 0.102.0+. Older clients cannot open the upgraded database.
+- Schema 17 requires CLI 0.86.0+, Electron 0.136.0+ and pi-note 0.127.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schemas 1–9 and 11–15 to **16** atomically, keeping note
+- The first database open upgrades schemas 1–9 and 11–16 to **17** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
   counts ongoing tasks toward the limit. Schema 12 keeps dispatches and does
@@ -680,7 +698,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 16. Before upgrading the database, run
+`note` cannot open schema 17. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

@@ -339,7 +339,8 @@ last tabs. Settings reopens on the tab used last.
   **Pi footer layout** sets the title and field widths, the maximum number of
   fields, the bar order and **Icons instead of labels**, which shows a field's
   icon in place of its label in Pi's footer
-  ([needs the Pinote Icons font](../pi/README.md#field-icons)). Task values are kept when a
+  ([needs the Pinote Icons font](../pi/README.md#field-icons)). **Fields on a new
+  line** shows the fields below the task title. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two
@@ -829,6 +830,21 @@ Requirements:
   after Kitty restarts), Pinote searches same-user Kitty instances on the same
   X11 display at `unix:@mykitty-<pid>` (`listen_on unix:@mykitty`). If none is
   reachable, it opens a new window without restoring saved tabs.
+
+#### Task chains
+
+When the last open task of a [chain](usage.md#task-chains) step is completed, in any
+client, Electron marks each task of the next step in progress and starts it in
+its own Kitty tab, also while its window is hidden. It uses the Start in Kitty
+command, its tag limit, tab name and handoff setting, in the tag's folder.
+The composer's launch options apply only with **Use launch options for every start**.
+
+- Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
+- If a tag has no usable folder or Kitty rejects the launch, the task stays not
+  started and a notice names it; no folder chooser opens. Start it manually. An
+  uncertain launch stays in progress and enters [recovery](#shared-tasks-separate-ui-state-and-recovery).
+- Tasks in Later, scheduled or delegated are not started. The chain waits until you start and complete them.
+- Removing a task drops it from its chain without starting anything; start the next step manually.
 
 With a **Start command** in use (see **Use launch options for every start** below), Pi runs that personal
 template once instead of reading a command from the task, autostarting or

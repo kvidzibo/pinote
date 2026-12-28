@@ -22,6 +22,23 @@ test('incomplete mutation success is an unknown outcome, never a confirmed save'
   } finally { await rm(root, { recursive:true, force:true }); }
 });
 
+test('late parameters are read once the queued calls have finished', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pinote-backend-late-'));
+  try {
+    const module = join(root, 'backend.mjs'), executable = join(root, 'backend'), log = join(root, 'log');
+    await build({ entryPoints:[fileURLToPath(new URL('../src/backend.ts', import.meta.url))], outfile:module, bundle:true, platform:'node', format:'esm' });
+    const { Backend } = await import(pathToFileURL(module).href);
+    await writeFile(executable, `#!${process.execPath}\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>{require('node:fs').appendFileSync(${JSON.stringify(log)},s+'\\n');process.stdout.write('{"protocol":1,"ok":true,"result":{"changed":false}}');});`, { mode: 0o700 });
+    const backend = new Backend(executable);
+    let chain: unknown = 1;
+    const first = backend.call('remove_chain', { chain: 9 }), second = backend.call('remove_chain', () => ({ chain }));
+    chain = 2; await first; await second;
+    assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line).params), [{ chain: 9 }, { chain: 2 }]);
+    const bad = await backend.call('remove_chain', () => ({ chain: 'x' }));
+    assert.ok(!bad.ok && bad.error.code === 'invalid');
+  } finally { await rm(root, { recursive:true, force:true }); }
+});
+
 test('an oversized backend that ignores SIGTERM is terminated before the queue is released', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pinote-backend-stop-'));
   let pid: number | undefined;

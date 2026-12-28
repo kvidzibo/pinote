@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { LocalStore } from '../../pi/extension/local-store.ts';
-import { Store, NoteError, type Note, type PhoneTransfer } from './store.ts';
+import { Store, NoteError, type Note, type PhoneTransfer, type Deferral } from './store.ts';
 import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, timestamp, type AgentNotes, type AgentValue } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { parse_reminder_time } from './reminders.ts';
@@ -19,7 +19,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -85,16 +85,22 @@ export function validate(request: any): [string, Record<string, any>] {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume', 'childModel', 'childThinking', 'lightModel', 'lightThinking'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'kitty' || op === 'action_command') {
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
+  if (op === 'chain_start') allowed = [...allowed, ...['tabTitle', 'startCommand', 'tags'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty' || op === 'chain_start') allowed = [...allowed, ...['childModel', 'childThinking', 'lightModel', 'lightThinking'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
-    if (Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
+    if (op !== 'chain_start' && Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
   }
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
   if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
-    if (key === 'id') { if (!safe_id(v)) invalid(); }
+    if (key === 'id' || key === 'chain') { if (!safe_id(v)) invalid(); }
+    else if (key === 'steps') { if (!Array.isArray(v) || v.length < 2 || !v.every(step => Array.isArray(step) && step.length && step.every(safe_id)) || v.flat().length > 1000 || new Set(v.flat()).size !== v.flat().length) invalid(); }
+    else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
+    else if (key === 'tags') { if (!Array.isArray(v) || v.length > 32 || !v.every(wellFormed)) invalid(); }
     else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }
@@ -139,6 +145,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
+const deferral = (v: any) => isObject(v) && exact(v, ['id', 'created', 'event']) && safe_id(v.id) && wellFormed(v.created) && (v.event === null || wellFormed(v.event));
 const wellFormed = (value: unknown) => typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value);
 const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, string[]] => {
   const entries = Object.entries(fields);
@@ -153,6 +160,40 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   // availability: the main process may have settled a native pick while the path was offline.
   if (Object.hasOwn(p, 'tag') && (note.tag !== p.tag || folder !== p.folder)) conflict();
   return note;
+}
+
+// Starts one ready chained task: it is in progress before Kitty opens, so no other request can start it again.
+// A definite failure returns it to not started with the reason; an uncertain launch leaves it in progress.
+async function startChained(store: Store, p: Record<string, any>) {
+  const note = store.ready_task(p.later as Deferral[]);
+  if (!note) return { changed: false };
+  const [, folder] = store.get_with_folder(note.id);
+  try {
+    if (p.tags && (note.tag === null || !p.tags.includes(note.tag))) throw new NoteError('Start in Kitty is not available for its tag.');
+    if (!folder) throw new NoteError('Its tag has no folder.');
+    let directory: string;
+    try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
+    if (store.transition_with_revision(note.id, 'start', { expected_states: new Set(['active']), expected_updated_at: note.updated_at }) === null) conflict();
+    await launchTask(store.get(note.id), directory, p, p.handoff);
+    return { changed: true, id: note.id };
+  } catch (error) {
+    if (!(error instanceof NoteError)) throw error;
+    try { store.chain_failed(note.id, error.message); }
+    catch { throw new BridgeError('unknown', `Task #${note.id} did not start (${error.message}) and may still show as in progress. Check it before retrying.`); }
+    return { changed: true, id: note.id, error: error.message };
+  }
+}
+
+async function launchTask(note: Note, directory: string, p: Record<string, any>, handoff: boolean) {
+  const title = tab_title(note, p.tabTitle);
+  // Expanded before anything starts: a command that cannot run for this task launches nothing.
+  const command = expand_command(p.command, note, directory, p);
+  try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, command, handoff, { live: p.live, startCommand: p.startCommand, resume: p.resume, children: childLaunch(p) }); }
+  catch (error) {
+    // NoteError: nothing was launched. Otherwise a tab or window may exist.
+    if (error instanceof NoteError) throw error;
+    throw new BridgeError('unknown', `Kitty launch outcome is uncertain${error instanceof UncertainLaunch ? ` (${error.message})` : ''}. Check the tab or new window before retrying.`);
+  }
 }
 
 // Reserve under the same display lock as Stop and CLI dispatch. A toolbar
@@ -219,10 +260,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, agentRuns, lostSessions, workerCosts, taskCosts } = await model.snapshot(p.view);
+    const { notes, tags, agentRuns, lostSessions, chains, workerCosts, taskCosts } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, agentRuns, lostSessions, workerCosts, taskCosts, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, agentRuns, lostSessions, chains, workerCosts, taskCosts, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
@@ -266,9 +307,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'phone_transfer') GuiConfig.load();
   let wake: ManagerLaunch | undefined;
   const result = await withDisplayLock(paths, false, async () => {
-    // A queued watcher request must still belong to this exact profile.
-    if (op === 'pr_review' && p.database !== resolvePath(paths.database)) conflict();
-    const store = new Store(op === 'pr_review' ? p.database : paths.database, { timeout: 0.1 });
+    // A queued watcher or chain request must still belong to this exact profile.
+    const fenced = op === 'pr_review' || op === 'chain_start';
+    if (fenced && p.database !== resolvePath(paths.database)) conflict();
+    const store = new Store(fenced ? p.database : paths.database, { timeout: 0.1 });
     try {
       const id = Object.hasOwn(p, 'id') ? BigInt(p.id) : undefined;
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision, autosave: p.autosave };
@@ -303,6 +345,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         } catch { return { ...saved, managerWake: 'failed' }; }
         finally { local?.close(); }
       }
+      if (op === 'save_chain') return { changed: true, chain: store.save_chain(p.steps.map((step: number[]) => step.map(BigInt)), p.chain === undefined ? undefined : BigInt(p.chain)) };
+      if (op === 'remove_chain') return { changed: store.remove_chain(BigInt(p.chain)) };
+      if (op === 'chain_start') return await startChained(store, p);
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision).id };
       // Start in Kitty on a task already open in Pi continues with a copy; otherwise nothing changes.
       if (op === 'duplicate_open') {
@@ -336,17 +381,8 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       else if (op === 'tag_folder') changed = store.set_tag_folder(p.name, p.folder);
       else if (op === 'kitty') {
         const note = actionNote(store, p);
-        const title = tab_title(note, p.tabTitle);
-        // Expanded before anything starts: a command that cannot run for this task launches nothing.
-        const directory = validate_directory(p.directory);
-        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory, p),
-          // A managed task stays with its worker: only its own session can restore it.
-          p.handoff && !(p.resume && note.agent_status !== null), { live: p.live, startCommand: p.startCommand, resume: p.resume, children: childLaunch(p) }); }
-        catch (error) {
-          // NoteError: nothing was launched. Otherwise a tab or window may exist.
-          if (error instanceof NoteError) throw error;
-          throw new BridgeError('unknown', `Kitty launch outcome is uncertain${error instanceof UncertainLaunch ? ` (${error.message})` : ''}. Check the tab or new window before retrying.`);
-        }
+        // A managed task stays with its worker: only its own session can restore it.
+        await launchTask(note, validate_directory(p.directory), p, p.handoff && !(p.resume && note.agent_status !== null));
         changed = true;
       } else return invalid();
       return { changed, ...target };
@@ -388,8 +424,8 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
     const reportOnly = op === 'stats' || op === 'manager' && params.action === 'status';
     if (op !== 'handshake') {
       checkProfileIdentity(paths);
-      if (op === 'snapshot' || op === 'kitty') guiConfigPath();
-      if (op === 'kitty' || op === 'manager' && ['start', 'focus'].includes(params.action)) { checkedEnv('PATH'); kittyAddressEnv(); }
+      if (op === 'snapshot' || op === 'kitty' || op === 'chain_start') guiConfigPath();
+      if (op === 'kitty' || op === 'chain_start' || op === 'manager' && ['start', 'focus'].includes(params.action)) { checkedEnv('PATH'); kittyAddressEnv(); }
       if (!reportOnly) configureLogging(paths, { stderr: true });
     }
     response = await respond(request, paths);

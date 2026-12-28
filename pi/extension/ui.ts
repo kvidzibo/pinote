@@ -56,9 +56,8 @@ export class PinoteUI {
     this.ctx = ctx;
     if (ctx.mode !== 'tui') return;
     ctx.ui.setWidget('pinote-remote', (tui, theme) => {
-      this.session.fullscreen = tui.mode === 'fullscreen';
+      const fullscreen = this.session.fullscreen = tui.mode === 'fullscreen';
       this.repaint = () => tui.requestRender();
-      if (!this.session.fullscreen) return { render: () => [], invalidate() {} };
       const footer = new NativeFooter(() => this.session.view ? [{ uri: 'pinote://ui', view: this.session.view }] : [], theme,
         async ({ view }, item, action) => {
           if (this.opening || this.acting) return false;
@@ -68,11 +67,11 @@ export class PinoteUI {
           const approved = item.doubleAction === action && action !== undefined;
           return control ? this.dispatch(ctx, view, control, undefined, approved) : false;
         }, this.repaint);
-      if (process.env.KITTY_WINDOW_ID && !process.env.SSH_CONNECTION && !process.env.SSH_TTY) {
+      if (fullscreen && process.env.KITTY_WINDOW_ID && !process.env.SSH_CONNECTION && !process.env.SSH_TTY) {
         void footer.checkLauncherFont((command, args, options) => this.pi.exec(command, args, options));
       }
       return {
-        render: (width: number) => this.session.view ? footer.render(width) :
+        render: (width: number) => !this.usesWidget(fullscreen) ? [] : this.session.view ? footer.render(width) :
           [truncateToWidth(theme.fg('warning', disconnected), width)],
         handleMouse: (event: TuiMouseEvent) => this.session.view ? footer.handleMouse(event) : undefined,
         invalidate: () => footer.invalidate(),
@@ -89,6 +88,10 @@ export class PinoteUI {
     }
     this.ctx = undefined; this.repaint = () => {}; this.menuChanged?.();
   }
+  /** Pi joins status text into one line, so a footer with a second line needs the widget outside fullscreen too. */
+  private usesWidget(fullscreen = this.session.fullscreen): boolean {
+    return fullscreen || Boolean(this.session.view?.footer?.some((item) => item.newLine));
+  }
   private render(): void {
     if (this.ctx?.mode !== 'tui') return;
     const diagnostics = this.session.view?.watcherDiagnostics;
@@ -103,7 +106,7 @@ export class PinoteUI {
       }
     }
     const theme = this.ctx.ui.theme;
-    this.ctx.ui.setStatus('pinote-remote', this.session.fullscreen ? undefined : this.session.view ? footerText(this.session.view, truncateToWidth, (text, style) => {
+    this.ctx.ui.setStatus('pinote-remote', this.usesWidget() ? undefined : this.session.view ? footerText(this.session.view, truncateToWidth, (text, style) => {
       const struck = strikeText(text, style, (part) => theme.strikethrough(part));
       const rendered = style.color ? theme.fg(style.color, struck) : struck;
       return style.italic ? theme.italic(rendered) : rendered;
