@@ -1,7 +1,9 @@
 import { Type, type TSchema } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { defaultFieldInstructions, type AgentInterface, type FooterField } from '../footer-config.ts';
+import { noteShellCommand } from '../engine.ts';
 import { fieldType, isListType, type FieldType } from '../field-values.ts';
+import { parsePullRequests } from '../pull-requests.js';
 import type { PinoteSession } from './session.ts';
 
 const namespace = { name: 'pinote', description: 'Pinote tasks and handoff fields.' };
@@ -46,18 +48,25 @@ export function fieldTools(fields: readonly FooterField[]): { tools: { field: Fo
 }
 
 export interface CommandField { command: string; field: string; instructions: string }
+export const commandUsage = ({ command }: CommandField) => `${command} ID ${command === 'pr' ? 'URL' : 'PATH'}`;
 
 function updateField(current: PinoteSession, task_id: number, field: string, type: FieldType, value: string, signal?: AbortSignal) {
   if (isListType(type) && (!value.trim() || /[\r\n]/.test(value))) throw new Error('value must be one nonblank line.');
+  // One entry that is not a PR link blocks merge detection for the whole task. PRs of another type is a custom field.
+  if (field === 'PRs' && type === 'unique-list' && !parsePullRequests(value).length) throw new Error('Not a PR URL; nothing was saved. Use https://github.com/OWNER/REPO/pull/NUMBER or https://HOST/OWNER/REPO/pulls/NUMBER (Forgejo).');
   return current.tool('update_field', { task_id, field, type, value }, signal);
 }
 
 export async function runCommand(current: PinoteSession, ctx: ExtensionContext, fields: CommandField[], args: string[], signal: AbortSignal) {
   const [command, id, value] = args;
+  const note = noteShellCommand();
+  const help = `Commands (ID = active task ID):\n${fields.map((field) => `  ${commandUsage(field)}`).join('\n')}\nFor other task operations, use \`${note}\` (see \`${note} --help\` and \`${note} agent --help\`).`;
+  if (!args.length || command === 'help' || args.some((arg) => arg === '--help' || arg === '-h')) return help;
+  const field = fields.find(item => item.command === command);
+  if (!field) throw new Error(`Unknown or disabled command.\n${help}`);
+  if (args.length !== 3) throw new Error(`Wrong argument count. Usage: ${commandUsage(field)}\n${help}`);
   const task_id = writeTarget(current, ctx);
   if (String(task_id) !== id) throw new Error(CHANGED);
-  const field = fields.find(item => item.command === command);
-  if (!field || args.length !== 3) throw new Error('Unknown or unavailable Pinote command or wrong argument count.');
   return updateField(current, task_id, field.field, 'unique-list', value, signal);
 }
 

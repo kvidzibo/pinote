@@ -432,11 +432,14 @@ try {
     await page.screenshot({path:join(root,'agent-reply.png')});
     // Leaving keeps the unsent draft; Ctrl+Enter sends it.
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+    // The Needs input filter would close the review while the task is briefly Working below.
+    await filter('agent');
     await row(follow).locator('.agent-status').click();
     assert.equal(await reply.inputValue(),'Lin');
     assert.equal(await details.locator('.controls button.primary').count(),1);
     // Another question keeps the text, but sends it only after an edit.
-    call('agent_action',{id:follow,revision:task(follow).updated_at,action:'reply',message:'Answered elsewhere'}); worker(follow,'needs-input','Which distribution?');
+    call('agent_action',{id:follow,revision:task(follow).updated_at,action:'reply',message:'Answered elsewhere'});
+    await details.getByRole('button',{name:'Reset to Assigned',exact:true}).waitFor(); worker(follow,'needs-input','Which distribution?');
     await details.getByText('Which distribution?').waitFor(); await details.getByText('The question changed since you began writing',{exact:false}).waitFor();
     assert.equal(await reply.inputValue(),'Lin'); assert.ok(await send.isDisabled());
     await reply.press('Control+Enter'); assert.equal(task(follow).agent_status,'needs_input');

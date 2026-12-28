@@ -181,11 +181,12 @@ test('default package loads through Pi and two sessions share real local notes',
       const created = JSON.parse(execFileSync('bash', ['-c', create.replace(' add --tag', ' add --checked --json --tag')], shellEnv));
       assert.deepEqual([created.text, created.tag, created.state, created.creator_session], ['Check backups', 'Docs', 'active', ctx.sessionManager.getSessionId()]);
       await assert.rejects(run(['pr', '999', 'Wrong task']), /active Pinote task changed/);
-      await assert.rejects(run(['tags', id, 'x']), /Unknown or unavailable/);
+      await assert.rejects(run(['tags', id, 'x']), /Unknown or disabled command/);
       const get = (id: number) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['agent', 'get', String(id)], { encoding: 'utf8' }));
       assert.equal(selection(), task.id);
-      const url = 'https://example.org/pull/2';
+      const url = 'https://example.org/o/r/pulls/2';
       await assert.rejects(run(['pr', id, 'a\nb']), /single|one nonblank line/);
+      await assert.rejects(run(['pr', id, '/tmp/folder']), /Not a PR URL/);
       await run(['pr', id, url]);
       await run(['pr', id, url]);
       await run(['worktree', id, '/tmp/path with spaces']);
