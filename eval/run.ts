@@ -1,11 +1,12 @@
 // See README.md. "live" uses real model quota. "fixtures" and "score" are offline.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { cases, notes, org, setup, type Created, type Note, type Result } from './cases.ts';
+import { commit, extract, node, openOut, read, repo, save } from './shared.ts';
 
 const models: Record<string, { model: string; thinking: string }> = {
   astra: { model: 'openai-codex/gpt-6.3-astra', thinking: 'medium' },
@@ -13,12 +14,9 @@ const models: Record<string, { model: string; thinking: string }> = {
 };
 const system = 'Keep answers concise. gh is signed in. Do not install anything or change settings.';
 
-const repo = resolve(import.meta.dirname, '..');
-const node = realpathSync(process.execPath);
 const agent = join(homedir(), '.pi/agent');
 const releases = join(agent, 'install/releases');
 const pinote = '/pinote/backend/bin/note';
-const read = (path: string) => readFileSync(path, 'utf8');
 /** For files a finished session could have replaced with a link, pipe or endless device. */
 const own = (path: string) => {
   const file = lstatSync(path);
@@ -27,11 +25,6 @@ const own = (path: string) => {
 };
 const dependencies = (name: string) => realpathSync(join(repo, name, 'node_modules'));
 const latestPi = () => readdirSync(releases).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)!;
-// An interrupted write must not look finished when resuming.
-function save(file: string, data: unknown) {
-  writeFileSync(file + '.tmp', JSON.stringify(data, null, 2) + '\n');
-  renameSync(file + '.tmp', file);
-}
 
 interface Plan { refs: string[]; old: string; new: string; pi: string; models: typeof models; system: string; liveEvent: number }
 type Variant = 'old' | 'new';
@@ -42,8 +35,7 @@ function build(ref: string, dir: string) {
   if (existsSync(dir)) return;
   const temp = dir + '.tmp', modules = join(temp, 'backend/node_modules');
   rmSync(temp, { recursive: true, force: true });
-  mkdirSync(temp, { recursive: true });
-  execFileSync('tar', ['-xf', '-'], { cwd: temp, input: execFileSync('git', ['archive', ref, 'pi', 'backend'], { cwd: repo, maxBuffer: 1e9 }) });
+  extract(ref, temp, ['pi', 'backend']);
   symlinkSync(dependencies('backend'), modules);
   execFileSync(node, ['build.mjs'], { cwd: join(temp, 'backend'), stdio: ['ignore', 'ignore', 'inherit'] });
   rmSync(modules);
@@ -121,7 +113,7 @@ function inspect(root: string) {
     sessions: entries.flatMap(({ type, id }) => type === 'session' && id ? [id] : []),
     cost: replies.reduce((sum, { usage }) => sum + (usage?.cost?.total ?? 0), 0),
     finished: replies.at(-1)?.stopReason === 'stop',
-    guided: messages.some(message => message.role === 'system' && [pinote + ' add', '/cli COMMAND'].every(text => JSON.stringify(message).includes(text))),
+    guided: messages.some(message => message.role === 'system' && [pinote + ' add', "pinote.mjs' COMMAND"].every(text => JSON.stringify(message).includes(text))),
   };
 }
 function result(root: string, { case: name, answers, before }: Pick<Run, 'case' | 'answers' | 'before'>): Result {
@@ -218,7 +210,6 @@ async function fixtures(ref: string) {
 const attempts = (out: string) => globSync('{runs,interrupted}/*', { cwd: out }).map(path => join(out, path));
 
 async function runLive(out: string, options: { old: string; new: string; variants: string; models: string; cases: string; reps: string; cap: string }) {
-  const commit = (ref: string) => execFileSync('git', ['rev-parse', '--verify', ref + '^{commit}'], { cwd: repo, encoding: 'utf8' }).trim();
   const names = [...new Set(options.models.split(','))], selected = [...new Set(options.cases.split(','))], variants = [...new Set(options.variants.split(','))] as Variant[];
   const reps = Number(options.reps), cap = Number(options.cap);
   if (names.some(name => !models[name]) || selected.some(name => !cases[name]) || variants.some(name => !['old', 'new'].includes(name)) ||
@@ -308,12 +299,8 @@ const { positionals: [mode], values } = parseArgs({ allowPositionals: true, opti
 process.umask(0o077);
 if (mode === 'fixtures') await fixtures(values.new);
 else if ((mode === 'live' || mode === 'score') && values.out) {
-  mkdirSync(values.out, { recursive: true });
-  const out = realpathSync(values.out);
-  // Another command on this directory would treat its running sessions as interrupted.
-  const lock = new DatabaseSync(join(out, 'lock.db'));
-  lock.exec('BEGIN EXCLUSIVE');
+  const { out, close } = openOut(values.out);
   if (mode === 'live') await runLive(out, values);
   score(out);
-  lock.close();
+  close();
 } else throw new Error('Usage: node eval/run.ts fixtures [--new REF] | live --out DIR [options] | score --out DIR');

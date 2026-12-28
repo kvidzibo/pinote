@@ -95,7 +95,8 @@ function parseVerdict(output: string, notes: OpenNote[]): Verdict {
   }
   throw new Error('Invalid answer.');
 }
-export async function askDecisionModel(model: string, text: string, related: bigint[], notes: OpenNote[]): Promise<Verdict> {
+/** `thinking` applies to hosted models. Only the eval passes it. */
+export async function askDecisionModel(model: string, text: string, related: bigint[], notes: OpenNote[], thinking = 'low'): Promise<Verdict> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(TIMEOUT_MS)]);
@@ -107,7 +108,7 @@ export async function askDecisionModel(model: string, text: string, related: big
   for (const name of Object.keys(env)) if (/^(PINOTE_|PI_SESSION_)/.test(name)) delete env[name];
   // One request from an empty Pi: no tools, session, extensions, project settings or context. The text goes through stdin, not the process list.
   // Name the provider apart: "provider/id" could match another provider's model once this one is gone, and send it the text.
-  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', 'low', '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
+  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', PROMPT, '--append-system-prompt', ''],
   { cwd: '/', env, killSignal: 'SIGKILL', signal });
   const [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]);
