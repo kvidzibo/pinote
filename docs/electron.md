@@ -577,6 +577,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - Check **Task ID** under the preview to show each task's number, such as
     `#1706`, before its tag. It is off by default and movable like the rest.
     On rows too narrow for it, the number is hidden.
+  - **Slash command** shows the command name after the title when the last
+    line starts with a command such as `/review src/main.ts`. Hover for the
+    full line. Narrow windows show only the icon. Uncheck it to hide the
+    badge for this state, including in multi-select. This does not affect
+    which commands run.
   - Uncheck **Agent origin** under the preview to hide the robot for that
     state, including during multi-select. You can still click the task title
     to open its review. Agent status badges stay visible. The **Assigned

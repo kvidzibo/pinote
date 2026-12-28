@@ -1302,6 +1302,18 @@ try {
     assert.deepEqual(await rowOrder(),defaultRow('unmark'));
     await page.keyboard.press('Home');
     await save(); assert.deepEqual(await load(),defaults);
+    // A trailing command has a compact name and keeps its arguments in the tooltip.
+    const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});
+    const commandRow = page.locator(`[data-id="${commandTask.id}"]`), chip = commandRow.locator('.command-chip');
+    await chip.waitFor();
+    assert.equal(await chip.textContent(),'review');
+    assert.equal(await chip.getAttribute('title'),'/review src/main.ts');
+    await openSettings(); await tab('Not started').click(); await remove('Slash command');
+    assert.equal(await settings.locator('.layout-preview .command-chip').count(),0);
+    await save(); await page.reload(); await commandRow.waitFor();
+    assert.equal(await chip.count(),0);
+    const commandRevision = call('snapshot',{view:'active'}).notes.find(n=>n.id===commandTask.id).updated_at;
+    call('transition',{id:commandTask.id,revision:commandRevision,state:'active',action:'rm'});
     // Per-state legacy migration preserves each primary and hidden list too.
     await page.evaluate(async ({original}) => {
       const state=await window.pinote.loadState();
