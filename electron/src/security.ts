@@ -84,7 +84,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     tags: v => v === undefined || Array.isArray(v) && v.length <= CUSTOM_ACTION_LIMITS.tags && v.every(tag => str(tag, 256)),
-    own: v => v === undefined || Array.isArray(v) && v.length <= TASK_LAUNCH_LIMIT && v.every(validOwnLaunch) },
+    own: v => v === undefined || Array.isArray(v) && v.length <= 1000 && v.every(validOwnLaunch) },
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },

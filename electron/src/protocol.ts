@@ -326,8 +326,7 @@ export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & ChildWorkerOptions & { kittyStartCommand?: string };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
-/** Keeps a chained start, which carries each one with its start prompt, within the backend's request limit. */
-export const TASK_LAUNCH_LIMIT = 500;
+export const TASK_LAUNCH_LIMIT = 5000;
 export const LAUNCH_HISTORY_LIMIT = 100;
 export type UIState = LaunchSelection & {
   launchHistory?: LaunchSelection[];

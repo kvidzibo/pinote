@@ -102,7 +102,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (key === 'id' || key === 'chain') { if (!safe_id(v)) invalid(); }
     else if (key === 'steps') { if (!Array.isArray(v) || v.length < 2 || !v.every(step => Array.isArray(step) && step.length && step.every(safe_id)) || v.flat().length > 1000 || new Set(v.flat()).size !== v.flat().length) invalid(); }
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
-    else if (key === 'own') { if (!Array.isArray(v) || v.length > 500 || !v.every(ownLaunch)) invalid(); }
+    else if (key === 'own') { if (!Array.isArray(v) || v.length > 1000 || !v.every(ownLaunch)) invalid(); }
     else if (key === 'tags') { if (!Array.isArray(v) || v.length > 32 || !v.every(wellFormed)) invalid(); }
     else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }

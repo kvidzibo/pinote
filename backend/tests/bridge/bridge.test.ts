@@ -761,8 +761,8 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
     assert.equal((await respond(request(op, params), paths)).ok, false, 'The chain advanced before the write');
   }
   // Another task's own options, or those of an earlier database's task, are not used.
-  const own = [{ id: last, created: 'x', launchModel: 'example/other', piLaunch: true }, { id: second, created: 'x', launchModel: 'example/other', piLaunch: true }];
-  assert.deepEqual(await call('chain_start', { ...start, own }), { changed: true, id: BigInt(second) });
+  const others = [{ id: last, created: 'x', launchModel: 'example/other', piLaunch: true }, { id: second, created: 'x', launchModel: 'example/other', piLaunch: true }];
+  assert.deepEqual(await call('chain_start', { ...start, own: others }), { changed: true, id: BigInt(second) });
   assert.match(launches()[0], /PI_CHILD_LAUNCH=\{"model":"example\/worker"\}/);
   assert.equal(launches().length, 1);
   assert.match(launches()[0], new RegExp(`--cwd=${project} .*"task_id":${second},.*:--model :example/model`, 's'));
@@ -782,6 +782,12 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   assert.deepEqual(await call('remove_chain', { chain: Number(chain) }), { changed: true });
   assert.equal((await respond(request('remove_chain', { chain: Number(chain) }), paths)).ok, false);
   assert.equal((await call('snapshot', { view: 'active' })).chains, undefined);
+  // A task with its own options takes only those: what they leave out is off, not shared.
+  const [before, own] = [Number((await call('add', { text: 'Before', tag: null })).id), Number((await call('add', { text: 'Own options', tag: 'work' })).id)];
+  await call('save_chain', { steps: [[before], [own]] }); await done(before, 'active');
+  const { created_at: created } = (await call('snapshot', { view: 'active' })).notes.find((n: any) => Number(n.id) === own);
+  assert.deepEqual(await call('chain_start', { ...start, own: [{ id: own, created, launchThinking: 'high', piLaunch: true }] }), { changed: true, id: BigInt(own) });
+  assert.match(launches().at(-1)!, /:--thinking :high/); assert.doesNotMatch(launches().at(-1)!, /--model|PI_CHILD_LAUNCH/);
 });
 test('an uncertain chained launch stays in progress and is never repeated', async () => {
   const bin = join(root, 'bin'); mkdirSync(bin);

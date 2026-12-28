@@ -497,10 +497,11 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
-  /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart. */
-  const launchSelection = (task: number, created: string, saved = state): LaunchSelection => {
-    const { kittyStartCommand, launchModel, launchThinking, childModel, childThinking } = saved, own = saved.taskLaunch?.[task];
+  let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask?: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
+  /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart.
+   * An agent's task has no options of its own: `task` is undefined. */
+  const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection => {
+    const { kittyStartCommand, launchModel, launchThinking, childModel, childThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
     const merged = { kittyStartCommand, launchModel, launchThinking, childModel, childThinking, ...(own?.created === created && own.options) };
     return Object.fromEntries(Object.entries(merged).filter(([, value]) => value)) as LaunchSelection;
   };
@@ -531,7 +532,7 @@ async function boot() {
     const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
-    return { created: note.created_at, launchTask: note.id, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
+    return { created: note.created_at, launchTask: note.agent_status ? undefined : note.id, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
       sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
   };
@@ -539,9 +540,11 @@ async function boot() {
   const chainParams = (): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     const resolved = (launch: LaunchSelection) => ({ ...actionOptions({ ...action, mode: 'kitty' }, launch, saved), ...workerOptions(action, launch) });
-    const own = Object.entries(saved.taskLaunch ?? {}).map(([id, { created }]) => {
-      const { command: _shared, ...options } = resolved(launchSelection(Number(id), created, saved));
-      return { id: Number(id), created, ...options };
+    const own = (saved.taskLaunch ? chainNotes.chainTasks() : []).flatMap(id => {
+      const created = saved.taskLaunch![id]?.created;
+      if (created === undefined) return [];
+      const { command: _shared, ...options } = resolved(launchSelection(id, created, saved));
+      return [{ id, created, ...options }];
     });
     return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own }), ...(action.tags && { tags: action.tags }),
@@ -854,7 +857,7 @@ async function boot() {
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
       const tabTitle = state.kittyTabTitle, launch = launchSelection(settled.launchTask, settled.created), options = actionOptions(action, launch);
-      const own = state.taskLaunch?.[settled.launchTask];
+      const own = settled.launchTask === undefined ? undefined : state.taskLaunch?.[settled.launchTask];
       if (own?.created === settled.created) log(`Task launch uses its own options: ${Object.keys(own.options).join(', ')}`);
       if (closing) throw new Error('Invalid action');
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
@@ -872,7 +875,7 @@ async function boot() {
       // A command is held to what could be saved.
       const preview = [{ ...KITTY_ACTION, id: startInKitty === true ? KITTY_ACTION.id : 'preview', command, handoff: false }];
       if (!validCustomActions(preview)) throw new Error('This command cannot be saved: check its length and characters.');
-      const { directory, created } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(id, created));
+      const { directory, created, launchTask } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(launchTask, created));
       if (!directory && options.command.some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       const params = { ...target as object, directory: directory ?? homedir(), handoff: false, ...options };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');

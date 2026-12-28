@@ -3766,11 +3766,10 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     if (!dirty() && state.edits[id]) { delete state.edits[id]; saveSoon(); }
     work = (async () => {
       while (!readonly && (!closing || draining) && !conflict && !paused && !discarded && dirty()) {
-        // Kept on this device, not in the task: no revision to write against.
-        if (queuedLaunch !== undefined) {
+        // Last, once the task itself is saved: a rejected text must not start with the options meant for it.
+        if (queuedLaunch !== undefined && editor.value === savedText && queuedTag === undefined && !Object.keys(pendingFields()).length) {
           setTaskLaunch(task, queuedLaunch); queuedLaunch = undefined;
-          if (!dirty()) delete state.edits[id]; else retain();
-          saveSoon(); check(); continue;
+          delete state.edits[id]; saveSoon(); check(); continue;
         }
         const text = editor.value, textChanged = text !== savedText, nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
@@ -4277,15 +4276,20 @@ function taskLaunch(task: Task): TaskLaunch {
 }
 function setTaskLaunch(task: Task, options: TaskLaunch): void {
   const all = state.taskLaunch ??= {};
-  delete all[task.id];
-  if (Object.keys(options).length) {
-    // Finished tasks keep theirs for a restore, until the list is full: the oldest one gives way.
-    const ids = Object.keys(all).map(Number).sort((a, b) => a - b);
-    if (ids.length >= TASK_LAUNCH_LIMIT) delete all[ids.find(id => !active?.notes.some(note => note.id === id)) ?? ids[0]];
-    all[task.id] = { created: task.created_at, options };
-  }
+  if (!Object.keys(options).length) delete all[task.id];
+  else if (!all[task.id] && Object.keys(all).length >= TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: ${TASK_LAUNCH_LIMIT} tasks already have their own.`); return; }
+  else all[task.id] = { created: task.created_at, options };
   if (!Object.keys(all).length) delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
+}
+/** Finished tasks keep their options for a restore. Once many are kept, those of finished tasks go when Pinote starts. */
+async function pruneTaskLaunch(): Promise<void> {
+  if (readonly || Object.keys(state.taskLaunch ?? {}).length <= TASK_LAUNCH_LIMIT / 2) return;
+  const open = await call('snapshot', { view: 'active' }), scheduled = open && await call('snapshot', { view: 'scheduled' });
+  if (!scheduled || !state.taskLaunch) return;
+  const kept = new Set([...open.notes, ...scheduled.notes].map(task => task.id));
+  for (const id of Object.keys(state.taskLaunch)) if (!kept.has(Number(id))) delete state.taskLaunch[id];
+  saveSoon();
 }
 function copyTaskLaunch(from: Task, to?: Task): void {
   const options = taskLaunch(from);
@@ -5392,6 +5396,7 @@ async function init(): Promise<void> {
   await refresh(); if (!document.activeElement || document.activeElement === document.body) composerEditor.view.focus();
   // Removes images left unreferenced, for example by a crash before their task was saved.
   void pruneImages();
+  void track(pruneTaskLaunch());
   setInterval(() => { if (!document.hidden && !closing) void track(refresh()); }, 1000);
 }
 void track(init()).catch(e => report(message(e)));
