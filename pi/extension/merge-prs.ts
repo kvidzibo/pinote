@@ -5,11 +5,15 @@ import { working } from './dialogs.ts';
 import { clean } from './protocol.ts';
 import type { PinoteSession } from './session.ts';
 
-type PR = { title: string; state: string; isDraft: boolean; mergeStateStatus: string; headRefOid: string; headRefName: string; baseRefName: string; isCrossRepository: boolean };
-const line = (text: string) => clean(text).replace(/\n/g, ' ');
-const prFields = 'title,state,isDraft,mergeStateStatus,headRefOid,headRefName,baseRefName,isCrossRepository';
+type PR = { title: string; state: string; isDraft: boolean; mergeStateStatus: string; headRefOid: string; headRefName: string; baseRefName: string;
+  headRepository: { name: string } | null; headRepositoryOwner: { login: string } | null };
+const line = (text: string, length: number) => clean(text).replace(/\n/g, ' ').slice(0, length);
+/** Keeps every PR visible in the one confirmation. */
+const maxLinks = 20;
+const prFields = 'title,state,isDraft,mergeStateStatus,headRefOid,headRefName,baseRefName,headRepository,headRepositoryOwner';
 const name = (url: string) => url.replace(/^https:\/\/github\.com\/(.+)\/pull\/(\d+)$/, '$1#$2');
 const repo = (url: string) => url.replace(/\/pull\/\d+$/, '');
+const headRepo = (pr: PR) => `https://github.com/${pr.headRepositoryOwner?.login}/${pr.headRepository?.name}`.toLowerCase();
 /** GitHub's own verdict, including branch protection. UNSTABLE also covers checks that are not required. */
 const blockers: Record<string, string> = {
   BEHIND: 'branch is behind its base', BLOCKED: 'blocked by required reviews or checks', DIRTY: 'merge conflicts',
@@ -43,6 +47,7 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   const links = reviewLinks(task.agent_notes);
   if (!links) return notify(`Task #${task.id} has a PR entry that is not a PR link. Fix it, then retry.`);
   if (!links.length) return notify(`Task #${task.id} has no linked PRs.`);
+  if (links.length > maxLinks) return notify(`Task #${task.id} has ${links.length} linked PRs; /merge-prs handles up to ${maxLinks}.`);
   const urls = links.filter(url => url.startsWith('https://github.com/')), others = links.filter(url => !urls.includes(url));
   const manual = others.length ? `\nNot on GitHub, merge in the browser:\n${others.join('\n')}` : '';
   if (!urls.length) return notify(manual.trim());
@@ -53,15 +58,15 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
   const skipped = found.filter(({ pr }) => pr.state !== 'OPEN').map(({ url, pr }) => `\n${name(url)} already ${pr.state.toLowerCase()}`).join('');
   if (!open.length) return notify(`No open PRs to merge.${skipped}${manual}`, 'info');
   const blocked = open.flatMap(({ url, pr }) => {
-    // Merging a stacked PR could land it in its parent's branch rather than the default one.
-    const parent = open.find(other => repo(other.url) === repo(url) && !other.pr.isCrossRepository && other.pr.headRefName === pr.baseRefName);
+    // A stacked PR would land in its parent's branch, even one already merged or closed.
+    const parent = found.find(other => headRepo(other.pr) === repo(url) && other.pr.headRefName === pr.baseRefName);
     const reason = parent ? `stacked on ${name(parent.url)}` : blocker(pr);
     return reason ? [`${name(url)}: ${reason}`] : [];
   });
   if (blocked.length) return notify(`Nothing merged. Not ready:\n${blocked.join('\n')}`);
 
   const accept = `Merge ${open.length} PR${open.length === 1 ? '' : 's'}`;
-  const summary = open.map(({ url, pr }) => line(`${name(url)} → ${pr.baseRefName}: ${pr.title}`)).join('\n');
+  const summary = open.map(({ url, pr }) => `${name(url)} → ${line(pr.baseRefName, 255)}: ${line(pr.title, 100)}`).join('\n');
   if (await ctx.ui.select(clean(`Pinote / Merge PRs of #${task.id}\n${summary}${skipped}${manual}`), ['Cancel', accept], { signal }) !== accept || signal.aborted) return;
 
   const done: string[] = [];
@@ -81,10 +86,13 @@ export async function mergePRs(exec: ExtensionAPI['exec'], session: Pick<PinoteS
         let error: unknown;
         await gh('pr', 'merge', url, `--${method.toLowerCase()}`, '--match-head-commit', confirmed.headRefOid).catch(reason => { error = reason; });
         // gh can fail after the merge happened, or succeed by only adding the PR to a merge queue.
-        const merged = (await view(url).catch(() => undefined))?.state === 'MERGED';
-        if (!merged && error) throw error;
-        done.push(`${name(url)} ${merged ? 'merged' : 'accepted by GitHub, not merged yet (merge queue?)'}`);
-      } catch (error) { failure = `${name(url)}: ${(error as Error).message}`; return; }
+        const state = (await view(url).catch(() => undefined))?.state;
+        if (state !== 'MERGED') {
+          if (error) throw error;
+          if (state !== 'OPEN') throw new Error(state ? state.toLowerCase() : 'merge requested, but its result could not be verified');
+        }
+        done.push(`${name(url)} ${state === 'MERGED' ? 'merged' : 'accepted by GitHub, not merged yet (merge queue?)'}`);
+      } catch (error) { failure = `${name(url)}: ${line((error as Error).message, 500)}`; return; }
     }
   }, signal);
   const rest = open.slice(done.length + 1).map(({ url }) => name(url));
