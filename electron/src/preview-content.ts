@@ -41,16 +41,17 @@ function previewLink(url: string, options: PreviewOptions, inline = true): HTMLA
   }
   return a;
 }
+/** A table line without the indentation and quote marks of the list or quote around it. */
+const unquoted = (line: string) => line.replace(/^[\s>]+/, '');
 // Markdown-it pads short rows and discards extra cells. In a report, stop before
 // a mismatched row so that adjacent prose or an unescaped pipe can't hide text.
 function reportColumns(line: string): number {
-  const cells = line.trim().split(/(?<!\\)\|/);
+  const cells = unquoted(line).trimEnd().split(/(?<!\\)\|/);
   if (cells.length === 1) return 0;
   return cells.length - Number(cells[0] === '') - Number(cells.at(-1) === '');
 }
-/** The first line of a table that has other columns than its heading, or its end. */
-function tableEnd(lines: string[], [from, to]: [number, number]): number {
-  const columns = reportColumns(lines[from]);
+/** The first line of a table's body that does not have the columns of its heading, or its end. */
+function tableEnd(lines: string[], [from, to]: [number, number], columns: number): number {
   let line = from + 2;
   while (line < to && reportColumns(lines[line]) === columns) line++;
   return line;
@@ -64,15 +65,26 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   }
   const stack: HTMLElement[] = [parent];
   const code = (value: string) => report ? reportText(value, options, el('code')) : el('code', value);
-  function tokens(items: Token[]): void {
+  function tokens(items: Token[], split = true): void {
     for (let i = 0; i < items.length; i++) {
       const token = items[i], top = () => stack[stack.length - 1];
       if (token.type === 'inline') { tokens(token.children ?? []); continue; }
-      if (report && token.type === 'table_open' && token.map && tableEnd(lines, token.map) < token.map[1]) {
-        // An uneven table inside a list or quote stays as written; one at the top level was split before.
-        top().append(reportText(lines.slice(...token.map).join('\n'), options, el('pre')));
-        while (items[i].type !== 'table_close' || items[i].level !== token.level) i++;
-        continue;
+      if (report && split && token.type === 'table_open' && token.map) {
+        let close = i; while (items[close].type !== 'table_close') close++;
+        const [from, to] = token.map, table = items.slice(i, close + 1);
+        const end = tableEnd(lines, token.map, table.filter(other => other.type === 'th_open').length);
+        if (end < to) {
+          // A row that does not fit ends the table: it and the rows after it follow as text.
+          let row = 0, cut = false;
+          tokens(table.filter(other => {
+            // The heading is row 0; the delimiter line under it is no row.
+            if (other.type === 'tr_open') { cut = row > 0 && from + 1 + row >= end; row++; }
+            return !cut || other.type === 'tbody_close' || other.type === 'table_close';
+          }), false);
+          const rest = el('p'); top().append(rest); stack.push(rest);
+          tokens(markdown.parseInline(lines.slice(end, to).map(unquoted).join('\n'), {})); stack.pop();
+          i = close; continue;
+        }
       }
       if (report && token.type === 'text' && !stack.some(node => node.tagName === 'A')) { reportText(token.content, options, top()); continue; }
       if (token.type === 'text' || token.type === 'html_inline' || token.type === 'html_block') { top().append(document.createTextNode(token.content)); continue; }
@@ -109,14 +121,6 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
     }
   }
   const { heading, body } = parsePreview(markdown, text, source === 'task');
-  // A row that does not fit its table ends it: the rest is read again as text of its own.
-  const uneven = report ? body.find(token => token.type === 'table_open' && token.level === 0 && tableEnd(lines, token.map!) < token.map![1]) : undefined;
-  if (uneven) {
-    const end = tableEnd(lines, uneven.map!);
-    tokens(markdown.parse(lines.slice(0, end).join('\n'), {}));
-    markdownDOM(lines.slice(end).join('\n'), parent, options, source);
-    return;
-  }
   if (heading) {
     const title = el('h1');
     parent.append(title); stack.push(title);

@@ -435,7 +435,7 @@ test('task action defaults and normalization migrate both legacy formats without
   for (const state of TASK_ACTION_STATES) { shipped[state].order = ungrouped(state); moved[state].order = ungrouped(state); moved[state].order.splice(0, 2, 'resume', 'kitty'); }
   const custom = [{ id: 'a1' }] as CustomAction[];
   for (const state of TASK_ACTION_STATES) {
-    assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state), 'custom:a1']);
+    assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state).slice(0, -1), 'custom:a1', 'archive'], 'Archive stays last');
     assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order);
   }
   const old = legacyStates();
@@ -525,9 +525,9 @@ test('tag usage is a read-only operation with a validated result', () => {
   for (const bad of [{ tasks: 1, open: 2 }, { tasks: 1 }, { tasks: '1', open: 0 }, null]) assert.ok(!validEnvelope('tag_usage', { protocol: 1, ok: true, result: bad }));
 });
 test('unsent replies are an optional, bounded record by task', () => {
-  const reply = { action: 'reply' as const, text: 'Use the staging server' };
+  const reply = { action: 'reply' as const, text: 'Use the staging server', about: -7 };
   for (const replies of [{}, { 7: reply, 8: { ...reply, action: 'changes' as const } }]) assert.ok(validState({ ...initialState(), replies }));
-  for (const replies of [null, [], { x: reply }, { 7: { ...reply, action: 'accept' } }, { 7: { ...reply, extra: 1 } }, { 7: { action: 'reply' } }, { 7: { ...reply, text: 'x'.repeat(65537) } }])
+  for (const replies of [null, [], { x: reply }, { 7: { ...reply, action: 'accept' } }, { 7: { ...reply, extra: 1 } }, { 7: { action: 'reply' } }, { 7: { ...reply, about: '1' } }, { 7: { ...reply, text: 'x'.repeat(65537) } }])
     assert.ok(!validState({ ...initialState(), replies }), JSON.stringify(replies)?.slice(0, 80));
 });
 test('templates are an optional list of unique single-line names with bounded text', () => {
@@ -547,7 +547,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
     { mode: 'shell' }, { start: 1 }, { extra: true }]) assert.equal(validCustomActions([{ ...action, ...bad }]), false, JSON.stringify(bad));
   assert.equal(validCustomActions([action, action]), false);
   const placed = normalizeTaskActions(undefined, [action]);
-  assert.equal(placed.active.order.at(-1), 'custom:a1'); assert.equal(placed.marked.order.at(-1), 'custom:a1');
+  assert.equal(placed.active.order.at(-2), 'custom:a1'); assert.equal(placed.marked.order.at(-2), 'custom:a1');
   placed.active.row.push('custom:a1'); placed.in_progress.hidden.push('custom:a1');
   assert.ok(validState({ ...initialState(), customActions: [action], taskActions: placed }));
   // An order saved before the action existed is still valid; an unknown action is not.
@@ -560,7 +560,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.deepEqual(normalizeTaskActions(undefined, [kitty]), defaultTaskActions());
   assert.deepEqual(commandFields([...kitty.command, kitty.prompt]), ['Spec']);
   // An action saved as `kitty` before this identifier existed is still its own action.
-  assert.equal(normalizeTaskActions(undefined, [{ ...action, id: 'kitty' }]).active.order.at(-1), 'custom:kitty');
+  assert.equal(normalizeTaskActions(undefined, [{ ...action, id: 'kitty' }]).active.order.at(-2), 'custom:kitty');
   for (const prompt of ['', 1, '\x1b[31m', 'x'.repeat(4001)]) assert.equal(validCustomActions([{ ...action, prompt }]), false, JSON.stringify(prompt));
   // Only the main process may send a command to the backend; both operations are well-formed there.
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));

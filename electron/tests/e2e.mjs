@@ -435,6 +435,11 @@ try {
     await row(follow).locator('.agent-status').click();
     assert.equal(await reply.inputValue(),'Lin');
     assert.equal(await details.locator('.controls button.primary').count(),1);
+    // Another question keeps the text, but sends it only after an edit.
+    worker(follow,'work'); worker(follow,'needs-input','Which distribution?');
+    await details.getByText('Which distribution?').waitFor(); await details.getByText('The question changed since you began writing',{exact:false}).waitFor();
+    assert.equal(await reply.inputValue(),'Lin'); assert.ok(await send.isDisabled());
+    await reply.press('Control+Enter'); assert.equal(task(follow).agent_status,'needs_input');
     await reply.press('End'); await page.keyboard.type('ux'); await page.keyboard.press('Control+Enter');
     await details.waitFor({state:'detached'});
     await untilInPage(page,async id=>!(await window.pinote.loadState()).replies?.[id],follow,'A sent answer leaves no draft');
@@ -481,7 +486,7 @@ try {
       '| Tool output | 11,150 (26.1%) | 108,517 (31.1%) |\n| Total | 42,666 | 348,432 |';
     const afterTable = 'Ran **tests** | tee log | build | all passed\n\n```\nA | B\n---|---\n1 | 2\n```';
     worker(review,'complete','Patch verified on Linux. **Results**\n\n'+reportTable+'\n'+afterTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
-      forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example')+'\n\n- Nested\n\n  | A | B |\n  |---|---|\n  | 1 | 2 | extra cell |');
+      forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example')+'\n\n- Nested\n\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n  | 3 | 4 | extra cell |\n\n> | C | D |\n> |---|---|\n> 5 | 6 | quoted cell');
     await checkBadge(review,'Working','orbit');
     await row(review).locator('.agent-status').click();
     // FieldAutomation backs off for 30s after a failed read. Allow one retry
@@ -524,7 +529,7 @@ try {
     await pr.getByText('Merged').waitFor({timeout:15000});
     assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
     assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
-    const table = details.locator('.agent-review table');
+    const table = details.locator('.report-body > .table-scroll table');
     assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
     assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
     const paragraphs = details.locator('.agent-review p');
@@ -532,7 +537,9 @@ try {
     assert.deepEqual(await details.locator('.report-body strong').allTextContents(),['Results','tests'],'The whole report is Markdown');
     assert.equal(await paragraphs.nth(1).textContent(),'Ran tests | tee log | build | all passed','A row that does not fit its table keeps its text');
     assert.equal((await details.locator('.report-body pre').first().textContent()).trim(),'A | B\n---|---\n1 | 2');
-    assert.match(await details.locator('.report-body li pre').textContent(),/extra cell/,'An uneven table inside a list stays readable');
+    assert.deepEqual(await details.locator('.report-body li td').allTextContents(),['1','2']);
+    assert.match(await details.locator('.report-body li p').last().textContent(),/^\| 3 \| 4 \| extra cell \|$/,'An uneven row inside a list keeps its text');
+    assert.equal(await details.locator('.report-body blockquote p').textContent(),'5 | 6 | quoted cell');
     const reportLinks = details.locator('.agent-review a');
     assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
     for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
@@ -1198,7 +1205,7 @@ try {
     assert.deepEqual({x:state.request.x,y:state.request.y},point);
     const bounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getContentBounds());
     assert.deepEqual(state.options,{x:Math.min(point.x,bounds.width-1),y:Math.min(point.y,bounds.height-1)});
-    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','collapse','phone','drafts','close']);
+    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','collapse','phoneOn','drafts','close']);
     assert.ok(state.items.every(i=>i.type==='separator' || i.hasIcon),'Every native menu item needs a bundled icon');
     await dismissNativeMenu(); await focusReturns(bottom);
     // An in-progress task bypasses the tag filter, but its unstarted duplicate does not.

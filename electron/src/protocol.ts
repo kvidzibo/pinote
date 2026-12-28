@@ -160,9 +160,9 @@ type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings 
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
 const UNGROUPED_ORDER = ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
-export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'archive';
+export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
 const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
-export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? 'run';
+export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
 /** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
@@ -213,7 +213,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
       ...(state !== 'assigned' && source.hideAgentOrigin && { hideAgentOrigin: true }) };
   }
 }
-// Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
+// Custom actions follow the saved ones in each menu, before a last Archive, until placed; those since deleted are left out.
 export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
@@ -240,8 +240,9 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
     const builtin = order.filter(id => !id.startsWith('custom:')), marked = builtin.includes('unmark');
     if (builtin.filter(id => id !== 'unmark').join() === UNGROUPED_ORDER.join() && (!marked || builtin.at(-2) === 'unmark') && order.slice(0, builtin.length).join() === builtin.join())
-      order.splice(0, builtin.length, ...taskActionIds(marked ? 'marked' : 'active'));
-    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row,
+      order.splice(0, order.length, ...taskActionIds(marked ? 'marked' : 'active').slice(0, -1), ...order.slice(builtin.length), 'archive');
+    order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
+    return { order, hidden: known(preferences.hidden), row,
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(Object.keys(styles).length && { styles }) };
   };
   // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
@@ -298,7 +299,8 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
-export type ReplyDraft = { action: 'reply' | 'changes'; text: string };
+/** `about` is a checksum of the question or report it was written for. */
+export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
@@ -346,7 +348,7 @@ export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stat
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
-export type MenuAction = 'select' | 'find' | 'collapse' | 'phone' | 'archive' | 'later' | 'scheduled' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'later' | 'scheduled' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;

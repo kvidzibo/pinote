@@ -527,11 +527,11 @@ addStartControl.addEventListener('contextmenu', e => {
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
 const phoneIcon = { src: customIconUrl('smartphone') };
-const phoneControl = button(phoneIcon, 'Allow phone connection', togglePhone);
-async function togglePhone(): Promise<void> {
-  if (phoneSwitching || readonly && !phoneEnabled) return;
+const phoneControl = button(phoneIcon, 'Allow phone connection', () => switchPhone(!phoneEnabled));
+async function switchPhone(on: boolean): Promise<void> {
+  if (phoneSwitching || readonly && on) return;
   phoneSwitching = true;
-  try { const status = await api.setPhoneLink(!phoneEnabled, false); if (status.problem) report(status.problem); }
+  try { const status = await api.setPhoneLink(on, false); if (status.problem) report(status.problem); }
   catch (error) { report(ipcMessage(error)); }
   finally { phoneSwitching = false; }
 }
@@ -681,7 +681,8 @@ async function openMenu(event: MouseEvent): Promise<void> {
       selectionMode(true); break;
     case 'find': await openFind(); break;
     case 'collapse': await toggleChecklist(); break;
-    case 'phone': await togglePhone(); break;
+    // The link may have stopped by itself while the menu was open.
+    case 'phoneOn': case 'phoneOff': await switchPhone(action === 'phoneOn'); break;
     case 'later': case 'scheduled': auxiliary(action); break;
     case 'archive': auxiliary('archive'); break;
     case 'drafts': recoverDrafts(); break;
@@ -2016,14 +2017,26 @@ function requeue(task: Task): void {
 /** The answer to an agent's question or the changes a report needs, written under it. Unsent text stays in the state. */
 function reviewReply(id: number, redraw: (task: Task) => void) {
   const box = el('div', undefined, 'review-reply'), text = el('textarea');
-  text.rows = 3; text.maxLength = 32768; box.hidden = true;
-  box.append(text, el('p', 'Ctrl+Enter sends · draft is kept if you leave', 'tag-hint'));
+  const hint = el('p', undefined, 'tag-hint'); hint.setAttribute('role', 'status');
+  // The saved draft holds twice the text a task takes.
+  text.rows = 3; text.maxLength = 65536; box.hidden = true;
+  box.append(text, hint);
   // `opened` is undefined until Request changes or Cancel is used: a kept draft then shows itself.
   let task: Task, action: ReplyDraft['action'] | undefined, opened: boolean | undefined, control: HTMLButtonElement | undefined;
   const forget = () => { if (state.replies?.[id]) { delete state.replies[id]; saveSoon(); } };
+  // Text for an earlier question or report stays, but is sent only after an edit.
+  let changed = false;
+  const about = () => Array.from(task.agent_report ?? '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
+  const blocked = () => {
+    const kept = state.replies?.[id];
+    return readonly || busyTasks.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
+  };
   const sync = () => {
     text.readOnly = readonly || busyTasks.has(id);
-    if (control) control.disabled = text.readOnly || !text.value.trim();
+    if (control) control.disabled = blocked();
+    const note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
+      : changed ? `The ${action === 'changes' ? 'report' : 'question'} changed since you began writing · edit before sending` : 'Ctrl+Enter sends · draft is kept if you leave';
+    if (hint.textContent !== note) hint.textContent = note;
   };
   function update(next: Task) {
     task = next;
@@ -2033,11 +2046,13 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
       action = shown; box.hidden = !shown;
       text.value = kept && kept.action === shown ? kept.text : '';
       text.setAttribute('aria-label', shown === 'changes' ? 'Requested changes' : 'Your answer');
+      changed = false;
     }
+    if (shown && kept?.action === shown && kept.about !== about()) changed = true;
     sync();
   }
   async function send() {
-    if (!action || !text.value.trim() || readonly || busyTasks.has(id)) return;
+    if (!action || blocked()) return;
     const sending = reviewAction(task, action, text.value); sync();
     if (await sending) forget(); else sync();
   }
@@ -2046,7 +2061,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (open) { text.focus(); box.scrollIntoView({ block: 'nearest' }); }
   }
   text.addEventListener('input', () => {
-    if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value }; saveSoon(); } else forget();
+    if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value, about: about() }; saveSoon(); } else { forget(); changed = false; }
     sync();
   });
   text.addEventListener('keydown', event => {
@@ -2281,7 +2296,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   for (const b of bar.querySelectorAll('button')) b.title = '';
   const closer = button('close', 'Close task actions', () => closeTaskActions()); bar.append(closer);
   // Dividers need every group in one run: a custom order that mixes them stays plain.
-  const groups = Array.from(bar.querySelectorAll<HTMLElement>('[data-group]'), b => b.dataset.group), grouped = groups.filter((group, index) => group !== groups[index - 1]).length === new Set(groups).size;
+  const groups = Array.from(bar.querySelectorAll<HTMLElement>('[data-group]'), b => b.dataset.group).filter(group => group !== 'custom'), grouped = groups.filter((group, index) => group !== groups[index - 1]).length === new Set(groups).size;
   const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
   for (const b of bar.querySelectorAll('button')) b.tabIndex = -1;
   let enabled = buttons;

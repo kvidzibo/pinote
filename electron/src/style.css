@@ -52,7 +52,8 @@ textarea { resize: none; line-height: 1.5; }
 .task-actions .group-start::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; border-left: 1px solid #66758b; pointer-events: none; }
 .task-actions [data-group="archive"] { background: #44313a; border-color: #88525e; }
 .task-actions [data-group="archive"]:hover { background: #5b3540; border-color: #c0616f; }
-.task-actions [data-group="archive"]:last-of-type, .task-actions [data-group="archive"]:has(+ [hidden]:last-child) { margin-left: auto; }
+/* Only the hidden Close button follows it. */
+.task-actions [data-group="archive"]:has(+ [hidden]:last-child) { margin-left: auto; }
 .task-actions [data-group="archive"].group-start::before { display: none; }
 .task-action-name { flex: 1 0 100%; min-width: 0; height: 20px; padding: 0 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #2b313c; color: #dbe4f0; font-size: 11px; line-height: 20px; }
 /* Open actions sit under their task, which stays readable. */
