@@ -331,18 +331,24 @@ export class Store {
     this.rejectRepeated(steps.flat());
     const old:Chain['steps']=chain===undefined?[]:this.chainRows('c.chain_id=?',chain)[0]?.steps??[];
     const saved=new Map(old.flat().map(task=>[task.id,task]));
+    const original=new Map(old.flatMap((step,index)=>step.map(task=>[task.id,index] as const)));
+    const samePredecessor=(id:Id,step:number)=>{
+      const prior=original.get(id);
+      if(prior===undefined) return false;
+      const before=old[prior-1]??[], after=steps[step-1]??[];
+      return before.length===after.length&&before.every(task=>after.includes(task.id));
+    };
+    const completedBefore=(step:number)=>steps[step-1]?.every(id=>id!==null&&saved.get(id)?.state==='done');
     if(keepStarted) {
-      const original=new Map(old.flatMap((step,index)=>step.map(task=>[task.id,index] as const)));
       steps.forEach((ids,index)=>{
         // A started step may move or shrink, but cannot gain new members.
         const started=ids.find(id=>id!==null&&(saved.get(id)?.status??'waiting')!=='waiting');
         if(started!=null&&ids.some(id=>id===null||original.get(id)!==original.get(started)))
           throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
         // A completed predecessor cannot emit another completion for a newly placed waiting task.
-        if(!steps[index-1]?.every(id=>id!==null&&saved.get(id)?.state==='done')) return;
+        if(!completedBefore(index)) return;
         for(const id of ids) {
-          const previous=id===null?undefined:original.get(id);
-          if(previous!==undefined&&(saved.get(id!)!.status!=='waiting'||old[previous-1]?.every(task=>task.state==='done'))) continue;
+          if(id!==null&&saved.has(id)&&(saved.get(id)!.status!=='waiting'||samePredecessor(id,index))) continue;
           throw new NoteError(`Step ${index} is already done; a task added after it would never start on its own.`);
         }
       });
@@ -353,18 +359,15 @@ export class Store {
       if(!note) throw new NoteError(`No note with ID ${id}.`);
       if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
       if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
-      return {id,step,status:kept?.status??(note.state==='in_progress'?'started':'waiting'),error:kept?.error??null};
+      let status=kept?.status??(note.state==='in_progress'?'started':'waiting');
+      // Removal can leave a pending launch first. Only reconsider it if the preceding step changed.
+      if(status==='ready'&&!samePredecessor(id,step)&&!completedBefore(step)) status='waiting';
+      return {id,step,status,error:kept?.error??null};
     }));
     return created=>{
       const target=chain??this.run('INSERT INTO chains DEFAULT VALUES').lastInsertRowid as Id;
       this.run('DELETE FROM chain_tasks WHERE chain_id=?',target);
       for(const {id,step,status,error} of tasks) this.run('INSERT INTO chain_tasks(note_id,chain_id,step,status,error) VALUES (?,?,?,?,?)',id??created!,target,step,status,error);
-      // --after never moves existing tasks. Keep pending launches even if removal
-      // left a ready task first and rewriting the steps closed the gap.
-      if(created!==undefined) return target;
-      // A task about to start still does only if the step now before it is completed.
-      this.run(`UPDATE chain_tasks AS c SET status='waiting' WHERE chain_id=? AND status='ready' AND (step=0
-        OR EXISTS(SELECT 1 FROM chain_tasks p JOIN notes n ON n.id=p.note_id WHERE p.chain_id=c.chain_id AND p.step=c.step-1 AND n.state<>'done'))`,target);
       return target;
     };
   }
