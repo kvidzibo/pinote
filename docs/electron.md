@@ -96,7 +96,9 @@ complete it. Click the text, or press **Enter** on it, to open the editor; a man
 or agent-created task opens its review instead. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
-scheduled reminders, Archive (with a search, a time range and restore),
+scheduled reminders, Archive (with a search, a time range, restore and
+**Duplicate task without its fields**, which adds a new task with the same text and
+tag, keeping its launch options; an external backend needs 0.96.0+),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in

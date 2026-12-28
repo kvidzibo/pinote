@@ -3371,6 +3371,16 @@ function chooseActionIcon(current: string, choose: (icon: string) => void, files
   }
   search.focus();
 }
+async function duplicate(task: Task): Promise<boolean> {
+  if (busyTasks.has(task.id)) return false;
+  busyTasks.add(task.id); renderTasks();
+  try {
+    const result = await call('duplicate', target(task));
+    if (!result) return false;
+    copyTaskLaunch(task, result.id); await refreshAfterWrite(); showSaved(result.id, task);
+    return true;
+  } finally { busyTasks.delete(task.id); renderTasks(); }
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();
@@ -3378,15 +3388,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
   switch (action) {
     case 'copy': await api.copy(task.text); break;
-    case 'duplicate': {
-      if (actionBlocked(task, action)) return;
-      busyTasks.add(task.id); renderTasks();
-      try {
-        const result = await call('duplicate', target(task));
-        if (result) { copyTaskLaunch(task, result.id); await refreshAfterWrite(); showSaved(result.id, task); }
-      } finally { busyTasks.delete(task.id); renderTasks(); }
-      break;
-    }
+    case 'duplicate': if (!actionBlocked(task, action)) await duplicate(task); break;
     case 'resume': await resumeSession(task); break;
     // A closed editor may still be saving the options picked there.
     case 'launch': await closedEdits.get(task.id); launchMenu({ values: () => taskLaunch(task), set: options => setTaskLaunch(task, options) }); break;
@@ -5192,8 +5194,11 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       const metadata = el('div', undefined, 'metadata');
       if (view !== 'later') metadata.append(el('span', view === 'archive' ? `${task.state === 'done' ? 'Completed' : 'Deleted'} · ${task.archived_at ? new Date(task.archived_at).toLocaleString() : ''}` : `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
       if (task.tag) metadata.append(tagBadge(task.tag));
-      if (view === 'archive') metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly || busyTasks.has(task.id)));
-      else {
+      if (view === 'archive') {
+        // Both skip a busy task themselves. The list isn't redrawn when it is free again.
+        metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly),
+          button('duplicate', 'Duplicate task without its fields', async () => { if (await duplicate(task)) modal.close(); }, readonly));
+      } else {
         const undated = view === 'later';
         metadata.classList.add('later-actions');
         metadata.append(button('schedule', undated ? 'Set reminder…' : 'Change reminder time', () => schedule(task), readonly),

@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.95.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.96.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -514,9 +514,22 @@ test('duplicate creates a fresh task with saved fields in a single add event, on
     assert.deepEqual(store.field_events(before.at(-1)!.id).events.map(e => [e.taskId, e.event, e.field]), [[copy.id,'added','Owner'], [copy.id,'added','Steps']]);
     assert.deepEqual(store.get(id), source);
     assert.deepEqual(store.history(id), before);
-    store.transition(id, 'done');
+    store.schedule(id, '2999-01-01T00:00:00.123456+00:00');
     assert.equal((await respond(request('duplicate', target(id)), paths)).error.code, 'conflict');
     assert.equal(store.notes({ all_states: true }).length, 2);
+  } finally { store.close(); }
+});
+test('duplicate of an archived task starts without fields and leaves the source archived', async () => {
+  const { id } = await call('add', { text: '# Task\nDetails', tag: 'Work' });
+  await call('agent', { ...target(id), fields: { Owner: 'Ana', Worktrees: '/tmp/example' } });
+  const store = new Store(paths.database);
+  try {
+    const copied = async () => {
+      const source = store.get(id), copy = store.get((await call('duplicate', target(id))).id);
+      assert.deepEqual([copy.text, copy.tag, copy.state, copy.agent_notes], [source.text, 'Work', 'active', {}]);
+      assert.deepEqual(store.get(id), source);
+    };
+    for (const action of ['done', 'rm']) { store.transition(id, action); await copied(); store.transition(id, 'restore'); }
   } finally { store.close(); }
 });
 test('agent sets and removes handoff fields against the task revision', async () => {

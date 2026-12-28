@@ -160,15 +160,16 @@ export class Store {
       return this.get(id);
     });
   }
-  /** `keepFields` limits the copied fields; without it all are copied. */
+  /** `keepFields` limits the copied fields; without it all are copied. A copy of an archived task starts without fields. */
   duplicate(id:Id,revision:string,keepFields?:string[]):Note {
     return this.transaction(()=>{
       const source=this.get(id);
-      if(!live(source.state)||source.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its actions before duplicating it.');
+      const archived=source.state==='done'||source.state==='removed';
+      if(!live(source.state)&&!archived||source.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its actions before duplicating it.');
       // A copy would inherit cleanup fields such as Worktrees without its sign-off gate.
       if(source.agent_status) throw new NoteError(delegated);
       // The text already references the stored images by hash.
-      const fields=keepFields ? Object.fromEntries(Object.entries(source.agent_notes).filter(([name])=>keepFields.includes(name))) : source.agent_notes;
+      const fields=archived ? {} : keepFields ? Object.fromEntries(Object.entries(source.agent_notes).filter(([name])=>keepFields.includes(name))) : source.agent_notes;
       return this.get(this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(fields)));
     });
   }
