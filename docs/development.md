@@ -257,8 +257,13 @@ With `android-local`:
 
 ```sh
 android-local build --build-cache testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
-android-local test android-local build connectedDebugAndroidTest
+scripts/emulator-tests.sh   # emulator tests; name parts to run only those, for example StoreTest
 ```
+
+`scripts/emulator-tests.sh` builds the APKs, then up to five disposable
+emulators share the tests. Each part, a test class or one test of `ScreensTest`,
+starts with the app's data cleared. Output and screenshots go to a new directory
+under `/tmp`.
 
 Without it:
 
@@ -277,7 +282,7 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
   Gradle removes the app afterwards, so the task refuses to run unless
   `ANDROID_SERIAL` names one emulator and no `--serial` is passed: a connected
   phone would lose its tasks and its pairing.
-- Screenshots of each screen land in
+- Without `scripts/emulator-tests.sh`, screenshots of each screen land in
   `app/build/outputs/connected_android_test_additional_output/`. Copy them to
   `/tmp` to look at them; do not commit them.
 - The end-to-end test runs the app in the emulator against the real Electron
