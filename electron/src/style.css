@@ -539,8 +539,6 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 @media (max-width: 370px) {
   .agent-status { padding-inline: 2px; margin-inline: 0; }
 }
-.preview-window > .panel { border: 0; border-radius: 0; }
-.preview-window header .controls { flex-wrap: nowrap; }
 .preview { overflow-wrap: anywhere; line-height: 1.55; user-select: text; }
 .preview h1 { font-size: 1.3em; margin: .3em 0 .8em; }
 .preview h2 { font-size: 1.2em; margin: .8em 0 .3em; }
@@ -637,9 +635,13 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-page header { flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; background: #1e2531; border-bottom: 1px solid #445166; color: #b2bfd3; }
 .review-page header h2 { flex: 1 1 0; max-width: max-content; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #f3f5f8; user-select: text; }
 .review-page header > span:first-of-type { margin-right: auto; }
-.review-page header button:first-child { background: #303b4e; border-color: #59697f; min-width: 34px; min-height: 32px; }
-.review-page header button:first-child:hover { background: #40516b; }
-.review-page header button:first-child img { width: 21px; height: 21px; }
+.review-page header > button:first-child { background: #303b4e; border-color: #59697f; min-width: 34px; min-height: 32px; }
+.review-page header > button:first-child:hover { background: #40516b; }
+.review-page header > button:first-child img { width: 21px; height: 21px; }
+.review-tools { display: flex; gap: 4px; }
+.review-page header .review-tools button { min-width: 28px; min-height: 28px; background: transparent; border-color: transparent; }
+.review-page header .review-tools button:hover:enabled { background: #374151; border-color: #66758b; }
+.review-page header .review-tools img { width: 16px; height: 16px; }
 .review-metrics { order: 1; flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 20px; padding-left: 46px; font-size: 13px; font-weight: bold; color: #f3f5f8; }
 .review-metrics > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .review-metrics.no-run > span { display: none; }
@@ -731,6 +733,9 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .pr-state { font-size: 12px; }
 .review-page .controls { flex-wrap: nowrap; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid #445166; background: #242d3c; }
 .review-page .agent-status { margin: 0 auto 0 0; font-size: 12px; padding: 5px 9px; }
+.review-page .agent-status.plain { background: #303b4e; color: #c5cfdf; }
+.review-page .agent-status.plain::before { display: none; }
+.review-task > :first-child, .review-task > [hidden] + * { margin-top: 0; }
 .review-page .controls button { min-height: 32px; }
 .review-reply { margin-top: 10px; }
 .review-reply textarea { width: 100%; min-height: 64px; field-sizing: content; max-height: 40vh; overflow: auto; }

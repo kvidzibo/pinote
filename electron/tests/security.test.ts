@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
-import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
+import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
   for (const endings of [['?', '!'], ['at once?', '?!'], Array(100).fill('😀'.repeat(100))]) assert.ok(validKittyEndings(endings));
@@ -89,14 +89,6 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const startup of [null, [], { position: { x: 1 } }, { position: { x: 0.5, y: 0 } }, { size: { width: 279, height: 400 } }, { size: { width: 650, height: 400, depth: 1 } }, { position: { x: 0, y: 100001 } }, { anchor: 'top' }]) assert.ok(!validWindowStartup(startup));
   for (const request of [null, {}, { kind: 'app', x: NaN, y: 0 }, { kind: 'app', x: -1, y: 0 }, { kind: 'app', x: 0.5, y: 0 }, { kind: 'app', x: 0, y: Infinity }, { kind: 'task', x: 0, y: 0 }, { kind: 'app', x: 0, y: 0, items: ['execute'] }, { kind: 'app', x: 0, y: 0, inProgress: false, readOnly: false }, { kind: 'task', x: 0, y: 0, inProgress: 'yes', readOnly: false }]) assert.ok(!validMenuRequest(request));
   const task = { ...delegation, id: 1, text: 'Preview', tag: null, state: 'active', created_at: 'now', updated_at: 'rev', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
-  const data = { task, markdown: true, unread: false };
-  const request = { token: 1, data, point: { x: 0, y: 100 } };
-  assert.ok(validPreviewData(data));
-  // A list field arrives as an array, with the definitions that format its entries.
-  assert.ok(validPreviewData({ ...data, task: { ...task, agent_notes: { PRs: ['https://example.test/1'], Notes: 'text' } }, fields: [{ name: 'PRs', type: 'unique-list', link: true, format: '#<number>' }] }));
-  for (const fields of [null, {}, [{ name: 'PRs' }], [{ name: 'PRs', link: true, format: '' }], [{ name: 'PRs', type: 'set', link: true, format: '' }], [{ name: 'PRs', type: 'list', link: 'yes', format: '' }], [{ name: 'PRs', type: 'list', link: true, format: '', extra: 1 }]]) assert.ok(!validPreviewData({ ...data, fields }));
-  assert.ok(!validPreviewData({ ...data, task: { ...task, agent_notes: { PRs: [1] } } }));
-  assert.ok(validPreviewRequest(request));
   const snapshot = (pi_sessions: unknown) => ({ protocol: 1, ok: true, result: {
     notes: [{ ...task, pi_sessions }], tags: [],
     config: { maxVisibleNotes: 10, markdownPreview: true },
@@ -109,7 +101,6 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     const valid = workerCost === null || workerCost === 0 || workerCost === 0.123;
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, workerCosts: { 1: workerCost } } }), valid);
-    assert.equal(validPreviewData({ ...data, workerCost }), valid);
     const price = { usd: workerCost, partial: false };
     const taskCosts = { 1: { manager: price, earlier: price, total: price } };
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, taskCosts } }), valid);
@@ -117,8 +108,11 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   const checkTask = (note: object, expected: boolean) => {
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes: [note] } }), expected);
-    assert.equal(validPreviewData({ ...data, task: note }), expected);
   };
+  // A list field arrives as an array.
+  checkTask({ ...task, agent_notes: { PRs: ['https://example.test/1'], Notes: 'text' } }, true);
+  checkTask({ ...task, agent_notes: { PRs: [1] } }, false);
+  for (const patch of [{ id: true }, { agent_event_id: -1 }]) checkTask({ ...task, ...patch }, false);
   for (const key of Object.keys(delegation)) checkTask(Object.fromEntries(Object.entries(task).filter(([k]) => k !== key)), false);
   checkTask({ ...task, agent_status: 'assigned' }, true);
   const usage = { light: 2, standard: 0, cost: 0.043, partial: false, review: 'none', rounds: 0 };
@@ -145,24 +139,12 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     ...[0, 1, '2', 2 ** 53].map(related_task_id => ({ agent_origin: 'agent', related_task_id })),
     ...[false, ' ', 'a\0b', '\ud800', 'x'.repeat(32769)].flatMap(v => [{ agent_report: v }, { agent_feedback: v }])]) checkTask({ ...task, ...patch }, false);
   for (const pi_sessions of [[], ['abc-123', 'a.b_c'], ['a'.repeat(256)]]) {
-    assert.ok(validPreviewData({ ...data, task: { ...task, pi_sessions } }));
     assert.ok(validEnvelope('snapshot', snapshot(pi_sessions)));
   }
   for (const pi_sessions of [undefined, null, {}, 'session', [1], [null], [''], ['a'.repeat(257)],
     ['<script>'], ['**bold**'], ['space id'], ['a\n'], ['-id'], ['id.'], Array(1)]) {
-    assert.ok(!validPreviewData({ ...data, task: { ...task, pi_sessions } }));
     assert.ok(!validEnvelope('snapshot', snapshot(pi_sessions)));
   }
-  for (const value of [null, {}, { ...data, markdown: 'yes' }, { ...data, unread: 1 },
-    { ...data, task: { ...task, id: true } }, { ...data, task: { ...task, agent_event_id: -1 } },
-    { ...data, executable: '/bin/sh' }, { ...data, task: { ...task, text: 'x'.repeat(MAX_STATE_PAYLOAD_BYTES + 1) } },
-  ]) assert.ok(!validPreviewData(value));
-  for (const value of [null, {}, { ...request, token: 0 }, { ...request, token: 1.5 },
-    { ...request, token: Number.MAX_SAFE_INTEGER + 1 }, { ...request, data: null },
-    { ...request, point: null }, { ...request, point: { x: -1, y: 0 } },
-    { ...request, point: { x: 100001, y: 0 } },
-    { ...request, point: { x: 0, y: 0, command: 'edit' } }, { ...request, command: 'edit' },
-  ]) assert.ok(!validPreviewRequest(value));
   assert.ok(validState(initialState())); // Legacy state without working-state fields remains readable.
   assert.ok(validState({ ...initialState(), creationTag: 'Work', collapsed: true, scroll: { ordinary: 42, pinned: 0 } }));
   const entry = { created: '2026-01-01T00:00:00Z', event: null };

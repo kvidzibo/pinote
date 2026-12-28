@@ -3,7 +3,7 @@ import type { CustomAction, Template } from './protocol.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { fieldTypes } from '../../pi/field-values.ts';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
-import type { MenuRequest, Operation, Operations, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
+import type { MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
 import { validLaunchModel, validLaunchThinking } from '../../backend/src/launch.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
@@ -113,20 +113,6 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
     (value.size === undefined || ints(value.size, ['width', 'height'], k => MIN_WINDOW[k as 'width' | 'height']));
 }
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
-export function validPreviewData(value: unknown): value is PreviewData {
-  return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields','workerCost'].includes(k)) &&
-    (value.workerCost === undefined || workerCost(value.workerCost)) &&
-    validTask(value.task) && typeof value.markdown === 'boolean' && typeof value.unread === 'boolean' &&
-    (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 128 && [...value.fields].every(field => record(field) &&
-      Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'icon'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
-      (field.icon === undefined || str(field.icon, 64)))) &&
-    Buffer.byteLength(JSON.stringify(value)) <= MAX_STATE_PAYLOAD_BYTES;
-}
-export function validPreviewRequest(value: unknown): value is PreviewRequest {
-  return record(value) && Object.keys(value).every(k => ['token','data','point'].includes(k)) &&
-    id(value.token) && validPreviewData(value.data) && record(value.point) && Object.keys(value.point).every(k => ['x','y'].includes(k)) &&
-    validMenuRequest({ ...value.point, kind: 'app' });
-}
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
   !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {

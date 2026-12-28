@@ -12,7 +12,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders } from '../../pi/field-values.ts';
@@ -51,7 +51,7 @@ async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
     refreshTaskRow?.();
     rowKeys.clear();
   }
-  if (active) { renderTasks(); updatePreview(); }
+  if (active) renderTasks();
   return fieldDefinitions;
 }
 void loadFieldDefinitions();
@@ -105,7 +105,7 @@ const icons = {
   reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
-  preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
+  preview: 'task-view', unread: 'task-view-unread', reveal: 'view-reveal', menu: 'open-menu', settings: 'settings',
   close: 'window-close', schedule: 'preferences-system-notifications', find: 'edit-find',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
@@ -355,7 +355,7 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
     const status = task && !matchesAgent(task);
     report(status ? 'Saved task is hidden by the agent filter.' : 'Saved task is hidden by the tag filter.');
     notice.querySelector('span')!.dataset.hiddenTask = String(id);
-    notice.append(button('preview', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
+    notice.append(button('reveal', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
   }
 }
 function slashOnLastLine(): boolean { return state.slashOnLastLine === true; }
@@ -441,7 +441,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
   panel.focus(); renderSelected(); if (collapsed) fitWindow(); return item;
 }
 function renderSelected(): void {
-  for (const [id, row] of rowNodes) row.classList.toggle('selected', taskActions?.task.id === id || openedPreview?.data.task.id === id || layers.some(l => l.taskId === id));
+  for (const [id, row] of rowNodes) row.classList.toggle('selected', taskActions?.task.id === id || layers.some(l => l.taskId === id));
 }
 function field(label: string, value = ''): { wrapper: HTMLLabelElement; input: HTMLInputElement } {
   const wrapper = el('label', label), input = el('input'); input.value = value; wrapper.append(input); return { wrapper, input };
@@ -739,7 +739,7 @@ type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean
 const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: string, create?: boolean) => void][] = [
   ['tags', 'Tags', 'tag', manageTags], ['templates', 'Templates', 'template', manageTemplates], ['fields', 'Fields', 'list', configureFields], ['actions', 'Actions', { src: customIconUrl('zap') }, configureTaskActions],
   ['editor', 'Editor', 'edit', configureComposer], ['window', 'Window', { src: customIconUrl('app-window') }, configureWindow], ['data', 'Data', { src: customIconUrl('database') }, configureData],
-  ['kitty', 'Kitty', { src: customIconUrl('kitty') }, configureKitty], ['watchers', 'Watchers', 'preview', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
+  ['kitty', 'Kitty', { src: customIconUrl('kitty') }, configureKitty], ['watchers', 'Watchers', 'reveal', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
 ];
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
@@ -2071,14 +2071,19 @@ function reviewMetrics(panel: HTMLElement) {
 function openReview(initial: Task, trigger: string): void {
   const id = initial.id;
   closeTaskActions(false);
-  if (unread(initial)) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
-  const page = layer('Agent review', 'review', id);
+  const wasUnread = unread(initial);
+  if (wasUnread) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
+  const page = layer('Task preview', 'review', id);
   page.overlay.classList.add('review-page');
   const header = page.panel.querySelector('header')!, title = el('h2');
   const move = moveControl.cloneNode(true) as HTMLElement;
   const back = button('back', 'Back to tasks', () => page.close());
+  const current = () => active?.notes.find(t => t.id === id);
+  const tools = el('div', undefined, 'review-tools');
+  const editText = button('edit', 'Edit text…', () => { const task = current(); if (task) return edit(task); });
+  tools.append(button('copy', 'Copy note', async () => { const task = current(); if (task) await api.copy(task.text); }), editText);
   const metrics = reviewMetrics(page.panel);
-  header.replaceChildren(back, title, el('span', '#' + id), metrics.row, move);
+  header.replaceChildren(back, title, el('span', '#' + id), tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
@@ -2086,13 +2091,14 @@ function openReview(initial: Task, trigger: string): void {
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
   // The box stays mounted between the report and the task: a live update must not take its focus.
   reportBody.append(summary, reply.box, taskText);
-  // Keep a plain single-line task readable in the body only when the header truncates it.
+  // The body repeats a plain first line only when the header truncates it.
   function fitTitle() {
-    const task = reportBody.querySelector<HTMLElement>('.review-task');
-    if (task && reportBody.querySelector('.agent-review') && task.childElementCount === 1 &&
-        !task.firstElementChild!.childElementCount && task.textContent === title.textContent) {
-      task.hidden = title.scrollWidth <= title.clientWidth;
-    }
+    const task = taskText.querySelector<HTMLElement>('.review-task'), first = task?.firstElementChild as HTMLElement | null | undefined;
+    if (!task || !first || first.childElementCount || first.textContent !== title.textContent) return;
+    // scrollWidth is rounded: it misses a title cut by less than a pixel.
+    const text = document.createRange(); text.selectNodeContents(title);
+    first.hidden = text.getBoundingClientRect().width <= title.getBoundingClientRect().width + .01;
+    task.hidden = first.hidden && task.childElementCount === 1;
   }
   const resize = new ResizeObserver(fitTitle);
   resize.observe(title);
@@ -2101,13 +2107,15 @@ function openReview(initial: Task, trigger: string): void {
     if (!page.panel.isConnected) return;
     resize.disconnect();
     close();
-    rowNodes.get(id)?.querySelector<HTMLElement>(trigger)?.focus({ preventScroll: true });
+    const row = rowNodes.get(id);
+    // The row may have been redrawn, without the control that opened the page.
+    if (!row?.contains(document.activeElement)) (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
   };
 
   let rendered = '', painted = '', request = 0;
   page.update = () => {
-    const task = active?.notes.find(t => t.id === id);
-    if (!task || !(task.agent_status || task.agent_origin) || !visible(task)) {
+    const task = current();
+    if (!task || !visible(task)) {
       if (layers.at(-1) === page) page.close();
       return;
     }
@@ -2121,7 +2129,8 @@ function openReview(initial: Task, trigger: string): void {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
       header.querySelector('.badge')?.remove();
-      if (task.tag) move.before(tagBadge(task.tag));
+      if (task.tag) tools.before(tagBadge(task.tag));
+      editText.disabled = task.agent_status === 'complete';
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
         review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
@@ -2140,6 +2149,8 @@ function openReview(initial: Task, trigger: string): void {
     });
   };
   page.update(); if (!reply.focus()) back.focus(); fitWindow();
+  // Without a report to read first, an unread update is in the fields below the text.
+  if (wasUnread && !initial.agent_report) sidebar.querySelector('.agent')?.scrollIntoView({ block: 'start' });
   void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
@@ -2251,8 +2262,9 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
 }
 
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
-  const status = agentBadge(task, false);
-  status.textContent = status.title;
+  const managed = task.agent_status || task.agent_origin;
+  const status = managed ? agentBadge(task, false) : el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
+  if (managed) status.textContent = status.title;
   bar.replaceChildren(status);
   const add = (icon: IconSource, label: string, run: () => unknown) => {
     const control = labelled(button(icon, label, run, readonly || busyTasks.has(task.id)), label);
@@ -2269,6 +2281,10 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     }
   } else {
     add(bot, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
+    if (!task.agent_status) {
+      const next = isProgress(task) ? 'done' : 'start';
+      add(next, actionChoices[next].label, () => transition(task, next)).classList.add('primary');
+    }
     if (task.agent_status === 'needs_input') addSend('Send reply');
     if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
   }
@@ -2424,7 +2440,7 @@ function renderTasks(): void {
     for (const id of selectedTasks) if (!wanted.has(id)) selectedTasks.delete(id);
     syncSelection();
   }
-  renderSelected(); fitWindow(); fitTaskRows(); updatePreview();
+  renderSelected(); fitWindow(); fitTaskRows();
   if (restoreActionFocus !== undefined) (rowNodes.get(restoreActionFocus)?.querySelector<HTMLElement>('.task-title') ?? composer).focus({ preventScroll: true });
   if (scrollToId !== undefined) {
     const row = rowNodes.get(scrollToId);
@@ -2497,7 +2513,7 @@ async function transition(task: Task, action: Transition): Promise<void> {
     if (!await changeState(task, action)) return;
     await refresh();
     if (action === 'restore') showSaved(task.id);
-  } finally { busyTasks.delete(task.id); renderTasks(); }
+  } finally { busyTasks.delete(task.id); renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
 }
 function closeTaskActions(restoreFocus = true): void {
   const opened = taskActions;
@@ -3190,7 +3206,6 @@ function chooseActionIcon(current: string, choose: (icon: string) => void, files
 }
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
-  const point = event.detail ? { x: Math.round(event.clientX), y: Math.round(event.clientY) } : menuPoint(source);
   closeTaskActions();
   if (closing) return;
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
@@ -3218,7 +3233,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
         async () => { await reviewAction(task, 'force_done'); });
       break;
     }
-    case 'preview': await preview(task, point, source); break;
+    case 'preview': openReview(task, `[data-row-element="${source.closest('.task-actions') ? 'actions' : 'preview'}"]`); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
     case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;
     case 'start': case 'done': await transition(task, action); break;
@@ -3313,45 +3328,6 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
   } finally { for (const id of busy) busyTasks.delete(id); renderTasks(); await refresh(); }
 }
 
-let previewToken = 0;
-let openedPreview: { token: number; data: PreviewData; source: HTMLElement } | undefined;
-async function preview(task: Task, point: MenuPoint, source: HTMLElement): Promise<void> {
-  const entry = { token: ++previewToken, data: { task, workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays() }, source };
-  // Formats changed in Pi since the last read reach the open preview.
-  void loadFieldDefinitions();
-  openedPreview = entry; renderSelected();
-  try {
-    const shown = await api.openPreview({ token: entry.token, data: entry.data, point });
-    if (!shown || openedPreview !== entry) return;
-    // Acknowledge only the event present when opened, never later updates.
-    state.read[String(task.id)] = task.agent_event_id; saveSoon(); renderTasks();
-  } catch (error) {
-    if (openedPreview === entry) { openedPreview = undefined; renderSelected(); }
-    throw error;
-  }
-}
-function updatePreview(): void {
-  const entry = openedPreview;
-  if (!entry) return;
-  const task = active?.notes.find(t => t.id === entry.data.task.id);
-  if (!task || !visible(task)) { openedPreview = undefined; void api.updatePreview(entry.token, null).catch(e => report(message(e))); return; }
-  const data = { ...entry.data, task, workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, fields: fieldDisplays() };
-  if (JSON.stringify(data) === JSON.stringify(entry.data)) return;
-  entry.data = data;
-  void api.updatePreview(entry.token, data).catch(e => report(message(e)));
-}
-api.onPreviewClosed((token, editRequested) => {
-  const entry = openedPreview;
-  if (!entry || entry.token !== token) return;
-  openedPreview = undefined; renderSelected();
-  if (closing) return;
-  const task = active?.notes.find(t => t.id === entry.data.task.id);
-  if (editRequested && task && visible(task)) void track(edit(task));
-  else if (document.hasFocus()) {
-    const source = entry.source.isConnected ? entry.source : rowNodes.get(entry.data.task.id)?.querySelector<HTMLElement>('[data-row-element="preview"]');
-    (source ?? composer).focus({ preventScroll: true });
-  }
-});
 async function edit(task: Task, afterClose?: () => void): Promise<void> {
   if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
   // A detached editor still owns its pending save; never open a second writer.

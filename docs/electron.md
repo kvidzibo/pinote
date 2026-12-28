@@ -325,8 +325,8 @@ last tabs. Settings reopens on the tab used last.
   handle, or press **↑** / **↓** on it, to change the order; the bar
   order moves the same way. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
-  line counts in Pi's footer. Agent review shows available counts automatically;
-  the separate floating preview omits them.
+  line counts in Pi's footer. The task preview shows available counts
+  automatically.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Hover to see the field name and full value.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
@@ -456,7 +456,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   report the Manager can resume verification when that turn settles, without
   receiving your private conversation. Exit frees the slot but leaves the
   task for verification, not automatic acceptance or redispatch.
-- In agent review, **Task total** estimates USD across runs. Hover or Tab to
+- In the task preview, **Task total** estimates USD across runs. Hover or Tab to
   it for Manager, earlier workers and the latest worker. Escape dismisses
   the breakdown. Pi Child is already included in its worker's session,
   not an extra charge. **—** means no estimate, **$0.000** a recorded zero
@@ -464,7 +464,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
   triggered by notices for a single task are attributable. Shared turns,
   private input and earlier unrecorded usage aren't split across tasks.
-- The separate task preview shows **Estimated worker cost** in USD for the queue
+- Expanded Archive and Later entries show **Estimated worker cost** in USD for the queue
   worker, including after completion. It uses the latest settled session
   total, including follow-ups, not the Manager's work or earlier workers.
   The estimate is unavailable during a turn, when usage is missing, or
@@ -480,10 +480,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   A robot alone marks an agent-created task with no current assignment.
   Hover for the full status. The **Agent status** filter applies to both lists
   and resets on restart.
-- Select the status or title to open agent review in the full Pinote window.
-  **Back** or **Escape** returns to the list. Wide windows show the report and
-  task on the left, saved fields and Pi sessions on the right. In narrower
-  windows they stack. Use the copy buttons for paths and session IDs.
+- Select the status or title to open the task's [preview](#preview), which adds
+  the agent's report, metrics and review actions. Use the copy buttons for
+  paths and session IDs.
   Agent summaries and questions display as Markdown when Markdown preview is
   enabled. A row that does not fit its table is shown as text below it.
 - With backend 0.66.0+, the review clock runs from pickup until **Agent
@@ -771,11 +770,19 @@ Electron only.
 
 ### Preview
 
-A row's eye opens a floating Markdown preview with saved agent fields, full Pi session IDs, and
-unread updates. A list field's entries appear as chips in the field's format,
-including a value still saved as text. **Escape**, **Close** or losing focus dismisses it; **Edit**
-opens the editor. Raw HTML and remote images are not loaded, and links open
-externally only on explicit activation.
+A row's document icon opens the task in the full Pinote window: its text as Markdown, saved agent
+fields and full Pi session IDs. A blue dot on the icon marks an unread agent update. A list field's
+entries appear as chips in the field's format, including a value still saved as text.
+
+- **Back** or **Escape** returns to the list. The header also has **Copy note** and **Edit text…**,
+  which is disabled while an agent's work awaits review.
+- The footer shows the status and the next action: **Start** or **Complete**, and **Assign to
+  agent**. Tasks assigned to an agent show their [review actions](#agent-tasks) instead.
+- Wide windows show the text and any agent report on the left, fields and Pi sessions on the right.
+  In narrower windows they stack.
+- The text leaves out a plain first line that the header already shows in full.
+
+Raw HTML and remote images are not loaded, and links open externally only on explicit activation.
 
 ### Resume in Kitty
 
