@@ -430,6 +430,11 @@ send only the task ID and current metadata. After compaction Pinote restores
 missing metadata without repeating the original request over your follow-ups.
 The summary carries the earlier instructions.
 
+Since pi-note 0.129.0, tasks recorded as created by an agent include
+`"createdBy": "agent"`. Pi tells the model to verify their diagnosis, look for a
+better approach, and ask before changing the outcome or scope. Without the
+marker, the author is a person or unknown.
+
 By default (`taskContextUpdates`: `"append-only"` in `pi-note.json`), model
 requests keep all Pinote messages still in context. Set `"latest-only"` in
 **Electron → Settings → Kitty → Task context updates** to keep only the newest
