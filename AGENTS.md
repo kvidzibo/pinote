@@ -13,6 +13,3 @@
 # CI
 - For new jobs, top-level paths or job inputs, follow [CI](docs/development.md#ci). Update the `changes` job and path table together.
 - Do not rerun or wait for jobs skipped as unaffected.
-
-# Android
-- For changes under `android/` outside tests, `scripts/` and Markdown, [regenerate and commit the profiles and checksum](docs/development.md#startup-profiles).
