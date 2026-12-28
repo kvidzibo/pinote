@@ -143,8 +143,8 @@ completion; a stale revision fails without changing anything.
   `"overlap"` and only the matching note, and for an overlap the agent asks you.
   `--checked` skips the model. The agent gets the full list as before if the model fails,
   takes over 30 seconds or answers anything else, or if the open notes changed meanwhile.
-  A model on your computer or private network is asked only while llama.cpp has it
-  loaded; Pinote never loads one. Hosted models may cost money.
+  A model on your computer or private network is asked directly, and only while llama.cpp
+  has it loaded and needs no API key; Pinote never loads one. Hosted models may cost money.
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.

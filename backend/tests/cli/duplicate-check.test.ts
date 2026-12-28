@@ -55,7 +55,7 @@ test('without a usable verdict the agent compares the open notes itself', t => {
     return output.notes.length as number;
   };
   for (const text of ['', 'unique', '{"decision":"maybe","task_id":1}', '{"decision":"duplicate","task_id":2}', '{"decision":"duplicate","task_id":null}',
-    '{"decision":"unique","task_id":1}', '{"decision":"unique","task_id":null,"note":"x"}']) { f.answer(text); listed(text); }
+    '{"decision":"unique","task_id":1}', '{"decision":"unique"}', '{"decision":"unique","task_id":null,"note":"x"}']) { f.answer(text); listed(text); }
   f.answer('{"decision":"unique","task_id":null}', 'exit 1'); listed('A failed request'); listed('Plain add', ['add', 'Guide']);
   // Another writer gets the lock during the request, and its note voids the verdict.
   f.answer('{"decision":"unique","task_id":null}', `env -u PI_SESSION_ID '${process.execPath}' --experimental-strip-types '${entry}' agent create --tag=Docs --text=Meanwhile >/dev/null 2>&1`);
@@ -71,23 +71,29 @@ test('a local model is asked only while llama.cpp has it loaded', async t => {
   t.after(() => restoreEnv(saved));
   Object.assign(process.env, { PATH: f.env.PATH, PI_CODING_AGENT_DIR: f.agent });
   const model = { id: 'small', owned_by: 'llamacpp' }, router = (value: string) => ({ ...model, status: { value } });
-  let data: object[] = [], sleeping = false; const paths = new Set<string>();
+  let data: object[] = [], sleeping: boolean | undefined = false; const paths = new Set<string>();
   const server = createServer((request, response) => {
     paths.add(`${request.method} ${request.url}`);
-    response.end(JSON.stringify(request.url!.startsWith('/props') ? { is_sleeping: sleeping } : { data }));
+    response.end(JSON.stringify(request.method === 'POST' ? { choices: [{ message: { content: '{"decision":"unique","task_id":null}' } }] }
+      : request.url!.startsWith('/props') ? { is_sleeping: sleeping } : { data }));
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done)); t.after(() => server.close());
-  // Comments and trailing commas are allowed in models.json.
-  writeFileSync(join(f.agent, 'models.json'), `{ // mine\n"providers": { "local": { "baseUrl": "http://127.0.0.1:${(server.address() as AddressInfo).port}/v1", "models": [{ "id": "small" },] } } }`);
-  f.answer('{"decision":"unique","task_id":null}');
   const ask = () => askDecisionModel('local/small', 'New', [], [{ id: 1n, tag: null, title: 'Open' }]);
+  f.answer('{"decision":"unique","task_id":null}');
+  // Comments and trailing commas are allowed in models.json.
+  for (const host of ['127.0.0.1', 'localhost']) {
+    writeFileSync(join(f.agent, 'models.json'), `{ // mine\n"providers": { "local": { "baseUrl": "http://${host}:${(server.address() as AddressInfo).port}/v1", "models": [{ "id": "small" },] } } }`);
+    data = []; await assert.rejects(ask(), /not loaded/, host);
+  }
   for (const list of [[], [router('unloaded')], [router('loading')], [{ ...model, owned_by: 'library' }], [model, { ...model, id: 'other' }]]) {
     data = list; await assert.rejects(ask(), /not loaded/);
   }
-  data = [model]; sleeping = true; await assert.rejects(ask(), /not loaded/);
-  assert.ok(!existsSync(f.asked)); sleeping = false;
+  data = [model];
+  for (const value of [true, undefined]) { sleeping = value; await assert.rejects(ask(), /not loaded/); }
+  sleeping = false;
   for (const list of [[model], [router('loaded'), { ...router('unloaded'), id: 'other' }]]) { data = list; assert.deepEqual(await ask(), { decision: 'unique' }); }
-  assert.deepEqual([...paths], ['GET /v1/models', 'GET /props?model=small&autoload=false'], 'Only requests that never load a model');
+  assert.deepEqual([...paths], ['GET /v1/models', 'GET /props?model=small&autoload=false', 'POST /v1/chat/completions?autoload=false'], 'Only requests that never load a model');
+  assert.ok(!existsSync(f.asked), 'Pi cannot forbid loading');
   server.closeAllConnections(); await new Promise(done => server.close(done));
   await assert.rejects(ask());
 });
