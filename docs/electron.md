@@ -229,9 +229,9 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and is highlighted while one is set. By default only **Add and start in Kitty**
+  below and the Pi Child worker pickers, and is highlighted while one is set. By default only **Add and start in Kitty**
   uses them; to use them when starting existing tasks too, turn on
-  **Settings → Kitty → Use launch options for every start**. Each can also be a toolbar button of its own.
+  **Settings → Kitty → Use launch options for every start**. Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
@@ -248,6 +248,12 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
+- **Pi Child workers** in **Launch options** choose the model and thinking level
+  of Pi Child's **Standard** and **Light** workers for that launch. **Default** uses
+  the settings saved in `/pi-child`, which never change. Pi Child must be new
+  enough to read `PI_CHILD_LAUNCH`; older versions ignore the choice. Unlike
+  Pi's own level, a worker's level must be one its model supports, and Light
+  needs both choices if `/pi-child` has no Light model.
 - **Add and start in Kitty** (cat icon) adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. The button is off

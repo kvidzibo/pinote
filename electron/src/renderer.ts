@@ -499,6 +499,15 @@ const launchPickers = {
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
+// Pi Child's workers, chosen only in Launch options.
+const workerHint = 'Overrides Pi Child for Start in Kitty. None uses the level saved in /pi-child. The model must support the level.';
+const workerModelHint = 'Overrides Pi Child for Start in Kitty. None uses the model saved in /pi-child.';
+const workerPickers = {
+  standard: [launchPicker('childModel', 'Standard worker model', 'cpu', 'Pi models', workerModelHint, () => api.piModels()),
+    launchPicker('childThinking', 'Standard worker thinking', 'brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
+  light: [launchPicker('lightModel', 'Light worker model', 'cpu', 'Pi models', workerModelHint, () => api.piModels()),
+    launchPicker('lightThinking', 'Light worker thinking', 'brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
+};
 const launchControl = button(null, 'Launch options', launchMenu);
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
@@ -619,7 +628,7 @@ function placeToolbar(fit = true): void {
   if (fit) fitWindow();
 }
 function renderToolbar(): void {
-  const pickers = Object.values(launchPickers);
+  const pickers = [...Object.values(launchPickers), ...Object.values(workerPickers).flat()];
   for (const picker of pickers) picker.render();
   launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
   launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
@@ -3879,24 +3888,26 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   function display(value?: string) {
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
   }
+  const short = (value: string) => key.endsWith('Model') ? value.slice(value.indexOf('/') + 1).replace('claude-', '') : display(value);
   function render() {
     const value = state[key], cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
     node.classList.toggle('chosen', !!value);
-    caption.textContent = !value ? '' : key === 'launchModel' ? value.slice(value.indexOf('/') + 1).replace('claude-', '') : display(value);
+    caption.textContent = value ? short(value) : '';
     node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
   }
   const summary = () => `${label}: ${display(state[key])}`;
-  /** Its line in Launch options. */
-  function row() {
+  /** Its line in Launch options; a compact one leaves the name to its group. */
+  function row(compact = false) {
     const line = button(icon, label, open), value = el('span', undefined, 'launch-value');
     line.className = 'launch-row'; line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', toggle);
-    line.append(el('span', label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase())), value, el('span', '▾', 'tag-chevron'));
+    if (!compact) line.append(el('span', label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase())));
+    line.append(value, el('span', '▾', 'tag-chevron'));
     const draw = () => {
       line.disabled = node.disabled; line.title = node.title; line.setAttribute('aria-label', node.title);
       line.classList.toggle('chosen', !!state[key]);
-      value.textContent = state[key] ? display(state[key]) : key === 'kittyStartCommand' ? 'None' : 'Default';
+      value.textContent = state[key] ? (compact ? short : display)(state[key]!) : key === 'kittyStartCommand' ? 'None' : 'Default';
     };
     return { line, draw };
   }
@@ -3928,7 +3939,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
       if (!matches.length) list.append(el('p', names.length ? 'No matches.' : `No ${searchFor} found.`, 'empty'));
     };
     searchableList(search, list, draw);
-    const [available, history] = await Promise.all([load(), key === 'launchThinking' ? [] : api.launchHistory()]);
+    const [available, history] = await Promise.all([load(), key === 'kittyStartCommand' || key === 'launchModel' ? api.launchHistory() : []]);
     if (!menu.panel.isConnected) return;
     for (const item of history) {
       const name = item[key];
@@ -3945,7 +3956,16 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
 }
 function launchMenu(): void {
   const menu = layer('Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row());
-  menu.panel.append(...rows.map(row => row.line), el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Kitty.', 'tag-hint'));
+  const workers = el('div', undefined, 'launch-workers');
+  workers.setAttribute('role', 'group'); workers.setAttribute('aria-label', 'Pi Child workers');
+  workers.append(el('span', 'Pi Child workers', 'tag-hint'));
+  const lines = rows.map(row => row.line);
+  for (const [tier, pickers] of Object.entries(workerPickers)) {
+    const pair = pickers.map(picker => picker.row(true));
+    workers.append(el('span', tier === 'light' ? 'Light' : 'Standard', `launch-worker ${tier}`), ...pair.map(row => row.line));
+    rows.push(...pair);
+  }
+  menu.panel.append(...lines, workers, el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Kitty.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
 }
