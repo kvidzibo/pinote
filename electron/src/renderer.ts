@@ -1054,7 +1054,7 @@ function configurePi(modal: Pane): void {
   const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }));
   summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
   summaries.addEventListener('change', () => { update(); modal.edited(true); });
-  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes. SubQ Snap needs SUBQ_API_KEY.', picked => { model = picked; showModel(); update(); modal.edited(true); }, 'None', true));
+  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes. SubQ Snap needs SUBQ_API_KEY.', picked => { model = picked; showModel(); update(); modal.edited(true); }, true));
   modelRow.className = 'launch-row'; modelRow.setAttribute('aria-haspopup', 'dialog'); modelRow.append(modelName, el('span', '▾', 'tag-chevron'));
   detect.addEventListener('change', () => { update(); modal.edited(true); });
   // Pi: shared with Pi settings in pi-note.json.
@@ -4395,16 +4395,16 @@ function templatesMenu(): void {
   });
 }
 /** Pi's models with a search, and SubQ Snap if it will do; None picks undefined. */
-function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, none = 'None', snap = false): void {
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, snap = false): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
   menu.panel.append(search, list, el('p', hint, 'tag-hint'));
   let names: string[] | null | undefined;
   const add = (name?: string) => {
-    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? none, () => { menu.close(); pick(name); });
+    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? 'None', () => { menu.close(); pick(name); });
     b.className = name === chosen ? 'tag-choice chosen' : 'tag-choice'; b.setAttribute('aria-pressed', String(name === chosen));
-    b.append(el('span', name ?? none)); list.append(b);
+    b.append(el('span', name ?? 'None')); list.append(b);
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();

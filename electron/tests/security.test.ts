@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
 
@@ -681,4 +681,12 @@ test('every shipped icon has a glyph in Pi\'s Pinote Icons font', () => {
   const font = readFileSync(new URL('../../pi/fonts/PinoteIcons.ttf', import.meta.url));
   const maxp = Array.from({ length: font.readUInt16BE(4) }, (_, index) => 12 + index * 16).find(entry => font.toString('latin1', entry, entry + 4) === 'maxp')!;
   assert.equal(font.readUInt16BE(font.readUInt32BE(maxp + 8) + 4), glyphs.length + 1, 'Commit the rebuilt PinoteIcons.ttf with icons.json');
+});
+
+test('summaries need both their switch and their own model', () => {
+  const state = { ...initialState(), decisionModel: 'example/decide' };
+  assert.equal(summaryModel(state), undefined);
+  assert.equal(summaryModel({ ...state, taskSummaries: true }), undefined, 'The decision model is never used');
+  assert.equal(summaryModel({ ...state, summaryModel: 'example/write' }), undefined, 'Off unless turned on');
+  assert.equal(summaryModel({ ...state, taskSummaries: true, summaryModel: 'example/write' }), 'example/write');
 });
