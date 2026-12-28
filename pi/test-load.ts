@@ -176,7 +176,7 @@ test('default package loads through Pi and two sessions share real local notes',
       // The advertised creation runs as is from the agent's shell, with a task selected.
       const shellEnv = { env: { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() }, encoding: 'utf8' as const };
       execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tag fixture', '--tag=Docs', '--pi-session-id=fixture']);
-      const create = prompt.match(/user asks: `(.*? add --tag .*?)`/)![1].replace(' TAG ', ' Docs ').replace(/TEXT$/, "'Check backups'");
+      const create = prompt.match(/before running `(.*? add --tag .*?)`/)![1].replace(' TAG ', ' Docs ').replace(/TEXT$/, "'Check backups'");
       assert.match(execFileSync('bash', ['-c', `${create} || true`], shellEnv), /check_open_notes/, 'Open notes are compared first');
       const created = JSON.parse(execFileSync('bash', ['-c', create.replace(' add --tag', ' add --checked --json --tag')], shellEnv));
       assert.deepEqual([created.text, created.tag, created.state, created.creator_session], ['Check backups', 'Docs', 'active', ctx.sessionManager.getSessionId()]);
