@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -124,9 +124,9 @@ function fitWindow(): void {
   const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
-  const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
-  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
+  const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
+  const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
@@ -313,7 +313,21 @@ function matchesAgent(task: Task): boolean {
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
 function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
-function visible(task: Task): boolean { return listed(task) && found(task); }
+function visible(task: Task): boolean { return listed(task) && found(task) && !tucked(task); }
+const chainOf = (id: number): Chain | undefined => active?.chains?.find(chain => chain.steps.some(step => step.some(task => task.id === id)));
+/** The first step with a task left to complete. */
+const currentStep = (chain: Chain) => chain.steps.findIndex(step => step.some(task => task.state !== 'done'));
+/** Whether a task waits for its chain, whose line in the checklist stands for it. While a filter, Later or a reminder hides
+ * every task of the current step, there is no such line and the waiting tasks are listed. */
+function chainWaiting(task: Task): boolean {
+  const chain = isProgress(task) ? undefined : chainOf(task.id);
+  if (!chain) return false;
+  const current = currentStep(chain), step = chain.steps.findIndex(tasks => tasks.some(({ id }) => id === task.id));
+  return step > current && chain.steps[step].find(({ id }) => id === task.id)!.status === 'waiting'
+    && active!.notes.some(note => listed(note) && chain.steps[current].some(({ id }) => id === note.id));
+}
+/** Find also shows waiting tasks. */
+function tucked(task: Task): boolean { return !findQuery && chainWaiting(task); }
 function filterName(): string {
   const tags = state.filters === null ? '' : state.filters.map(tag => tag || 'No tag').join(', ') || 'In progress only';
   return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
@@ -327,6 +341,7 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   const saved = task ?? created;
   if (!saved) return;
   if (!found(saved)) closeFind(false);
+  if (task && tucked(task)) { report('The saved task waits in its chain. Expand the chain line to see it.'); return; }
   if (task ? !visible(task) : !matches(saved)) {
     const status = task && !matchesAgent(task);
     report(status ? 'Saved task is hidden by the agent filter.' : 'Saved task is hidden by the tag filter.');
@@ -403,7 +418,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent?.kind === 'review') parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -641,7 +656,7 @@ function renderToolbar(): void {
   tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
   const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
   if (hiddenTask && !readonly && !active?.notes.some(t => t.id === Number(hiddenTask) && !visible(t))) notice.hidden = true;
-  const current = active?.notes.filter(task => !inLater(task)) ?? [], count = current.filter(listed).length, hidden = current.length - count;
+  const current = active?.notes.filter(task => !inLater(task) && !tucked(task)) ?? [], count = current.filter(listed).length, hidden = current.length - count;
   filterCount.textContent = hidden ? `${count}/${current.length}` : String(count);
   filterBar.hidden = !hidden;
   if (hidden) {
@@ -1552,7 +1567,9 @@ const selectedTasks = new Set<number>();
 let anchor: number | undefined;
 const bulkBar = el('div', undefined, 'bulk-bar'), selectVisible = el('input'), countSelected = el('span');
 let bulkBusy = false;
+const linkIcon = { src: 'icons/link-play.svg' };
 const bulkButtons = {
+  link: labelled(button(linkIcon, 'Link selected tasks', linkSelected), 'Link'),
   edit: button('edit', 'Edit selected tasks', bulkEdit),
   later: button(laterIcon, 'Move selected tasks to Later', moveSelectedToLater),
   done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
@@ -1594,6 +1611,103 @@ async function moveSelectedToLater(): Promise<void> {
     selectionMode(false);
     laterNotice(tasks);
   } finally { bulkBusy = false; syncSelection(); }
+}
+function linkSelected(): void {
+  if (!active || readonly) return;
+  const tasks = active.notes.filter(task => selectedTasks.has(task.id)), linked = tasks.find(task => chainOf(task.id));
+  if (linked) report(`Not linked: “${compactTitle(linked.text)}” (#${linked.id}) is already in another chain. Leave it out, or unlink that chain first.`);
+  else if (tasks.length > 1) editChain(tasks);
+}
+/** The steps of `chain`, or of a new one with `tasks`. Only Save and Unlink all change anything. */
+function editChain(tasks: Task[], chain?: Chain): void {
+  type Item = { id: number; title: string; state: string };
+  const steps: Item[][] = chain ? chain.steps.map(step => step.map(({ id, title, state }) => ({ id, title: compactTitle(title), state })))
+    : [...tasks].sort((a, b) => Number(isProgress(b)) - Number(isProgress(a)) || a.id - b.id).map(({ id, text, state }) => [{ id, title: compactTitle(text), state }]);
+  const modal = layer(chain ? 'Linked tasks' : `Link ${tasks.length} tasks`, 'chain'), close = modal.close;
+  const list = el('div', undefined, 'chain-steps scroll'), hint = el('span', undefined, 'tag-hint'), status = el('span', undefined, 'sr-only');
+  status.setAttribute('aria-live', 'polite');
+  let saving = false, dragging: Item | undefined;
+  modal.close = () => { if (!saving) close(); };
+  /** Moves a task into step `to`, or into a new step before it. */
+  const move = (item: Item, to: number, fresh = false) => {
+    const from = steps.findIndex(step => step.includes(item)), source = steps[from], target = steps[to];
+    if (fresh ? source.length === 1 && (to === from || to === from + 1) : to === from) return;
+    source.splice(source.indexOf(item), 1);
+    if (fresh) steps.splice(to, 0, [item]); else target.push(item);
+    if (!source.length) steps.splice(steps.indexOf(source), 1);
+    draw();
+    const step = steps.findIndex(step => step.includes(item));
+    status.textContent = `${item.title}, step ${step + 1} of ${steps.length}`;
+    const handle = list.querySelector<HTMLElement>(`[data-chain-task="${item.id}"] .action-drag`);
+    handle?.focus({ preventScroll: true }); handle?.scrollIntoView({ block: 'nearest' });
+  };
+  const accept = (node: HTMLElement, to: number, fresh = false) => {
+    node.addEventListener('dragover', event => {
+      if (!dragging) return;
+      event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      node.classList.add('drop');
+    });
+    node.addEventListener('dragleave', event => { if (!node.contains(event.relatedTarget as Node | null)) node.classList.remove('drop'); });
+    node.addEventListener('drop', event => {
+      if (!dragging) return;
+      event.preventDefault(); node.classList.remove('drop');
+      const item = dragging; dragging = undefined; move(item, to, fresh);
+    });
+    return node;
+  };
+  const gap = (to: number) => accept(el('div', undefined, 'chain-gap'), to, true);
+  const taskRow = (item: Item, at: number) => {
+    const row = el('div', undefined, `chain-task${item.state === 'in_progress' ? ' now' : ''}`); row.dataset.chainTask = String(item.id);
+    const title = el('span', item.title, 'chain-title'); title.title = item.title;
+    // A completed task keeps its step.
+    if (item.state === 'done') {
+      const image = el('img'); image.src = iconUrl('done'); image.alt = 'Done'; row.classList.add('done'); row.append(image, title); return row;
+    }
+    const handle = button('grip', `Move ${item.title}`, () => undefined); handle.className = 'action-drag';
+    handle.title = 'Drag to another step, or between steps for a new one; ↑ / ↓ to move';
+    handle.setAttribute('aria-description', 'Drag, or press Arrow Up or Arrow Down to move between steps.');
+    // A task sharing its step first gets a step of its own; alone, it joins the next one.
+    handle.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      const down = event.key === 'ArrowDown';
+      if (steps[at].length > 1) move(item, down ? at + 1 : at, true);
+      else if (steps[down ? at + 1 : at - 1]) move(item, down ? at + 1 : at - 1);
+    });
+    row.draggable = true; row.append(handle, title);
+    row.addEventListener('dragstart', event => {
+      if (!event.dataTransfer) { event.preventDefault(); return; }
+      dragging = item; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', item.title);
+    });
+    row.addEventListener('dragend', () => { dragging = undefined; });
+    return row;
+  };
+  const run = async (write: () => Promise<unknown>) => {
+    saving = true; modal.panel.inert = true;
+    let saved: unknown;
+    try { saved = await write(); } finally { saving = false; modal.panel.inert = false; }
+    if (!saved) return;
+    close(); if (!chain) selectionMode(false);
+    await refreshAfterWrite();
+  };
+  const unlink = labelled(button({ src: 'icons/lucide-unlink-2.svg' }, 'Unlink all', () => run(() => call('remove_chain', { chain: chain!.id }))), 'Unlink all');
+  const save = labelled(button('save', 'Save', () => run(() => call('save_chain', { steps: steps.map(step => step.map(({ id }) => id)), ...(chain && { chain: chain.id }) }))), 'Save');
+  save.classList.add('primary');
+  const sync = () => {
+    save.disabled = readonly || steps.length < 2; unlink.disabled = readonly || !chain;
+    hint.textContent = steps.length < 2 ? 'Use at least two steps' : chain ? '' : 'Start step 1 manually';
+  };
+  function draw(): void {
+    list.replaceChildren(gap(0), ...steps.flatMap((step, at) => {
+      const box = accept(el('section', undefined, 'chain-step'), at), title = `Step ${at + 1} · ${at ? `after all of step ${at}` : 'starts first'}`;
+      box.setAttribute('aria-label', title); box.append(el('h3', title), ...step.map(item => taskRow(item, at)));
+      return [box, gap(at + 1)];
+    }));
+    sync();
+  }
+  const bar = controls(modal.panel); bar.classList.add('dialog-buttons', 'chain-footer'); bar.append(hint, unlink, save);
+  bar.before(el('p', 'Drag tasks between steps. A step starts when the one above is done.', 'tag-hint'), list, status);
+  draw(); modal.update = sync; fitWindow();
 }
 async function sendToPhone(): Promise<void> {
   if (!active || readonly || !selectedTasks.size || bulkBusy) return;
@@ -1645,6 +1759,7 @@ function syncSelection(): void {
   selectVisible.indeterminate = n > 0 && n < boxes.length;
   countSelected.textContent = n + ' selected';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
+  if (n < 2) bulkButtons.link.disabled = true;
   const selected = active?.notes.filter(t => selectedTasks.has(t.id)) ?? [];
   if (selected.some(t => t.agent_status)) bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
   if (selected.some(t => t.agent_status === 'complete')) bulkButtons.edit.disabled = true;
@@ -2120,6 +2235,44 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
   if (progress) badge.append(el('span', String(progress), 'tag-progress'));
 }
 
+// One line under a chain's current tasks stands for the whole chain.
+const chainLines = new Map<number, { node: HTMLElement; key: string }>(), openChains = new Set<number>();
+function chainLine(chain: Chain): HTMLElement {
+  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, expanded]);
+  chainLines.set(chain.id, line);
+  if (line.key === key) return line.node;
+  const { node } = line, focused = node.contains(document.activeElement);
+  line.key = key; node.className = 'chain-line'; node.dataset.chain = String(chain.id);
+  const all = chain.steps.flat(), current = currentStep(chain), open = chain.steps[current].filter(task => task.state !== 'done').length;
+  const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
+  const nextStep = chain.steps.findIndex((step, at) => at > current && step.some(task => task.state !== 'done'));
+  const next = (chain.steps[nextStep] ?? []).filter(task => task.state !== 'done').map(task => compactTitle(task.title)).join(', ');
+  const lead = ` · next${open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
+  const summary = button(null, next ? done + lead + next : done, () => {
+    if (expanded) openChains.delete(chain.id); else openChains.add(chain.id);
+    renderTasks();
+  });
+  summary.classList.add('chain-summary'); summary.setAttribute('aria-expanded', String(expanded));
+  const bar = el('span', undefined, 'chain-bar'), text = el('span', done, 'chain-title');
+  bar.classList.toggle('dense', all.length > 12);
+  bar.append(...all.map(task => el('span', undefined, task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : undefined)));
+  if (next && !expanded) text.append(lead, el('strong', next));
+  summary.append(bar, text, el('span', expanded ? '▾' : '▸', 'tag-chevron'));
+  node.replaceChildren(summary);
+  if (expanded) {
+    const list = el('ul');
+    for (const [at, step] of chain.steps.entries()) for (const task of step) {
+      const label = task.state === 'done' ? 'done' : at === current || task.state === 'in_progress' ? 'now' : at === nextStep ? 'next' : 'waiting';
+      const item = el('li', undefined, label), image = el('img'), title = el('span', compactTitle(task.title), 'chain-title');
+      image.src = iconUrl(label === 'done' ? 'done' : label === 'now' ? 'start' : linkIcon); image.alt = '';
+      title.title = task.error ? `${title.textContent}\nNot started: ${task.error}` : title.textContent!;
+      item.append(image, title, el('span', label)); list.append(item);
+    }
+    node.append(list);
+  }
+  if (focused) summary.focus({ preventScroll: true });
+  return node;
+}
 function renderTasks(): void {
   if (!active) return;
   const tagCounts = checklistTagCounts();
@@ -2137,8 +2290,10 @@ function renderTasks(): void {
   const wanted = new Set<number>();
   // Capture placement before replacing row content; state and controls still update.
   const placement = new Map<number, { parent: HTMLElement; index: number }>();
+  const chainPlacement = new Map<number, { parent: HTMLElement; index: number }>();
   if (pointerInside) for (const parent of [ordinary, pinned]) {
     Array.from(parent.children).forEach((row, index) => {
+      if (row instanceof HTMLElement && row.dataset.chain) chainPlacement.set(Number(row.dataset.chain), { parent, index });
       if (row instanceof HTMLElement && row.dataset.id) placement.set(Number(row.dataset.id), { parent, index });
     });
   }
@@ -2146,6 +2301,9 @@ function renderTasks(): void {
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
+    // The next task of a chain takes the place of the one before it.
+    const chain = chainPlacement.size && !placement.has(task.id) ? chainOf(task.id) : undefined, place = chain && chainPlacement.get(chain.id);
+    if (place) placement.set(task.id, place);
     const key = rowKey(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
@@ -2160,6 +2318,16 @@ function renderTasks(): void {
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
   }
+  const chains = (active.chains ?? []).map(chain => ({
+    chain, ids: new Set(chain.steps.flat().map(task => task.id)),
+    current: new Set(chain.steps[currentStep(chain)].map(task => task.id)),
+  }));
+  // Tasks of a chain stay together, where its first one is.
+  for (const rows of [ordinaryRows, progressRows]) for (const { ids } of chains) {
+    const own = rows.filter(row => ids.has(Number(row.dataset.id))), at = rows.indexOf(own[0]);
+    if (own.length < 2) continue;
+    const others = rows.filter(row => !own.includes(row)); rows.splice(0, rows.length, ...others.slice(0, at), ...own, ...others.slice(at));
+  }
   // Moving an already-correct node would interrupt selection; insert only on order changes.
   function reconcile(parent: HTMLElement, rows: HTMLElement[]): void {
     let cursor: ChildNode | null = parent.firstChild;
@@ -2172,9 +2340,19 @@ function renderTasks(): void {
   if (pointerInside) for (const rows of [ordinaryRows, progressRows]) {
     rows.sort((a, b) => (placement.get(Number(a.dataset.id))?.index ?? Infinity) - (placement.get(Number(b.dataset.id))?.index ?? Infinity));
   }
+  const lines = new Set<number>();
+  const bottomUp = (state.composerAtTop ? [...progressRows, ...ordinaryRows] : [...ordinaryRows, ...progressRows]).reverse();
+  for (const { chain, ids, current } of chains) {
+    const last = bottomUp.find(row => current.has(Number(row.dataset.id))) ?? bottomUp.find(row => ids.has(Number(row.dataset.id)));
+    if (!last) continue;
+    const list = ordinaryRows.includes(last) ? ordinaryRows : progressRows, line = chainLine(chain);
+    line.classList.toggle('progress', last.classList.contains('progress'));
+    list.splice(list.indexOf(last) + 1, 0, line); lines.add(chain.id);
+  }
+  for (const [id, { node }] of chainLines) if (!lines.has(id)) { node.remove(); chainLines.delete(id); }
   reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   // The tag filter and Find apply only to the checklist, never to Later.
-  const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t));
+  const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
   if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
     const searched = findQuery && current.some(t => listed(t) && !found(t));
     const empty = el('div', !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
@@ -2361,6 +2539,7 @@ function actionsVersion(): number {
 const customAction = (id: string) => findCustomAction(id, state.customActions);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
+  link: { icon: linkIcon, label: 'Link tasks…' },
   delegate: { icon: bot, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
@@ -2957,6 +3136,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       break;
     }
     case 'resume': await resumeSession(task); break;
+    case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id); break; }
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
     case 'force_done': {
@@ -4821,7 +5001,10 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
-api.onChainFailed(problem => { report(problem); void track(refresh()); });
+api.onChainLaunched((started, problem) => void track(refresh()).finally(() => {
+  const titles = started.map(id => { const task = active?.notes.find(note => note.id === id); return task ? compactTitle(task.text) : `task #${id}`; });
+  report([titles.length ? `Started in Kitty: ${titles.join(', ')}` : '', problem].filter(Boolean).join('\n'));
+}));
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;
@@ -4856,6 +5039,7 @@ async function init(): Promise<void> {
   try { state = await api.loadState(); stateLoaded = true; if (state.warning) { readonly = true; report(`Read-only draft recovery: ${state.warning}`); } }
   catch (e) { readonly = true; report(`Read-only: local drafts could not be loaded: ${message(e)}. Existing state will not be overwritten.`); }
   const order = state.bulkActions?.order;
+  if (order && !order.includes('link')) order.unshift('link');
   if (order && !order.includes('later')) order.splice(order.indexOf('edit') + 1, 0, 'later');
   creationTag = state.creationTag ?? null; collapsed = state.collapsed ?? false; placeToolbar(); checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());

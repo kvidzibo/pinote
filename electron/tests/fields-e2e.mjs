@@ -389,7 +389,7 @@ try {
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
   assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.map(b=>b.title)),
-    ['Complete selected tasks','Edit selected tasks','Archive selected tasks','Cancel selection']);
+    ['Link selected tasks','Complete selected tasks','Edit selected tasks','Archive selected tasks','Cancel selection']);
   await page.screenshot({path:join(root,'multi-select.png')});
   await page.getByRole('button',{name:'Archive selected tasks'}).click();
   await page.getByRole('dialog',{name:'Archive 2 selected tasks?'}).getByText('Cancel',{exact:true}).click();

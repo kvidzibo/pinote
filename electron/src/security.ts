@@ -139,9 +139,9 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const optional = legacy ? [] : ['styles', 'hideAgentOrigin'].filter(key => Object.hasOwn(value, key));
   if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
   if (Object.hasOwn(value, 'hideAgentOrigin') && typeof value.hideAgentOrigin !== 'boolean') return false;
-  // Older orders can predate Duplicate, Export, Delegate and Resume.
+  // Older orders can predate Duplicate, Export, Delegate, Resume and Link tasks.
   const order = value.order;
-  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
   const elements = [...ids, 'task-id', 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
@@ -153,12 +153,12 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   const states = TASK_ACTION_STATES.filter(state => state !== 'assigned' || !legacy && Object.hasOwn(value, 'assigned'));
   return exact(value, states) && states.every(state =>
-    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), legacy, legacy ? [] : custom));
+    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
@@ -212,8 +212,8 @@ export function validState(value: unknown): value is UIState {
     const bulk = value.bulkActions;
     if (!exact(bulk, ['order', 'hidden'])) return false;
     const { order, hidden } = bulk;
-    // Saved selection toolbars before Move to Later still contain every other action.
-    if (!uniqueList(order, BULK_ACTIONS) || !BULK_ACTIONS.every(id => id === 'later' || order.includes(id)) ||
+    // Saved selection toolbars can predate Move to Later and Link; they still contain every other action.
+    if (!uniqueList(order, BULK_ACTIONS) || !BULK_ACTIONS.every(id => id === 'later' || id === 'link' || order.includes(id)) ||
         !uniqueList(hidden, order)) return false;
   }
   if (Object.hasOwn(value, 'toolbar') && !validToolbar(value.toolbar)) return false;

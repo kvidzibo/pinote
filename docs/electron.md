@@ -295,6 +295,7 @@ last tabs. Settings reopens on the tab used last.
   for all tasks in the filtered list (including in-progress tasks).
   **Move to Later** puts the selection in **Later → No date** without opening
   the reminder picker. **Undo** brings the whole batch back.
+  **Link** joins two or more tasks in a [chain](#task-chains).
   **Edit** opens a bulk editor. Changing a value checks its row; uncheck it to leave
   that field alone. Checking an empty mixed text or list field clears it on
   Apply. **Add field**
@@ -593,7 +594,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
   and Cancel stay fixed. **Restore default actions for Multi-select** shows
-  **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
+  **Link**, **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
 - A save applies all task states and the selection toolbar; without Autosave, leaving Settings
@@ -827,12 +828,32 @@ Requirements:
 
 #### Task chains
 
+To link tasks so that each starts when the one before is done:
+
+1. Choose **Link tasks…** in a task's actions, check the other tasks and choose
+   **Link**. On a task already in a chain, **Link tasks…** opens that chain instead.
+2. Arrange the steps. Each task starts with its own step: in-progress tasks
+   first, then the lowest ID. Drag a task into another step to start both
+   together, or between steps for a new one. **↑/↓** on a task's handle does the
+   same. Completed tasks stay in place.
+3. Choose **Save**. Closing the panel instead changes nothing. **Unlink all**
+   deletes a saved chain and keeps its tasks.
+
+A task can be in one chain only; linking it again is refused with a notice.
+
+The checklist shows the tasks of the current step. One line under them shows the
+chain's progress and what comes next; click it to list every task as **done**,
+**now**, **next** or **waiting**. Waiting tasks have no row of their own, but
+**Find** still shows them, and they are listed when the tag filter, Later or a
+reminder hides the whole current step. The line disappears with the last task.
+
 When the last open task of a [chain](usage.md#task-chains) step is completed, in any
 client, Electron marks each task of the next step in progress and starts it in
 its own Kitty tab, also while its window is hidden. It uses the Start in Kitty
 command, its tag limit, tab name and handoff setting, in the tag's folder.
 The composer's launch options apply only with **Use launch options for every start**.
 
+- A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
 - If a tag has no usable folder or Kitty rejects the launch, the task stays not
   started and a notice names it; no folder chooser opens. Start it manually. An
