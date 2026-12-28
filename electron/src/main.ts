@@ -10,6 +10,7 @@ import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
 import { piModels } from './pi-models.ts';
 import { piPromptNames } from './pi-prompts.ts';
+import { notesVersion } from '../../pi/notes-version.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
@@ -489,12 +490,12 @@ async function boot() {
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Expansion stays in the backend, with the checked task revision.
   // Start in Kitty on an existing task uses the launch options only when Settings → Kitty says so.
-  const actionOptions = (action: CustomAction, fromComposer = false) => {
+  const actionOptions = (action: CustomAction, fromComposer = false, saved = state) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
-    const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || state.kittyLaunchOptions ? state : {};
+    const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || saved.kittyLaunchOptions ? saved : {};
     const startCommand = start && action.mode === 'kitty' && action.handoff ? kittyStartCommand : undefined;
     const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(launchModel || launchThinking);
-    const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? state.kittyStartPrompt;
+    const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? saved.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     return {
       command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
@@ -513,6 +514,13 @@ async function boot() {
     return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
       sessions: [...note.pi_sessions, ...(lost ? [lost] : [])] };
+  };
+  // Saved settings only: a proposed change that fails to save must not start anything.
+  const chainParams = (): Operations['chain_start']['params'] => {
+    const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
+    return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
+      handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }, false, saved), ...(action.tags && { tags: action.tags }),
+      ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
@@ -538,7 +546,8 @@ async function boot() {
           if (journaled) { uncertain = false; await persist(); }
           throw new Error('Live tasks unavailable.');
         }
-        const response = await backend.call(op,params);
+        // Settings and the Later list can change while a chained start waits its turn.
+        const response = await backend.call(op,op === 'chain_start' ? chainParams : params);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
         if (journaled) {
@@ -547,8 +556,8 @@ async function boot() {
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
           // Phone-initiated writes have no renderer awaiting their result. Live starts
           // need the same recovery controls, but not an ordinary transfer report.
-          if (grant || op === 'phone_transfer') {
-            const report = !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
+          if (grant || op === 'phone_transfer' || op === 'chain_start') {
+            const report = op === 'phone_transfer' && !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
             if ((report || state.warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', report, state.warning);
           }
         }
@@ -556,6 +565,31 @@ async function boot() {
       });
       tasks = work.then(() => {}, () => {});
       return work;
+  };
+  // Task chains: only the main process starts the next tasks, since a hidden page does not poll. The backend marks each one
+  // started before it opens Kitty. Tasks that became ready while Pinote was closed or in recovery start here later.
+  const chainNotes = notesVersion(database);
+  let chainWork = false, chainRetry = 0;
+  // A read can meet another client's exclusive lock: the next tick tries again.
+  const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
+  const startChained = async () => {
+    if (chainWork || Date.now() < chainRetry) return;
+    chainWork = true; const failed: string[] = [];
+    try {
+      while (!closing && !exiting && !readonly && !state.warning && chainReady()) {
+        const response = await callBackend('chain_start', chainParams()) as Result<Operations['chain_start']['result']>;
+        if (!response.ok) {
+          // Another client holds the lock only briefly. Anything else needs the user or time.
+          if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
+          break;
+        }
+        const { changed, id, error } = response.result;
+        if (!changed) break;
+        if (error) failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`);
+      }
+    } catch { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
+    finally { chainWork = false; }
+    if (failed.length && window && !window.isDestroyed()) { log('A chained task was not started.'); window.webContents.send('chain-failed', failed.join('\n')); }
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
@@ -695,7 +729,7 @@ async function boot() {
       try { return await managerWork; } finally { managerWork = undefined; }
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'manager'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'manager'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -967,6 +1001,7 @@ async function boot() {
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
   await window.loadURL(`${origin}/index.html`);
+  setInterval(() => void startChained(), 1000).unref();
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
 }

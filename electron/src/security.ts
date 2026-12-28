@@ -68,6 +68,14 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     startCommand: v => v === undefined || validPromptName(v), resume: v => v === undefined || str(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
+  save_chain: { steps: v => Array.isArray(v) && v.length > 1 && v.every(step => Array.isArray(step) && step.length > 0 && step.every(id)) &&
+    v.flat().length <= 1000 && new Set(v.flat()).size === v.flat().length, chain: v => v === undefined || id(v) },
+  remove_chain: { chain: id },
+  chain_start: { database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
+    command: v => command(v), handoff: v => typeof v === 'boolean', prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
+    startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
+    tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
+    tags: v => v === undefined || Array.isArray(v) && v.length <= CUSTOM_ACTION_LIMITS.tags && v.every(tag => str(tag, 256)) },
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
@@ -240,6 +248,11 @@ function validTask(value: unknown): boolean {
   if (!Array.isArray(value.pi_sessions) || ![...value.pi_sessions].every(session)) return false;
   return typeof value.agent_event_id === 'number' && Number.isSafeInteger(value.agent_event_id) && value.agent_event_id >= 0 && record(value.agent_notes) && Object.entries(value.agent_notes).every(([k,v]) => str(k,256) && fieldValue(v));
 }
+const validChain = (value: unknown) => exact(value, ['id','steps']) && id(value.id) && Array.isArray(value.steps) && value.steps.length > 0 &&
+  value.steps.every(step => Array.isArray(step) && step.length > 0 && step.every(task => record(task) &&
+    exact(task, ['id','title','state','status', ...(task.status === 'failed' ? ['error'] : [])]) && id(task.id) && str(task.title) &&
+    ['active','in_progress','scheduled','done'].includes(String(task.state)) && ['waiting','ready','started','failed'].includes(String(task.status)) &&
+    (task.status !== 'failed' || str(task.error))));
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
@@ -274,6 +287,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
           exact(price, ['usd','partial']) && workerCost(price.usd) && typeof price.partial === 'boolean')))) return false;
     if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
       !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
+    if (result.chains !== undefined && (!Array.isArray(result.chains) || !result.chains.every(validChain))) return false;
     if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
@@ -296,6 +310,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   const wake = Object.hasOwn(result, 'managerWake');
   if (wake && (operation !== 'add' && operation !== 'agent_action' ||
     !['started', 'failed', 'uncertain'].some(state => state === result.managerWake))) return false;
+  if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
+  if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
   if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
