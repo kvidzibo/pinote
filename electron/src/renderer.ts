@@ -1105,7 +1105,7 @@ function configurePi(modal: Pane): void {
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow));
-  let settings: KittySettings | undefined, saving = false, failure = '';
+  let settings: KittySettings | undefined, saving = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
@@ -1127,7 +1127,8 @@ function configurePi(modal: Pane): void {
     name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
-    modal.note(problem || failure || (settings && footer ? '' : 'Loading…'), !!(problem || failure));
+    const failed = failure || loadFailure;
+    modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
     modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed() || footerChanged());
@@ -1155,14 +1156,17 @@ function configurePi(modal: Pane): void {
     update(); drawPriority(); drawBar();
   };
   const load = async () => {
-    try { [settings, footer] = await Promise.all([api.kittySettings(), api.fieldSettings()]); failure = ''; fill(false); }
-    catch (error) { failure = `Could not load Pi settings: ${ipcMessage(error)}`; update(); }
+    // Read apart: an invalid value in one part of the file leaves the other editable.
+    const [shared, layout] = await Promise.allSettled([api.kittySettings(), api.fieldSettings()]);
+    if (shared.status === 'fulfilled') settings = shared.value; else loadFailure = `Could not load Pi settings: ${ipcMessage(shared.reason)}`;
+    if (layout.status === 'fulfilled') footer = layout.value; else loadFailure ||= `Could not load the footer layout: ${ipcMessage(layout.reason)}`;
+    fill(false);
   };
   modal.rebase = (from, to, written) => {
     if (settings?.raw === from) settings.raw = to;
     if (footer?.raw !== from) return;
     footer.raw = to; if (!written) return;
-    bar = mergeBar(footer.footer, bar, written); footer.footer = structuredClone(written); drawBar(); update();
+    bar = mergeBar(footer.footer, { ...footer.footer, bar }, written); footer.footer = structuredClone(written); drawBar(); update();
   };
   const save = button('save', 'Save Pi settings', async () => {
     if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.value) || !validKittyStartPrompt(prompt.value) || sharedProblem()) return;
@@ -4465,13 +4469,17 @@ const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: sour
   ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
     ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
       ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
-/** A tab's bar once the other tab wrote its own: the draft's order, with the fields the other tab showed or hid since `from`. */
-function mergeBar(from: FooterSettings, draft: string[] | null, written: FooterSettings): string[] | null {
-  if (JSON.stringify(draft) === JSON.stringify(from.bar)) return written.bar && [...written.bar];
-  if (!draft) return draft;
+/** A tab's bar once the other tab wrote its own: the fields either showed or hid since `from`, in the draft's order if it
+ * reordered them, otherwise in the written one. */
+function mergeBar(from: FooterSettings, draft: FooterSettings, written: FooterSettings): string[] | null {
+  const unchanged = JSON.stringify(draft.bar) === JSON.stringify(from.bar);
+  if (!draft.bar && !unchanged || !written.bar && unchanged) return null;
   // Without a custom bar, Pi shows every saved field.
-  const shown = (footer: FooterSettings) => footer.bar ?? footer.fields.filter(field => field.saved).map(field => field.name), before = shown(from), after = shown(written);
-  return [...draft.filter(name => after.includes(name) || !before.includes(name)), ...after.filter(name => !before.includes(name) && !draft.includes(name))];
+  const shown = (footer: FooterSettings) => footer.bar ?? footer.fields.filter(field => field.saved).map(field => field.name);
+  const before = shown(from), mine = shown(draft), theirs = shown(written);
+  const reordered = mine.filter(name => before.includes(name)).join('\n') !== before.filter(name => mine.includes(name)).join('\n');
+  const [first, second] = reordered ? [mine, theirs] : [theirs, mine];
+  return [...first.filter(name => second.includes(name) || !before.includes(name)), ...second.filter(name => !before.includes(name) && !first.includes(name))];
 }
 /** Why Pi would reject the footer layout, or nothing. Pi validates again when saving. */
 function footerLayoutProblem(footer: FooterSettings): string | undefined {
@@ -4520,7 +4528,7 @@ function configureFields(modal: Pane): void {
     if (settings?.raw !== from) return;
     settings.raw = to; if (!written || !draft) return;
     const { fields: _fields, fieldsDefined: _defined, bar, ...layout } = written;
-    Object.assign(draft, layout, { bar: mergeBar(settings.footer, draft.bar, written) }); Object.assign(settings.footer, layout, { bar: bar && [...bar] });
+    Object.assign(draft, layout, { bar: mergeBar(settings.footer, draft, written) }); Object.assign(settings.footer, layout, { bar: bar && [...bar] });
     if (visible && selected) visible.checked = inBar(selected);
     edited = JSON.stringify(footerInput(draft)); update();
   };
@@ -4599,11 +4607,6 @@ function configureFields(modal: Pane): void {
   const toggle = (text: string, checked: boolean, change: (checked: boolean) => void, ...hint: (HTMLElement | string)[]) => {
     const box = settingSwitch(checked); box.addEventListener('change', () => change(box.checked)); return settingRow(text, box, ...hint);
   };
-  const number = (label: string, value: number | undefined, change: (value: number | undefined) => void, placeholder = '', ...hint: string[]) => {
-    const input = el('input'); input.value = value === undefined ? '' : String(value); input.type = 'number'; input.step = '1'; input.placeholder = placeholder;
-    input.addEventListener('input', () => change(input.value === '' ? undefined : Number(input.value)));
-    return settingRow(label, input, ...hint);
-  };
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     if (!item.saved) {
       const line = el('div', undefined, 'controls');
@@ -4635,6 +4638,8 @@ function configureFields(modal: Pane): void {
     format.spellcheck = false; format.addEventListener('input', () => { item.format = format.value; update(); });
     const instructions = el('textarea');
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; update(); });
+    const width = el('input'); width.type = 'number'; width.step = '1'; width.placeholder = 'Default'; width.value = String(item.width ?? '');
+    width.addEventListener('input', () => { if (width.value === '') delete item.width; else item.width = Number(width.value); update(); });
     // Pi's default bar shows every saved field.
     const shown = toggle('Visible in Pi', inBar(item.name), checked => {
       if (!draft) return;
@@ -4651,7 +4656,7 @@ function configureFields(modal: Pane): void {
       settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews and this list.'),
       settingRow('Label', label), settingRow('Format', format, placeholderChips(format, tokens),
         "Used for Pi's footer and for list entries in previews." + (tokens.includes('<diff>') ? " <diff> shows lines added and removed in Pi's footer only." : '')),
-      number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; update(); }, 'Default'),
+      settingRow('Footer width', width),
       toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; update(); },
         'Set the position and display style for each task state in Actions.'),
       taskListOptions,

@@ -139,12 +139,10 @@ try {
   await saveAll();
   const footer = (await saved()).footer;
   assert.deepEqual([footer.maxFields,footer.fieldIcons,footer.fieldsOnNewLine,footer.bar,footer.fields.map(field=>[field.name,field.type,field.format])],
-    [6,true,true,['PRs','Links'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number> <diff>']]]);
+    [6,true,true,['PRs','Links','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number> <diff>']]]);
   await list.getByRole('button',{name:/^Owner:/}).click();
   const visible = dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true});
-  assert.equal(await visible.isChecked(),false,'A field outside the custom bar is hidden in Pi');
-  await visible.check(); await saveAll();
-  assert.deepEqual((await saved()).footer.bar,['PRs','Links','Owner'],'Showing a field adds it after the others');
+  assert.equal(await visible.isChecked(),true,'A field in the bar is visible in Pi');
   // Both tabs change the bar before either saves: the order and the hidden field are both kept.
   await page.locator('#settings-tab-kitty').click(); assert.deepEqual(await barOrder(),['PRs','Links','Owner'],'The Pi tab shows the new field');
   await bar.getByRole('button',{name:'Reorder Owner',exact:true}).press('ArrowUp');
@@ -154,7 +152,19 @@ try {
   await page.locator('#settings-tab-kitty').click(); assert.deepEqual(await barOrder(),['PRs','Owner']);
   await bar.getByRole('button',{name:'Reorder Owner',exact:true}).press('ArrowUp'); await savePi();
   assert.deepEqual((await saved()).footer.bar,['Owner','PRs']);
-  await page.locator('#settings-tab-fields').click();
+  // The other way round: a new order saved in Pi first is kept when Fields then shows a field.
+  await page.locator('#settings-tab-fields').click(); await visible.check();
+  await page.locator('#settings-tab-kitty').click(); await bar.getByRole('button',{name:'Reorder PRs',exact:true}).press('ArrowUp'); await savePi();
+  await page.locator('#settings-tab-fields').click(); await saveAll();
+  assert.deepEqual((await saved()).footer.bar,['PRs','Owner','Links']);
+  // Without a custom bar, one created in Pi takes the fields Fields has not saved yet.
+  const customBar = pi.getByRole('checkbox',{name:'Custom bar order',exact:true});
+  await page.locator('#settings-tab-kitty').click(); await customBar.uncheck(); await savePi();
+  await page.locator('#settings-tab-fields').click(); await list.getByRole('button',{name:/^Worktrees:/}).click();
+  await dialog.getByRole('button',{name:'Add field Worktrees',exact:true}).click();
+  await page.locator('#settings-tab-kitty').click(); await customBar.check(); await savePi();
+  await page.locator('#settings-tab-fields').click(); assert.equal(await visible.isChecked(),true,'A field added before the bar stays visible');
+  await dialog.getByRole('button',{name:/^Discard/}).click();
   await list.getByRole('button',{name:/^Owner:/}).click();
   await resize(420); await capture('fields-420');
   await resize(760);
@@ -460,6 +470,13 @@ try {
   // Later retains the expanded task across its two tabs.
   await checkRefresh('Scheduled');
   await article.getByRole('button',{name:'Release reminder now'}).click();
+  // An invalid footer leaves the other Pi settings editable.
+  await article.waitFor({state:'detached'}); await page.keyboard.press('Escape'); await page.locator('#popups .overlay').waitFor({state:'detached'});
+  await writeFile(settingsFile,JSON.stringify({footer:{maxFields:65}}));
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-kitty').click();
+  const piPane = page.locator('#settings-pane-kitty'); await piPane.getByText(/^Could not load the footer layout: /).waitFor();
+  assert.equal(await piPane.getByRole('checkbox',{name:'One task per tab',exact:true}).isEnabled(),true);
+  assert.equal(await piPane.getByRole('spinbutton',{name:'Max fields',exact:true}).isDisabled(),true);
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
 } catch (error) {
