@@ -632,6 +632,7 @@ function renderToolbar(): void {
   addStartControl.setAttribute('aria-pressed', String(enterStarts()));
   addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
     : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click to make Enter do this'}`;
+  $('composer').classList.toggle('enter-starts', enterStarts());
   composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));

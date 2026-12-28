@@ -397,6 +397,7 @@ try {
   };
   await showAddStart(false);
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
+  await draft.focus(); assert.deepEqual(await editorColours(),green,'The editor stays green with the button hidden');
   await setKitty('Enter adds and starts',false,'enterStarts');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds · Shift+Enter newline');
   assert.equal((await enter('Added with the button hidden')).state,'active');
