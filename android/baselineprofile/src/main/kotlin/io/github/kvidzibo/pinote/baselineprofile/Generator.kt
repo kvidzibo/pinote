@@ -19,11 +19,11 @@ class Generator {
 
     /** From the launcher to the editor ready for typing. Its classes also come first in the APK. */
     @Test
-    fun start() = rule.collect(PACKAGE, includeInStartupProfile = true) { open() }
+    fun start() = rule.collect(PACKAGE, maxIterations = 5, includeInStartupProfile = true) { open() }
 
     /** A task written with the editing rules and styling, then found in the list. */
     @Test
-    fun write() = rule.collect(PACKAGE) {
+    fun write() = rule.collect(PACKAGE, maxIterations = 5) {
         open()
         device.executeShellCommand("input text Profile")
         device.pressEnter()
