@@ -315,7 +315,7 @@ export type UIState = LaunchSelection & {
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; kittyLaunchOptions?: boolean; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -479,7 +479,7 @@ export type PinoteApi = BackendApi & {
   duplicateOpen(target: Target): Promise<Result<Operations['duplicate_open']['result']>>;
   /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.
    * A Kitty launch answers like `kitty`; a background run resolves when the command ends. */
-  runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
+  runAction(action: string | { session: string }, target: Target, fromComposer?: boolean): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
   previewAction(command: string[], target: Target, startInKitty?: boolean): Promise<{ command: string[] | null; directory: string | null }>;

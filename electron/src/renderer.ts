@@ -376,7 +376,7 @@ async function addTask(start: boolean): Promise<void> {
     handleManagerWake(result?.managerWake, priorNotice);
     if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
   }
-  if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
+  if (start && added && !closing) await runCustomAction(added, customAction('kitty')!, false, true);
 }
 let adding = false;
 let nativeMenuOpen = false;
@@ -493,7 +493,7 @@ templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'))
 let refreshToolbarPreview: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'square-terminal', 'personal prompts',
-    'Applies to every Start in Kitty. By default it runs instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
+    'By default it runs instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
   launchModel: launchPicker('launchModel', 'Launch model', 'cpu', 'Pi models',
     'Overrides the model for Start in Kitty. None uses Pi’s default.', () => api.piModels()),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
@@ -612,7 +612,6 @@ function placeToolbar(fit = true): void {
   const focused = document.activeElement;
   const nodes = toolbarNodes(normalizeToolbar(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
-  if (state.enterStarts && !nodes.includes(addStartControl)) { state.enterStarts = false; saveSoon(); renderToolbar(); }
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync();
@@ -980,7 +979,7 @@ function configureKitty(modal: Pane): void {
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
   // Pi: shared with Pi settings in pi-note.json.
-  const duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
+  const launchOptions = settingSwitch(), enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
   const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
@@ -1004,7 +1003,7 @@ function configureKitty(modal: Pane): void {
   const usesEndings = () => autostart.value.endsWith('ends-with');
   const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
   for (const input of [name, prompt, autoPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
+  for (const input of [launchOptions, enter, duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid endings out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
     update(); modal.edited(true);
@@ -1026,6 +1025,8 @@ function configureKitty(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
+    settingRow('Use launch options for every start', launchOptions, 'Off: only Add and start in Kitty uses the start command, model and thinking level chosen in the toolbar.'),
+    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty switches this too.'),
     settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')), ...shared);
   let settings: KittySettings | undefined, saving = false, failure = '';
   const draft = (): KittyShared | undefined => {
@@ -1044,13 +1045,13 @@ function configureKitty(modal: Pane): void {
     for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     endings.hidden = endingsHint.hidden = !usesEndings();
-    name.disabled = prompt.disabled = duplicate.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed());
   };
   const changed = () => {
     const next = draft();
@@ -1059,7 +1060,7 @@ function configureKitty(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; duplicate.checked = state.kittyDuplicateOpen === true; }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1076,12 +1077,14 @@ function configureKitty(modal: Pane): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
+    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
-      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen) {
-        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen] as const;
-        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate;
-        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen] = previous; throw error; }
+      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextOptions !== state.kittyLaunchOptions || nextEnter !== !!state.enterStarts) {
+        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts] as const;
+        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.kittyLaunchOptions = nextOptions; state.enterStarts = nextEnter;
+        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts] = previous; throw error; }
+        finally { renderToolbar(); }
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
@@ -2998,18 +3001,18 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
   catch (error) { throw new Error(ipcMessage(error)); }
 }
 /** Runs a saved custom action for the task, or Start in Kitty as shipped. A background command is not waited for: its button is busy until it ends,
- * and a failure is reported then. Closing Pinote stops it. */
-async function runCustomAction(task: Task, action: CustomAction, duplicate = false): Promise<void> {
+ * and a failure is reported then. Closing Pinote stops it. `fromComposer` marks Add and start, which always uses the launch options. */
+async function runCustomAction(task: Task, action: CustomAction, duplicate = false, fromComposer = false): Promise<void> {
   const key = `${customActionId(action)}:${task.id}`;
   if (runningActions.has(key)) return;
   await launch(task, action.start, action.name, async launchTask => {
     const params = target(launchTask);
-    if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
+    if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params, fromComposer) as Promise<Result<Mutation>>); return; }
     // Like submit() for Kitty, flush picker changes before the main process expands the command.
     await persist();
     if (readonly || closing) return;
     runningActions.add(key);
-    void api.runAction(action.id, params).then(result => {
+    void api.runAction(action.id, params, fromComposer).then(result => {
       if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
@@ -3941,7 +3944,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
 }
 function launchMenu(): void {
   const menu = layer('Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row());
-  menu.panel.append(...rows.map(row => row.line), el('p', 'Used by every Start in Kitty.', 'tag-hint'));
+  menu.panel.append(...rows.map(row => row.line), el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Kitty.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
 }
