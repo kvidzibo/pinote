@@ -16,8 +16,6 @@ const [served, watched] = await Promise.all([
   build({ ...service, banner: {}, entryPoints: watchers.map(name => `../pi/watchers/${name}`), outdir: 'dist/pinote-backend/service/watchers', outExtension: { '.js': '.mjs' } }),
   build({ entryPoints: ['src/main.ts'], outfile: 'dist/main.cjs', bundle: true, platform: 'node', format: 'cjs', external: ['electron'], target: 'node22' }),
   build({ entryPoints: ['src/preload.ts'], outfile: 'dist/preload.cjs', bundle: true, platform: 'node', format: 'cjs', external: ['electron'], target: 'node22' }),
-  build({ entryPoints: ['src/preview-preload.ts'], outfile: 'dist/preview-preload.cjs', bundle: true, platform: 'node', format: 'cjs', external: ['electron'], target: 'node22' }),
-  build({ entryPoints: ['src/preview.ts'], outfile: 'dist/preview.js', bundle: true, platform: 'browser', target: 'chrome132' }),
   build({ entryPoints: ['src/image.ts'], outfile: 'dist/image.js', bundle: true, platform: 'browser', target: 'chrome132' }),
   build({ entryPoints: ['src/renderer.ts'], outfile: 'dist/renderer.js', bundle: true, platform: 'browser', target: 'chrome132' }),
 ]);
@@ -25,7 +23,6 @@ await Promise.all(watchers.map(name => chmod(`dist/pinote-backend/service/watche
 // Parameter declarations are read from beside each script.
 await Promise.all(watcherFiles.filter(name => name.endsWith('.params.json')).map(name => cp(`../pi/watchers/${name}`, `dist/pinote-backend/service/watchers/${name}`)));
 await cp('src/index.html', 'dist/index.html');
-await cp('src/preview.html', 'dist/preview.html');
 await cp('src/image.html', 'dist/image.html');
 await cp('src/style.css', 'dist/style.css');
 await cp('icons', 'dist/icons', { recursive: true });

@@ -83,14 +83,13 @@ try {
   assert.equal(task.text, `Fix the failing build\n![image](pinote:sha256-${stored.hash})`);
   assert.equal(images().length, 1, 'The submitted task keeps its image');
 
-  // The preview loads the stored image and sizes itself for it.
-  const opened = app.waitForEvent('window');
+  // The preview loads the stored image.
   await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
-  const preview = await opened; await preview.waitForURL('pinote-app://ui/preview.html');
-  const shown = preview.locator('#body .note-image img');
+  const preview = page.getByRole('dialog',{name:'Task preview',exact:true});
+  const shown = preview.locator('.note-image img');
   await shown.waitFor();
   await until(() => shown.evaluate(image => image.complete && image.naturalWidth === 2560), 'The preview shows the stored image');
-  await preview.screenshot({ path:join(root,'preview.png') });
+  await page.screenshot({ path:join(root,'preview.png') });
   // A click opens Pinote's image window at the image's size, scaled down to the screen; Escape returns to the preview.
   const windowBounds = url => app.evaluate(({BrowserWindow}, url) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith(url))?.getBounds(), url);
   const area = await app.evaluate(({BrowserWindow,screen}) => screen.getDisplayMatching(BrowserWindow.getAllWindows()[0].getBounds()).workArea);
@@ -104,26 +103,27 @@ try {
   await viewer.screenshot({ path:join(root,'image-window.png') });
   const viewerClosed = viewer.waitForEvent('close'); await viewer.keyboard.press('Escape').catch(() => {}); await viewerClosed;
   await page.waitForTimeout(300);
-  assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getFocusedWindow()?.webContents.getURL()), 'pinote-app://ui/preview.html', 'Closing the image returns to the still-open preview');
-  // Selecting the preview under the image window closes only the image.
+  assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getFocusedWindow()?.webContents.getURL()), 'pinote-app://ui/index.html', 'Closing the image returns to Pinote');
+  assert.ok(await preview.isVisible());
+  // Selecting Pinote under the image window closes only the image.
   const again = app.waitForEvent('window');
   await shown.click();
   const second = await again; await until(() => windowBounds('pinote-app://ui/image.html').then(b => b?.width === expected.width), 'The image window opens again');
   const secondClosed = second.waitForEvent('close');
-  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === 'pinote-app://ui/preview.html').focus());
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === 'pinote-app://ui/index.html').focus());
   await secondClosed; await page.waitForTimeout(300);
-  assert.ok(await windowBounds('pinote-app://ui/preview.html'), 'Selecting the preview keeps it open');
+  assert.ok(await preview.isVisible(), 'Selecting Pinote keeps the preview open');
   // "This window" shows the image over the preview; Escape closes only the image.
   await page.evaluate(() => window.pinote.saveWindowSettings({}, 'overlay'));
   await shown.click();
-  const overPreview = preview.getByRole('dialog',{name:'Image',exact:true});
+  const overPreview = page.getByRole('dialog',{name:'Image',exact:true});
   await overPreview.locator('img').waitFor();
-  await preview.screenshot({ path:join(root,'image-overlay-preview.png') });
-  await preview.keyboard.press('Shift+Tab');
+  await page.screenshot({ path:join(root,'image-overlay-preview.png') });
+  await page.keyboard.press('Shift+Tab');
   assert.equal(await overPreview.evaluate(node => node === document.activeElement), true, 'Tab stays on the image');
-  await preview.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await overPreview.waitFor({ state:'detached' });
-  assert.ok(await windowBounds('pinote-app://ui/preview.html'), 'Escape closes the image, not the preview');
+  assert.ok(await preview.isVisible(), 'Escape closes the image, not the preview');
   // "System viewer" opens a private temporary copy of the stored bytes.
   await page.evaluate(() => window.pinote.saveWindowSettings({}, 'system'));
   await shown.click();
@@ -131,7 +131,7 @@ try {
   assert.match(copyPath, new RegExp(`/pinote-images-[^/]+/${stored.hash}\\.webp$`));
   assert.equal((await readFile(copyPath)).length, stored.size, 'The temporary copy holds the stored image');
   await page.evaluate(() => window.pinote.saveWindowSettings({}, 'overlay'));
-  const closed = preview.waitForEvent('close'); await preview.keyboard.press('Escape').catch(() => {}); await closed;
+  await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
 
   // Backspace deletes the whole image; undo restores it while the editor is open; closing prunes it.
   await selectTaskAction(page, task.id, 'Edit text…');
@@ -172,12 +172,10 @@ try {
   await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).focus();
   await until(() => images().length === 0, 'Leaving the composer deletes the unused image');
   // A reference to a deleted image shows a placeholder.
-  const openedMissing = app.waitForEvent('window');
   await page.locator(`[data-id="${missing}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
-  const missingPreview = await openedMissing; await missingPreview.waitForURL('pinote-app://ui/preview.html');
-  await missingPreview.locator('#body .image-missing').getByText('Image unavailable',{exact:true}).waitFor();
-  await missingPreview.screenshot({ path:join(root,'missing.png') });
-  const missingClosed = missingPreview.waitForEvent('close'); await missingPreview.keyboard.press('Escape').catch(() => {}); await missingClosed;
+  await preview.locator('.image-missing').getByText('Image unavailable',{exact:true}).waitFor();
+  await page.screenshot({ path:join(root,'missing.png') });
+  await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
   // Enter right after a paste waits for the image to be stored, so it belongs to the task.
   await copy(); await composer.click(); await page.keyboard.type('Submitted while storing');
   await page.keyboard.press('Control+V'); await page.keyboard.press('Enter');
@@ -288,19 +286,17 @@ try {
   await unlink(file);
   assert.equal(attached.related_task_id, comparison.id);
   const hash = attached.text.match(/pinote:sha256-([0-9a-f]{64})/)[1];
-  const choiceOpened = app.waitForEvent('window');
   await page.locator(`[data-id="${attached.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
-  const choice = await choiceOpened;
-  const selected = choice.locator('#body .note-image img[alt="Option 1"]');
+  const selected = preview.locator('.note-image img[alt="Option 1"]');
   await selected.waitFor();
   await until(() => selected.evaluate(img => img.complete && img.naturalWidth > 0), 'The selected design is visible');
   assert.deepEqual(await selected.evaluate(img => [img.naturalWidth, img.naturalHeight]), [2048, 1024]);
-  await choice.getByText('Keep the sidebar.', {exact:true}).waitFor();
+  await preview.getByText('Keep the sidebar.', {exact:true}).waitFor();
   const worker = agent('image', hash);
   assert.equal(worker.mime, 'image/png');
   assert.equal(await selected.getAttribute('src'), `images/${hash}`);
   assert.equal(createHash('sha256').update(Buffer.from(worker.data, 'base64')).digest('hex'), hash);
-  await choice.screenshot({ path:join(root,'selected-preview.png') });
+  await page.screenshot({ path:join(root,'selected-preview.png') });
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);
 } catch (error) { await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }

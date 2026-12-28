@@ -151,19 +151,16 @@ try {
 
   // Before any edit the value is still text; the preview already shows it as the list its type says.
   const openPreview = async () => {
-    const opened = app.waitForEvent('window');
     await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:/^(Preview full task|Unread agent update — click to view\.)$/}).click();
-    const preview = await opened;
-    await preview.waitForURL('pinote-app://ui/preview.html');
+    const preview = page.getByRole('dialog',{name:'Task preview',exact:true});
     await preview.locator('.field-chips').first().waitFor();
     return preview;
   };
   const chips = preview => preview.locator('.agent h4:text-is("PRs") + .field-chips');
   {
-    const preview = await openPreview(), closed = preview.waitForEvent('close');
+    const preview = await openPreview();
     assert.deepEqual(await chips(preview).locator('li').allTextContents(),['#1','#2']);
-    await preview.keyboard.press('Escape').catch(error => { if (!preview.isClosed()) throw error; });
-    await closed;
+    await page.keyboard.press('Escape'); await preview.waitFor({state:'detached'});
   }
   // The task editor: a list is one entry per row and saves as an array.
   await selectTaskAction(page, task.id, 'Edit text…');
@@ -218,12 +215,8 @@ try {
   assert.deepEqual(await chips(preview).locator('li').allTextContents(),['#2','#3']);
   assert.deepEqual(await chips(preview).locator('a').evaluateAll(nodes=>nodes.map(node=>node.href)),pulls.slice(1));
   assert.equal(await preview.locator('.agent strong').textContent(),'text','Text fields stay Markdown');
-  await preview.screenshot({path:join(root,'preview-chips.png')});
-  {
-    const closed = preview.waitForEvent('close');
-    await preview.keyboard.press('Escape').catch(error => { if (!preview.isClosed()) throw error; });
-    await closed;
-  }
+  await page.screenshot({path:join(root,'preview-chips.png')});
+  await page.keyboard.press('Escape'); await preview.waitFor({state:'detached'});
 
   // A custom text field, shown in the task list.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();

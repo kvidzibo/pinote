@@ -431,15 +431,6 @@ export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined
 /** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links. */
 export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'icon'>;
 export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
-export type PreviewData = { task: Task; workerCost?: number | null; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
-export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };
-export type PreviewApi = {
-  load(): Promise<PreviewData>; ready(height: number): Promise<void>;
-  action(action: 'copy' | 'edit' | 'close'): Promise<void>; openLink(url: string): Promise<void>;
-  /** Opens a stored image; true means this window should show it itself. */
-  viewImage(hash: string): Promise<boolean>;
-  onUpdate(callback: (data: PreviewData) => void): void;
-};
 export type BackupPolicy = Omit<import('../../backend/src/backups.ts').BackupSettings, 'folder'>;
 export type BackupAction = 'stats' | 'choose' | 'reset' | 'open' | 'save' | 'create' | 'review' | 'cleanup';
 export type BackupInfo = {
@@ -458,9 +449,6 @@ export type PinoteApi = BackendApi & {
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
   /** Saved watcher display data matching the current PRs and legacy PR text. */
   reviewPRs(id: number, prs: string, legacy: string): Promise<ReviewPR[]>;
-  openPreview(request: PreviewRequest): Promise<boolean>;
-  updatePreview(token: number, data: PreviewData | null): Promise<void>;
-  onPreviewClosed(callback: (token: number, edit: boolean) => void): void;
   popupMenu(request: MenuRequest): Promise<MenuAction | null>;
   loadState(): Promise<UIState>; saveState(state: UIState): Promise<void>; acknowledgeWarning(): Promise<boolean>;
   watcherSettings(): Promise<WatcherSettings>; chooseWatcher(): Promise<Watcher | null>;
@@ -508,4 +496,4 @@ export type PinoteApi = BackendApi & {
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;
 };
-declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }
+declare global { interface Window { pinote: PinoteApi } }

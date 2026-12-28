@@ -20,7 +20,6 @@ import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
 import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
-import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ChildWorkerOptions } from '../../backend/src/launch.ts';
@@ -292,7 +291,7 @@ async function boot() {
     } catch { log('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.'); }
   })();
   const styleNonce = randomUUID();
-  const assets = new Set(['index.html','renderer.js','preview.html','preview.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
+  const assets = new Set(['index.html','renderer.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
   // Stored images never change under their hash: keep recent ones in memory and drop pruned ones.
   const images = new Map<string, { mime: string; bytes: Buffer }>(); let imageBytes = 0;
   // Null for an image the backend no longer has; `strict` throws when it cannot be read instead.
@@ -357,7 +356,6 @@ async function boot() {
     webPreferences: { preload: join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false, devTools: !app.isPackaged },
   });
   const viewer = imageViewer(window, loadImage, () => imageView);
-  const preview = previewWindow(window, viewer);
   window.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -677,9 +675,7 @@ async function boot() {
         }
       } finally { phoneSaving = false; }
     },
-    'open-preview': (_event, request: unknown) => closing ? false : preview.open(request),
-    'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash, window!),
-    'update-preview': (_event, token: unknown, data: unknown) => preview.update(token, data),
+    'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request); },
     'load-state': () => structuredClone(state),
     'acknowledge-warning': async () => {

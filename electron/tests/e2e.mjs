@@ -210,25 +210,15 @@ try {
   page.on('pageerror',e=>pageErrors.push(String(e)));
   page.on('console',m=>{if(m.type()==='error') logs.push(m.text());});
   const outgoing=[]; page.on('request',req=>{if(/^https?:/.test(req.url()))outgoing.push(req.url());});
-  app.on('window', child => {
-    if (child === page) return;
-    child.on('pageerror', e => pageErrors.push(String(e)));
-    child.on('request', req => { if (/^https?:/.test(req.url())) outgoing.push(req.url()); });
-  });
   const openPreview = async opener => {
-    const created = app.waitForEvent('window');
     await opener();
-    const child = await created;
-    await child.waitForURL('pinote-app://ui/preview.html');
-    await child.getByRole('dialog').waitFor();
-    await child.waitForFunction(() => document.activeElement === document.querySelector('.panel'));
-    return child;
+    const preview = page.getByRole('dialog',{name:'Task preview',exact:true});
+    await preview.waitFor();
+    return preview;
   };
-  const dismissPreview = async child => {
-    const closed = child.waitForEvent('close');
-    // Escape destroys this renderer on keydown, so keyup may race its closure.
-    await child.keyboard.press('Escape').catch(error => { if (!child.isClosed()) throw error; });
-    await closed;
+  const dismissPreview = async preview => {
+    await page.keyboard.press('Escape');
+    await preview.waitFor({state:'detached'});
     assert.equal(page.isClosed(), false, 'Escape closes only the preview');
   };
   const checkAgentQueue = async () => {
@@ -324,7 +314,7 @@ try {
     assert.equal(await copy(follow).count(),0);
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
-    const details = page.getByRole('dialog',{name:'Agent review',exact:true});
+    const details = page.getByRole('dialog',{name:'Task preview',exact:true});
     const back = details.getByRole('button',{name:'Back to tasks'});
     assert.equal(await details.isVisible(),false);
     await page.getByRole('dialog',{name:'Edit task '+follow,exact:true}).waitFor(); await page.keyboard.press('Escape');
@@ -639,27 +629,16 @@ try {
     await row(review).waitFor({state:'detached'});
     assert.equal(task(review),undefined);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
-    // A sidecar settlement alone (no task edit) must refresh both open surfaces.
+    // A sidecar settlement alone (no task edit) must refresh the open page.
     const workerStore = new Store(database), workerInbox = LocalStore.open(database, true);
-    const checkWorkerEstimate = async fullReview => {
+    const checkWorkerEstimate = async () => {
       const id = workerStore.add('Check worker estimate', { assign: true }), rev = () => workerStore.get(id).updated_at;
       const target = row(Number(id));
-      const preview = fullReview ? null : await openPreview(() => target.getByRole('button',{name:'Preview full task'}).click());
-      const surface = fullReview ? details : preview.locator('#body');
-      const cost = surface.locator('.worker-cost');
-      const checkCost = async (value, total) => {
-        if (fullReview) {
-          await chip.filter({ hasText: 'Task total ' + total }).waitFor({ state: total === '—' ? 'attached' : 'visible' });
-          assert.equal(await amounts.last().textContent(), total);
-          assert.doesNotMatch(await surface.innerText(), /Estimated worker cost:/);
-          return;
-        }
-        const label = 'Estimated worker cost: ' + value;
-        await cost.filter({ hasText: label }).waitFor();
-        assert.equal(await cost.innerText(), label);
-        assert.equal((await surface.innerText()).match(/Estimated worker cost:/g).length, 1);
+      const checkCost = async total => {
+        await chip.filter({ hasText: 'Task total ' + total }).waitFor({ state: total === '—' ? 'attached' : 'visible' });
+        assert.equal(await amounts.last().textContent(), total);
+        assert.doesNotMatch(await details.innerText(), /Estimated worker cost:/);
       };
-      if (preview) assert.equal(await cost.count(), 0);
       for (const manager of ['original', 'replacement']) {
         const key = { launch_id: randomUUID(), worker_session: randomUUID() };
         workerStore.reserveDispatch(id, rev(), key.launch_id, manager);
@@ -667,44 +646,41 @@ try {
         assert.ok(workerInbox.bind(key, Number(id), rev()));
         workerStore.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
         const first = manager === 'original';
-        if (first && fullReview) {
+        if (first) {
           await target.locator('.agent-status.working').waitFor();
           await target.locator('.task-title').click();
         }
-        await surface.getByText('Working', { exact: true }).waitFor();
-        await checkCost('usage unavailable.', first ? '—' : '≥$0.875');
+        await details.getByText('Working', { exact: true }).waitFor();
+        await checkCost(first ? '—' : '≥$0.875');
         const revision = rev();
         if (first) {
           workerInbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
           workerInbox.finish(key, 'response', 'Progress', rev(), 0.25);
-          await checkCost('$0.25 USD', '≥$0.250');
+          await checkCost('≥$0.250');
           workerInbox.recordManagerCost(Number(id), randomUUID(), 0.125);
-          if (fullReview) {
-            await back.hover();
-            await back.focus();
-            await page.keyboard.press('Tab');
-            await tip.waitFor();
-            assert.ok(await chip.evaluate(n => document.activeElement === n && n.getAttribute('aria-describedby') === n.nextSibling.id));
-            await checkCost(null, '≈$0.375');
-            assert.deepEqual(await amounts.allTextContents(), ['$0.125','—','$0.250','$0.125','≈$0.375']);
-            await page.screenshot({path:join(root,'worker-review-progress.png')});
-          }
+          await back.hover();
+          await details.getByRole('button',{name:'Edit text…',exact:true}).focus();
+          await page.keyboard.press('Tab');
+          await tip.waitFor();
+          assert.ok(await chip.evaluate(n => document.activeElement === n && n.getAttribute('aria-describedby') === n.nextSibling.id));
+          await checkCost('≈$0.375');
+          assert.deepEqual(await amounts.allTextContents(), ['$0.125','—','$0.250','$0.125','≈$0.375']);
+          await page.screenshot({path:join(root,'worker-review-progress.png')});
           assert.ok(workerInbox.beginWatcher(key));
-          await checkCost('usage unavailable.', '≥$0.125');
-        } else if (fullReview) {
+          await checkCost('≥$0.125');
+        } else {
           workerInbox.recordUsage(key, { light: 3, standard: 1, cost: 0, partial: false, review: 'clean', rounds: 1 });
           workerInbox.recordManagerCost(Number(id), randomUUID(), 0.25);
         }
-        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : fullReview ? 0.5 : null);
-        const expected = first ? '$0.75 USD' : 'usage unavailable.';
+        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : 0.5);
         const total = first ? '≈$0.875' : '≈$1.625';
-        await checkCost(expected, total);
+        await checkCost(total);
         assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
         workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
-        await surface.getByText('Agent complete', { exact: true }).waitFor();
-        await checkCost(expected, total);
-        if (!first && fullReview) {
+        await details.getByText('Agent complete', { exact: true }).waitFor();
+        await checkCost(total);
+        if (!first) {
           await resize(Math.min(997,await page.evaluate(()=>screen.width)));
           await chip.hover();
           await tip.waitFor();
@@ -714,32 +690,27 @@ try {
           await resize(420);
         }
         if (first) {
-          if (fullReview) {
-            await accept.waitFor();
-            assert.ok(await tip.isVisible(), 'settling and report updates preserve focus');
-            await page.keyboard.press('Escape');
-            await tip.waitFor({state:'hidden'});
-            assert.ok(await chip.evaluate(n => n === document.activeElement));
-            await page.keyboard.press('Shift+Tab');
-            await page.screenshot({path:join(root,'worker-review-complete.png')});
-            await back.click();
-            await target.locator('.task-title').click();
-            await accept.waitFor();
-            await checkCost(expected, total);
-          }
+          await accept.waitFor();
+          assert.ok(await tip.isVisible(), 'settling and report updates preserve focus');
+          await page.keyboard.press('Escape');
+          await tip.waitFor({state:'hidden'});
+          assert.ok(await chip.evaluate(n => n === document.activeElement));
+          await page.keyboard.press('Shift+Tab');
+          await page.screenshot({path:join(root,'worker-review-complete.png')});
+          await back.click();
+          await target.locator('.task-title').click();
+          await accept.waitFor();
+          await checkCost(total);
           workerStore.agentAction(id, 'changes', rev(), 'Try again');
-          await surface.getByText('Assigned', { exact: true }).waitFor();
-          await checkCost(expected, total); // Queued changes still belong to the original worker.
+          await details.getByText('Assigned', { exact: true }).waitFor();
+          await checkCost(total); // Queued changes still belong to the original worker.
           workerInbox.finish(key, 'exited');
           workerStore.executions(undefined, workerInbox);
-          if (fullReview) {
-            await amounts.nth(1).filter({hasText:'$0.750'}).waitFor({state:'attached'});
-            await checkCost(null, total);
-          } else await cost.waitFor({ state: 'detached' });
+          await amounts.nth(1).filter({hasText:'$0.750'}).waitFor({state:'attached'});
+          await checkCost(total);
         }
       }
-      if (fullReview) await back.click();
-      else await dismissPreview(preview);
+      await back.click();
       workerStore.agentAction(id, 'accept', rev());
       await target.waitFor({ state: 'detached' });
     };
@@ -766,8 +737,7 @@ try {
       assert.equal(task(id).agent_report,'Ready to ship');
       workerStore.transition(forced,'done');
       await row(id).waitFor({state:'detached'});
-      await checkWorkerEstimate(true);
-      await checkWorkerEstimate(false);
+      await checkWorkerEstimate();
     } finally { workerInbox.close(); workerStore.close(); }
     // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
@@ -788,7 +758,7 @@ try {
     assert.deepEqual(await preview.locator('.agent h4').allTextContents(), Object.keys(saved.agent_notes));
     await preview.locator('.agent strong').getByText('summary', { exact: true }).waitFor();
     assert.ok((await preview.locator('.agent').textContent()).includes(handoffFields.Risks));
-    assert.equal(await preview.evaluate(() => window.compromised), undefined);
+    assert.equal(await page.evaluate(() => window.compromised), undefined);
     assert.equal(await preview.locator('.sessions a, .sessions strong, .sessions script').count(), 0);
     const wrapping = await preview.locator('.sessions pre').last().evaluate(node => ({
       fits: node.scrollWidth <= node.clientWidth + 1, height: node.getBoundingClientRect().height,
@@ -798,7 +768,7 @@ try {
     assert.deepEqual(outgoing, []);
     assert.deepEqual(pageErrors, []);
     const screenshot = join(root, 'handoff-preview.png');
-    await preview.screenshot({ path: screenshot });
+    await page.screenshot({ path: screenshot });
     console.log(`Handoff preview screenshot: ${screenshot}`);
     await dismissPreview(preview);
   } else {
@@ -979,11 +949,11 @@ try {
     // Tab to a real Markdown link without activating it (and thus without network I/O).
     await resize(580,620);
     const preview = await openPreview(() => page.locator(`[data-id="${first}"]`).getByRole('button',{name:'Preview full task',exact:true}).click());
-    const link = preview.getByRole('dialog').getByRole('link',{name:'Safe preview link',exact:true});
+    const link = preview.getByRole('link',{name:'Safe preview link',exact:true});
     await link.waitFor();
     let reachedLink=false;
     for(let tab=0;tab<12;tab++) {
-      await preview.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
       if(await link.evaluate(node=>node===document.activeElement)) { reachedLink=true; break; }
     }
     assert.ok(reachedLink,'Dialog Tab order must reach the preview Markdown link');
@@ -1415,7 +1385,7 @@ try {
     assert.equal(await characterCount.textContent(),'+2.1k');
     assert.equal(await characterCount.getAttribute('title'),'2120 characters below the title');
     await movedBadge.click();
-    await page.getByRole('dialog',{name:'Agent review'}).waitFor();
+    await page.getByRole('dialog',{name:'Task preview'}).waitFor();
     assert.equal(await suggestion.isVisible(),false);
     await page.keyboard.press('Escape');
     await characterCount.waitFor();
@@ -1540,25 +1510,9 @@ try {
   }
   {
     const preview = await openPreview(() => page.locator(`[data-id="${first}"]`).getByRole('button',{name:'Preview full task',exact:true}).click());
-    assert.equal(await preview.evaluate(()=>window.compromised),undefined);
-    assert.equal(await preview.getByRole('dialog').locator('img[src^="http"]').count(),0);
-    assert.equal(await preview.evaluate(()=>typeof window.pinote),'undefined');
-    assert.deepEqual(await preview.evaluate(()=>Object.keys(window.pinotePreview).sort()),['action','load','onUpdate','openLink','ready','viewImage']);
-    assert.equal(await page.evaluate(()=>typeof window.pinotePreview),'undefined');
-    await app.evaluate(async ({BrowserWindow, ipcMain}) => {
-      const child = BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==='pinote-app://ui/preview.html');
-      const event = { sender: child.webContents, senderFrame: child.webContents.mainFrame };
-      for (const channel of ['backend','save-state','finish-close']) {
-        const handler = ipcMain._invokeHandlers.get(channel);
-        if (!handler) throw new Error(`Missing owner handler: ${channel}`);
-        try { await handler(event, 'edit', {}); } catch (error) {
-          if (/Untrusted IPC sender/.test(String(error))) continue;
-          throw error;
-        }
-        throw new Error(`Preview invoked owner channel: ${channel}`);
-      }
-    });
-    await preview.screenshot({path:join(root,'preview.png')});
+    assert.equal(await page.evaluate(()=>window.compromised),undefined);
+    assert.equal(await preview.locator('img[src^="http"]').count(),0);
+    await page.screenshot({path:join(root,'preview.png')});
     await dismissPreview(preview);
   }
   // Composer preference: native settings, new-draft lifecycle, source styling and recovery.
@@ -2839,72 +2793,63 @@ try {
   agentUpdate(task.updated_at,'Shared update from Pi\n\n' + 'Long preview paragraph.\n\n'.repeat(60));
   await page.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).waitFor();
   await page.screenshot({path:join(root,'agent-update.png')});
-  let disappearingPreview, previewOwnerBounds;
-  // One popup lifecycle: captured pointer, edge placement, keyboard fallback and live data.
+  // The page keeps its scroll position through live updates and closes when its task leaves the list.
   {
-    previewOwnerBounds = await app.evaluate(({BrowserWindow, screen}) => {
-      const owner = BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html'));
-      const before = owner.getBounds(), area = screen.getDisplayMatching(before).workArea;
-      owner.setBounds({...before, x:area.x+area.width-before.width, y:area.y+area.height-before.height});
-      return before;
-    });
-    const placement = () => app.evaluate(({BrowserWindow, screen}) => {
-      const owner = BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html'));
-      const popup = BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/preview.html'));
-      return { owner:owner.getBounds(), content:owner.getContentBounds(), popup:popup?.getBounds(), area:screen.getDisplayMatching(owner.getBounds()).workArea };
-    });
-    const assertPlacement = (layout, point) => {
-      const {popup, content, area} = layout;
-      const axis = (at, size, start, span) => Math.max(start, Math.min(at+10+size<=start+span ? at+10 : at-10-size, start+span-size));
-      assert.equal(popup.x,axis(content.x+point.x,popup.width,area.x,area.width));
-      assert.equal(popup.y,axis(content.y+point.y,popup.height,area.y,area.height));
-      assert.ok(popup.x>=area.x && popup.y>=area.y && popup.x+popup.width<=area.x+area.width && popup.y+popup.height<=area.y+area.height);
-    };
-    const opener = page.locator(`[data-id="${first}"] [data-row-element="preview"]`);
-    await opener.scrollIntoViewIfNeeded();
-    const box = await opener.boundingBox();
-    const click = {x:Math.round(box.x+box.width/2),y:Math.round(box.y+box.height/2)};
-    const before = await placement();
-    let preview = await openPreview(async () => {
-      await page.mouse.click(click.x,click.y);
-      await page.mouse.move(1,1);
-    });
-    const shown = await placement();
-    assertPlacement(shown,click);
-    assert.deepEqual(shown.owner,before.owner,'Opening a preview must not resize or move its owner');
-    assert.ok(shown.popup.x < shown.content.x+click.x,'Near the right screen edge the popup must flip left');
+    const opener = page.locator(`[data-id="${first}"] [data-row-element="preview"]`), content = page.locator('.review-content');
+    const preview = await openPreview(()=>opener.click());
     const openedEvent = call('snapshot',{view:'active'}).notes.find(n=>n.id===first).agent_event_id;
     await untilInPage(page,async ({id,event})=>(await window.pinote.loadState()).read[String(id)]===event,{id:first,event:openedEvent},'Opening the preview must mark the agent event read');
-    await preview.locator('#body').evaluate(body=>{body.scrollTop=100;});
-    const scroll = await preview.locator('#body').evaluate(body=>body.scrollTop);
-    assert.ok(scroll>0,'Long agent fixture must exercise preview scrolling');
+    assert.ok(await content.evaluate(node=>node.scrollTop)>0,'An unread update opens at the fields');
+    await content.evaluate(node=>{node.scrollTop=100;});
     const latest = call('snapshot',{view:'active'}).notes.find(n=>n.id===first);
-    agentUpdate(latest.updated_at,'Live popup update\n\n'+'Long preview paragraph.\n\n'.repeat(60));
-    await preview.getByText('Live popup update',{exact:true}).waitFor();
-    assert.equal(await preview.locator('#body').evaluate(body=>body.scrollTop),scroll);
-    assert.deepEqual(await placement(),shown,'Live updates must preserve both windows and popup geometry');
+    agentUpdate(latest.updated_at,'Live preview update\n\n'+'Long preview paragraph.\n\n'.repeat(60));
+    await preview.getByText('Live preview update',{exact:true}).waitFor();
+    assert.equal(await content.evaluate(node=>node.scrollTop),100);
     assert.equal((await page.evaluate(()=>window.pinote.loadState())).read[String(first)],openedEvent,'Live updates must not acknowledge a later agent event');
     await dismissPreview(preview);
-    await opener.focus();
-    const fallback = await opener.evaluate(node=>{const r=node.getBoundingClientRect();return {x:Math.max(0,Math.round(r.left)),y:Math.max(0,Math.round(r.bottom))};});
-    preview = await openPreview(()=>page.keyboard.press('Enter'));
-    assertPlacement(await placement(),fallback);
+    assert.ok(await opener.evaluate(node=>node===document.activeElement),'Focus returns to the row button');
+    await page.keyboard.press('Enter');
     await preview.getByRole('button',{name:'Copy note',exact:true}).click();
     assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),latest.text);
-    const closed = preview.waitForEvent('close');
-    // The click closes this popup, so the rest of the click may race its closure.
-    await preview.getByRole('button',{name:'Edit text…',exact:true}).click().catch(error => { if (!preview.isClosed()) throw error; });
-    await closed;
-    await page.getByRole('textbox',{name:'Task text',exact:true}).waitFor();
-    await page.keyboard.press('Escape');
-    preview = await openPreview(()=>opener.click());
-    // Keep this popup open for the existing CLI disappearance below.
-    disappearingPreview = preview;
+    await preview.getByRole('button',{name:'Edit text…',exact:true}).click();
+    const editor = page.getByRole('dialog',{name:`Edit task ${first}`,exact:true});
+    await editor.waitFor(); await page.keyboard.press('Escape'); await editor.waitFor({state:'detached'});
+    assert.ok(await preview.isVisible(),'Closing the editor returns to the preview');
+    const cli=spawnSync(resolve('../backend/bin/note'),['--no-notify','done',String(first)],{env,encoding:'utf8'}); assert.equal(cli.status,0,cli.stderr);
+    await preview.waitFor({state:'detached'});
+    await page.locator(`[data-id="${first}"]`).waitFor({state:'detached'});
+
+    // An ordinary task is started and completed from its page, which shows a title once unless the header cuts it.
+    const plain = call('add',{text:'Water the beds\n\nTwice a week.',tag:null}), row = page.locator(`[data-id="${plain.id}"]`);
+    const heading = preview.locator('.review-task > h1'), primary = preview.locator('.controls button.primary');
+    await row.waitFor(); await openPreview(()=>row.locator('[data-row-element="preview"]').click());
+    assert.equal(await heading.isVisible(),false);
+    assert.equal(await preview.locator('.agent-review, .agent, aside > *').count(),0);
+    await preview.locator('.controls').getByText('Not started',{exact:true}).waitFor();
+    await preview.getByRole('button',{name:'Assign to agent',exact:true}).waitFor();
+    assert.equal(await primary.getAttribute('aria-label'),'Start');
+    const saved = call('snapshot',{view:'active'}).notes.find(n=>n.id===plain.id);
+    call('edit',{id:plain.id,revision:saved.updated_at,text:'Water the beds '.repeat(20)+'\n\nTwice a week.'});
+    await heading.waitFor();
+    // A saved edit shows without waiting for the next poll, which a hidden document skips.
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});});
+    await preview.getByRole('button',{name:'Edit text…',exact:true}).click();
+    const plainEditor = page.getByRole('dialog',{name:`Edit task ${plain.id}`,exact:true}).getByRole('textbox',{name:'Task text'});
+    await plainEditor.fill('Water the pots\n\nTwice a week.'); await plainEditor.press('Control+Enter');
+    await preview.getByRole('heading',{name:'Water the pots',exact:true}).waitFor({timeout:5000});
+    await page.evaluate(()=>{delete document.hidden;});
+    // Literal text keeps whitespace that the header collapses.
+    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true}); await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
+    call('edit',{id:plain.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===plain.id).updated_at,text:"printf 'a    b'"});
+    await preview.locator('.review-task > .literal').getByText("printf 'a    b'").waitFor();
+    await rm(gui);
+    await primary.click();
+    await preview.locator('.controls').getByText('In progress',{exact:true}).waitFor();
+    await preview.getByRole('button',{name:'Complete',exact:true}).click();
+    await preview.waitFor({state:'detached'});
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===plain.id).state,'done');
   }
-  const cli=spawnSync(resolve('../backend/bin/note'),['--no-notify','done',String(first)],{env,encoding:'utf8'}); assert.equal(cli.status,0,cli.stderr);
-  await page.locator(`[data-id="${first}"]`).waitFor({state:'detached'});
-  if (!disappearingPreview.isClosed()) await disappearingPreview.waitForEvent('close');
-  await app.evaluate(({BrowserWindow},bounds)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).setBounds(bounds),previewOwnerBounds);
   // Reach a real failed launch: nonexistent folders are now rejected before effects.
   const kittyBin=join(root,'failed-kitty-bin'), kittyMarker=join(root,'kitty-launch-attempted');
   await mkdir(kittyBin);
