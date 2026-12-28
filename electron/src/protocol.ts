@@ -326,7 +326,7 @@ export type UIState = LaunchSelection & {
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; kittyLaunchOptions?: boolean; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; kittyLaunchOptions?: boolean; duplicateDetection?: boolean; decisionModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
