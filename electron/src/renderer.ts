@@ -317,15 +317,22 @@ function visible(task: Task): boolean { return listed(task) && found(task) && !t
 const chainOf = (id: number): Chain | undefined => active?.chains?.find(chain => chain.steps.some(step => step.some(task => task.id === id)));
 /** The first step with a task left to complete. */
 const currentStep = (chain: Chain) => chain.steps.findIndex(step => step.some(task => task.state !== 'done'));
-/** Whether a task waits for its chain, whose line in the checklist stands for it. While a filter, Later or a reminder hides
- * every task of the current step, there is no such line and the waiting tasks are listed. */
-function chainWaiting(task: Task): boolean {
-  const chain = isProgress(task) ? undefined : chainOf(task.id);
-  if (!chain) return false;
-  const current = currentStep(chain), step = chain.steps.findIndex(tasks => tasks.some(({ id }) => id === task.id));
-  return current >= 0 && step > current && chain.steps[step].find(({ id }) => id === task.id)!.status === 'waiting'
-    && active!.notes.some(note => listed(note) && chain.steps[current].some(({ id }) => id === note.id));
+// Rebuild once per checklist render, not once per row or window measurement.
+const waitingIds = new Set<number>();
+function indexWaiting(snapshot: Snapshot): void {
+  waitingIds.clear();
+  if (!snapshot.chains?.length) return;
+  const listedIds = new Set(snapshot.notes.filter(listed).map(task => task.id));
+  for (const chain of snapshot.chains) {
+    const current = currentStep(chain);
+    // Without a visible current task, the line cannot stand in for the waiting ones.
+    if (current < 0 || !chain.steps[current].some(task => listedIds.has(task.id))) continue;
+    for (const step of chain.steps.slice(current + 1)) for (const task of step) {
+      if (task.status === 'waiting') waitingIds.add(task.id);
+    }
+  }
 }
+function chainWaiting(task: Task): boolean { return !isProgress(task) && waitingIds.has(task.id); }
 /** Find also shows waiting tasks. */
 let selectingFromFind = false;
 function tucked(task: Task): boolean { return !findQuery && !selectingFromFind && chainWaiting(task); }
@@ -1624,6 +1631,7 @@ async function moveSelectedToLater(): Promise<void> {
 }
 function linkSelected(): void {
   if (!active || readonly) return;
+  if (selectedTasks.size > 1000) { report('Select at most 1,000 tasks to link.'); return; }
   const tasks = active.notes.filter(task => selectedTasks.has(task.id)), linked = tasks.find(task => chainOf(task.id));
   if (linked) report(`Not linked: “${compactTitle(linked.text)}” (#${linked.id}) is already in another chain. Leave it out, or unlink that chain first.`);
   else if (tasks.length > 1) editChain(tasks);
@@ -2303,6 +2311,7 @@ function chainLine(chain: Chain): HTMLElement {
 }
 function renderTasks(): void {
   if (!active) return;
+  indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery, active?.lostSessions?.[task.id]]);
@@ -3726,8 +3735,11 @@ function laterNotice(tasks: Task[]): void {
   const dismiss = () => {
     if (dismissLaterNotice !== dismiss) return;
     dismissLaterNotice = undefined;
-    if (message.isConnected) { notice.replaceChildren(); notice.hidden = true; }
-    else undo.remove();
+    if (message.isConnected) {
+      const launches = message.querySelector('.chain-launches');
+      if (launches) report(launches.textContent!.trim());
+      else { notice.replaceChildren(); notice.hidden = true; }
+    } else undo.remove();
     fitWindow();
   };
   dismissLaterNotice = dismiss;
@@ -5042,7 +5054,14 @@ function showPhoneReport(next: PhoneReport): void {
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
 api.onChainLaunched((started, problem) => void track(refresh()).finally(() => {
   const titles = started.map(id => { const task = active?.notes.find(note => note.id === id); return task ? compactTitle(task.text) : `task #${id}`; });
-  report([titles.length ? `Started in Kitty: ${titles.join(', ')}` : '', problem].filter(Boolean).join('\n'));
+  const message = [titles.length ? `Started in Kitty: ${titles.join(', ')}` : '', problem].filter(Boolean).join('\n');
+  const current = notice.querySelector('span');
+  if (notice.hidden || !current) report(message);
+  else {
+    // Keep earlier failures and any live recovery or Undo controls.
+    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
+    launches.prepend(message + '\n'); current.prepend(launches); fitWindow();
+  }
 }));
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
