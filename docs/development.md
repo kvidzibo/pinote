@@ -119,6 +119,9 @@ guidance and commands. It costs model quota, so CI never runs it. Run its
 offline `fixtures` command after changing `eval/`, the session CLI or the
 agent instructions.
 
+[Duplicate check](../eval/README.md#duplicate-check) measures the decision model.
+Run `node eval/duplicates.ts fixtures` after changing its request or cases.
+
 ### macOS
 
 On 2026-12-24, [three isolated macos-26 runners](https://github.com/kvidzibo/pinote/actions/runs/51473655665)

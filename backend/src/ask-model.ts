@@ -71,7 +71,7 @@ async function askLocal(base: string, id: string, prompt: string, input: string,
   return choice.message.content;
 }
 /** One isolated request to a Pi model. Any failure throws. */
-export async function askModel(model: string, prompt: string, input: string, { timeout, maxTokens }: { timeout: number; maxTokens: number }): Promise<string> {
+export async function askModel(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low' }: { timeout: number; maxTokens: number; thinking?: string }): Promise<string> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(timeout)]);
@@ -82,7 +82,7 @@ export async function askModel(model: string, prompt: string, input: string, { t
   for (const name of Object.keys(env)) if (/^(PINOTE_|PI_SESSION_)/.test(name)) delete env[name];
   // One request from an empty Pi: no tools, session, extensions, project settings or context. The text goes through stdin, not the process list.
   // Name the provider apart: "provider/id" could match another provider's model once this one is gone, and send it the text.
-  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', 'low', '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
+  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', prompt, '--append-system-prompt', ''],
   { cwd: '/', env, killSignal: 'SIGKILL', signal });
   const [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]);
