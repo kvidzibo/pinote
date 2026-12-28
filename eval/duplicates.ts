@@ -100,7 +100,7 @@ function summarize(cases: Case[], runs: Run[]) {
   }));
   const kinds = Object.fromEntries(Object.entries(Object.groupBy(rows, ({ kind }) => kind)).map(([kind, all = []]) =>
     [kind, Object.fromEntries(Object.keys(groups).map(name => { const own = all.filter(row => label(row) === name); return [name, `${own.filter(({ outcome }) => outcome === 'right').length}/${own.length}`]; }))]));
-  const failures = Object.values(Object.groupBy(rows.filter(({ outcome }) => outcome !== 'right'), row => `${row.case} ${label(row)} ${row.outcome} ${row.id}`)).map(all => {
+  const failures = Object.values(Object.groupBy(rows.filter(({ outcome }) => outcome !== 'right'), row => `${row.case} ${label(row)} ${row.outcome} ${row.error ?? row.decision} ${row.id}`)).map(all => {
     const row = all![0];
     return { case: row.case, setting: label(row), outcome: row.outcome, got: row.error ?? [row.decision, row.id].join(' ').trim(), times: all!.length };
   }).sort((a, b) => a.case.localeCompare(b.case));

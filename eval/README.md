@@ -86,7 +86,7 @@ node eval/duplicates.ts score --out /tmp/dup-NAME   # offline: score again
 |---|---|
 | `--models` | `openai-codex/gpt-6-luna` at `off`, `low` and `medium`. A comma-separated list of `provider/model:thinking` |
 | `--old`, `--new` | `origin/main`, `HEAD`: commits to take the prompt and code from |
-| `--variants` | `new`. Use `old,new` to compare two prompts on the same cases |
+| `--variants` | `new`. Use `old,new` to compare two prompts on the same cases. Commits from before this eval only work at `low` |
 | `--cases`, `--reps` | All, 3 |
 | `--local` | Off. Adds `cases.local.json` |
 | `--cap` | 2 (USD). No new case starts once reached, or after 10 requests without a reported cost |
