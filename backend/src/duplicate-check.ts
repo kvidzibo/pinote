@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { lookup } from 'node:dns/promises';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout } from 'node:timers/promises';
@@ -52,30 +53,31 @@ async function isLocal(host: string): Promise<boolean> {
   // An unanswered lookup counts as a failure, so the open notes are listed.
   const addresses = await Promise.race([lookup(host.replace(/^\[|\]$|\.$/g, ''), { all: true }),
     setTimeout(PROBE_MS, undefined, { ref: false }).then(() => { throw new Error('The host lookup took too long.'); })]);
-  return addresses.some(({ address }) => /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(address) || /^(::|f[cde])/i.test(address));
+  const own = Object.values(networkInterfaces()).flatMap(items => items ?? []).map(item => item.address);
+  return addresses.some(({ address }) => own.includes(address) || /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(address) || /^(::|f[cde])/i.test(address));
 }
-async function read(url: string, body?: object): Promise<unknown> {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.any([cancellationSignal, AbortSignal.timeout(body ? TIMEOUT_MS : PROBE_MS)]),
+async function read(url: string, signal: AbortSignal, body?: object): Promise<unknown> {
+  const response = await fetch(url, { redirect: 'error', signal: body ? signal : AbortSignal.any([signal, AbortSignal.timeout(PROBE_MS)]),
     ...body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: jsonStringify(body) } });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
 /** Whether llama.cpp already has the model in memory. Its model list and properties never load or wake one.
  * Other servers list models they would load on demand, so they never count as loaded. */
-async function loaded(root: string, id: string): Promise<boolean> {
-  const list = await read(`${root}/v1/models`), models: unknown[] = record(list) && Array.isArray(list.data) ? list.data : [];
+async function loaded(root: string, id: string, signal: AbortSignal): Promise<boolean> {
+  const list = await read(`${root}/v1/models`, signal), models: unknown[] = record(list) && Array.isArray(list.data) ? list.data : [];
   const item = models.find(entry => record(entry) && entry.id === id);
   if (!record(item) || item.owned_by !== 'llamacpp') return false;
   // Only a router reports a status; a single-model server lists just the model it runs.
   if (item.status === undefined ? models.length !== 1 : !record(item.status) || item.status.value !== 'loaded') return false;
-  const props = await read(`${root}/props?${new URLSearchParams({ model: id, autoload: 'false' })}`);
+  const props = await read(`${root}/props?${new URLSearchParams({ model: id, autoload: 'false' })}`, signal);
   return record(props) && props.is_sleeping === false;
 }
 /** Asks llama.cpp directly: Pi cannot send autoload=false, which rejects the request if the model was unloaded meanwhile. */
-async function askLocal(base: string, id: string, input: string): Promise<string> {
+async function askLocal(base: string, id: string, input: string, signal: AbortSignal): Promise<string> {
   const root = base.replace(/\/+$/, '').replace(/\/v1$/, '');
-  if (!await loaded(root, id)) throw new Error('The local model is not loaded.');
-  const reply = await read(`${root}/v1/chat/completions?autoload=false`, { model: id, temperature: 0, max_tokens: 200,
+  if (!await loaded(root, id, signal)) throw new Error('The local model is not loaded.');
+  const reply = await read(`${root}/v1/chat/completions?autoload=false`, signal, { model: id, temperature: 0, max_tokens: 200,
     reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
     messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: input }] });
   const choice: unknown = record(reply) && Array.isArray(reply.choices) ? reply.choices[0] : undefined;
@@ -87,15 +89,17 @@ function parseVerdict(output: string, notes: OpenNote[]): Verdict {
   if (record(value) && Object.keys(value).every(key => key === 'decision' || key === 'task_id')) {
     const { decision, task_id } = value;
     if (decision === 'unique' && task_id === null) return { decision };
-    const note = typeof task_id === 'number' ? notes.find(item => String(item.id) === String(task_id)) : undefined;
+    const note = Number.isSafeInteger(task_id) ? notes.find(item => String(item.id) === String(task_id)) : undefined;
     if ((decision === 'duplicate' || decision === 'overlap') && note) return { decision, note };
   }
   throw new Error('Invalid answer.');
 }
 export async function askDecisionModel(model: string, text: string, related: bigint[], notes: OpenNote[]): Promise<Verdict> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
+  // One deadline for the lookup, the probes and the answer.
+  const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(TIMEOUT_MS)]);
   const input = jsonStringify({ new_task: text, related_ids: related, open_tasks: notes });
-  if (url !== undefined && await isLocal(new URL(url).hostname)) return parseVerdict(await askLocal(url, id, input), notes);
+  if (url !== undefined && await isLocal(new URL(url).hostname)) return parseVerdict(await askLocal(url, id, input, signal), notes);
   const pi = findExecutable('pi');
   if (!pi) throw new Error('Pi is not on PATH.');
   const env = { ...process.env };
@@ -104,7 +108,7 @@ export async function askDecisionModel(model: string, text: string, related: big
   // Name the provider apart: "provider/id" could match another provider's model once this one is gone, and send it the text.
   const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', 'off', '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', PROMPT, '--append-system-prompt', ''],
-  { cwd: '/', env, timeout: TIMEOUT_MS, killSignal: 'SIGKILL', signal: cancellationSignal });
+  { cwd: '/', env, killSignal: 'SIGKILL', signal });
   const [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]);
   return parseVerdict(stdout, notes);
 }
