@@ -436,7 +436,7 @@ try {
     assert.equal(await reply.inputValue(),'Lin');
     assert.equal(await details.locator('.controls button.primary').count(),1);
     // Another question keeps the text, but sends it only after an edit.
-    worker(follow,'work'); worker(follow,'needs-input','Which distribution?');
+    call('agent_action',{id:follow,revision:task(follow).updated_at,action:'reply',message:'Answered elsewhere'}); worker(follow,'needs-input','Which distribution?');
     await details.getByText('Which distribution?').waitFor(); await details.getByText('The question changed since you began writing',{exact:false}).waitFor();
     assert.equal(await reply.inputValue(),'Lin'); assert.ok(await send.isDisabled());
     await reply.press('Control+Enter'); assert.equal(task(follow).agent_status,'needs_input');
