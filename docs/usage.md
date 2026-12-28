@@ -375,7 +375,7 @@ from Electron, Pi or the CLI, makes the next step ready, and Electron
 its report is accepted. The CLI alone starts nothing: tasks that become ready
 while Electron is closed start when it next opens.
 
-Chains are saved through the backend bridge (backend 0.85.0+); there is no editor yet:
+Chains are saved through the backend bridge (backend 0.86.0+); there is no editor yet:
 
 - `save_chain` with `steps` (at least two lists of task IDs) creates a chain and
   returns its ID as `chain`; adding that `chain` replaces its steps. Saving starts nothing.
@@ -675,7 +675,7 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 17 requires CLI 0.85.0+, Electron 0.136.0+ and pi-note 0.126.0+. Older clients cannot open the upgraded database.
+- Schema 17 requires CLI 0.86.0+, Electron 0.136.0+ and pi-note 0.127.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
 - The first database open upgrades schemas 1–9 and 11–16 to **17** atomically, keeping note
