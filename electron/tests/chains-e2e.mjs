@@ -62,10 +62,17 @@ try {
   await closeApp(app); app = undefined;
   for (const id of [left,right,folderless]) cli('done',String(id));
   assert.equal(state(last),'active');
+  // It starts with its own launch options, following the global ones it leaves unset.
+  const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json'), created = call('snapshot',{view:'active'}).notes.find(note=>note.id===last).created_at;
+  await writeFile(stateFile,JSON.stringify({ ...JSON.parse(await readFile(stateFile,'utf8')), launchModel:'example/global', launchThinking:'low', childModel:'example/child', kittyLaunchOptions:false,
+    taskLaunch:{ [last]:{ created, options:{ launchThinking:'high', childModel:null } } } }));
   ({ app, page } = await launch());
   await until(async()=>state(last)==='in_progress','The last step starts after a restart');
   await new Promise(r=>setTimeout(r,2500));
   assert.deepEqual(await launched(),[left,right,last],'Each task starts once');
+  const own = (await readFile(kittyLog,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch')).at(-1);
+  assert.deepEqual(own.slice(-4),[':--model',':example/global',':--thinking',':high']);
+  assert.ok(!own.some(arg=>arg.includes('PI_CHILD_LAUNCH')),'None turns the global Pi Child model off');
   await page.getByText('Started in Kitty: Last').waitFor();
   await page.getByRole('button',{name:'Dismiss notice'}).click();
   cli('done',String(last));

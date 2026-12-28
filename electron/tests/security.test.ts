@@ -178,6 +178,10 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const clearedLaunch of [{}, recent, { launchThinking: 'high' }]) assert.ok(validState({ ...initialState(), clearedLaunch }));
   for (const clearedLaunch of [null, [], { launchThinking: 'bad' }, { kittyStartCommand: '/go' }, { ...recent, extra: true }])
     assert.ok(!validState({ ...initialState(), clearedLaunch }));
+  const own = (options: object) => ({ ...initialState(), taskLaunch: { 7: { created: 'now', options } }, edits: { 7: { text: 'x', revision: 'r', pendingLaunch: options } } });
+  for (const options of [{}, recent, { ...workers, launchThinking: null, kittyStartCommand: null }]) assert.ok(validState(own(options)));
+  for (const options of [{ launchThinking: 'bad' }, { launchModel: '' }, { extra: null }]) assert.ok(!validState(own(options)));
+  for (const taskLaunch of [null, [], { x: { created: '', options: {} } }, { 7: {} }]) assert.ok(!validState({ ...initialState(), taskLaunch }));
   for (const kittyStartCommand of [null, false, '', '/go', 'go arg', 'x'.repeat(129)])
     assert.ok(!validState({ ...initialState(), kittyStartCommand }));
   assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}', kittyDuplicateOpen: true, kittyLaunchOptions: true }));
@@ -235,8 +239,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'kitty' ? ['kitty', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'kitty' ? ['kitty', 'launch', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -396,7 +400,7 @@ test('queued tasks inherit the old active layout once, including styles and hidd
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','start','done','kitty','link','resume','delegate','copy','duplicate','export','preview','archive']);
+  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','start','done','kitty','launch','link','resume','delegate','copy','duplicate','export','preview','archive']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','assigned','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
@@ -426,7 +430,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const custom = [{ id: 'a1' }] as CustomAction[];
   for (const state of TASK_ACTION_STATES) {
     assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state).slice(0, -1), 'custom:a1', 'archive'], 'Archive stays last');
-    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order.flatMap(id => id === 'kitty' ? ['kitty', 'link'] : [id]));
+    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order.flatMap(id => id === 'kitty' ? ['kitty', 'launch', 'link'] : [id]));
   }
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
