@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.94.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.94.1', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -406,7 +406,7 @@ test('snapshot names the last Pi session of started tasks with no live one', asy
   row('two', 2, 1, 2147483647);
   assert.equal(await lost(), undefined, 'a second process ending leaves the first');
   row('one', Date.now() + 60_000, 0);
-  LocalStore.openTask(paths.database, 'two', file, null);
+  LocalStore.openTask(paths.database, 'two', file, undefined);
   assert.equal(await lost(), 'one', 'closing an idle session is not using it');
   store.transition(id, 'reset');
   assert.equal(await lost(), undefined);

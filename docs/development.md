@@ -122,6 +122,10 @@ agent instructions.
 [Duplicate check](../eval/README.md#duplicate-check) measures the decision model.
 Run `node eval/duplicates.ts fixtures` after changing its request or cases.
 
+[Task summaries](../eval/README.md#task-summaries) measures the summary model.
+Run `node eval/summaries.ts fixtures` after changing `backend/src/task-summary.ts`,
+`eval/shared.ts` or its cases.
+
 ### macOS
 
 On 2026-12-24, [three isolated macos-26 runners](https://github.com/kvidzibo/pinote/actions/runs/51473655665)

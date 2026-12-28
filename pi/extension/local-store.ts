@@ -214,19 +214,29 @@ export class LocalStore {
 
   close() { this.db.close(); }
 
-  // Record the one task this process has open in a Pi session; null when it has none.
-  // Whatever else the process had open, in this or an earlier session, is closed.
+  // Record the one task this process has open in a Pi session; null when it has none, undefined when the
+  // session closes. `open`: 1 with the task selected, 2 with the session still open without it, 0 closed.
+  // Everything in this process's other sessions is closed.
   // Several processes can have the same session open. `used` is the last turn or selection, not the close.
-  static openTask(database: string, session: string, file: string, task: number | null) {
-    const store = LocalStore.open(database, task !== null);
+  static openTask(database: string, session: string, file: string, task: number | null | undefined) {
+    const store = LocalStore.open(database, typeof task === 'number');
     if (!store) return;
     try {
       store.write(() => {
-        store.db.prepare('UPDATE task_sessions SET open=0 WHERE pid=? AND NOT (session=? AND task_id IS ?)').run(process.pid, session, task);
-        if (task === null) return;
+        store.db.prepare('UPDATE task_sessions SET open=CASE WHEN session=? THEN 2 ELSE 0 END WHERE pid=? AND NOT (session=? AND task_id IS ?)')
+          .run(task === undefined ? null : session, process.pid, session, task ?? null);
+        if (task === undefined) return;
+        const identity = processIdentity(process.pid) ?? null;
+        if (task === null) {
+          // A session reopened without a task has no row for this process yet: its earlier tasks must still see it open.
+          store.db.prepare(`INSERT OR REPLACE INTO task_sessions SELECT task_id,session,?,?,?,2,MAX(used)
+            FROM task_sessions WHERE session=? GROUP BY task_id`).run(file, process.pid, identity, session);
+          store.db.prepare('DELETE FROM task_sessions WHERE session=? AND open=0').run(session);
+          return;
+        }
         store.db.prepare('DELETE FROM task_sessions WHERE task_id=? AND session=? AND (open=0 OR pid=?)').run(task, session, process.pid);
         store.db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,1,?)')
-          .run(task, session, file, process.pid, processIdentity(process.pid) ?? null, Date.now());
+          .run(task, session, file, process.pid, identity, Date.now());
       }, true);
     } finally { store.close(); }
   }
@@ -294,25 +304,29 @@ export class LocalStore {
 
   // Started tasks whose recorded Pi sessions are all gone, with the most recently used
   // one Pi can reopen: it saves no file before the first reply. Tasks never opened in a
-  // tracked session are unknown, not lost.
-  static lostSessions(database: string, tasks: bigint[]) {
-    if (!tasks.length) return;
+  // tracked session are unknown, not lost. `liveSessions` names those a running Pi still has
+  // open without the task: resuming one makes a second writer.
+  static lostSessions(database: string, tasks: bigint[]): { lostSessions?: Record<string, string>; liveSessions?: string[] } {
+    if (!tasks.length) return {};
     try {
       const path = LocalStore.path(database, false);
-      if (!path) return;
+      if (!path) return {};
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
         const read = db.prepare('SELECT session,file,pid,identity,open FROM task_sessions WHERE task_id=? ORDER BY used DESC');
-        const lost: Record<string, string> = {};
+        const holders = db.prepare('SELECT pid,identity FROM task_sessions WHERE session=? AND open>0');
+        const lost: Record<string, string> = {}, live = new Set<string>();
         for (const id of tasks) {
           const rows = read.all(id);
-          if (rows.some(row => row.open && !dead(Number(row.pid), row.identity))) continue;
+          if (rows.some(row => row.open === 1 && !dead(Number(row.pid), row.identity))) continue;
           const last = rows.find(row => existsSync(String(row.file)));
-          if (last) lost[String(id)] = String(last.session);
+          if (!last) continue;
+          lost[String(id)] = String(last.session);
+          if (holders.all(last.session).some(row => !dead(Number(row.pid), row.identity))) live.add(String(last.session));
         }
-        return Object.keys(lost).length ? lost : undefined;
+        return { ...(Object.keys(lost).length ? { lostSessions: lost } : {}), ...(live.size ? { liveSessions: [...live] } : {}) };
       } finally { db.close(); }
-    } catch { /* An unavailable or older local store must not block the task list. */ }
+    } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
   private write<T>(fn: () => T, immediate = false): T {
