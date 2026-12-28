@@ -183,6 +183,10 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     assert.ok(!validState({ ...initialState(), launchModel }));
   for (const launchThinking of [null, false, '', 'highest', 'high\n'])
     assert.ok(!validState({ ...initialState(), launchThinking }));
+  const workers = { childModel: 'a/large', childThinking: 'high', lightModel: 'a/small', lightThinking: 'low' };
+  assert.ok(validState({ ...initialState(), ...workers, clearedLaunch: workers }));
+  for (const bad of [{ childModel: 'x' }, { lightModel: null }, { childThinking: 'highest' }, { lightThinking: '' }])
+    assert.ok(!validState({ ...initialState(), ...bad }));
   assert.ok(validState({ ...initialState(), kittyStartCommand: 'test.私' }));
   const recent = { kittyStartCommand: 'go', launchModel: 'example/org/model', launchThinking: 'off' };
   assert.ok(validState({ ...initialState(), launchHistory: [recent, { kittyStartCommand: 'test' }, { launchModel: 'other/x' }] }));

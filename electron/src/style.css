@@ -244,6 +244,13 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #launch-options.chosen, #add-start:has(+ #launch-options.chosen), #add-start + #launch-options.chosen, .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .launch-row { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; border-color: #4b5563; }
 .launch-row.chosen { background: #354c6b; border-color: #89b4fa; }
+.launch-workers { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; border-top: 1px solid #4b5563; padding-top: 8px; }
+.launch-workers > .tag-hint { grid-column: 1 / -1; }
+.launch-workers .launch-row { gap: 6px; }
+.launch-workers .launch-value { text-align: left; }
+.launch-worker { display: flex; align-items: center; gap: 9px; padding: 0 8px; }
+.launch-worker::before { content: ''; width: 16px; height: 16px; background: #b6bfce; mask: url(icons/pi-child-standard.svg) center / contain no-repeat; }
+.launch-worker.light::before { mask-image: url(icons/pi-child-light.svg); }
 .launch-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: #b6bfce; }
 /* Green while Enter starts the task at once: the button and the editor. */
 #add-start[aria-pressed="true"], #add-start[aria-pressed="true"]:has(+ #launch-options), #add-start[aria-pressed="true"] + #launch-options { background: #2c4a38; border-color: #a6e3a1; }

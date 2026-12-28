@@ -1,5 +1,5 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
-import type { LaunchOptions } from '../../backend/src/launch.ts';
+import type { LaunchOptions, ChildWorkerOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { TaskCosts } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -54,7 +54,7 @@ export type Operations = {
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
+  kitty: { params: ActionParams & ChildWorkerOptions & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -305,7 +305,7 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
-export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
+export type LaunchSelection = LaunchOptions & ChildWorkerOptions & { kittyStartCommand?: string };
 export const LAUNCH_HISTORY_LIMIT = 100;
 export type UIState = LaunchSelection & {
   launchHistory?: LaunchSelection[];

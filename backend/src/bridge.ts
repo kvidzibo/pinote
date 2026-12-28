@@ -9,7 +9,7 @@ import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonSt
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
-import { validLaunchModel, validLaunchThinking } from './launch.ts';
+import { childLaunch, validLaunchModel, validLaunchThinking } from './launch.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty } from './kitty.ts';
 // Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
@@ -85,7 +85,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume', 'childModel', 'childThinking', 'lightModel', 'lightThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
@@ -101,8 +101,8 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'piLaunch') { if (v !== true) invalid(); }
-    else if (key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
-    else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
+    else if (key === 'launchModel' || key === 'childModel' || key === 'lightModel') { if (!validLaunchModel(v)) invalid(); }
+    else if (key === 'launchThinking' || key === 'childThinking' || key === 'lightThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
     else if (key === 'assign' || key === 'handoff' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && op !== 'template_uses' && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
@@ -341,7 +341,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         const directory = validate_directory(p.directory);
         try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory, p),
           // A managed task stays with its worker: only its own session can restore it.
-          p.handoff && !(p.resume && note.agent_status !== null), { live: p.live, startCommand: p.startCommand, resume: p.resume }); }
+          p.handoff && !(p.resume && note.agent_status !== null), { live: p.live, startCommand: p.startCommand, resume: p.resume, children: childLaunch(p) }); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.
           if (error instanceof NoteError) throw error;
