@@ -217,6 +217,31 @@ test('Resume in Kitty selects its task only in the resumed session, without a tu
   assert.equal((await resume(resumed.entries, request())).selection().selectedId, task.id);
 });
 
+test('agent runs on an ordinary task record their time and cost, without waiting time or another task', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Measured', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
+  const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
+  const spend = (total: number) => client.entries.push({ type: 'message', message: { role: 'assistant', usage: { totalTokens: 10, cost: { total } } } });
+  const runs = () => LocalStore.taskRuns(database, [BigInt(task.id), BigInt(other.id)]) ?? {};
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
+  spend(9);
+  await fire('agent_start');
+  assert.equal(runs()[task.id].running, now);
+  now += 5000; spend(0.25);
+  await fire('agent_start'); // A retry or queued follow-up continues the same run.
+  now += 1000; await fire('agent_settled');
+  now += 60_000; await fire('agent_start');
+  now += 2000; spend(0.5); await client.choose('Clear'); await client.choose('Other');
+  now += 3000; spend(1); await fire('agent_settled');
+  assert.deepEqual(runs(), {
+    [task.id]: { worked: 8000, running: null, finished: 1_068_000, usd: 0.75, partial: false, pending: true },
+    [other.id]: { worked: 3000, running: null, finished: 1_071_000, usd: 1, partial: false, pending: true },
+  });
+});
+
 test('the desktop learns which started tasks lost every Pi session, until one is resumed', async t => {
   const { cli, temp, open } = kittySession(t);
   const { Store } = await import('../../backend/src/store.ts');

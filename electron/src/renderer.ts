@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -1047,8 +1047,13 @@ function configurePi(modal: Pane): void {
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
   // Agent tasks: Electron-only state too, which the CLI reads.
   const detect = settingSwitch(), modelName = el('span', undefined, 'launch-value');
-  let model: string | undefined;
+  let model: string | undefined, summary: string | undefined;
+  const summaries = settingSwitch(), summaryName = el('span', undefined, 'launch-value');
   const showModel = () => { modelName.textContent = model ?? 'None'; modelRow.title = modelRow.ariaLabel = `Decision model: ${model ?? 'None'}`; };
+  const showSummary = () => { summaryName.textContent = summary ?? 'Same as decision model'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent; };
+  const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }, 'Same as decision model'));
+  summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
+  summaries.addEventListener('change', () => { update(); modal.edited(true); });
   const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes.', picked => { model = picked; showModel(); update(); modal.edited(true); }));
   modelRow.className = 'launch-row'; modelRow.setAttribute('aria-haspopup', 'dialog'); modelRow.append(modelName, el('span', '▾', 'tag-chevron'));
   detect.addEventListener('change', () => { update(); modal.edited(true); });
@@ -1131,7 +1136,9 @@ function configurePi(modal: Pane): void {
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
     settingRow('Automatic duplicate detection', detect, 'When an agent adds a task, the decision model compares it with the open notes. Off, or without a model, the agent compares them itself.'),
-    settingRow('Decision model', modelRow, 'A hosted model receives the new task’s text and the open tasks’ titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
+    settingRow('Decision model', modelRow, 'A hosted model receives the new task’s text and the open tasks’ titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.'),
+    settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary or decision model.'),
+    settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. The decision model’s limits apply.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -1159,14 +1166,14 @@ function configurePi(modal: Pane): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
-    name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = detect.disabled = modelRow.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = detect.disabled = modelRow.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
     const failed = failure || loadFailure;
     modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || detect.checked !== !!state.duplicateDetection || model !== state.decisionModel || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || detect.checked !== !!state.duplicateDetection || model !== state.decisionModel || summaries.checked !== (state.taskSummaries !== false) || summary !== state.summaryModel || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1175,7 +1182,7 @@ function configurePi(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; detect.checked = !!state.duplicateDetection; model = state.decisionModel; showModel(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; detect.checked = !!state.duplicateDetection; model = state.decisionModel; showModel(); summaries.checked = state.taskSummaries !== false; summary = state.summaryModel; showSummary(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1208,13 +1215,13 @@ function configurePi(modal: Pane): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
-    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked, nextDetect = detect.checked || undefined, nextModel = model;
+    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked, nextDetect = detect.checked || undefined, nextModel = model, nextSummaries = summaries.checked ? undefined : false, nextSummary = summary;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
-      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextOptions !== state.kittyLaunchOptions || nextEnter !== !!state.enterStarts || nextDetect !== state.duplicateDetection || nextModel !== state.decisionModel) {
-        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts, state.duplicateDetection, state.decisionModel] as const;
-        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.kittyLaunchOptions = nextOptions; state.enterStarts = nextEnter; state.duplicateDetection = nextDetect; state.decisionModel = nextModel;
-        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts, state.duplicateDetection, state.decisionModel] = previous; throw error; }
+      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextOptions !== state.kittyLaunchOptions || nextEnter !== !!state.enterStarts || nextDetect !== state.duplicateDetection || nextModel !== state.decisionModel || nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel) {
+        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts, state.duplicateDetection, state.decisionModel, state.taskSummaries, state.summaryModel] as const;
+        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.kittyLaunchOptions = nextOptions; state.enterStarts = nextEnter; state.duplicateDetection = nextDetect; state.decisionModel = nextModel; state.taskSummaries = nextSummaries; state.summaryModel = nextSummary;
+        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts, state.duplicateDetection, state.decisionModel, state.taskSummaries, state.summaryModel] = previous; throw error; }
         finally { renderToolbar(); }
       }
       // Only changed values rewrite the file shared with Pi.
@@ -2130,6 +2137,41 @@ function taskTotal(panel: HTMLElement) {
   return { box, update };
 }
 
+const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000));
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':'); };
+/** Agent time on an ordinary task, without the time it waited for the user. */
+function workTime(run: TaskRun): { text: string; description: string } {
+  const time = duration(run.worked + (run.running === null ? 0 : Date.now() - run.running));
+  if (run.running !== null || run.finished === null) return { text: time, description: 'Agent working: ' + time };
+  const at = new Date(run.finished), today = at.toDateString() === new Date().toDateString();
+  return { text: time + ' · finished ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString()),
+    description: 'Agent worked ' + time + ', finished ' + at.toLocaleString() };
+}
+const summaryModel = () => state.taskSummaries === false ? undefined : state.summaryModel ?? state.decisionModel;
+/** Tasks being summarized, and the finish time of the runs last tried: only new work or Retry asks again. */
+const summarizing = new Set<number>(), summaryTried = new Map<number, number>(), summaryFailed = new Set<number>();
+async function summarizeTask(id: number, finished: number, retry = false): Promise<void> {
+  const model = summaryModel();
+  if (!model || readonly || closing || summarizing.has(id) || !retry && summaryTried.get(id) === finished) return;
+  summaryTried.set(id, finished); summaryFailed.delete(id); summarizing.add(id);
+  let ok = false;
+  try { ok = (await api.summarize(id, model)).ok; } catch { /* Shown as a failed summary. */ }
+  finally { summarizing.delete(id); }
+  if (!ok) summaryFailed.add(id);
+  await refreshAfterWrite();
+}
+/** Summarizes work that has settled since the last summary, and shows how that goes. */
+function summaryStatus(id: number, run: TaskRun | undefined): HTMLElement | undefined {
+  const finished = run?.pending && run.running === null ? run.finished : null;
+  if (finished === null || !summaryModel()) return;
+  void summarizeTask(id, finished);
+  if (summarizing.has(id)) return el('p', 'Summarizing…', 'summary-status');
+  if (!summaryFailed.has(id)) return;
+  const line = el('p', 'Could not summarize the latest work. ', 'summary-status');
+  line.append(button('refresh', 'Retry summary', () => { const done = summarizeTask(id, finished, true); for (const layer of [...layers]) layer.update?.(); return done; }));
+  return line;
+}
+
 function reviewMetrics(panel: HTMLElement) {
   const row = el('div', undefined, 'review-metrics');
   const metric = (name: string) => {
@@ -2147,16 +2189,22 @@ function reviewMetrics(panel: HTMLElement) {
     };
   };
   const clock = metric('run-time'), light = metric('light'), standard = metric('standard');
-  const review = metric('review-round'), price = taskTotal(panel);
+  const spent = metric('run-cost'), review = metric('review-round'), price = taskTotal(panel);
   row.append(price.box);
-  function update(id: number, run?: AgentRun) {
+  function update(id: number, run?: AgentRun, work?: TaskRun) {
     price.update(id, run?.usage);
-    row.classList.toggle('no-run', !run); row.hidden = !run && price.box.hidden;
-    if (!run) return;
+    row.classList.toggle('no-run', !run && !work); row.hidden = !run && !work && price.box.hidden;
+    const cost = !run && work && work.usd !== null ? costAmount(work.usd, work.partial, true) : undefined;
+    spent(cost, 'Estimated agent cost: ' + cost);
+    if (!run) {
+      if (!work) return;
+      const { text, description } = workTime(work);
+      clock(text, description, work.running === null ? 'final' : 'live');
+      for (const metric of [light, standard, review]) metric(undefined);
+      return;
+    }
     const { started, finished, usage } = run;
-    const seconds = Math.max(0, Math.floor(((finished ?? Date.now()) - started) / 1000));
-    const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-      .map(n => String(n).padStart(2, '0')).join(':');
+    const time = duration((finished ?? Date.now()) - started);
     clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
     light(usage?.light == null ? undefined : String(usage.light), 'Pi Child · Light: ' + usage?.light);
     standard(usage?.standard == null ? undefined : String(usage.standard), 'Pi Child: ' + usage?.standard);
@@ -2186,12 +2234,12 @@ function openReview(initial: Task, trigger: string): void {
   const metrics = reviewMetrics(page.panel);
   header.replaceChildren(back, title, el('span', '#' + id), tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
-  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), taskText = el('div');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
   // The box stays mounted between the report and the task: a live update must not take its focus.
-  reportBody.append(summary, reply.box, taskText);
+  reportBody.append(progress, summary, reply.box, taskText);
   // The body repeats a plain first line only when the header truncates it.
   function fitTitle() {
     const task = taskText.querySelector<HTMLElement>('.review-task'), first = task?.firstElementChild as HTMLElement | null | undefined;
@@ -2228,8 +2276,10 @@ function openReview(initial: Task, trigger: string): void {
     const markdown = active?.config.markdownPreview !== false;
     // The regular snapshot tick advances the clock without replacing the
     // report, its text selection, scroll position or focused controls.
-    const run = active?.agentRuns?.[id];
-    metrics.update(id, run);
+    const work = active?.taskRuns?.[id];
+    metrics.update(id, active?.agentRuns?.[id], work);
+    const status = summaryStatus(id, work);
+    if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, busyTasks.has(id)]);
     if (key !== rendered) {
       rendered = key; painted = '';
@@ -4339,16 +4389,16 @@ function templatesMenu(): void {
   });
 }
 /** Pi's models with a search; None picks undefined. */
-function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void): void {
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, none = 'None'): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
   menu.panel.append(search, list, el('p', hint, 'tag-hint'));
   let names: string[] | null | undefined;
   const add = (name?: string) => {
-    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? 'None', () => { menu.close(); pick(name); });
+    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? none, () => { menu.close(); pick(name); });
     b.className = name === chosen ? 'tag-choice chosen' : 'tag-choice'; b.setAttribute('aria-pressed', String(name === chosen));
-    b.append(el('span', name ?? 'None')); list.append(b);
+    b.append(el('span', name ?? none)); list.append(b);
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();
@@ -5027,7 +5077,9 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
     const markdown = active?.config.markdownPreview !== false;
     const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
-    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
+    const runs = (view === 'later' ? active : snapshot)?.taskRuns;
+    const statuses = new Map([...expanded].map(id => [id, summaryStatus(id, runs?.[id])]));
+    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
     if (signature === nextKey) return; signature = nextKey;
     const top = list.scrollTop; list.replaceChildren();
     for (const task of notes) {
@@ -5046,7 +5098,11 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
+        const run = runs?.[task.id], status = statuses.get(task.id);
+        if (run) body.append(el('p', workTime(run).description + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
+        if (status) body.append(status);
+        row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
@@ -5099,6 +5155,11 @@ async function poll(): Promise<void> {
     for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
+    // Work on a task completed anywhere is summarized while the conversation is at hand; the backend skips deleted tasks.
+    if (old?.taskRuns) for (const task of old.notes) {
+      const run = old.taskRuns[task.id];
+      if (run && !next.notes.some(n => n.id === task.id) && (run.pending || run.running !== null)) void summarizeTask(task.id, run.finished ?? 0, true);
+    }
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation.

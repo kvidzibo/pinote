@@ -338,6 +338,38 @@ for (const status of ['working','needs_input']) test(`desktop force complete rel
   assert.equal((await force()).error.code, 'invalid');
 });
 
+test('a separate model summarizes settled ordinary work once, without tool output', async t => {
+  const store = new Store(paths.database);
+  t.after(() => store.close());
+  const id = store.add('Fix the build'), file = join(root, 'session.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked');
+  const entry = (at: number, message: object) => JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message }) + '\n';
+  const says = (text: string, stopReason = 'stop') => ({ role: 'assistant', stopReason, content: [{ type: 'text', text }] });
+  writeFileSync(file, entry(500, says('Earlier task')) + entry(1000, { role: 'user', content: 'Please fix it' }) + entry(1100, says('Looking', 'toolUse')) +
+    entry(1200, { role: 'toolResult', content: [{ type: 'text', text: 'secret output' }] }) + entry(1500, says('Fixed. Tests pass.')));
+  mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
+  const answer = (script: string) => writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\n" + script + '\n', { mode: 0o700 });
+  const run = { id: 'one', task: Number(id), file, started: 1000, finished: 2000, usd: 0.1 };
+  LocalStore.recordRun(paths.database, run);
+  const pending = async () => (await call('snapshot', { view: 'active' })).taskRuns[String(id)].pending;
+  const summarize = () => respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths), revision = store.get(id).updated_at;
+  answer('exit 1');
+  assert.equal((await summarize()).ok, false);
+  assert.ok(await pending(), 'A failure can be retried');
+  answer("printf 'Build fixed.\\n\\nVerification: tests pass\\n'");
+  assert.deepEqual((await summarize()).result, { changed: true });
+  assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')), { task: 'Fix the build', fields: {},
+    conversation: [{ from: 'person', text: 'Please fix it' }, { from: 'agent', text: 'Fixed. Tests pass.' }] });
+  assert.deepEqual([store.get(id).agent_report, store.get(id).updated_at], ['Build fixed.\n\nVerification: tests pass', revision]);
+  assert.equal(await pending(), false);
+  rmSync(asked);
+  assert.deepEqual((await summarize()).result, { changed: false });
+  assert.ok(!existsSync(asked), 'Nothing new to summarize');
+  LocalStore.recordRun(paths.database, { ...run, id: 'two', started: 3000, finished: 4000 });
+  assert.ok(await pending());
+  store.agentAction(id, 'assign', revision);
+  assert.deepEqual((await summarize()).result, { changed: false }, 'Delegated work reports for itself');
+});
+
 test('snapshot names the last Pi session of started tasks with no live one', async t => {
   const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!, db = new DatabaseSync(paths.database + '.local.db');
   t.after(() => { db.close(); local.close(); store.close(); });

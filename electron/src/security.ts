@@ -82,7 +82,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
-  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},
+  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, summarize: { id, model: validLaunchModel },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
@@ -166,7 +166,7 @@ function validLaunchSelection(value: Record<string, unknown>) {
 const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> => record(value) && validLaunchSelection(value) &&
   Object.keys(value).every(k => ['kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions)].includes(k));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','duplicateDetection','decisionModel','kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions),'launchHistory','clearedLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','duplicateDetection','decisionModel','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions),'launchHistory','clearedLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -190,6 +190,8 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'kittyLaunchOptions') && typeof value.kittyLaunchOptions !== 'boolean') return false;
   if (Object.hasOwn(value, 'duplicateDetection') && typeof value.duplicateDetection !== 'boolean') return false;
   if (Object.hasOwn(value, 'decisionModel') && !validLaunchModel(value.decisionModel)) return false;
+  if (Object.hasOwn(value, 'taskSummaries') && typeof value.taskSummaries !== 'boolean') return false;
+  if (Object.hasOwn(value, 'summaryModel') && !validLaunchModel(value.summaryModel)) return false;
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;
   if (Object.hasOwn(value, 'exportFolder') && (typeof value.exportFolder !== 'string' || !validTagBaseFolder(value.exportFolder))) return false;
   if (Object.hasOwn(value, 'settingsTab') && !(SETTINGS_TABS as readonly unknown[]).includes(value.settingsTab)) return false;
@@ -283,6 +285,11 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
+    if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
+      !Object.entries(result.taskRuns).every(([key, run]) => id(Number(key)) && String(Number(key)) === key &&
+        exact(run, ['worked','running','finished','usd','partial','pending']) && count(run.worked) &&
+        (run.running === null || count(run.running)) && (run.finished === null || count(run.finished)) &&
+        workerCost(run.usd) && typeof run.partial === 'boolean' && typeof run.pending === 'boolean'))) return false;
     if (result.agentRuns !== undefined) {
       if (!record(result.agentRuns)) return false;
       const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));

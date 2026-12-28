@@ -221,6 +221,7 @@ async function boot() {
   const bundle = join(bundles, 'bridge.mjs');
   const command = backendCommand(bundle);
   const backend = new Backend(command.executable, process.env, command.args);
+  const summaries = new Backend(command.executable, process.env, command.args);
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
@@ -533,7 +534,7 @@ async function boot() {
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'summarize' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -692,6 +693,8 @@ async function boot() {
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
     'pi-models': () => piModels(),
+    summarize: (_event, id: unknown, model: unknown) => readonly || state.warning || closing || exiting
+      ? { protocol: 1, ok: false, error: { code: 'invalid', message: 'Summaries are unavailable.' } } : summaries.call('summarize', { id, model }),
     'launch-history': () => state.launchHistory ?? [],
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),

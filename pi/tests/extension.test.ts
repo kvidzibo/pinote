@@ -219,7 +219,7 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
     assert.equal(sent.length, 2, 'An idle refresh before agent_start cannot queue a second turn');
     idle = false;
     const before = rechecks.mock.callCount();
-    await handlers.get('agent_start')!({});
+    await handlers.get('agent_start')!({}, ctx);
     assert.equal(rechecks.mock.callCount(), before + 1, 'Starting a run rechecks its PRs');
     current.fieldNotifications = []; // The first turn resolves both failures or disables the watcher.
     idle = true;
