@@ -95,12 +95,15 @@ function parseVerdict(output: string, notes: OpenNote[]): Verdict {
   }
   throw new Error('Invalid answer.');
 }
-export async function askDecisionModel(model: string, text: string, related: bigint[], notes: OpenNote[]): Promise<Verdict> {
+/** Fills `trace` with the exact request and raw answer, also when the answer is unusable. */
+export async function askDecisionModel(model: string, text: string, related: bigint[], notes: OpenNote[], trace: Record<string, unknown> = {}): Promise<Verdict> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(TIMEOUT_MS)]);
-  const input = jsonStringify({ new_task: text, related_ids: related, open_tasks: notes });
-  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return parseVerdict(await askLocal(url, id, input, signal), notes);
+  const request = { new_task: text, related_ids: related, open_tasks: notes }, input = jsonStringify(request);
+  Object.assign(trace, { prompt: PROMPT, input: request });
+  const answer = (output: string) => { trace.response = output; return parseVerdict(output, notes); };
+  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return answer(await askLocal(url, id, input, signal));
   const pi = findExecutable('pi');
   if (!pi) throw new Error('Pi is not on PATH.');
   const env = { ...process.env };
@@ -111,5 +114,5 @@ export async function askDecisionModel(model: string, text: string, related: big
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', PROMPT, '--append-system-prompt', ''],
   { cwd: '/', env, killSignal: 'SIGKILL', signal });
   const [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]);
-  return parseVerdict(stdout, notes);
+  return answer(stdout);
 }

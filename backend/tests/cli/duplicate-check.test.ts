@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { askDecisionModel } from '../../src/duplicate-check.ts';
@@ -67,6 +67,29 @@ test('without a usable verdict the agent compares the open notes itself', t => {
   assert.ok(!existsSync(f.asked));
   rmSync(join(f.bin, 'pi')); f.settings({ duplicateDetection: true, decisionModel: 'hosted/small' }); listed('No Pi');
   assert.equal(f.count(), 3);
+});
+test('each decision is logged with its request, raw answer and outcome', t => {
+  const f = modelFixture(t), log = join(f.root, 'state/pinote/decisions.jsonl');
+  const last = () => JSON.parse(readFileSync(log, 'utf8').trimEnd().split('\n').at(-1)!);
+  const input = { new_task: 'Write a guide\n\nWith pictures', related_ids: [], open_tasks: [{ id: 1, tag: 'Docs', title: 'Fix backups' }] };
+  const overlap = '{"decision":"overlap","task_id":1}';
+  f.answer(overlap); f.cli(...create);
+  const { time, ms, prompt, ...found } = last();
+  assert.ok(Date.parse(time) && ms >= 0 && prompt.startsWith('You check whether'));
+  assert.deepEqual(found, { check: 'duplicate', session: 'worker', model: 'hosted/org/small', input, response: overlap,
+    verdict: { decision: 'overlap', note: input.open_tasks[0] }, outcome: 'overlap' });
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+  f.answer('no idea'); f.cli(...create);
+  assert.deepEqual([last().response, last().outcome, last().verdict], ['no idea', 'check_open_notes', undefined]); assert.ok(last().error);
+  f.answer('', 'echo "No API key" >&2; exit 1'); f.cli(...create);
+  assert.deepEqual([last().error, last().outcome], ['No API key', 'check_open_notes']);
+  f.answer('{"decision":"unique","task_id":null}'); f.ok(...create);
+  assert.deepEqual([last().outcome, last().created_id], ['created', 3]);
+  f.ok('add', '--checked', 'Anyway');
+  assert.deepEqual([last().checked, last().input.new_task, last().outcome, last().created_id], [true, 'Anyway', 'created', 4]);
+  const lines = () => readFileSync(log, 'utf8').split('\n').length, before = lines();
+  f.person('add', '--json', 'Mine'); assert.equal(lines(), before, 'Only agents are checked');
+  rmSync(log); mkdirSync(log); f.ok('add', '--checked', 'Unwritable log');
 });
 test('a local model is asked only while llama.cpp has it loaded', async t => {
   const f = modelFixture(t), saved = { ...process.env };
