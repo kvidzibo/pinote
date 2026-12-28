@@ -3,9 +3,9 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
-import { THINKING_LEVELS } from '../../backend/src/launch';
+import { SNAP_MODEL, THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -1054,7 +1054,7 @@ function configurePi(modal: Pane): void {
   const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }, 'Same as decision model'));
   summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
   summaries.addEventListener('change', () => { update(); modal.edited(true); });
-  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes.', picked => { model = picked; showModel(); update(); modal.edited(true); }));
+  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes. SubQ Snap needs SUBQ_API_KEY.', picked => { model = picked; showModel(); update(); modal.edited(true); }, 'None', true));
   modelRow.className = 'launch-row'; modelRow.setAttribute('aria-haspopup', 'dialog'); modelRow.append(modelName, el('span', '▾', 'tag-chevron'));
   detect.addEventListener('change', () => { update(); modal.edited(true); });
   // Pi: shared with Pi settings in pi-note.json.
@@ -1138,7 +1138,7 @@ function configurePi(modal: Pane): void {
     settingRow('Automatic duplicate detection', detect, 'When an agent adds a task, the decision model compares it with the open notes. Off, or without a model, the agent compares them itself.'),
     settingRow('Decision model', modelRow, 'A hosted model receives the new task’s text and the open tasks’ titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary or decision model.'),
-    settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. The decision model’s limits apply.')),
+    settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. The decision model’s limits apply. SubQ Snap can’t write summaries.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -2147,16 +2147,15 @@ function workTime(run: TaskRun): { text: string; description: string } {
   return { text: time + ' · finished ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString()),
     description: 'Agent worked ' + time + ', finished ' + at.toLocaleString() };
 }
-const summaryModel = () => state.taskSummaries === false ? undefined : state.summaryModel ?? state.decisionModel;
 /** Tasks being summarized, and the finish time of the runs last tried: only new work or Retry asks again. */
 const summarizing = new Set<number>(), summaryTried = new Map<number, number>(), summaryFailed = new Set<number>();
 let summaryTurn: Promise<unknown> = Promise.resolve();
 async function summarizeTask(id: number, finished: number, retry = false): Promise<void> {
-  if (!summaryModel() || readonly || closing || summarizing.has(id) || !retry && summaryTried.get(id) === finished) return;
+  if (!summaryModel(state) || readonly || closing || summarizing.has(id) || !retry && summaryTried.get(id) === finished) return;
   summaryTried.set(id, finished); summaryFailed.delete(id); summarizing.add(id);
   // One at a time, each with the settings at its turn: turning summaries off also stops the waiting ones.
   const turn = summaryTurn.then(async () => {
-    const reply = summaryModel() ? await api.summarize(id).catch(() => undefined) : { ok: true as const, result: { changed: false } };
+    const reply = summaryModel(state) ? await api.summarize(id).catch(() => undefined) : { ok: true as const, result: { changed: false } };
     // Skipped, for example while assigned: the work may still need its summary later.
     if (reply?.ok && !reply.result.changed) summaryTried.delete(id);
     return !!reply?.ok;
@@ -2170,7 +2169,7 @@ async function summarizeTask(id: number, finished: number, retry = false): Promi
 /** Summarizes work that has settled since the last summary, and shows how that goes. */
 function summaryStatus(id: number, run: TaskRun | undefined): HTMLElement | undefined {
   const finished = run?.pending && !run.running.length ? run.finished : null;
-  if (finished === null || !summaryModel()) return;
+  if (finished === null || !summaryModel(state)) return;
   void summarizeTask(id, finished);
   if (summarizing.has(id)) return el('p', 'Summarizing…', 'summary-status');
   if (!summaryFailed.has(id)) return;
@@ -4395,8 +4394,8 @@ function templatesMenu(): void {
     for (const [b, template] of rows) showUse(b, template);
   });
 }
-/** Pi's models with a search; None picks undefined. */
-function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, none = 'None'): void {
+/** Pi's models with a search, and SubQ Snap if it will do; None picks undefined. */
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, none = 'None', snap = false): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
@@ -4410,9 +4409,11 @@ function modelMenu(title: string, chosen: string | undefined, hint: string, pick
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();
     list.replaceChildren(); if (!query) add();
+    // Pi doesn't list decision models.
+    if (snap && SNAP_MODEL.includes(query)) add(SNAP_MODEL);
     if (!names) { list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty')); return; }
-    const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
-    matches.forEach(add); if (!matches.length) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
+    const matches = names.filter(name => name !== SNAP_MODEL && name.toLocaleLowerCase().includes(query));
+    matches.forEach(add); if (list.childElementCount === (query ? 0 : 1)) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
   };
   searchableList(search, list, draw);
   void api.piModels().then(found => { names = found; if (menu.panel.isConnected) draw(); });

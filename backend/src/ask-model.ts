@@ -42,9 +42,9 @@ async function isLocal(host: string, signal: AbortSignal): Promise<boolean> {
   const own = Object.values(networkInterfaces()).flatMap(items => items ?? []).map(item => item.address);
   return addresses.some(address => own.includes(address) || /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(address) || /^(::|f[cde])/i.test(address));
 }
-async function read(url: string, signal: AbortSignal, body?: object): Promise<unknown> {
+export async function read(url: string, signal: AbortSignal, body?: object, headers?: Record<string, string>): Promise<unknown> {
   const response = await fetch(url, { redirect: 'error', signal: body ? signal : AbortSignal.any([signal, AbortSignal.timeout(PROBE_MS)]),
-    ...body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: jsonStringify(body) } });
+    ...body && { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: jsonStringify(body) } });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }

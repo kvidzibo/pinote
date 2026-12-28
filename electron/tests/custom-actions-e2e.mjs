@@ -554,7 +554,8 @@ try {
     await until(async()=>!await detect.isDisabled(),'Agent task settings load');
     assert.equal(await detect.isChecked(),false); await detect.check();
     await kittyPane.getByRole('button',{name:'Decision model: None',exact:true}).click();
-    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('ASTRA');
+    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('SNAP');
+    await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'subq/subq-snap-1.3',exact:true}).waitFor(); await search.fill('ASTRA');
     await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     const chosen = kittyPane.getByRole('button',{name:'Decision model: example/org/astra',exact:true}); await chosen.waitFor();
     await page.keyboard.press('Control+s');
@@ -577,7 +578,7 @@ try {
     assert.equal(await details.locator('.run-cost').textContent(),'≈$0.123');
     await writeFile(join(root,'answer'),'Build fixed.\n\nVerification: tests pass\n');
     await retry.click(); await details.getByText('Build fixed.').waitFor();
-    assert.equal(await details.locator('.summary-status').count(),0);
+    await details.locator('.summary-status').waitFor({state:'detached'});
     await shot('ordinary-summary');
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
     const { id, updated_at: revision } = note('agent','get',String(worked.id));

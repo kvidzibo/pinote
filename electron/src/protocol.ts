@@ -1,5 +1,6 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { LaunchOptions, ChildWorkerOptions } from '../../backend/src/launch.ts';
+import { SNAP_MODEL } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -359,6 +360,9 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   }
   return undefined;
 }
+/** The model that writes summaries, unless they are off. SubQ Snap only picks from given options. */
+export const summaryModel = (state: UIState): string | undefined => state.taskSummaries === false ? undefined
+  : state.summaryModel ?? (state.decisionModel === SNAP_MODEL ? undefined : state.decisionModel);
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
 export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };

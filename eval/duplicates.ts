@@ -7,6 +7,7 @@ import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { cases as committed, few, many, type Answer, type Case, type Decision } from './duplicate-cases.ts';
+import { SNAP_MODEL } from '../backend/src/launch.ts';
 import { commit, extract, node, openOut, read, repo, save } from './shared.ts';
 
 type Variant = 'old' | 'new';
@@ -15,6 +16,8 @@ interface Reply { decision?: Decision; id?: number; error?: string; seconds: num
 interface Run extends Reply, Setting { case: string; rep: number; answer: string; cost: number; costKnown: boolean }
 interface Plan { refs: string[]; old: string; new: string; pi: string; cases: Case[] }
 
+/** USD per input token; output is free. https://docs.subq.ai/using-the-api/models/ */
+const SNAP_PRICE = 0.04 / 1e6;
 const localCases = join(import.meta.dirname, 'cases.local.json');
 const label = ({ model, thinking, variant }: Setting) => `${model}:${thinking} ${variant}`;
 const same = (a: Answer, b: Reply) => a[0] === b.decision && a[1] === b.id;
@@ -23,10 +26,10 @@ const same = (a: Answer, b: Reply) => a[0] === b.decision && a[1] === b.id;
 async function ask(version: string) {
   const { model, thinking, text, related, open } = await json(process.stdin) as Setting & Case;
   const { askDecisionModel } = await import(pathToFileURL(join(version, 'backend/src/duplicate-check.ts')).href);
-  const start = performance.now();
+  const start = performance.now(), trace: { response?: string; usage?: { input_tokens?: number } } = {};
   let reply: Omit<Reply, 'seconds'>;
   try {
-    const { decision, note } = await askDecisionModel(model, text, (related ?? []).map(BigInt), open.map(({ id, tag, title }) => ({ id: BigInt(id), tag, title })), {}, thinking);
+    const { decision, note } = await askDecisionModel(model, text, (related ?? []).map(BigInt), open.map(({ id, tag, title }) => ({ id: BigInt(id), tag, title })), trace, thinking);
     reply = { decision, id: note && Number(note.id) };
   } catch (error) {
     const { name, message, stderr } = error as Error & { stderr?: string };
@@ -34,7 +37,8 @@ async function ask(version: string) {
     reply = { error: name === 'AbortError' ? 'timeout' : (stderr?.trim() || message.split('\n')[0].slice(0, 200))
       .replace(/(?=[\w~+=-]*\d)(?=[\w~+=-]*[a-z])[\w~+=-]{20,}/gi, '[redacted]').slice(-500) };
   }
-  console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000 }));
+  // Snap is asked without Pi, so there is no session to read these from.
+  console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000, ...model === SNAP_MODEL && { answer: trace.response ?? '', tokens: trace.usage?.input_tokens } }));
 }
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -64,7 +68,12 @@ async function run(root: string, version: string, bin: string, { model, thinking
     env: { ...process.env, NODE_NO_WARNINGS: '1', PI_SKIP_VERSION_CHECK: '1', EVAL_SESSIONS: root, PATH: bin + delimiter + process.env.PATH, ...env },
   });
   child.stdin.end(JSON.stringify({ ...item, model, thinking }));
-  const reply = await json(child.stdout) as Reply;
+  const { answer, tokens, ...reply } = await json(child.stdout) as Reply & { answer?: string; tokens?: number };
+  if (model === SNAP_MODEL) {
+    const result = { model, thinking, variant, case: item.name, rep, ...reply, answer: answer ?? '', cost: (tokens ?? 0) * SNAP_PRICE, costKnown: tokens !== undefined };
+    save(join(root, 'run.json'), result);
+    return result;
+  }
   const { messages, thinking: used, cost, costKnown } = inspect(root);
   if (reply.decision && !messages.length) throw new Error(model + ' was asked without Pi. Local models are not supported.');
   // Older versions ignore the thinking level, and Pi lowers one the model lacks.
