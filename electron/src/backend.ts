@@ -7,9 +7,14 @@ export class Backend {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(readonly executable: string, private env: NodeJS.ProcessEnv = process.env, private args: string[] = []) {}
   idle() { return this.tail; }
+  /** A function supplies the parameters once the calls queued before this one have finished. */
   call(operation: Operation, params: unknown): Promise<Result<unknown>> {
-    if (!validParams(operation, params)) return Promise.resolve({ protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } });
-    const run = this.tail.then(() => this.run(operation, params));
+    const invalid: Result<unknown> = { protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } };
+    if (typeof params !== 'function' && !validParams(operation, params)) return Promise.resolve(invalid);
+    const run = this.tail.then(() => {
+      const current = typeof params === 'function' ? params() : params;
+      return current === params || validParams(operation, current) ? this.run(operation, current) : invalid;
+    });
     this.tail = run.catch(() => {});
     return run;
   }

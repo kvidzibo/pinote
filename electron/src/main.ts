@@ -490,12 +490,12 @@ async function boot() {
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Expansion stays in the backend, with the checked task revision.
   // Start in Kitty on an existing task uses the launch options only when Settings → Kitty says so.
-  const actionOptions = (action: CustomAction, fromComposer = false) => {
+  const actionOptions = (action: CustomAction, fromComposer = false, saved = state) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
-    const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || state.kittyLaunchOptions ? state : {};
+    const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || saved.kittyLaunchOptions ? saved : {};
     const startCommand = start && action.mode === 'kitty' && action.handoff ? kittyStartCommand : undefined;
     const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(launchModel || launchThinking);
-    const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? state.kittyStartPrompt;
+    const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? saved.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     return {
       command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
@@ -514,6 +514,13 @@ async function boot() {
     return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
       sessions: [...note.pi_sessions, ...(lost ? [lost] : [])] };
+  };
+  // Saved settings only: a proposed change that fails to save must not start anything.
+  const chainParams = (): Operations['chain_start']['params'] => {
+    const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
+    return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
+      handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }, false, saved), ...(action.tags && { tags: action.tags }),
+      ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
@@ -539,9 +546,8 @@ async function boot() {
           if (journaled) { uncertain = false; await persist(); }
           throw new Error('Live tasks unavailable.');
         }
-        // Read only now, after any write of the Later list queued before this one.
-        if (op === 'chain_start') params = { ...params as Operations['chain_start']['params'], later: Object.entries(state.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })) };
-        const response = await backend.call(op,params);
+        // Settings and the Later list can change while a chained start waits its turn.
+        const response = await backend.call(op,op === 'chain_start' ? chainParams : params);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
         if (journaled) {
@@ -571,11 +577,7 @@ async function boot() {
     chainWork = true; const failed: string[] = [];
     try {
       while (!closing && !exiting && !readonly && !state.warning && chainReady()) {
-        const action = state.customActions?.find(saved => saved.id === KITTY_ACTION.id) ?? KITTY_ACTION;
-        const response = await callBackend('chain_start', {
-          database, later: [], handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }), ...(action.tags && { tags: action.tags }),
-          ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }),
-        }) as Result<Operations['chain_start']['result']>;
+        const response = await callBackend('chain_start', chainParams()) as Result<Operations['chain_start']['result']>;
         if (!response.ok) {
           // Another client holds the lock only briefly. Anything else needs the user or time.
           if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
