@@ -61,6 +61,16 @@ async function decodePng(bytes: Buffer): Promise<void> {
   } catch { throw new NoteError('Could not decode the PNG image.'); }
 }
 
+// Skip metadata segments first: an embedded thumbnail has its own end marker.
+function jpegEnds(bytes: Buffer): boolean {
+  for (let i = 2; i + 4 <= bytes.length && bytes[i] === 0xff;) {
+    if (bytes[i + 1] === 0xff) { i++; continue; }
+    if (bytes[i + 1] === 0xda) return bytes.includes(Buffer.from([0xff, 0xd9]), i);
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  return false;
+}
+
 /** An ordinary image in any stored format, labelled by its file name. */
 export async function readImage(path: string): Promise<Preview> {
   checkCancelled();
@@ -68,7 +78,7 @@ export async function readImage(path: string): Promise<Preview> {
   // Only PNG has a decoder here; for the others, detect files cut short.
   if (mime === 'image/png') await decodePng(bytes);
   else if (mime === 'image/gif' ? bytes.at(-1) !== 0x3b
-    : mime === 'image/jpeg' ? !bytes.includes(Buffer.from([0xff, 0xd9]))
+    : mime === 'image/jpeg' ? !jpegEnds(bytes)
     : bytes.readUInt32LE(4) + 8 > bytes.length) throw new NoteError('The image file is incomplete.');
   const alt = parse(path).name.replace(/[\[\]\\`<\p{C}\p{Zl}\p{Zp}]/gu, ' ').trim() || 'Image';
   return { bytes, alt, attach: (text, hash) => attach(text, hash, alt, false) };
