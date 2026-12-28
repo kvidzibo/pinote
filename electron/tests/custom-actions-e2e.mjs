@@ -240,6 +240,10 @@ try {
   // Model, thinking and command share one menu beside Start in Kitty.
   const launchOptions = page.getByRole('button',{name:'Launch options',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
   assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
+  for (const half of ['#add-start','#launch-options']) {
+    await page.locator(half).hover();
+    assert.deepEqual(await page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).backgroundColor)),['rgb(55, 65, 81)','rgb(55, 65, 81)'],`Hovering ${half} highlights both halves`);
+  }
   await launchOptions.click();
   await launchModel.click();
   const models = page.getByRole('dialog',{name:'Launch model',exact:true});
@@ -257,6 +261,10 @@ try {
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
+  // Start in Kitty and its options look like one button.
+  const splitColours = () => page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }));
+  const splitIs = async (background,border,message) => assert.deepEqual(await splitColours(),[[background,border],[background,border]],message);
+  await splitIs('rgb(53, 76, 107)','rgb(137, 180, 250)','Chosen options colour both halves');
   // A custom toolbar may still show the separate pickers.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
   for (const name of ['Start command','Launch model','Launch thinking']) await page.getByLabel(`Show ${name} in the toolbar`,{exact:true}).setChecked(true);
@@ -346,6 +354,7 @@ try {
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'true');
   assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
+  await splitIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours both halves');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
   assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the right-click');
   assert.equal(tasks().length,beforeToggle,'A right-click adds nothing');
