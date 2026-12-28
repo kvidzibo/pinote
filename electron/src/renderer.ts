@@ -84,7 +84,7 @@ function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
-  if (top) { checklist.before($('composer')); checklist.prepend(pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
+  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
   restoreScroll();
 }
 function restoreScroll(): void {
@@ -125,7 +125,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : filterBar.offsetHeight + 4) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -2061,7 +2061,8 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (open) { text.focus(); box.scrollIntoView({ block: 'nearest' }); }
   }
   text.addEventListener('input', () => {
-    if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value, about: about() }; saveSoon(); } else { forget(); changed = false; }
+    if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value, about: about() }; saveSoon(); } else forget();
+    changed = false;
     sync();
   });
   text.addEventListener('keydown', event => {

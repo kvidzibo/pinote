@@ -440,7 +440,8 @@ try {
     await details.getByText('Which distribution?').waitFor(); await details.getByText('The question changed since you began writing',{exact:false}).waitFor();
     assert.equal(await reply.inputValue(),'Lin'); assert.ok(await send.isDisabled());
     await reply.press('Control+Enter'); assert.equal(task(follow).agent_status,'needs_input');
-    await reply.press('End'); await page.keyboard.type('ux'); await page.keyboard.press('Control+Enter');
+    await reply.press('End'); await page.keyboard.type('ux');
+    await details.getByText('Ctrl+Enter sends',{exact:false}).waitFor(); await page.keyboard.press('Control+Enter');
     await details.waitFor({state:'detached'});
     await untilInPage(page,async id=>!(await window.pinote.loadState()).replies?.[id],follow,'A sent answer leaves no draft');
     assert.equal(task(follow).agent_feedback,'Linux');
@@ -1623,17 +1624,17 @@ try {
     assert.equal(await sourceValue(composer),'');
     await page.waitForFunction(()=>document.activeElement?.id==='draft');
     // Editor at top: editor and toolbar, in-progress tasks, then the rest; kept across a reload.
-    const order = () => page.evaluate(()=>[...document.querySelectorAll('#checklist,#ordinary,#pinned,#composer')].map(n=>n.id).join());
+    const order = () => page.evaluate(()=>[...document.querySelectorAll('#checklist,.filter-bar,#ordinary,#pinned,#composer')].map(n=>n.id||n.className).join());
     const atTop = settings.getByRole('checkbox',{name:'Editor at top',exact:true});
-    assert.equal(await order(),'checklist,ordinary,pinned,composer');
+    assert.equal(await order(),'checklist,filter-bar,ordinary,pinned,composer');
     await open(); await atTop.check(); await save();
-    assert.equal(await order(),'composer,checklist,pinned,ordinary');
+    assert.equal(await order(),'composer,checklist,filter-bar,pinned,ordinary');
     // Start-up focuses the editor last: Settings opened earlier would lose the focus to it.
     await page.reload(); await page.waitForFunction(()=>document.activeElement?.id==='draft');
-    assert.equal(await order(),'composer,checklist,pinned,ordinary','The position survives reload');
+    assert.equal(await order(),'composer,checklist,filter-bar,pinned,ordinary','The position survives reload');
     await page.screenshot({path:join(root,'composer-top.png')});
     await open(); await atTop.uncheck(); await save();
-    assert.equal(await order(),'checklist,ordinary,pinned,composer');
+    assert.equal(await order(),'checklist,filter-bar,ordinary,pinned,composer');
     await composer.fill('Current plain behavior'); await composer.press('Shift+Enter');
     assert.equal(await sourceValue(composer),'# Current plain behavior\n- ','Off preserves the existing first-newline behavior');
     await composer.fill(''); await waitSavedDraft('');

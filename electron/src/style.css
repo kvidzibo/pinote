@@ -294,6 +294,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .agent-filter select { flex: 1; padding-block: 4px; }
 /* What the filter hides, above the list. */
 .filter-bar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 2px 4px 2px 9px; background: #2a3a56; border: 1px solid #6286bc; border-radius: 4px; color: #c7e0ff; }
+/* A very short window keeps its room for tasks; the filter button has the numbers. */
+@media (max-height: 150px) { .filter-bar { display: none; } }
 .filter-bar > img { width: 14px; height: 14px; flex-shrink: 0; }
 .filter-bar > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .filter-bar strong { color: #f3f5f8; }

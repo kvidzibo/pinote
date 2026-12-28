@@ -609,7 +609,7 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.assigned, settings.active);
   assert.deepEqual(settings.in_progress, { ...settings.active, row: ['task-text', 'done', 'custom:a1', 'task-tag'] });
-  assert.deepEqual(settings.marked, { order: [...settings.active.order, 'unmark'], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
+  assert.deepEqual(settings.marked, { order: ['unmark', ...settings.active.order], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
   assert.ok(validState({ ...initialState(), customActions: [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }], taskActions: settings }));
   // From Marked for deletion: its own action stays there, and a first button the source shows too is not doubled.
   settings.marked.row = ['unmark', 'start', 'task-tag', 'task-text'];

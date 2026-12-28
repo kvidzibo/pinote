@@ -208,7 +208,9 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : both && id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
-    settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
+    const order = source.order.filter(valid);
+    for (const [index, id] of target.order.entries()) if (!shared(id)) order.splice(Math.min(index, order.length), 0, id);
+    settings[state] = { order,
       hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...styles,
       ...(state !== 'assigned' && source.hideAgentOrigin && { hideAgentOrigin: true }) };
   }

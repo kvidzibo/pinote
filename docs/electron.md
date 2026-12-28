@@ -493,7 +493,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   no counts.
 - Answer a question in the box below it: **Send reply** or **Ctrl+Enter** returns
   the task to Working. An unsent answer or change request is kept when you
-  leave, also across restarts. **Reset to Assigned**
+  leave, also across restarts. If the question or report changes meanwhile, edit
+  the text to send it. **Reset to Assigned**
   queues work afresh. **Unassign** immediately clears the report and feedback
   without changing the task’s active/in-progress state or stopping the worker.
   The manager releases the task, but the original Pi worker keeps it selected
