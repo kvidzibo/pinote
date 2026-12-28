@@ -1,11 +1,10 @@
 // Ask one Pi model whether a new task repeats an open one. Any failure throws; the caller then lists the open notes instead.
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { getAgentDir } from '../../pi/config-path.js';
 import { cancellationSignal, findExecutable, jsonStringify } from './runtime.ts';
@@ -49,12 +48,14 @@ function configuredUrl(model: string): string | undefined {
   return url;
 }
 /** Whether a host is this computer or on its private network, where a request could make a server load a model. */
-async function isLocal(host: string): Promise<boolean> {
-  // An unanswered lookup counts as a failure, so the open notes are listed.
-  const addresses = await Promise.race([lookup(host.replace(/^\[|\]$|\.$/g, ''), { all: true }),
-    setTimeout(PROBE_MS, undefined, { ref: false }).then(() => { throw new Error('The host lookup took too long.'); })]);
+async function isLocal(host: string, signal: AbortSignal): Promise<boolean> {
+  const name = host.replace(/^\[|\]$|\.$/g, '');
+  // A lookup cannot be cancelled and would keep this process alive, so a name is resolved in one that can be killed.
+  const addresses: string[] = isIP(name) ? [name] : JSON.parse((await promisify(execFile)(process.execPath,
+    ['-e', "require('node:dns').lookup(process.argv[1], { all: true }, (error, found) => { if (error) throw error; console.log(JSON.stringify(found.map(item => item.address))); })", '--', name],
+    { timeout: PROBE_MS, killSignal: 'SIGKILL', signal })).stdout);
   const own = Object.values(networkInterfaces()).flatMap(items => items ?? []).map(item => item.address);
-  return addresses.some(({ address }) => own.includes(address) || /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(address) || /^(::|f[cde])/i.test(address));
+  return addresses.some(address => own.includes(address) || /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(address) || /^(::|f[cde])/i.test(address));
 }
 async function read(url: string, signal: AbortSignal, body?: object): Promise<unknown> {
   const response = await fetch(url, { redirect: 'error', signal: body ? signal : AbortSignal.any([signal, AbortSignal.timeout(PROBE_MS)]),
@@ -99,7 +100,7 @@ export async function askDecisionModel(model: string, text: string, related: big
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(TIMEOUT_MS)]);
   const input = jsonStringify({ new_task: text, related_ids: related, open_tasks: notes });
-  if (url !== undefined && await isLocal(new URL(url).hostname)) return parseVerdict(await askLocal(url, id, input, signal), notes);
+  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return parseVerdict(await askLocal(url, id, input, signal), notes);
   const pi = findExecutable('pi');
   if (!pi) throw new Error('Pi is not on PATH.');
   const env = { ...process.env };
