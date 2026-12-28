@@ -529,7 +529,8 @@ wake-up alarm, or automatic Dunst notification** for timers.
 ### Desktop behavior
 
 Add, start, schedule, done, remove, restore, and import refresh **one** persistent
-Dunst notification. `add --json`, `agent` commands and Electron changes do not.
+Dunst notification. `add --json`, `agent` commands, Electron changes and commands
+run by Pi agents do not.
 
 - A dismissed notification reopens on the next mutation or `pinote show`. Closing
   it never changes the notes. `--no-notify` suppresses the automatic refresh, not
