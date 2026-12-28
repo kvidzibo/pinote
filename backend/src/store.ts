@@ -369,8 +369,8 @@ export class Store {
       if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
       if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
       let status=kept?.status??(note.state==='in_progress'?'started':'waiting');
-      // Removal can leave a pending launch first. Only reconsider it if the preceding step changed.
-      if(status==='ready'&&!samePredecessor(id,step)&&!completedBefore(step)) status='waiting';
+      // Removal can leave a pending launch first. Otherwise its predecessor must still be done.
+      if(status==='ready'&&!(step===0?samePredecessor(id,step):completedBefore(step))) status='waiting';
       return {id,step,status,error:kept?.error??null};
     }));
     return created=>{

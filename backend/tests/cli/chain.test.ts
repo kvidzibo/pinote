@@ -98,6 +98,17 @@ test('--after preserves a pending start when the completed predecessor was remov
   assert.equal(store.ready_task([])?.id, 2n, 'Saving unchanged steps keeps the pending start');
 });
 
+test('saving after removal holds a pending launch behind an unfinished step', t => {
+  const { json, store } = chains(t, 3);
+  json('chain', 'create', '1', '2', '3');
+  store.transition(2n, 'done');
+  store.transition(2n, 'rm');
+  json('chain', 'set', '1', '1', '3');
+  assert.equal(store.ready_task([]), null);
+  store.transition(1n, 'done');
+  assert.equal(store.ready_task([])?.id, 3n);
+});
+
 test('a waiting task can stay after its completed predecessor but not move after another', t => {
   const { json, store, rejects } = chains(t, 4);
   json('chain', 'create', '1', '2', '3', '4');
