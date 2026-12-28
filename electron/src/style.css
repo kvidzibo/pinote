@@ -14,9 +14,12 @@ input, textarea, select { background: #1c212a; border: 1px solid #4b5563; border
 textarea { resize: none; line-height: 1.5; }
 [hidden] { display: none !important; }
 #app { height: 100%; display: flex; flex-direction: column; padding: 5px; min-height: 0; gap: 5px; }
-#notice { position: relative; z-index: 100; display: flex; gap: 5px; align-items: flex-start; background: #453725; border: 1px solid #c69b51; border-radius: 4px; padding: 7px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 34vh; flex-shrink: 0; line-height: 1.5; user-select: text; }
-#notice span { flex: 1; min-width: 0; }
-#notice button { position: sticky; top: 0; }
+/* Icon, text, then buttons: the first text line is level with the icon and the 28px buttons; more messages stack below. */
+#notice { position: relative; z-index: 100; display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-auto-columns: auto; column-gap: 8px; align-items: start; background: #2b313c; border: 1px solid #4b5563; border-radius: 4px; padding: 3px 4px 3px 8px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 34vh; flex-shrink: 0; line-height: 1.5; user-select: text; }
+.notice-icon { grid-area: 1 / 1; width: 16px; height: 16px; margin: 6px 0; }
+#notice > span { grid-column: 2; padding: 5px 0; }
+#notice > span:first-of-type { grid-row: 1; }
+#notice > button { grid-row: 1; position: sticky; top: 0; margin-left: -4px; }
 #checklist { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; gap: 4px; }
 .task-list { min-height: 0; overflow: auto; scrollbar-gutter: stable; flex: 1 1 0; padding-right: 3px; }
 .pinned { border-top: 1px solid #4b5563; flex: 0 1 auto; max-height: 100%; }

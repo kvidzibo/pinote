@@ -1,6 +1,6 @@
 // Exercise the real sandboxed UI and IPC through a one-request bridge fixture. No Kitty or Pi is started.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -45,7 +45,7 @@ switch (operation) {
     success({ notes, tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
   }
   case 'completions': success([]); break;
-  case 'image_prune': success({ changed: false, removed: [] }); break;
+  case 'image_prune': console.log(JSON.stringify({ protocol: 1, ok: false, error: { code: 'internal', message: 'Backend response timed out.' } })); break;
   case 'add': {
     assert.equal(params.assign, true);
     const current = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -91,6 +91,11 @@ try {
   await waitName('Start manager');
   const initial = await calls(); assert.ok(initial.length >= 1 && initial.every(action => action === 'status'));
   await pause(2250); assert.deepEqual(await calls(), initial, 'Stopped managers are not polled');
+  await until(async () => {
+    const logs = join(env.XDG_STATE_HOME, 'pinote/electron');
+    return (await Promise.all((await readdir(logs)).map(name => readFile(join(logs, name, 'app.log'), 'utf8').catch(() => '')))).join('').includes('Unused images were not deleted');
+  }, 'A failed image cleanup is logged');
+  assert.ok(await page.locator('#notice').isHidden(), 'A failed image cleanup shows no notice');
   for (const params of [{ action: 'resume' }, { action: 'start', session: 'override' }, { action: 'focus', path: '/override' }, { action: 'status', command: ['kitty'] }]) {
     assert.equal((await page.evaluate(params => window.pinote.manager(params), params)).error.code, 'invalid');
   }
@@ -167,6 +172,8 @@ try {
   const clear = page.getByRole('button', { name: 'Show task (clear filters)' });
   await clear.waitFor();
   assert.match(await page.locator('#notice').innerText(), /Check Kitty before retrying\.[\s\S]*hidden by the agent filter/);
+  await page.locator('#notice').getByRole('img', { name: 'Warning', exact: true }).waitFor();
+  assert.deepEqual(await page.locator('#notice > button').evaluateAll(buttons => buttons.map(button => button.title)), ['Show task (clear filters)', 'Dismiss notice']);
   await clear.click();
   await page.locator('#ordinary [data-id="2"]').waitFor();
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);

@@ -579,7 +579,10 @@ async function boot() {
         // Settings and the Later list can change while a chained start waits its turn.
         const response = await backend.call(op,op === 'chain_start' ? chainParams : params);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
-        if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
+        if (op === 'image_prune') {
+          forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
+          if (!response.ok) failures.log(`Unused images were not deleted; the next cleanup tries again. Cause: backend error ${response.error.code}`);
+        }
         if (journaled) {
           uncertain = !response.ok && response.error.code === 'unknown';
           if (uncertain) state.warning = warning;
