@@ -91,6 +91,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     val all get() = saved?.tasks ?: emptyList()
     /** The task in the editor. It is in [all] while it has text. */
     var id by mutableLongStateOf(newId()); private set
+    /** The number this process started with: while it is [id], no task has been started or opened here. */
+    private val firstId = id
     var editor by mutableStateOf(blank()); private set
     var tag by mutableStateOf(saved?.lastTag); private set
     // A task from the computer may hold nothing but a marker.
@@ -296,10 +298,16 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     /** The task that was in the editor when Android closed the app in the background, if it was kept. */
     fun reopen(task: Long, wasNew: Boolean, on: Screen, selection: TextRange) {
-        if (task != id) all.find { it.id == task }?.let {
-            open(it)
+        val kept = all.find { it.id == task }
+        if (task != id && kept != null) {
+            open(kept)
             newTask = wasNew
-            if (selection.max <= it.text.length) editor = editor.copy(selection = selection)
+            if (selection.max <= kept.text.length) editor = editor.copy(selection = selection)
+        } else if (id == firstId && task > 0) {
+            // A blank task is not saved. It gets its number back, since a photo chosen for it may still arrive.
+            store?.reserve(task)
+            id = task
+            newTask = wasNew
         }
         when {
             on == Screen.EDITOR -> showCurrentTask()
