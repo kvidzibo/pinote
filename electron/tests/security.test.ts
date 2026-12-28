@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
-import type { LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionPreferences } from '../src/protocol.ts';
+import type { CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
@@ -406,17 +406,17 @@ test('queued tasks inherit the old active layout once, including styles and hidd
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview']);
+  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','start','done','kitty','resume','delegate','copy','duplicate','export','preview','archive']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','assigned','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
-    const ids = migratedOrder([...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
+    const ids: TaskActionId[] = [...(state === 'marked' ? ['unmark'] as const : []), ...TASK_ACTION_IDS];
     assert.deepEqual(taskActionIds(state), ids);
     assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'marked' ? 'unmark' : state === 'in_progress' ? 'done' : 'start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
   const previous = defaultTaskActions();
-  for (const state of TASK_ACTION_STATES) previous[state].order = previous[state].order.filter(id => id !== 'delegate' && id !== 'resume');
+  for (const state of TASK_ACTION_STATES) previous[state].order = ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag',...(state === 'marked' ? ['unmark'] as const : []),'preview'];
   assert.ok(validState({ ...initialState(), taskActions: previous }));
   assert.deepEqual(normalizeTaskActions(previous), defaults);
   for (const primary of legacyIds) {
@@ -428,6 +428,15 @@ test('task action defaults and normalization migrate both legacy formats without
       assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions']);
     }
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
+  }
+  // The order shipped before actions were grouped is no custom order: it takes the grouped one, before custom actions.
+  const ungrouped = (state: string): TaskActionId[] => ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag',...(state === 'marked' ? ['unmark'] as const : []),'preview','custom:a1'];
+  const shipped = defaultTaskActions(), moved = defaultTaskActions();
+  for (const state of TASK_ACTION_STATES) { shipped[state].order = ungrouped(state); moved[state].order = ungrouped(state); moved[state].order.splice(0, 2, 'resume', 'kitty'); }
+  const custom = [{ id: 'a1' }] as CustomAction[];
+  for (const state of TASK_ACTION_STATES) {
+    assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state).slice(0, -1), 'custom:a1', 'archive'], 'Archive stays last');
+    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order);
   }
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
@@ -510,6 +519,17 @@ test('template uses are a read-only operation with a validated result', () => {
   assert.ok(validEnvelope('template_uses', { protocol: 1, ok: true, result: ['2026-12-27T03:45:27.572127+00:00', null] }));
   for (const bad of [{}, ['yesterday'], [1]]) assert.ok(!validEnvelope('template_uses', { protocol: 1, ok: true, result: bad }));
 });
+test('tag usage is a read-only operation with a validated result', () => {
+  assert.ok(validParams('tag_usage', { name: 'Work' }) && !mutating('tag_usage') && !validParams('tag_usage', { name: null }) && !validParams('tag_usage', {}));
+  assert.ok(validEnvelope('tag_usage', { protocol: 1, ok: true, result: { tasks: 3, open: 2 } }));
+  for (const bad of [{ tasks: 1, open: 2 }, { tasks: 1 }, { tasks: '1', open: 0 }, null]) assert.ok(!validEnvelope('tag_usage', { protocol: 1, ok: true, result: bad }));
+});
+test('unsent replies are an optional, bounded record by task', () => {
+  const reply = { action: 'reply' as const, text: 'Use the staging server', about: -7 };
+  for (const replies of [{}, { 7: reply, 8: { ...reply, action: 'changes' as const } }]) assert.ok(validState({ ...initialState(), replies }));
+  for (const replies of [null, [], { x: reply }, { 7: { ...reply, action: 'accept' } }, { 7: { ...reply, extra: 1 } }, { 7: { action: 'reply' } }, { 7: { ...reply, about: '1' } }, { 7: { ...reply, text: 'x'.repeat(65537) } }])
+    assert.ok(!validState({ ...initialState(), replies }), JSON.stringify(replies)?.slice(0, 80));
+});
 test('templates are an optional list of unique single-line names with bounded text', () => {
   const bug = { name: 'Bug report', text: '# Bug:\n- Steps to reproduce' };
   for (const templates of [[], [bug], [bug, { name: 'PR review', text: '# Review' }], [{ name: 'x'.repeat(64), text: '🌱'.repeat(32768) }],
@@ -527,7 +547,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
     { mode: 'shell' }, { start: 1 }, { extra: true }]) assert.equal(validCustomActions([{ ...action, ...bad }]), false, JSON.stringify(bad));
   assert.equal(validCustomActions([action, action]), false);
   const placed = normalizeTaskActions(undefined, [action]);
-  assert.equal(placed.active.order.at(-1), 'custom:a1'); assert.equal(placed.marked.order.at(-1), 'custom:a1');
+  assert.equal(placed.active.order.at(-2), 'custom:a1'); assert.equal(placed.marked.order.at(-2), 'custom:a1');
   placed.active.row.push('custom:a1'); placed.in_progress.hidden.push('custom:a1');
   assert.ok(validState({ ...initialState(), customActions: [action], taskActions: placed }));
   // An order saved before the action existed is still valid; an unknown action is not.
@@ -540,7 +560,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.deepEqual(normalizeTaskActions(undefined, [kitty]), defaultTaskActions());
   assert.deepEqual(commandFields([...kitty.command, kitty.prompt]), ['Spec']);
   // An action saved as `kitty` before this identifier existed is still its own action.
-  assert.equal(normalizeTaskActions(undefined, [{ ...action, id: 'kitty' }]).active.order.at(-1), 'custom:kitty');
+  assert.equal(normalizeTaskActions(undefined, [{ ...action, id: 'kitty' }]).active.order.at(-2), 'custom:kitty');
   for (const prompt of ['', 1, '\x1b[31m', 'x'.repeat(4001)]) assert.equal(validCustomActions([{ ...action, prompt }]), false, JSON.stringify(prompt));
   // Only the main process may send a command to the backend; both operations are well-formed there.
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
@@ -589,7 +609,7 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.assigned, settings.active);
   assert.deepEqual(settings.in_progress, { ...settings.active, row: ['task-text', 'done', 'custom:a1', 'task-tag'] });
-  assert.deepEqual(settings.marked, { order: [...settings.active.order, 'unmark'], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
+  assert.deepEqual(settings.marked, { order: ['unmark', ...settings.active.order], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
   assert.ok(validState({ ...initialState(), customActions: [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }], taskActions: settings }));
   // From Marked for deletion: its own action stays there, and a first button the source shows too is not doubled.
   settings.marked.row = ['unmark', 'start', 'task-tag', 'task-text'];
@@ -641,7 +661,15 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  // The previous default takes the new one; any change to it is a custom toolbar and stays.
+  const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+  const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'] as const, compact: [] };
+  const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
+  assert.deepEqual(saved(), defaults);
+  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch']);
+  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch'), order);
+  assert.deepEqual(normalizeToolbar(saved({ compact: ['tag'] })), saved({ compact: ['tag'] }));
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));

@@ -63,8 +63,9 @@ try {
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
-  // The task has a tag: the first window shows untagged tasks only.
-  await page.getByRole('button',{name:'Show all tasks',exact:true}).click();
+  // A new profile shows every task, tagged or not.
+  await page.locator(`.task-row[data-id="${task.id}"]`).waitFor();
+  assert.ok(await page.locator('.filter-bar').isHidden());
   // The native dialogs are supplied directly.
   await app.evaluate(({dialog},file)=>{
     globalThis.__confirmations=[];
@@ -236,6 +237,10 @@ try {
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
   const thinking = page.getByRole('button',{name:/^Launch thinking:/});
+  // Model, thinking and command share one menu beside Start in Kitty.
+  const launchOptions = page.getByRole('button',{name:'Launch options',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
+  assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
+  await launchOptions.click();
   await launchModel.click();
   const models = page.getByRole('dialog',{name:'Launch model',exact:true});
   await models.getByRole('searchbox').fill('astra');
@@ -249,6 +254,14 @@ try {
   await commandPicker.getByRole('button',{name:'/review',exact:true}).waitFor();
   await page.keyboard.press('Enter');
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
+  await page.screenshot({path:join(root,'launch-options.png')});
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
+  // A custom toolbar may still show the separate pickers.
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  for (const name of ['Start command','Launch model','Launch thinking']) await page.getByLabel(`Show ${name} in the toolbar`,{exact:true}).setChecked(true);
+  await until(async()=>!(await saved()).toolbar.hidden.includes('launchThinking'),'The pickers are saved in the toolbar');
+  await page.keyboard.press('Escape');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   assert.equal(await startCommand.textContent(),'/review');
   assert.equal(await launchModel.textContent(),'org/astra');
@@ -536,13 +549,13 @@ try {
   await pane.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).click();
   const copied = page.getByRole('region',{name:'Edit Fail loudly copy',exact:true});
   await copied.getByRole('button',{name:'Delete Fail loudly copy…',exact:true}).click();
-  await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete',exact:true}).click();
+  await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete action',exact:true}).click();
   await until(async()=>(await saved()).customActions.length===1,'The copy is deleted');
   await copied.waitFor({state:'detached'});
   // Deleting an action removes its placements.
   await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
   await editing.getByRole('button',{name:'Delete Fail loudly…',exact:true}).click();
-  await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete',exact:true}).click();
+  await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete action',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'The action is deleted');
   assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
   assert.equal((await confirmations()).length,3,'Deleting needs no confirmation of a command');
@@ -586,7 +599,7 @@ try {
   assert.deepEqual(activeIds(),beforeTest);
   await writeFile(env.TEST_KITTY_LS,'[]');
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
-  await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
+  await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset action',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');
   await kitty.waitFor({state:'detached'});
   await pane.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
@@ -594,7 +607,7 @@ try {
   await pane.getByRole('button',{name:'New custom action…',exact:true}).click();
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Unsaved');
   await page.keyboard.press('Escape');
-  await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click();
   await editor.waitFor({state:'detached'});
 
   // The task's saved values reach the command.

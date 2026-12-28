@@ -26,6 +26,9 @@ for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','X
 const dataDir = join(env.XDG_DATA_HOME,'pinote/electron'), phoneFile = join(dataDir,'phone.json');
 await mkdir(dataDir,{recursive:true,mode:0o700});
 await writeFile(join(dataDir,'window.json'),JSON.stringify({width:520,height:640}));
+// A toolbar with the optional phone switch shown.
+const toolbar = { order:['tag','template','assign','manager','startCommand','launchModel','launchThinking','addStart','space','phone','filter','collapse','move','menu','settings','scheduled','archive','drafts','find','later'], hidden:['startCommand','launchModel','launchThinking','scheduled','archive','drafts','find','later'], compact:[] };
+await writeFile(join(dataDir,'state.json'),JSON.stringify({draft:'',filters:null,read:{},edits:{},warning:'',toolbar}));
 const saved = async () => JSON.parse(await readFile(phoneFile,'utf8'));
 // Tasks saved beforehand: the first shows when the window has loaded its tasks.
 for (const text of ['On the computer', 'Collect the parcel', 'Keep on this PC']) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',text],{env});
@@ -204,7 +207,7 @@ if (operation !== 'kitty') {
   }
   assert.equal(await readFile(attempts,'utf8'),'phone_transfer\nphone_transfer\nkitty\n');
   await page.keyboard.press('Escape');
-  await page.getByRole('dialog',{name:'Discard changes?'}).getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.getByRole('dialog',{name:'Discard changes?'}).getByRole('button',{name:'Discard changes',exact:true}).click();
   const again = await openPhone(page);
   // Off and on again in the same session.
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });

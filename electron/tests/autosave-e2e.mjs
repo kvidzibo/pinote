@@ -156,7 +156,7 @@ try {
   await fields.getByText(stale).waitFor({timeout:5000});
   assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field is kept');
   assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext');
-  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Discard changes',exact:true}).click();
   await settings.waitFor({state:'detached'});
 
   // Templates, Autosave on.
@@ -173,7 +173,7 @@ try {
   const confirmDelete = page.getByRole('dialog',{name:'Delete template?',exact:true});
   await confirmDelete.waitFor();
   await until(async () => (await stored('Alpha edited'))?.text === '# Alpha edited', 'The rename autosaves while Delete asks');
-  await confirmDelete.getByRole('button',{name:'Confirm',exact:true}).click(); await confirmDelete.waitFor({state:'detached'});
+  await confirmDelete.getByRole('button',{name:'Delete template',exact:true}).click(); await confirmDelete.waitFor({state:'detached'});
   await until(async () => !await stored('Alpha edited'), 'Confirmed deletion deletes the template being edited');
   // Switching template saves what is typed during that save, without asking.
   await chooseTemplate('Beta'); await hold('save-state');
@@ -231,7 +231,7 @@ try {
   await kitty.getByText(stale).waitFor({timeout:5000});
   assert.equal((await saved()).handoffPrompt,'Edited elsewhere');
   assert.equal((await saved()).kittyOneTaskPerTab,true);
-  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Discard changes',exact:true}).click();
   await settings.waitFor({state:'detached'});
   await openTab('kitty'); await perTab.uncheck(); await page.keyboard.press('Control+s');
   await settingsSaved(page,'Kitty');
@@ -267,7 +267,7 @@ try {
   assert.equal(await perTab.isChecked(),false,'Cancel keeps the rejected change');
   assert.equal(await kitty.getByText(stale).isVisible(),true);
   assert.deepEqual(await kittyFile(), [true, other], 'Quit did not overwrite the external edit');
-  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Discard changes',exact:true}).click();
   await settings.waitFor({state:'detached'});
 
   // Task editor, Autosave off: a Save writes what was submitted and holds the editor until it has settled.
@@ -315,7 +315,7 @@ try {
   await adder.fill('https://example.test/d'); await page.keyboard.press('Control+s');
   await until(() => links().includes('https://example.test/d'), 'Ctrl+S adds the typed entry');
   await adder.fill('https://example.test/e'); await page.keyboard.press('Escape');
-  await discard.getByRole('button',{name:'Confirm',exact:true}).click(); await edit.waitFor({state:'detached'});
+  await discard.getByRole('button',{name:'Discard changes',exact:true}).click(); await edit.waitFor({state:'detached'});
   await page.waitForTimeout(300);
   assert.equal(links().includes('https://example.test/e'), false, 'A discarded entry is not saved');
   assert.equal((await load()).edits[String(task.id)], undefined, 'nor kept as a draft');
@@ -378,7 +378,7 @@ try {
   await answer(0); await confirmQuit('Watchers');
   assert.equal(await limit.inputValue(),'45');
   assert.equal((await saved()).fieldWatchers,undefined,'Declining the Watchers confirmation writes no scripts');
-  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Discard changes',exact:true}).click();
   await settings.waitFor({state:'detached'});
 
   // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.

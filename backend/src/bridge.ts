@@ -19,7 +19,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -122,7 +122,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'image' && !validImageHash(p.hash)) invalid();
   if (Object.hasOwn(p, 'tag')) validate_tag(p.tag);
   if (op === 'agent') validateAgentPatch(...agentPatch(p.fields));
-  if (['create_tag', 'rename_tag', 'delete_tag', 'tag_folder'].includes(op)) {
+  if (['create_tag', 'rename_tag', 'tag_usage', 'delete_tag', 'tag_folder'].includes(op)) {
     if (validate_tag(p.name) === null) throw new NoteError('Tag name cannot be empty.');
     if (op === 'rename_tag' && validate_tag(p.newName) === null) throw new NoteError('Tag name cannot be empty.');
   }
@@ -230,6 +230,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'template_uses') {
     const store = new Store(paths.database, { timeout: 0.1 });
     try { return store.template_uses(p.tag, p.texts); } finally { store.close(); }
+  }
+  if (op === 'tag_usage') {
+    const store = new Store(paths.database, { timeout: 0.1 });
+    try { return store.tag_usage(p.name); } finally { store.close(); }
   }
   if (op === 'image') {
     const store = new Store(paths.database, { timeout: 0.1 });

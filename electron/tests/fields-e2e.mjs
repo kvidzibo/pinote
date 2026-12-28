@@ -145,7 +145,7 @@ try {
   assert.equal((await saved()).footer.fields[2].type,'list','The stale change is not written');
   // The refused change is still unsaved: leaving asks first.
   assert.equal(await page.locator('#settings-tab-fields').getAttribute('aria-label'),'Fields, unsaved changes');
-  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
   await setAutosave(page,true);
 
   // Before any edit the value is still text; the preview already shows it as the list its type says.
@@ -440,7 +440,7 @@ try {
   await checkRefresh('No date');
   await article.getByRole('button',{name:'Set reminder…'}).click();
   await page.getByLabel('When (local time)',{exact:true}).fill('2099-01-02T12:00');
-  await page.getByRole('button',{name:'Set reminder',exact:true}).click();
+  await page.getByRole('button',{name:'Remind Fri 2 Jan 2099 12:00',exact:true}).click();
   await article.waitFor({state:'detached'});
   await page.getByRole('radio',{name:'Scheduled',exact:true}).check();
   // Later retains the expanded task across its two tabs.

@@ -47,7 +47,15 @@ textarea { resize: none; line-height: 1.5; }
 .task-content, .task-actions { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .task-actions { background: #343c49; overflow-x: auto; scrollbar-width: none; }
 .task-actions::-webkit-scrollbar { display: none; }
-.task-actions button { flex: 1; min-width: 19px; padding-inline: 0; }
+.task-actions button { flex: 0 1 34px; min-width: 19px; padding-inline: 0; }
+.task-actions .group-start { position: relative; margin-left: 9px; }
+.task-actions .group-start::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; border-left: 1px solid #66758b; pointer-events: none; }
+.task-actions [data-group="archive"] { background: #44313a; border-color: #88525e; }
+.task-actions [data-group="archive"]:hover { background: #5b3540; border-color: #c0616f; }
+/* Only the hidden Close button follows it. */
+.task-actions [data-group="archive"]:has(+ [hidden]:last-child) { margin-left: auto; }
+.task-actions [data-group="archive"].group-start::before { display: none; }
+.task-action-name { flex: 1 0 100%; min-width: 0; height: 20px; padding: 0 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #2b313c; color: #dbe4f0; font-size: 11px; line-height: 20px; }
 /* Open actions sit under their task, which stays readable. */
 .task-row.acting { flex-wrap: wrap; row-gap: 0; background: #2b313c; }
 .task-row.acting::after { display: none; }
@@ -214,6 +222,10 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 @media (min-width: 381px) { #draft-host:has(.cm-focused .cm-placeholder) .composer-hint { display: block; } }
 #toolbar, .toolbar-preview { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .toolbar-space { flex: 1 1 0; min-width: 0; }
+/* Empty toolbar space moves the window; a preview's must not. */
+#toolbar > .toolbar-space { align-self: stretch; min-width: 12px; -webkit-app-region: drag; app-region: drag; cursor: move; }
+#launch-options { min-width: 18px; padding-inline: 3px; }
+#add-start + #launch-options { margin-left: -3px; }
 /* Settings → Editor: an item shown as its icon only. */
 #toolbar .compact span, .toolbar-preview .compact span { display: none; }
 /* More shown items than a narrow window holds scroll sideways: none is cut off for good. */
@@ -226,36 +238,40 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .recovery-text { width: 100%; height: 90px; }
 #toolbar > .launch-picker, .toolbar-preview > .launch-picker { flex-shrink: 1; max-width: 140px; }
 .launch-picker span:empty { display: none; }
-.launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+#launch-options.chosen, .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+.launch-row { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; border-color: #4b5563; }
+.launch-row.chosen { background: #354c6b; border-color: #89b4fa; }
+.launch-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: #b6bfce; }
 /* Green while Enter starts the task at once: the button and the editor. */
 #add-start[aria-pressed="true"] { background: #2c4a38; border-color: #a6e3a1; }
 #composer:has(#add-start[aria-pressed="true"]) .cm-editor { background: #1d3029; border-color: #5f8f6b; }
 #composer:has(#add-start[aria-pressed="true"]) :is(.cm-editor, .cm-content) { outline-color: #a6e3a1; }
 /* Queue manager: a distinct toolbar button, with a light-dismiss status card. */
-.manager-control { position: relative; min-width: 68px; color: #c7e0ff; background: #293b56; border-color: #6286bc; }
-.manager-control:hover, .manager-control[aria-expanded="true"] { filter: brightness(1.16); background: #293b56; border-color: #6286bc; }
+.manager-control { position: relative; }
+.manager-control[data-state="stopped"] > .manager-indicator { display: none; }
+.manager-control:not([data-state="stopped"]) { min-width: 68px; }
+.manager-control:not([data-state="stopped"]):is(:hover, [aria-expanded="true"]) { filter: brightness(1.16); }
 .manager-control:is([data-state="running"], [data-state="idle"]) { color: #b0f3dc; background: #243d3d; border-color: #4c8878; }
 .manager-control[data-state="disconnected"] { color: #ffd399; background: #473827; border-color: #9e7640; }
 .manager-control[data-state="starting"], .manager-control[data-state="unavailable"] { color: #b5c9e7; background: #272e3a; border-color: #414d60; }
 .manager-control[data-state="starting"]:disabled { opacity: 1; }
 .manager-indicator { position: relative; font-variant-numeric: tabular-nums; }
 .manager-indicator:empty { width: 16px; height: 16px; }
-[data-state="stopped"] > .manager-indicator { background: url(icons/lucide-play.svg) center / contain; }
 [data-state="disconnected"] > .manager-indicator { background: url(icons/lucide-refresh-cw.svg) center / contain; }
 [data-state="starting"] > .manager-indicator { border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: action-running .8s linear infinite; }
 .manager-control:is([data-state="running"], [data-state="idle"]) > .manager-indicator::before { content: ''; position: absolute; left: -12px; bottom: 0; width: 7px; height: 7px; border: 1px solid #243d3d; border-radius: 50%; background: #73e6ba; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { [data-state="starting"] > .manager-indicator { animation: none; } }
-@media (max-width: 530px) { .manager-control { min-width: 44px; gap: 3px; padding-inline: 3px; } .manager-indicator::before { margin-left: 2px; } }
+@media (max-width: 530px) { .manager-control:not([data-state="stopped"]) { min-width: 44px; gap: 3px; padding-inline: 3px; } .manager-indicator::before { margin-left: 2px; } }
 @media (max-width: 530px) {
   #toolbar > button, #toolbar .composer-field { min-width: 23px; padding-inline: 2px; }
 }
 @media (max-width: 430px) {
   #toolbar { gap: 0; }
-  #toolbar .filter-count { display: none; }
+  #toolbar .filter-active .filter-count { font-size: 11px; }
 }
 @media (max-width: 375px) {
   #toolbar > button, #toolbar .composer-field { min-width: 19px; padding-inline: 0; }
-  .manager-control > img { display: none; }
+  .manager-control:not([data-state="stopped"]) > img { display: none; }
   .manager-control .manager-indicator:not(:empty) { font-size: 10px; }
   .manager-control .manager-indicator::before { display: none; }
 }
@@ -276,6 +292,15 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #queue-manager-details footer button:not([aria-disabled="true"]):hover { filter: brightness(1.25); }
 .panel .agent-filter { flex-direction: row; align-items: center; gap: 8px; }
 .agent-filter select { flex: 1; padding-block: 4px; }
+/* What the filter hides, above the list. */
+.filter-bar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 2px 4px 2px 9px; background: #2a3a56; border: 1px solid #6286bc; border-radius: 4px; color: #c7e0ff; }
+/* A very short window keeps its room for tasks; the filter button has the numbers. */
+@media (max-height: 150px) { .filter-bar { display: none; } }
+.filter-bar > img { width: 14px; height: 14px; flex-shrink: 0; }
+.filter-bar > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.filter-bar strong { color: #f3f5f8; }
+.filter-bar b { color: #ffcc79; }
+.filter-bar button.labelled { min-height: 24px; padding-block: 2px; }
 .filter-active { background: #35445b; border-color: #66758b; }
 .find-field { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 90px; min-height: 28px; background: #1c212a; border: 1px solid #4b5563; border-radius: 4px; padding-left: 7px; }
 .find-field:focus-within { outline: 2px solid #89b4fa; outline-offset: -2px; }
@@ -284,6 +309,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .find-field button { min-width: 26px; min-height: 26px; }
 .find-count { color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .task-title mark { background: #6a5524; color: inherit; border-radius: 2px; }
+.creation-tag.no-tag > span:first-of-type { color: #b6bfce; }
 .creation-tag { min-width: 28px; max-width: 50%; flex-shrink: 1; justify-content: flex-start; }
 .composer-field { min-width: 28px; flex-shrink: 1; }
 .composer-field span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -334,6 +360,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .filter-footer p { flex: 1 1 22ch; min-width: 0; margin: 0; color: #b6bfce; font-size: 11px; text-align: right; }
 .reminder-presets { display: flex; flex-wrap: wrap; gap: 4px; }
 .reminder-presets button { padding: 4px 9px; border-color: #4b5563; background: #303845; }
+.reminder-presets button[aria-pressed="true"] { background: #35445b; border-color: #89b4fa; box-shadow: inset 0 -2px #89b4fa; }
 .reminder-presets button:hover { background: #374151; border-color: #66758b; }
 .reminder-footer { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .reminder-footer.no-date { padding-bottom: 8px; border-bottom: 1px solid #4b5563; }
@@ -449,8 +476,8 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; background: #50402d; }
 .task-title[role=button] { cursor: pointer; }
 .agent-review { margin-top: 5px; padding-top: 2px; border-top: 1px solid #4b5563; }
-.agent-review h3 { color: #a0efda; }
-.agent-review p { white-space: pre-wrap; }
+.agent-review > h3 { color: #a0efda; }
+.agent-review > p, .report-body > p { white-space: pre-wrap; }
 @media (min-width: 620px) {
   .accepted .task-title { flex: 0 1 auto; }
 }
@@ -565,6 +592,8 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
   content: ''; width: 18px; height: 18px; mask: var(--metric-icon) center / contain no-repeat; background: currentColor;
 }
 .review-metrics .run-time { position: relative; padding-right: 14px; border-right: 1px solid #445166; }
+/* Nothing follows it: every other metric is without a value. */
+.review-metrics .run-time:not(:has(~ span:not([hidden]))) { border-right: 0; }
 .review-metrics .live { --metric-icon: url(icons/lucide-timer.svg); color: #8adafa; }
 .review-metrics .live::after { content: ''; position: absolute; top: 0; left: 13px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .review-metrics .final { --metric-icon: url(icons/lucide-clock.svg); color: #a0efda; }
@@ -617,10 +646,10 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-content aside { background: #222b3a; border-top: 1px solid #445166; }
 .review-content aside:empty { display: none; }
 .review-content :is(.agent-review, .agent) { margin: 0; padding: 0; border: none; }
-.review-content .agent-review h3 { margin: 0 0 7px; font-size: 14px; }
-.review-content .agent-review h3:not(:first-child), .agent-review + .review-task, .review-content .agent > h4:not(:first-child), .review-content .agent + .sessions { border-top: 1px solid #445166; padding-top: 12px; margin-top: 14px; }
+.review-content .agent-review > h3 { margin: 0 0 7px; font-size: 14px; }
+.review-content .agent-review > h3:not(:first-child), .review-report:has(.agent-review) .review-task, .review-content .agent > h4:not(:first-child), .review-content .agent + .sessions { border-top: 1px solid #445166; padding-top: 12px; margin-top: 14px; }
 .review-content :is(.agent h4, .sessions h3, .agent-review .creator) { margin: 0 0 6px; color: #b2bfd3; font-size: 12px; }
-.review-content :is(.agent-review h3, .sessions h3, .pulls, .worktrees)::before, .review-content [data-pr] a::after {
+.review-content :is(.agent-review > h3, .sessions h3, .pulls, .worktrees)::before, .review-content [data-pr] a::after {
   content: ''; display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px;
   background: currentColor; mask: var(--review-icon, url(icons/lucide-file-text.svg)) center/contain no-repeat;
 }
@@ -648,6 +677,9 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-page .controls { flex-wrap: nowrap; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid #445166; background: #242d3c; }
 .review-page .agent-status { margin: 0 auto 0 0; font-size: 12px; padding: 5px 9px; }
 .review-page .controls button { min-height: 32px; }
+.review-reply { margin-top: 10px; }
+.review-reply textarea { width: 100%; min-height: 64px; field-sizing: content; max-height: 40vh; overflow: auto; }
+.review-reply p { margin: 4px 0 0; }
 .review-page .controls button.labelled.primary { color: #122e2c; font-weight: bold; background: #94e6cf; border-color: #94e6cf; }
 .review-page .controls button.labelled.primary:hover { background: #b8f1df; }
 .review-page .controls button.primary img { filter: brightness(.2); }
@@ -660,7 +692,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
   .review-content > * { padding: 10px 12px; }
   .review-page header, .review-page .controls { padding: 6px; gap: 5px; }
   .review-page header h2 { font-size: 13px; }
-  .review-page .agent-status { font-size: 0; padding: 5px; gap: 0; }
+  .review-page .controls { flex-wrap: wrap; justify-content: flex-end; }
   .review-page .controls button.labelled { padding-inline: 6px; }
 }
 @media (max-width: 390px) {
@@ -736,6 +768,9 @@ button.labelled { gap: 6px; padding: 4px 9px; }
 .tag-search button, button.labelled:not([role="tab"]), .settings-footer button { border-color: #4b5563; background: #303845; }
 .tag-search button:hover, button.labelled:not([role="tab"]):hover, .settings-footer button:hover { background: #374151; border-color: #66758b; }
 button.primary, button.primary:hover { background: #34445c; border-color: #7096c9; }
+button.labelled.danger { background: #7a3340; border-color: #c0616f; }
+button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
+.controls.dialog-buttons { justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .settings-section { display: flex; flex-direction: column; gap: 10px; }
 .settings-section:not(:first-child) { border-top: 1px solid #414b5b; padding-top: 10px; }
 .settings-section > .warning:empty { display: none; }

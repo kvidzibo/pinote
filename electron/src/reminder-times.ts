@@ -8,6 +8,13 @@ export function reminderPresets(now: Date): [label: string, when: Date][] {
   presets.push(['Tomorrow 09:00', at(now, 1, 9)], ['Mon 09:00', at(now, daysToMonday(now), 9)]);
   return presets;
 }
+/** What setting this time does: "Remind tomorrow 09:00", or "Remind Mon 4 Jan 09:00". */
+export function reminderLabel(now: Date, when: Date): string {
+  if (Number.isNaN(when.getTime())) return 'Remind';
+  const days = Math.round((at(when, 0, 0).getTime() - at(now, 0, 0).getTime()) / 86400000), pad = (value: number) => String(value).padStart(2, '0');
+  const day = days === 0 ? 'today' : days === 1 ? 'tomorrow' : when.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(Math.abs(days) > 300 && { year: 'numeric' }) }).replace(',', '');
+  return `Remind ${day} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+}
 /** "Tomorrow · in 1 day 7 h": the day of `when` and its distance from `now`. Empty for an invalid time. */
 export function reminderDelay(now: Date, when: Date): string {
   if (Number.isNaN(when.getTime())) return '';
