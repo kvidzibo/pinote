@@ -77,6 +77,9 @@ test('--after creates the task in the step after the listed tasks, or creates no
   ok('done', '3', '--no-notify'); ok('done', '4', '--no-notify');
   rejects(/Step 2 is already done/, ...create, '--after=4');
   rejects(/Step 2 has already started/, ...create, '--after=3');
+  ok('done', '1', '--no-notify');
+  rejects(/Step 1 is already done/, 'chain', 'set', '1', '1', '2', '6,7', '8', '--json');
+  assert.equal(json('chain', 'set', '1', '1,2', '6,7', '8').steps.length, 3, 'An unstarted task keeps its place beside a done one');
   assert.ok(!existsSync(folder));
   assert.throws(() => arguments_([...create, '--after=1', '--cwd', f.root]), /cannot be combined with --cwd/);
 });

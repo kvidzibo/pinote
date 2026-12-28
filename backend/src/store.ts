@@ -335,10 +335,12 @@ export class Store {
       const started=(ids:(Id|null)[])=>ids.some(id=>(saved.get(id!)?.status??'waiting')!=='waiting');
       const follows=(ids:(Id|null)[]|undefined)=>!!ids&&ids.every(id=>saved.get(id!)?.state==='done');
       const before=old.map(step=>step.map(task=>task.id));
-      const reached=new Set<Id|null>(before.flatMap((ids,index)=>started(ids)||follows(before[index-1])?ids:[]));
+      const siblings=new Set<Id|null>(before.filter(started).flat());
+      const reached=new Set<Id|null>(before.flatMap((ids,index)=>ids.filter(id=>started([id])||follows(before[index-1]))));
       steps.forEach((ids,index)=>{
-        if(ids.every(id=>reached.has(id))) return;
-        if(started(ids)) throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
+        const added=ids.filter(id=>!reached.has(id));
+        if(!added.length) return;
+        if(started(ids)&&!added.every(id=>siblings.has(id))) throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
         if(follows(steps[index-1])) throw new NoteError(`Step ${index} is already done; a task added after it would never start on its own.`);
       });
     }
