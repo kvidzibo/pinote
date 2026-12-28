@@ -125,7 +125,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.84.1\n');
+  assert.equal(f.ok('--version'),'pinote 0.85.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
@@ -388,6 +388,22 @@ test('cancellation during a large synchronous import rolls back every imported n
   } finally {child.kill('SIGKILL');}
 });
 const previewPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==', 'base64');
+test('add attaches images after the text in order and saves nothing if one is invalid', t => {
+  const f = fixture(t), png = join(f.root, 'before [1].png'), gif = join(f.root, 'after.gif'), bad = join(f.root, 'bad.png'), cut = join(f.root, 'cut.png'), cutGif = join(f.root, 'cut.gif'), cutJpeg = join(f.root, 'cut.jpg');
+  const gifBytes = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  writeFileSync(png, previewPng); writeFileSync(gif, gifBytes); writeFileSync(bad, 'text');
+  writeFileSync(cut, previewPng.subarray(0, 40)); writeFileSync(cutGif, gifBytes.subarray(0, 20));
+  const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  // Metadata holding a complete thumbnail, then a frame header but no scan.
+  writeFileSync(cutJpeg, Buffer.from('ffd8ffe10008ffd8ffd90000ffc0000b080001000101011100', 'hex'));
+  for (const file of [bad, cut, cutGif, cutJpeg, join(f.root, 'missing.png')]) assert.equal(f.cli('add', '--json', '--image', png, '--image', file, 'Broken').status, 1);
+  assert.equal(f.cli('add', '--image', png).status, 2);
+  assert.equal(f.cli('add', ...Array(21).fill(`--image=${png}`), 'Too many').status, 2);
+  const note = JSON.parse(f.ok('add', '--json', '--image', png, `--image=${gif}`, 'Fix', 'overlap'));
+  assert.equal(note.id, 1);
+  assert.equal(note.text, `Fix overlap\n\n![before  1](pinote:sha256-${hash(previewPng)})\n\n![after](pinote:sha256-${hash(gifBytes)})`);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'image', hash(gifBytes))), { mime: 'image/gif', data: gifBytes.toString('base64') });
+});
 test('agent previews survive pruning and source removal; retries preserve the task and history', t => {
   const f = fixture(t), file = join(f.root, 'option 1.png');
   writeFileSync(file, previewPng);

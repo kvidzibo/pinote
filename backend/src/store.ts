@@ -162,12 +162,13 @@ export class Store {
       return this.get(this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(fields)));
     });
   }
-  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview}={}):Note {
+  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview;images?:Preview[]}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
       const related=options.origin?.related;
       if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
+      for(const image of options.images??[]) text=this.withPreview(text,image);
       const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),
         options.requireSavedTag ? this.requireSavedTag(options.tag) : this.registerTag(tag),'{}',{origin:options.origin});
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }

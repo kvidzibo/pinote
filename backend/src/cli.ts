@@ -61,7 +61,7 @@ export interface Arguments {
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
   launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string; pr_event?: string; clarify?: boolean;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
-  preview?: string; alt?: string; attachment?: Preview;
+  preview?: string; alt?: string; attachment?: Preview; image?: string[]; images?: Preview[];
   help?: boolean; version?: boolean; agent_text?: string; require_saved_tag?: boolean; checked?: boolean; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; request_id?: string; message?: string;
 }
 export function arguments_(input: string[]): Arguments {
@@ -98,7 +98,7 @@ export function arguments_(input: string[]): Arguments {
   if (['list', 'export'].includes(args.command)) allowed.add('--all');
   if (['add', 'list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
   if (args.command === 'add' || args.agent_action === 'create') allowed.add('--checked');
-  if (args.command === 'add') allowValue('--tag');
+  if (args.command === 'add') allowValue('--tag', '--image');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
@@ -156,6 +156,9 @@ export function arguments_(input: string[]): Arguments {
           if (!/^[1-9]\d*$/.test(value!) || !Number.isSafeInteger(Number(value))) throw new ArgumentError('--max-parallel requires a positive safe integer');
           args.max_parallel = Number(value); break;
         case '--remove': args.remove.push(value!); break;
+        case '--image': (args.image ??= []).push(value!);
+          if (args.image.length > 20) throw new ArgumentError('--image accepts at most 20 files');
+          break;
         case '--text': args.agent_text = value; break;
         case '--related-task-id': args.related_task_id = safeTaskId(value!); break;
         case '--follow-up-to': args.follow_up_to = safeTaskId(value!); break;
@@ -480,7 +483,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
         case 'add': {
           // Only an agent's shell has a session: record it as the creator and don't let it invent tags.
           const session = args.pi_session_id;
-          const note = store.add_note(args.text!.join(' '), { tag: args.tag, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
+          const note = store.add_note(args.text!.join(' '), { tag: args.tag, images: args.images, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
           print(args.json ? jsonStringify(agent_task(note)) : `Added note ${note.id}.`);
           break;
         }
@@ -667,7 +670,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
+    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--image FILE]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
@@ -702,6 +705,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (args.preview !== undefined) {
       const { readPreview } = await import('./preview.ts');
       args.attachment = await readPreview(args.preview, args.alt);
+    }
+    if (args.image) {
+      const { readImage } = await import('./preview.ts');
+      args.images = [];
+      for (const path of args.image) args.images.push(await readImage(path));
     }
     if (args.command === 'import') {
       const source = realpathUtf8(expandHome(args.path!));
