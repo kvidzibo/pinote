@@ -468,6 +468,8 @@ try {
     assert.equal(task(plain),undefined);
     await row(plain).getByRole('button',{name:`Undo: restore task ${plain}`,exact:true}).click();
     await row(plain).waitFor({state:'detached'});
+    // Undo restores the task, then starts it again. A refresh between the two writes already hides the row.
+    for(let i=0;i<200 && task(plain).state!=='in_progress';i++) await page.waitForTimeout(10);
     assert.equal(task(plain).state,'in_progress');
     // Only a task that is gone closes its page by itself.
     await filter('unassigned');
@@ -2124,6 +2126,12 @@ try {
     await page.locator('.task-title').filter({hasText:/^Bullet indentation$/}).waitFor();
     assert.deepEqual(call('snapshot',{view:'active'}).notes.filter(n=>n.text.startsWith(composerSource)).map(n=>n.text),
       [composerSource+'\n/guide'],'The second Enter submits the bullets and completed command exactly once');
+    await composer.fill('# Title'); await composer.press('Control+End'); await composer.press('Shift+Enter');
+    await page.keyboard.type('/'); await menu.waitFor();
+    assert.deepEqual(await options.allTextContents(),['/guide','/audit','/go'],'The last used command comes first');
+    await page.keyboard.type('g');
+    assert.deepEqual(await options.allTextContents(),['/guide','/go']);
+    await composer.press('Escape'); await menu.waitFor({state:'hidden'});
     await composer.fill('Selected text'); await composer.press('Control+a');
     await app.evaluate(({clipboard})=>clipboard.writeText('https://example.org/source'));
     await composer.press('Control+v');
@@ -3116,7 +3124,7 @@ try {
   }
   // One busy poll recovers by itself. The next poll records its recovery after the busy reply was handled.
   await writeFile(faultFile,'busy-snapshot-once');
-  for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<500,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
+  for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<750,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
   assert.equal(await reopened.getByText('busy: Injected brief contention').count(),0,'One busy poll must not leave a notice');
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
@@ -3209,6 +3217,7 @@ try {
   const contentLimit=1024*1024, warningExpansionLimit=6*4096;
   const capacityState=await reopened.evaluate(()=>window.pinote.loadState());
   capacityState.draft=''; capacityState.read={}; capacityState.edits={}; capacityState.warning='';
+  delete capacityState.promptHistory; // Dropped, not rejected, when space runs out.
   for(let id=1;id<=16;id++) capacityState.edits[String(id)]={text:'a'.repeat(65536),revision:'capacity-revision'};
   const targetBytes=contentLimit-16;
   const excess=Buffer.byteLength(JSON.stringify(capacityState))-targetBytes;

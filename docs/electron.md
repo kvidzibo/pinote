@@ -200,7 +200,8 @@ last tabs. Settings reopens on the tab used last.
     or an HTTP(S) address stay literal. If the task ends inside an unclosed
     code fence, `/` stays at the cursor instead of jumping into code.
 - Type `/` at the start of a line outside fenced code to see Pi prompt
-  templates. Keep typing to narrow the list. Use **↑/↓** and **Tab** or click
+  templates, last used first and the rest by name. Saving a task with a new
+  command line counts as use. Keep typing to narrow the list. Use **↑/↓** and **Tab** or click
   to insert a command like `/go`, or press **Esc** to dismiss. In the composer,
   **Enter** accepts the highlighted suggestion. Press **Enter** again to add
   the task. In the task editor, **Enter** still inserts a newline. Choosing a
@@ -828,15 +829,17 @@ a summary; showing the details of a task with new work can. Electron keeps these
 For a task you select in Pi yourself, its preview and expanded Archive entry show:
 
 - **Time**: how long the agent worked over all runs, without the time it waited for you, and
-  when it last finished. A run cut off by a crash is not counted.
-- **Cost**: the estimated USD price of those runs. `≥` means some had no price.
+  when it last finished. A run cut off by a crash counts until its last saved message.
+- **Cost**: the estimated USD price of those runs. `≥` means some had no price,
+  such as a run cut off by a crash.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
   A separate model writes it when you open the preview after new work, or once the task is
   completed and its agent has stopped, if Pinote runs within a day. A Manager worker's report is kept. If that fails, choose **Retry summary**.
 
 Summaries are off by default. To get them, turn on **Task summaries** and choose a
 **Summary model** in [Settings → Pi → Agent tasks](#configuration). A hosted model receives
-the task's text, its fields, your messages and the agent's final replies, not tool output. Assigned tasks keep the worker's own report.
+the task's text, its fields, your messages and the agent's final replies, not tool output.
+For a run cut off by a crash, it also receives the agent's progress messages. Assigned tasks keep the worker's own report.
 
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
@@ -1063,8 +1066,10 @@ Invalid configuration reports an error; Pinote never creates or overwrites the f
 
 ## Shared tasks, separate UI state, and recovery
 
-Electron, the CLI, and Pi share `notes.db` and the display lock. Electron refreshes
-external changes and refuses stale saves.
+Electron, the CLI, and Pi share `notes.db` and the display lock. Electron shows
+external changes within about a second and refuses stale saves. A closed Pi session,
+a due reminder, an edited `config.toml`, or a missing tag folder can take up to
+10 seconds to show.
 
 Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty

@@ -150,6 +150,21 @@ try {
   await row(login).getByText('The agent summary may be from before the latest work.').waitFor();
   await row(login).getByRole('button',{name:'Hide details',exact:true}).click();
   assert.equal(await row(login).locator('.archive-earlier').textContent(),'Maybe earlier:');
+
+  // The list and the open Archive start the backend only for changes, or once in 10 s.
+  await app.evaluate(()=>{ const child = process.getBuiltinModule('node:child_process'), spawn = child.spawn; globalThis.__spawns = 0; child.spawn = (...args)=>{ globalThis.__spawns++; return spawn(...args); }; });
+  const spawns = () => app.evaluate(()=>globalThis.__spawns);
+  await new Promise(r=>setTimeout(r,12_000));
+  const idle = await spawns();
+  assert.ok(idle >= 2 && idle <= 6,`Two views refresh once or twice in 12 idle seconds, not every second: ${idle} starts`);
+  // Right after a recheck, only noticing the change itself can show it this soon.
+  const soon = async (change, shown, text) => {
+    const before = await spawns(); await until(async()=>await spawns() >= before + 2,'An unchanged database is still read again');
+    await new Promise(r=>setTimeout(r,1500)); change();
+    await shown.waitFor({state:'attached',timeout:4000}).catch(()=>assert.fail(text));
+  };
+  await soon(()=>call('add',{text:'Added elsewhere',tag:null}),page.getByText('Added elsewhere',{exact:true}).first(),'A task added elsewhere appears without waiting for the recheck');
+  await soon(()=>run('oldLog',oldLog,at-83_000,at),row(oldLog).getByText('00:01:23'),'Agent time recorded elsewhere appears without waiting for the recheck');
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});

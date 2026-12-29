@@ -117,11 +117,14 @@ async function promptCompletions({ state, pos, view }: CompletionContext) {
   const line = state.doc.lineAt(pos);
   if (!/^\/[^\s/]*$/.test(state.sliceDoc(line.from, pos)) || (pos < line.to && !/\s/.test(line.text[pos - line.from]))
       || inFencedCode(state, line.to)) return null;
-  const names = await window.pinote.piPromptNames().catch(() => []);
+  const [names, history] = await Promise.all([window.pinote.piPromptNames().catch(() => []), window.pinote.promptHistory().catch(() => [])]);
   if (!view?.hasFocus || !names.length) return null;
   // The list is independent of the prefix. Strict filtering closes it immediately
   // on a space or another slash, instead of waiting for another lookup.
-  return { from: line.from, options: names.map(name => ({ label: '/' + name })), validFor: () => true };
+  // Last used first, then the rest by name.
+  const rank = new Map(history.map((name, index) => [name, index]));
+  const options = names.map(name => ({ label: '/' + name, sortText: String(rank.get(name) ?? 999).padStart(3, '0') + name }));
+  return { from: line.from, options, validFor: () => true };
 }
 
 // Indentation and Markdown markers before the first character of a command.

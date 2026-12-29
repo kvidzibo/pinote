@@ -3,6 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
+import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
@@ -378,6 +379,11 @@ function setComposerDraft(text: string): void {
   composerEditor.view.dispatch({ selection: { anchor: text.length } });
   draftVersion++; fitWindow(); saveSoon();
 }
+/** Puts the commands this save added first in the `/` suggestions. */
+function rememberCommands(before: string, after: string): void {
+  const names = addedCommands(before, after);
+  if (names.length) void api.rememberPrompts(names).catch(() => {});
+}
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
 async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
@@ -392,6 +398,7 @@ async function addTask(start: boolean): Promise<void> {
   try {
     result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
+    rememberCommands('', text);
     assignNext = false;
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
@@ -420,7 +427,7 @@ let taskActions: { task: Task; source: HTMLElement; syncOverflow: () => void } |
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
-type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: () => void; taskId?: number; kind?: string };
+type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; taskId?: number; kind?: string };
 const layers: Layer[] = [];
 function layer(title: string, kind = '', taskId?: number): Layer {
   manager.close(); closeTaskActions();
@@ -3974,7 +3981,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
         }
         revision = result.revision; editEpoch++;
         if (revision !== base) pendingRevision = !tagChanged && defer ? revision : undefined;
-        if (textChanged) savedText = text;
+        if (textChanged) { rememberCommands(savedText, text); savedText = text; }
         else if (!tagChanged) for (const [name, value] of Object.entries(fields)) { if (value.length) savedFields.set(name, value); else savedFields.delete(name); }
         else {
           tag = result.tag ?? nextTag!;
@@ -5431,7 +5438,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     existing.panel.focus(); return;
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
-  let snapshot: Snapshot | null = null, days = 0, loading = false, signature = '';
+  let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, signature = '';
   const expanded = new Set<number>();
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
   if (view === 'archive') {
@@ -5524,13 +5531,20 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       if (next && seen && !inView(next)) next.scrollIntoView({ block: 'nearest' });
     }
   }
-  const update = async () => {
+  const update = async (unchanged = false) => {
     if (view === 'later') { draw(); return; }
-    if (loading || !layers.includes(modal)) return; loading = true;
-    try { const result = await call('snapshot', { view }, false, true); if (result && layers.includes(modal)) { snapshot = result; draw(); } } finally { loading = false; }
+    // A change seen while loading, or a failed load, is read again at the next update.
+    if (!unchanged) stale = true;
+    if (!stale) { draw(); return; }
+    if (loading || !layers.includes(modal)) return; loading = true; stale = false;
+    try {
+      const result = await call('snapshot', { view }, false, true);
+      if (!result) stale = true;
+      else if (layers.includes(modal)) { snapshot = result; draw(); }
+    } finally { loading = false; }
   };
   // Called from the single refresh loop, so auxiliary reads never overlap themselves.
-  modal.update = () => { void track(update()); };
+  modal.update = unchanged => { void track(update(unchanged)); };
   void track(update());
 }
 // Filter recovery and Undo need a snapshot taken after the committed write,
@@ -5543,13 +5557,34 @@ function refresh(): Promise<void> {
   if (closing) return Promise.resolve();
   return polling ??= poll();
 }
+// Dead Pi processes, due reminders, config.toml and missing folders change no database.
+// Ticks are a second apart, so this refreshes within 10 s, reading included.
+const RECHECK_AFTER = 8500;
+let shownVersion: string | undefined, refreshedAt = 0;
+const dataVersion = () => api.dataVersion().catch(() => undefined);
+/** A failed read keeps the last known alerts. */
+async function readAlerts(): Promise<void> {
+  const alerts = await api.watcherAlerts().catch(() => undefined);
+  if (alerts) watcherAlerts = new Map(alerts.map(alert => [alert.taskId, alert]));
+}
+/** Starts a backend process only when there may be something new to show. */
+async function tick(): Promise<void> {
+  if (polling) return;
+  if (shownVersion === undefined || performance.now() - refreshedAt >= RECHECK_AFTER || await dataVersion() !== shownVersion) return refresh();
+  // Watcher results are in neither database.
+  await readAlerts();
+  if (polling || closing) return;
+  // Running clocks and expiring marks still advance.
+  renderTasks(); renderToolbar();
+  for (const modal of [...layers]) modal.update?.(true);
+}
 async function poll(): Promise<void> {
   const epoch = editEpoch;
   try {
-    const [next, alerts] = await Promise.all([call('snapshot', { view: 'active' }, false, true), api.watcherAlerts().catch(() => undefined)]);
-    if (!next || epoch !== editEpoch) return;
-    // A failed read keeps the last known alerts.
-    if (alerts) watcherAlerts = new Map(alerts.map(alert => [alert.taskId, alert]));
+    refreshedAt = performance.now(); shownVersion = undefined;
+    // Read before the snapshot: a change made meanwhile is then seen at the next tick.
+    const version = await dataVersion();
+    const [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next || epoch !== editEpoch) return;
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);
@@ -5563,7 +5598,7 @@ async function poll(): Promise<void> {
       }
     }
     const missing = baseline && !document.hidden && !collapsed && old ? old.notes.filter(t => visible(t) && !next.notes.some(n => n.id === t.id)).map(t => t.id) : [];
-    active = next; placeLaunchCopies();
+    active = next; shownVersion = version; placeLaunchCopies();
     // Forget tasks that left the active list (archive, completion, dated reminder).
     if (state.later) {
       const kept = new Set(next.notes.filter(inLater).map(t => t.id));
@@ -5734,6 +5769,6 @@ async function init(): Promise<void> {
   // Removes images left unreferenced, for example by a crash before their task was saved.
   void pruneImages();
   void track(pruneTaskLaunch());
-  setInterval(() => { if (!document.hidden && !closing) void track(refresh()); }, 1000);
+  setInterval(() => { if (!document.hidden && !closing) void track(tick()); }, 1000);
 }
 void track(init()).catch(e => report(message(e)));

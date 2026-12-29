@@ -171,6 +171,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const launchHistory of [null, {}, [null], [{}], [{ launchThinking: 'high' }], [{ ...recent, launchThinking: 'bad' }],
     [{ ...recent, kittyStartCommand: '/go' }], [{ ...recent, launchModel: 'no-provider' }], [{ ...recent, extra: true }], Array(101).fill(recent)])
     assert.ok(!validState({ ...initialState(), launchHistory }));
+  assert.ok(validState({ ...initialState(), promptHistory: ['go', 'test.私'] }));
+  for (const promptHistory of [null, {}, [null], ['/go'], Array(101).fill('go')]) assert.ok(!validState({ ...initialState(), promptHistory }));
   for (const clearedLaunch of [{}, recent, { launchThinking: 'high' }]) assert.ok(validState({ ...initialState(), clearedLaunch }));
   for (const clearedLaunch of [null, [], { launchThinking: 'bad' }, { kittyStartCommand: '/go' }, { ...recent, extra: true }])
     assert.ok(!validState({ ...initialState(), clearedLaunch }));
