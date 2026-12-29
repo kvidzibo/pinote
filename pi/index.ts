@@ -585,11 +585,13 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('input', (event, ctx) => {
     const own = event.source === 'extension' && event.text === launching;
     if (own) launching = undefined;
-    if (event.source !== 'interactive' && !own) return;
-    if (ctx.isIdle()) { typed = event.text; return; }
+    const command = event.source === 'interactive' || own;
+    // Any other message also replaces an earlier input that Pi rejected.
+    if (ctx.isIdle()) { typed = command ? event.text : undefined; return; }
+    if (!command) return;
     // Pi's queue does not tell when, or whether, this one is delivered.
-    const task = ordinaryTask(ctx), command = task === undefined ? undefined : commandIn(event.text);
-    if (task !== undefined && command) recordCommand({ id: randomUUID(), task, ...command, started: Date.now(), queued: true });
+    const task = ordinaryTask(ctx), sent = task === undefined ? undefined : commandIn(event.text);
+    if (task !== undefined && sent) recordCommand({ id: randomUUID(), task, ...sent, started: Date.now(), queued: true });
   });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.

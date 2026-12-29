@@ -211,6 +211,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS command_runs (
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, command TEXT NOT NULL, arguments TEXT NOT NULL,
         started INTEGER NOT NULL, queued INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS tag_changes (previous TEXT NOT NULL, tag TEXT, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_children (
         run TEXT NOT NULL, child INTEGER NOT NULL, task_id INTEGER NOT NULL, usd REAL, partial INTEGER NOT NULL,
         PRIMARY KEY(run,child));
@@ -307,6 +308,24 @@ export class LocalStore {
       store.write(() => store.db.prepare('INSERT OR IGNORE INTO command_runs VALUES(?,?,?,?,?,?)')
         .run(use.id, use.task, use.command, use.args, use.started, Number(use.queued)), true);
     } finally { store.close(); }
+  }
+
+  /** A tag renamed, or deleted with null: its earlier runs follow it, even without any task left to tell. */
+  static recordTagChange(database: string, previous: string, tag: string | null) {
+    const store = LocalStore.open(database, true)!;
+    try { store.write(() => store.db.prepare('INSERT INTO tag_changes VALUES(?,?,?)').run(previous, tag, Date.now())); }
+    finally { store.close(); }
+  }
+
+  static tagChanges(database: string): { previous: string; tag: string | null; at: number }[] {
+    const path = LocalStore.path(database, false);
+    if (!path) return [];
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try {
+      // Created by the first newer writer.
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='tag_changes'").get()) return [];
+      return db.prepare('SELECT * FROM tag_changes ORDER BY rowid').all().map(row => ({ previous: String(row.previous), tag: row.tag === null ? null : String(row.tag), at: Number(row.at) }));
+    } finally { db.close(); }
   }
 
   static commandRuns(database: string): RecordedCommand[] {

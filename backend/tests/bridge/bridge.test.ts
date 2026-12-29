@@ -927,24 +927,31 @@ test('an uncertain chained launch stays in progress and is never repeated', asyn
 test('command history keeps the tag at the start, follows renamed tags and estimates older tasks', async t => {
   process.env.PI_CODING_AGENT_DIR = root;
   const s = new Store(paths.database); t.after(() => s.close());
-  const old = Number(s.add('Audit all\n/audit --cl src', { tag: 'web' })), plain = s.add('No command', { tag: 'web' }), idle = s.add('Not started\n/audit', { tag: 'web' });
-  s.transition(BigInt(old), 'start'); s.transition(plain, 'start');
+  const old = s.add('Audit all\n/audit --cl src', { tag: 'web' }), plain = s.add('No command', { tag: 'web' }), idle = s.add('Not started\n/audit', { tag: 'web' });
+  s.transition(old, 'start'); s.transition(plain, 'start');
   const history = async () => (await call('command_history', {})) as { since: number | null; runs: any[] };
+  s.transition(plain, 'reset'); s.edit(plain, 'No command\n/review', { expected_updated_at: s.get(plain).updated_at }); s.transition(plain, 'start');
+  assert.deepEqual((await history()).runs.map(run => [run.id, run.command]), [[Number(plain), 'review'], [Number(old), 'audit']], 'Every start counts');
+  s.connection.prepare("DELETE FROM events WHERE note_id=? AND action='start'").run(plain);
   const [estimate, ...others] = (await history()).runs;
-  assert.deepEqual([others.length, estimate.id, estimate.title, estimate.command, estimate.args, estimate.tag, estimate.kind], [0, old, 'Audit all', 'audit', '--cl src', 'web', 'estimated']);
+  assert.deepEqual([others.length, estimate.id, estimate.title, estimate.command, estimate.args, estimate.tag, estimate.kind], [0, Number(old), 'Audit all', 'audit', '--cl src', 'web', 'estimated']);
 
-  const started = Date.now() + 600_000, use = { task: Number(plain), command: 'audit', args: '--deep', started, queued: false };
+  s.connection.prepare("UPDATE events SET occurred_at='2020-01-01T00:00:00.000000+00:00'").run();
+  const started = Date.now(), use = { task: Number(plain), command: 'audit', args: '--deep', started, queued: false };
   LocalStore.recordRun(paths.database, { id: 'one', task: Number(plain), file: join(root, 'one.jsonl'), started, finished: started + 5000, usd: 0.5 });
   LocalStore.recordCommand(paths.database, { ...use, id: 'one' });
   LocalStore.recordCommand(paths.database, { ...use, id: 'two', task: Number(idle), started: started + 1, queued: true });
   // Moving the task later does not move its run; renaming the tag does, and deleting it clears it.
-  s.connection.prepare("UPDATE events SET occurred_at='2020-01-01T00:00:00.000000+00:00' WHERE action='add'").run();
   s.create_tag('api'); s.set_tag(plain, 'api', { expected_updated_at: s.get(plain).updated_at });
   s.connection.prepare("UPDATE events SET occurred_at='2999-01-01T00:00:00.000000+00:00' WHERE action='tag'").run();
   const tags = async () => { const { since, runs } = await history(); assert.equal(since, started); return runs.map(run => [run.id, run.kind, run.tag, run.finished, run.usd]); };
-  const shown = (tag: string | null) => [[Number(idle), 'queued', tag, undefined, null], [Number(plain), 'run', tag, started + 5000, 0.5], [old, 'estimated', tag, undefined, null]];
+  const shown = (tag: string | null) => [[Number(idle), 'queued', tag, undefined, null], [Number(plain), 'run', tag, started + 5000, 0.5], [Number(old), 'estimated', tag, undefined, null]];
   assert.deepEqual(await tags(), shown('web'));
   s.rename_tag('web', 'site'); assert.deepEqual(await tags(), shown('site'));
-  s.delete_tag('site'); assert.deepEqual(await tags(), shown(null));
+  // Also without a task left on the tag, and when its old name is used again.
+  for (const id of [old, idle]) s.set_tag(id, 'api', { expected_updated_at: s.get(id).updated_at });
+  s.connection.prepare("UPDATE events SET occurred_at='2999-01-01T00:00:00.000000+00:00' WHERE action='tag'").run();
+  s.rename_tag('site', 'page'); s.create_tag('web'); assert.deepEqual(await tags(), shown('page'));
+  s.delete_tag('page'); assert.deepEqual(await tags(), shown(null));
   assert.equal((await respond(request('command_history', { tag: 'web' }), paths)).error.code, 'invalid');
 });

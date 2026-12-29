@@ -839,7 +839,7 @@ Earlier work is not counted.
 ### Command history
 
 **Menu → Command history** shows when a slash command such as `/audit` ran, newest first: the task and its
-tag, everything typed after the command, when it started, how long it took and its estimated cost. Pick the
+tag, what was typed after the command, when it started, how long it took and its estimated cost. Pick the
 **Command**, then a **Tag** to see when it last ran there. Click a run to open its task. **Settings → Editor**
 can add a toolbar button for it. An external backend needs Pinote 0.103.0+.
 
@@ -850,7 +850,7 @@ on the task's last line or set as Start command:
 - `~` marks a run that may not have happened: **Queued** ones were sent while Pi was working and may have been
   withdrawn. **Estimated** ones are tasks that ended with a command when they were started, before recording began.
 - Moving a task to another tag later does not move its runs. Renaming a tag takes them along, and deleting it
-  leaves them without a tag. If you then create a tag with the old name, they show under that one.
+  leaves them without a tag.
 - Not listed: earlier Start command runs, commands of assigned agents, commands of extensions and commands run
   without a selected task.
 

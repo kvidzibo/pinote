@@ -33,6 +33,7 @@ test('commands on an ordinary task are recorded with their arguments, not litera
     await fire('before_agent_start', { prompt, systemPromptOptions: {} }); await fire('agent_start');
   };
   await send('/audit rejected'); // Without a login, for example.
+  await send('From the phone', 'From the phone, wrapped', 'extension'); await fire('agent_settled');
   await send('/audit --cl  src/login\nand its tests', 'Audit this.');
   client.setIdle(false);
   await send('/review --deep'); await send('Also the docs'); await send('/unknown'); await send('/audit', undefined, 'extension');
