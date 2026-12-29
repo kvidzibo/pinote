@@ -221,6 +221,8 @@ try {
   await page.keyboard.press('Escape');
   // Command history: pick a command, filter by tag, open an archived and an open task.
   const audit = call('add',{text:'Audit the parser',tag:'home'}).id;
+  // The history opens a task for editing only once the task list has it.
+  await page.locator(`[data-id="${audit}"]`).waitFor({state:'attached'});
   const use = (id, task, command, args, started, finished, usd = null) => { LocalStore.recordRun(database,{id,task,file:join(root,id+'.jsonl'),started,finished,usd}); LocalStore.recordCommand(database,{id,task,command,args,started,queued:false}); };
   use('c1',login,'audit','--cl src/login',Date.now()-2*86400e3,Date.now()-2*86400e3+18*60e3,1.42); use('c2',audit,'audit','',Date.now()-4*60e3-5000,null); use('c3',icons,'review','',Date.now()-3*86400e3,Date.now()-3*86400e3+5000,0.5);
   await page.getByRole('button',{name:'Command history',exact:true}).click();

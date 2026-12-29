@@ -5433,15 +5433,15 @@ function summaryState(id: number, run: TaskRun | undefined): 'running' | 'failed
 }
 /** Whether a saved report is from before the latest work: known for a generated one, not for an agent's own or from an older backend. */
 const reportAge = (run: TaskRun | undefined, generated: boolean, outdated: boolean): 'Earlier' | 'Maybe earlier' | undefined => !outdated && !run?.pending && !run?.running.length ? undefined : generated ? 'Earlier' : 'Maybe earlier';
-/** Text with its first match of the search marked. `clip` keeps the match in sight on a long line: it starts near it, and shortens around it. */
-function matched(text: string, query: string, className: string, clip = false): HTMLElement {
+/** Text with its first match of the search marked and in sight: a long line starts near it, and shortens around it. */
+function matched(text: string, query: string, className: string): HTMLElement {
   const found = query ? findFolded(text, query) : undefined, node = el('span', found ? undefined : text, className);
   if (!found) return node;
   const [at, end] = found;
   let before = text.slice(0, at);
-  if (clip && at > 36) { const space = before.lastIndexOf(' ', at - 20) + 1; before = '…' + before.slice(space > at - 40 ? space : at - 20); }
+  if (at > 36) { const space = before.lastIndexOf(' ', at - 20) + 1; before = '…' + before.slice(space > at - 40 ? space : at - 20); }
   const mark = el('mark', text.slice(at, end)), after = text.slice(end);
-  if (clip) { node.classList.add('clipped'); node.append(el('span', before), mark, el('span', after)); } else node.append(before, mark, after);
+  node.classList.add('clipped'); node.append(el('span', before), mark, el('span', after));
   return node;
 }
 /** A list field's values as in the details: short and linked, such as #12 for a PR. */
@@ -5457,20 +5457,14 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 const archiveSearchText = (task: Task) => [...[task.text, task.tag ?? '', ...Object.entries(task.agent_notes).flatMap(([name, value]) => fieldSearchTexts(name, value))].map(text => folded(oneLine(text))),
   ...task.agent_report ? summaryLines(task.agent_report).map(line => line.search) : []].join('\n');
 /** The line holding the search, and where it is from. */
-function archiveMatch(task: Task, query: string): { from: string; text: string } | undefined {
+function archiveMatch(task: Task, query: string): { from: string; text: string; report?: true } | undefined {
   const holds = (text: string) => folded(text).includes(query);
   // A search can run over a line's end: then all of the text is its line.
   const line = (text: string) => { const all = oneLine(text); return holds(all) ? text.split('\n').map(oneLine).find(holds) ?? all : undefined; };
   const text = line(task.text); if (text) return { from: 'Task text', text };
   if (task.tag && holds(task.tag)) return { from: 'Tag', text: task.tag };
-  if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query) };
+  if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query), report: true };
   for (const [name, value] of Object.entries(task.agent_notes)) for (const part of fieldSearchTexts(name, value)) { const text = line(part); if (text) return { from: name, text }; }
-}
-/** Whether a row's item already shows the search. A long tag or text field may be cut off before it, by its width in a narrow window. */
-function showsMatch(item: HTMLElement, query: string): boolean {
-  const id = item.dataset.item!, at = folded(item.textContent ?? '').indexOf(query), end = at + query.length;
-  if (id === 'task-text' || id === 'summary') return !!item.querySelector('mark');
-  return at >= 0 && (id === 'task-id' || id === 'task-tag' && end <= 8 || isLayoutField(id) && (item.classList.contains('archive-field') || end <= 40));
 }
 const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
@@ -5492,7 +5486,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
     if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(done ? 'archived_done' : 'archived_deleted'); image.alt = image.title = status; return image; }
-    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title', true); title.title = task.text; return title; }
+    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = task.text; return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
     if (id === 'archived-at') { const time = el('span', at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) ?? '', 'archive-time'); time.title = status; return time; }
@@ -5508,7 +5502,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const from = note ? '' : age ? age + ', from the agent: ' : 'From the agent: ';
       line.title = from + text; line.append(image, el('span', from, 'sr-only'));
       if (!note && age) { const label = el('span', age + ':', 'archive-earlier'); label.setAttribute('aria-hidden', 'true'); line.append(label); }
-      line.append(matched(text, query, 'archive-summary-text', true)); return line;
+      line.append(matched(text, query, 'archive-summary-text')); return line;
     }
     if (id === 'work-time') {
       if (!run && workerTime === undefined) return;
@@ -5536,11 +5530,12 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
   });
   // The details repeat all of it in full.
   const below = data.expanded ? [] : shown(layout.below);
-  const match = query && !data.expanded && ![...heading.children, ...below].some(node => showsMatch(node as HTMLElement, query)) ? archiveMatch(task, query) : undefined;
+  // A tag or field may be cut off before the match, so only a mark in the title or summary counts as shown.
+  const match = query && !data.expanded && ![heading, ...below].some(node => node.querySelector('mark')) ? archiveMatch(task, query) : undefined;
   if (match) {
     const line = el('span', undefined, 'archive-summary archive-match'), image = el('img'); image.src = iconUrl('find'); image.alt = '';
-    const age = match.from === 'Agent summary' ? reportAge(run, generated, outdated) : undefined, from = age ? age + ' agent summary' : match.from;
-    line.title = `${from}: ${match.text}`; line.append(image, el('span', from + ':', age ? 'archive-earlier' : 'archive-from'), matched(match.text, query, 'archive-summary-text', true)); below.push(line);
+    const age = match.report ? reportAge(run, generated, outdated) : undefined, from = age ? age + ' agent summary' : match.from;
+    line.title = `${from}: ${match.text}`; line.append(image, el('span', from + ':', age ? 'archive-earlier' : 'archive-from'), matched(match.text, query, 'archive-summary-text')); below.push(line);
   }
   if (below.length) { const line = el('div', undefined, 'archive-below'); line.append(...below); row.append(line); }
   return row;

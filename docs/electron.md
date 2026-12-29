@@ -836,8 +836,8 @@ The gear, or **Settings → Actions → Archive**, chooses what each row shows a
 
 The Archive opens with the cursor in its search, and **Ctrl/Cmd+F** returns there. The search covers
 every archived task, not only the listed ones: its text, tag, whole agent summary and all saved fields,
-shown in the rows or not. The task ID is searched only while shown. When the row does not show the match,
-the matching line appears below the title. When **1d** or **7d** hides matches, a note counts the older
+shown in the rows or not. The task ID is searched only while shown. When the match is not in
+the title or the shown summary, the matching line appears below the title. When **1d** or **7d** hides matches, a note counts the older
 ones and **Search all** lists them.
 
 For a Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
