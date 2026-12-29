@@ -52,11 +52,12 @@ function lastEntry(file: string, from: number, before: number) {
       rest = text.subarray(0, Math.max(0, cut));
       for (const line of text.toString('utf8', cut + 1).split('\n').reverse()) {
         let entry;
-        try { entry = JSON.parse(line); } catch { continue; } // Blank, or cut off by the crash.
+        try { entry = JSON.parse(line); }
+        catch { if (line.trim()) end = added = undefined; continue; } // Cut off by the crash: the rest came later.
         const at = Date.parse(entry?.timestamp);
         if (at < from) return reopened(from) ? undefined : end;
-        // Reopening also adds entries of other types.
-        if (entry?.type !== 'message' && entry?.type !== 'custom_message' || !(at < before)) continue;
+        // Reopening also adds entries of other types. Pinote's own context can come at any time, as after compaction.
+        if (entry?.type !== 'message' && entry?.type !== 'custom_message' || entry.customType === 'pinote-context' || !(at < before)) continue;
         if (end === undefined || reopened(at)) end = at;
         added = ['assistant', 'toolResult'].includes(entry.message?.role) ? undefined : at;
       }

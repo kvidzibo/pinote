@@ -455,8 +455,9 @@ test('work cut off by a crash keeps its time, marks the cost partial and can be 
   // Without text of its own, the run still counts as interrupted. A queued message belongs to it, a later one does not.
   const again = join(root, 'again.jsonl');
   writeFileSync(again, entry(5000, 'message', says('', 'toolUse')) + entry(8000, 'message', { role: 'toolResult', content: [] }) +
-    entry(8005, 'message', { role: 'user', content: 'Also this' }) + entry(9000, 'message', says('', 'toolUse')) +
-    entry(70_000, 'message', { role: 'user', content: 'Private' }) + entry(71_000, 'message', says('Private', 'stop')));
+    entry(8005, 'message', { role: 'user', content: 'Also this' }) + entry(8500, 'compaction') +
+    JSON.stringify({ type: 'custom_message', customType: 'pinote-context', timestamp: new Date(8500).toISOString() }) + '\n' + entry(9000, 'message', says('', 'toolUse')) +
+    '{"type":"mess' + entry(70_000, 'message', { role: 'user', content: 'Private' }) + entry(71_000, 'message', says('Private', 'stop')));
   LocalStore.recordRun(paths.database, { ...run, id: 'again', file: again, started: 4000 }); crash('again');
   assert.deepEqual((await work())[String(id)], { worked: 7000, running: [], finished: 9000, usd: null, partial: true, pending: true });
   assert.ok((await respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths)).ok);
