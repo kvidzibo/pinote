@@ -237,6 +237,7 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   assert.deepEqual(working(), []);
   now += 60_000; await fire('agent_start');
   now += 2000; spend(0.5); await client.choose('Clear'); await client.choose('Other');
+  assert.deepEqual(working(), [other.id], 'the turn follows the selected task');
   now += 1000; await client.choose('Clear'); // Its agent works on, as after completing the task elsewhere.
   now += 2000; spend(1); await fire('agent_settled');
   assert.deepEqual(runs(), {
