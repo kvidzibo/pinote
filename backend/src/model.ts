@@ -61,6 +61,8 @@ export class ReminderModel {
       const known = view === 'archive' ? LocalStore.provenance(this.paths.database) : undefined;
       // Any other report is an agent's own, so a later run says nothing about its age.
       const generated = known && notes.filter(n => n.agent_report !== null && known.written[String(n.id)]?.includes(n.agent_report)).map(n => n.id);
+      // Settled work after these reports got no summary of its own, so no run is pending.
+      const outdated = known && notes.filter(n => n.agent_report !== null && known.passed[String(n.id)] === n.agent_report).map(n => n.id);
       const workerTasks = known && notes.filter(n => known.workers.has(Number(n.id))).map(n => n.id);
       const workerTimes: Record<string, number> = {};
       if (view === 'archive' && store.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_finishes'"))
@@ -78,7 +80,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(known ? { generated, workerTasks } : {}), ...costs };
+      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

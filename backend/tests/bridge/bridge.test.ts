@@ -419,6 +419,11 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   assert.ok(store.setSummary(id, 'Worker report', 'Build fixed.\n\nVerification: tests pass'));
   assert.deepEqual((await summarize()).result, { changed: false });
   assert.deepEqual([store.get(id).agent_report, existsSync(asked)], ['Worker report', false], 'A report from elsewhere is kept, and nothing is sent');
+  // Covered work no longer waits for a summary, but the kept report is still from before it.
+  const outdated = async () => { const { outdated, taskRuns } = await call('snapshot', { view: 'archive' }); return [outdated.map(Number), taskRuns[String(id)].pending]; };
+  assert.deepEqual(await outdated(), [[Number(id)], false]);
+  assert.ok(store.setSummary(id, 'Newer report', 'Worker report'));
+  assert.deepEqual(await outdated(), [[], false]);
 });
 
 test('snapshot names the last Pi session of started tasks with no live one', async t => {

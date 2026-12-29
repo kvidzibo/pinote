@@ -169,7 +169,8 @@ export class LocalStore {
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
       CREATE INDEX IF NOT EXISTS task_run ON task_runs(task_id);
-      CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);`);
+      CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
+      CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);`);
   }
 
   private static path(database: string, create: boolean) {
@@ -294,22 +295,30 @@ export class LocalStore {
         ON CONFLICT(task_id) DO UPDATE SET report=excluded.report,previous=excluded.previous`).run(task, report, previous));
     } finally { store?.close(); }
   }
-  /** Who worked on tasks: the reports a summary model wrote, saved or replaced, and the tasks any Manager's agent picked up. */
-  static provenance(database: string): { written: Record<string, unknown[]>; workers: Set<number> } | undefined {
+  /** Who worked on tasks: the reports a summary model wrote, saved or replaced, those that work followed without a new
+   *  summary, and the tasks any Manager's agent picked up. */
+  static provenance(database: string): { written: Record<string, unknown[]>; passed: Record<string, unknown>; workers: Set<number> } | undefined {
     try {
       const path = LocalStore.path(database, false); if (!path) return;
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
         return { written: Object.fromEntries(db.prepare('SELECT task_id,report,previous FROM task_summaries').all().map(row => [String(row.task_id), [row.report, row.previous]])),
+          // Created by the first newer writer.
+          passed: db.prepare("SELECT 1 FROM sqlite_master WHERE name='passed_reports'").get() ? Object.fromEntries(db.prepare('SELECT task_id,report FROM passed_reports').all().map(row => [String(row.task_id), row.report])) : {},
           workers: new Set(db.prepare('SELECT DISTINCT task_id FROM executions WHERE worker_session IS NOT NULL').all().map(row => Number(row.task_id))) };
       } finally { db.close(); }
     } catch { return; } // An unavailable or older local store must not block the task list.
   }
-  static summarized(database: string, task: number, finished: number) {
+  /** Work until `finished` needs no other summary; `kept` is a report from before it that stays. */
+  static summarized(database: string, task: number, finished: number, kept: string | null = null) {
     const store = LocalStore.open(database);
     try {
-      store?.write(() => store.db.prepare(`INSERT INTO task_summaries(task_id,finished) VALUES(?,?)
-        ON CONFLICT(task_id) DO UPDATE SET finished=max(finished,excluded.finished)`).run(task, finished));
+      store?.write(() => {
+        if (kept === null) store.db.prepare('DELETE FROM passed_reports WHERE task_id=?').run(task);
+        else store.db.prepare('INSERT OR REPLACE INTO passed_reports VALUES(?,?)').run(task, kept);
+        store.db.prepare(`INSERT INTO task_summaries(task_id,finished) VALUES(?,?)
+          ON CONFLICT(task_id) DO UPDATE SET finished=max(finished,excluded.finished)`).run(task, finished);
+      });
     } finally { store?.close(); }
   }
 

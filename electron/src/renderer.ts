@@ -1734,7 +1734,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
   const tasks = active.notes.filter(task => selectedTasks.has(task.id));
   const verb = action === 'done' ? 'Complete' : 'Archive';
   const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
-  const status = el('p', 'You can restore these tasks from the archive.');
+  const status = el('p', 'They move to the archive, where you can duplicate them.');
   modal.panel.append(status);
   modal.close = () => { if (!modal.panel.inert) close(); };
   dialogButtons(modal.panel, close, verb, async () => {
@@ -3964,7 +3964,7 @@ function recoverDrafts(): void {
           draw();
           if (focused) modal.panel.focus();
         });
-        report('This task is not active. Copy its private draft here, or restore the task from Archive first.');
+        report(`This task is not active. Copy its private draft here, or run “pinote restore ${id}” first.`);
       }), button('trash', 'Discard private draft', () => confirmAction('Discard draft?', `Discard the private text for task ${id}? No task will be changed.`, 'Discard draft', async () => {
         if (closedEdits.has(Number(id))) { report('This editor is still saving. Wait for it to finish before discarding local text.'); return; }
         delete state.edits[id]; saveSoon(); draw(); void pruneImages();
@@ -5238,7 +5238,7 @@ function summaryState(id: number, run: TaskRun | undefined): 'running' | 'failed
   return summarizing.has(id) ? 'running' : summaryFailed.has(id) && summaryTried.get(id) === run.finished ? 'failed' : undefined;
 }
 /** Whether a saved report is from before the latest work: known for a generated one, not for an agent's own or from an older backend. */
-const reportAge = (run: TaskRun | undefined, generated: boolean): 'Earlier' | 'Maybe earlier' | undefined => !run?.pending && !run?.running.length ? undefined : generated ? 'Earlier' : 'Maybe earlier';
+const reportAge = (run: TaskRun | undefined, generated: boolean, outdated: boolean): 'Earlier' | 'Maybe earlier' | undefined => !outdated && !run?.pending && !run?.running.length ? undefined : generated ? 'Earlier' : 'Maybe earlier';
 /** Text with its first match of the search marked. `clip` keeps the match in sight on a long line: it starts near it, and shortens around it. */
 function matched(text: string, query: string, className: string, clip = false): HTMLElement {
   const found = query ? findFolded(text, query) : undefined, node = el('span', found ? undefined : text, className);
@@ -5267,10 +5267,10 @@ function archiveSearchText(task: Task, layout: ArchiveLayout): string {
 const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
 const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
-type ArchiveRowData = { query?: string; run?: TaskRun; workerCost?: number | null; workerTime?: number; generated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { query?: string; run?: TaskRun; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
-  const { query = '', run, workerCost, workerTime, generated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
+  const { query = '', run, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
   const done = task.state === 'done', status = `${done ? 'Completed' : 'Deleted'}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
     if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
@@ -5289,7 +5289,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (id === 'details') return button(data.expanded ? 'hide_details' : 'show_details', data.expanded ? 'Hide details' : 'Show details', () => data.toggle?.());
     if (id === 'duplicate') return button('duplicate', 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled);
     if (id === 'summary') {
-      const progress = summaryState(task.id, run), age = reportAge(run, generated), found = query && task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query));
+      const progress = summaryState(task.id, run), age = reportAge(run, generated, outdated), found = query && task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query));
       const note = found ? '' : progress === 'running' ? 'Summarizing…' : progress === 'failed' ? 'Could not summarize the latest work.' : '';
       const text = note || (task.agent_report ? summaryLine(task.agent_report, query) : '');
       if (!text) return;
@@ -5371,7 +5371,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.generated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -5393,7 +5393,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
         const day = task.archived_at ? archiveDay(new Date(task.archived_at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -5411,7 +5411,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
-        const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id)) : undefined;
+        const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;
         if (age && !status) body.append(el('p', age === 'Earlier' ? 'The agent summary is from before the latest work.' : 'The agent summary may be from before the latest work.', 'summary-status'));
         const workerTime = view === 'archive' ? snapshot?.workerTimes?.[task.id] : undefined;
         if (workerTime !== undefined) body.append(el('p', workerTimeLabel(workerTime), 'worker-cost'));

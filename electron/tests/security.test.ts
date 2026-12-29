@@ -719,6 +719,6 @@ test('an Archive layout keeps the required items and takes new items and fields 
 
 test('Archive snapshots check who worked on tasks and for how long', () => {
   const accepts = (extra: object) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, ...extra } });
-  assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], workerTasks: [] }));
-  for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { workerTasks: [0] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
+  assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [] }));
+  for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { workerTasks: [0] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
 });

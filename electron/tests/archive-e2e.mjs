@@ -53,6 +53,7 @@ const login = archived('Fix the login redirect\n\nKeep the open page.','app','do
 const run = (id, task, started, finished) => LocalStore.recordRun(database,{id,task,file:join(root,id+'.jsonl'),started,finished,usd:0.25});
 // The icons' summary was written by a model, and work followed it; the login's report is the agent's own.
 const at = Date.now()-60_000; run('icons',icons,at-61_000,at); run('login',login,at-754_000,at); LocalStore.summarizing(database,icons,'Removed 23 icons.',null);
+await writeFile(join(root,'login.jsonl'),JSON.stringify({type:'message',timestamp:new Date(at-1000).toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
 
 const launch = async () => {
   const app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
@@ -143,6 +144,12 @@ try {
   assert.deepEqual(copies.map(n=>[n.text,n.tag,n.agent_notes]),[['Fix the login redirect\n\nKeep the open page.','app',{}]]);
   assert.deepEqual(call('snapshot',{view:'archive'}).notes.map(n=>n.id),[login,icons,trip,oldLog]);
   await assert.rejects(readFile(asked),{code:'ENOENT'},'Listing the Archive asks no model');
+  // Showing details lets the summary check run: the agent's own report stays, and so does its age.
+  await open(); await row(login).getByRole('button',{name:'Show details',exact:true}).click();
+  await until(()=>call('snapshot',{view:'archive'}).taskRuns[login].pending===false,'The latest work is covered');
+  await row(login).getByText('The agent summary may be from before the latest work.').waitFor();
+  await row(login).getByRole('button',{name:'Hide details',exact:true}).click();
+  assert.equal(await row(login).locator('.archive-earlier').textContent(),'Maybe earlier:');
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});
