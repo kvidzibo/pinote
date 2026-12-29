@@ -36,7 +36,8 @@ The phone side is [Pinote for Android](android.md).
 
 Copies carry text, tag, state and stored images referenced by the selected
 tasks. Both devices reuse images they already have by SHA-256. References to
-unavailable images remain text. Existing tag spelling wins on the PC.
+unavailable images remain text. Attached Markdown files are not sent: the task
+keeps its link, and the PC says how many files were left out. Existing tag spelling wins on the PC.
 Reminders, agent fields, Pi sessions and history stay behind. Later edits,
 completion and deletion never propagate. Cancel stops waiting but cannot
 recall a copy already delivered. Check the destination if unsure.

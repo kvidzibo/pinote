@@ -44,6 +44,7 @@ const api: PinoteApi = {
   exportNote: note => ipcRenderer.invoke('export-note', note),
   openLink: url => ipcRenderer.invoke('open-link', url),
   viewImage: hash => ipcRenderer.invoke('view-image', hash),
+  readAttachment: hash => ipcRenderer.invoke('read-attachment', hash),
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
   onPhoneReceived: callback => { ipcRenderer.removeAllListeners('phone-received'); ipcRenderer.on('phone-received', (_event, report, warning) => callback(report, warning)); },

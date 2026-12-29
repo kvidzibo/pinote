@@ -16,7 +16,7 @@ import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, def
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
-import { launchDescription } from './extension/task-images.ts';
+import { launchDescription, taskImages } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
 
 const CONTEXT = 'native-ui/context';
@@ -461,43 +461,56 @@ export type AgentTask = { id: number; text: string; tag: string | null; state: s
   createdBy?: 'agent';
   /** Where to read the referenced images. */
   images?: string;
+  /** Where to read the attached Markdown files. */
+  files?: string;
   textTruncated?: string; requestChangesFeedback?: string; requestChangesFeedbackTruncated?: string };
 export type TaskMetadata = Pick<AgentTask, 'id' | 'createdBy' | 'tag' | 'state' | 'fields'>;
-export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'images' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
+export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'images' | 'files' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 /** Only task and checks go in the message. */
 export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; requestHash?: string };
-export const requestHash = ({ id, text, images, requestChangesFeedback }: TaskRequest) =>
-  createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback, ...(images ? [images] : [])])).digest('hex');
-const imageLimit = 20; // Every context read looks up the files that are missing.
-/** Copy referenced images to private files, so the model can open them with its ordinary read tool.
+export const requestHash = ({ id, text, images, files, requestChangesFeedback }: TaskRequest) =>
+  createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback, ...(images ? [images] : []), ...(files ? [files] : [])])).digest('hex');
+const imageLimit = 20, fileLimit = 10; // Every context read looks up the files that are missing.
+/** Copy referenced images and attached Markdown files to private files, so the model can open them with its ordinary read tool.
+ * The stored type decides which it is. Until that is known, or if the file is gone, a hash that is linked but never shown as an image counts as Markdown.
  * Paths depend only on the database and hash: a new path would make the task message look changed.
  * Runs with every context read, which restores files a temporary-directory cleanup removed. */
-async function imageFiles(text: string, signal: AbortSignal): Promise<string | undefined> {
+async function storedFiles(text: string, signal: AbortSignal): Promise<Pick<AgentTask, 'images' | 'files'>> {
   const hashes = [...new Set([...text.matchAll(/pinote:sha256-([0-9a-f]{64})/g)].map((match) => match[1]))];
-  if (!hashes.length) return;
+  if (!hashes.length) return {};
+  const shown = new Set(taskImages(text).map(({ hash }) => hash));
+  const markdown = new Set(taskImages(text, 'link').map(({ hash }) => hash).filter((hash) => !shown.has(hash)));
+  const images = hashes.filter((hash) => !markdown.has(hash)), files = [...markdown];
   const uid = process.getuid?.(), profile = createHash('sha256').update(database()).digest('hex').slice(0, 12);
   const directory = join(tmpdir(), `pinote-images-${uid ?? 'user'}-${profile}`);
   try {
     await fs.mkdir(directory, { mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
     // Another user can take the name first in a shared temporary directory.
     const stat = await fs.lstat(directory);
-    if (!stat.isDirectory() || uid !== undefined && (stat.uid !== uid || stat.mode & 0o077)) return;
-  } catch { return; }
-  await Promise.all(hashes.slice(0, imageLimit).map(async (hash) => {
+    if (!stat.isDirectory() || uid !== undefined && (stat.uid !== uid || stat.mode & 0o077)) return {};
+  } catch { return {}; }
+  await Promise.all([...images.slice(0, imageLimit), ...files.slice(0, fileLimit)].map(async (hash) => {
     const path = join(directory, hash), partial = `${path}.${randomUUID()}`;
-    if (await fs.access(path).then(() => true, () => false)) return;
+    const exists = (path: string) => fs.access(path).then(() => true, () => false);
+    if (await exists(path)) { markdown.delete(hash); return; }
+    if (await exists(`${path}.md`)) { markdown.add(hash); return; }
     try {
       const image = await storedImage(hash, signal);
       if (typeof image?.data !== 'string') return;
       await fs.writeFile(partial, Buffer.from(image.data, 'base64'), { mode: 0o600, flag: 'wx' });
-      await fs.rename(partial, path);
+      const isMarkdown = image.mime === 'text/markdown';
+      await fs.rename(partial, isMarkdown ? `${path}.md` : path);
+      if (isMarkdown) markdown.add(hash); else markdown.delete(hash);
     } catch {
       await fs.rm(partial, { force: true }).catch(() => {});
       signal.throwIfAborted(); // Otherwise an unreadable image must not hide the task; the next read retries.
     }
   }));
-  return `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.${hashes.length > imageLimit ? ` Only the first ${imageLimit} images are provided.` : ''}`;
+  return {
+    ...(hashes.some((hash) => !markdown.has(hash)) && { images: `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.${images.length > imageLimit ? ` Only the first ${imageLimit} images are provided.` : ''}` }),
+    ...(markdown.size && { files: `Read the attached Markdown file (not an image) linked as pinote:sha256-HASH from ${join(directory, 'HASH.md')}. If there is no such file, the attachment is unavailable.${files.length > fileLimit ? ` Only the first ${fileLimit} Markdown files are provided.` : ''}` }),
+  };
 }
 /** Null when it was deleted or never stored in this database. */
 async function storedImage(hash: string, signal: AbortSignal): Promise<{ mime?: unknown; data?: unknown; unsupported?: true } | null> {
@@ -556,8 +569,8 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
       text = line < 0 ? text.slice(description.length).trimStart() : description.slice(0, line) + text.slice(description.length);
     }
   }
-  const images = await imageFiles(task.text, signal); // Including those in a launch command left out above.
-  let data: AgentTask = { id: task.id, ...(task.agent_origin === 'agent' && { createdBy: 'agent' }), text, ...(images && { images }), tag: task.tag, state: task.state,
+  const stored = await storedFiles(task.text, signal); // Including those in a launch command left out above.
+  let data: AgentTask = { id: task.id, ...(task.agent_origin === 'agent' && { createdBy: 'agent' }), text, ...stored, tag: task.tag, state: task.state,
     fields: task.agent_notes };
   const original = data; // Truncation replaces data, leaving the complete request here.
   const feedback = task.agent_feedback;

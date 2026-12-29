@@ -71,7 +71,8 @@ test('--after creates the task in the step after the listed tasks, or creates no
   rejects(/No note with ID 99/, ...create, '--after=99');
   rejects(/Note 1 is listed more than once/, ...create, '--after=1', '--after=1');
   ok('done', '5', '--no-notify');
-  rejects(/Note 5 is done/, ...create, '--after=5');
+  rejects(/Note 5 is already done.*without --after 5/, ...create, '--after=5');
+  rejects(/without --after 5/, 'add', '--json', '--after=1,5', 'X');
   ok('start', '6', '--no-notify');
   rejects(/Step 2 has already started/, 'add', '--json', '--after=1', 'X');
   ok('done', '3', '--no-notify'); ok('done', '4', '--no-notify');

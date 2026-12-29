@@ -444,7 +444,8 @@ jobs:
   # The disposable runner lacks the OpenGL support needed by real Kitty.
   macos:
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    # Paused: backend tests sometimes hang on macOS. To resume: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 20
     steps:

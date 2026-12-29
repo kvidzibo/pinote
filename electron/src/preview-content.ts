@@ -6,11 +6,13 @@ import { parsePullRequests } from '../../pi/pull-requests.js';
 import MarkdownIt, { type Token } from 'markdown-it';
 import { workerCostLabel } from '../../backend/src/worker-cost.ts';
 import { parsePreview } from '../../backend/src/preview-markdown.ts';
-import { imageElement, imageSource } from './image-refs';
+import { imageElement, imageSource, storedHash } from './image-refs';
 import { searchLines, type SearchLine } from './search-text';
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 type PreviewOptions = {
-  markdown: boolean; workerCost?: number | null; openLink: (url: string) => void; fields?: FieldDisplay[];
+  markdown: boolean; workerCost?: number | null; openLink: (url: string) => void;
+  /** Opens an attached Markdown file, which only task text links. */
+  openFile?: (hash: string, name: string) => void; fields?: FieldDisplay[];
   review?: { sidebar: HTMLElement; task: HTMLElement; copy: (label: string, value: string) => HTMLButtonElement };
 };
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -57,8 +59,8 @@ function tableEnd(lines: string[], [from, to]: [number, number], columns: number
   while (line < to && reportColumns(lines[line]) === columns) line++;
   return line;
 }
-// Only task text shows stored images: they are kept while task text uses them, not agent fields.
-function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions, source: 'task' | 'field' | 'report' = 'task'): void {
+// Only task text shows stored images and opens attached files: they are kept while task text uses them, not agent fields.
+function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions, source: 'task' | 'field' | 'report' | 'file' = 'task'): void {
   const report = source === 'report', lines = report ? text.split(/\r\n?|\n/) : [];
   if (!options.markdown) {
     if (report) { parent.append(reportText(text, options)); return; }
@@ -100,7 +102,11 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
       if (token.type === 'hr') { top().append(el('hr')); continue; }
       if (token.type === 'link_open') {
         const url = String(token.attrGet('href') ?? '');
-        const a = previewLink(url, options);
+        const a = previewLink(url, options), hash = source === 'task' && text.includes(url) ? storedHash(url) : null;
+        if (hash) {
+          a.href = url; a.title = 'Open attached file';
+          a.addEventListener('click', e => { e.preventDefault(); options.openFile?.(hash, a.textContent || 'Attached file'); });
+        }
         top().append(a); stack.push(a); continue;
       }
       if (token.type === 'link_close') { if (stack.length > 1) stack.pop(); continue; }
@@ -190,6 +196,10 @@ export function fieldChips(key: string, items: string[], display: FieldDisplay |
     list.append(chip);
   }
   return list;
+}
+/** An attached file's Markdown: no stored images or files, and only web and mail links open. */
+export function fillFile(parent: HTMLElement, text: string, openLink: PreviewOptions['openLink']): void {
+  markdownDOM(text, parent, { markdown: true, openLink }, 'file');
 }
 export const agentLabels = { assigned: 'Assigned', working: 'Working', needs_input: 'Needs input', complete: 'Agent complete' };
 

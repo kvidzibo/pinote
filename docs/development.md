@@ -21,6 +21,10 @@ Backend tests use temporary databases and
 for migrations (schemas 0–8) and bridge snapshots. Store tests also cover
 the v9 → v11 agent-task migration; v10 was an incompatible prototype.
 
+`npm test` in `backend/` stops a test file after 10 minutes, and a CLI command run
+through `tests/cli/fixture.ts` after 60 seconds, so a hang fails with a log instead
+of running into the CI job limit.
+
 The Dunst test (`test:desktop`) needs `dunst`, `dunstify`, `dunstctl`,
 `dbus-send`, `dbus-daemon`, `xvfb-run`, and `xauth`. It starts a private D-Bus
 session and refuses to run outside `xvfb-run`.
@@ -50,7 +54,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 | `docs/**`, `eval/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
-[`macos`](#macos) runs only on pushes to `main` that affect `electron`, in a
+[`macos`](#macos) is paused; when enabled, it runs only on pushes to `main` that affect `electron`, in a
 separate run of `tests.yml` so neither publisher waits for a Mac. The launch
 benchmark and comment are [opt-in](#launch-time) on PRs only.
 
@@ -73,7 +77,7 @@ When changing CI:
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Tests in two shards per Node version; type check and package dry-run once on Node 24 |
 | `electron` | 24 | E2E split between 1280×900 and 800×600 |
-| `macos` | 24 | [Backend unit tests and two smoke tests](#macos) on affected pushes to `main` only |
+| `macos` ([paused](#macos)) | 24 | [Backend unit tests and two smoke tests](#macos) on affected pushes to `main` only |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
@@ -124,6 +128,11 @@ Run `node eval/summaries.ts fixtures` after changing `backend/src/task-summary.t
 `eval/shared.ts` or its cases.
 
 ### macOS
+
+The `macos` job is paused (`if: false` in `tests.yml`) because `Backend tests`
+sometimes [hung until the job limit](https://github.com/kvidzibo/pinote/actions/runs/52381407339).
+Nothing tests macOS until it resumes; the rest of this section describes the job
+when enabled.
 
 On 2026-12-24, [three isolated macos-26 runners](https://github.com/kvidzibo/pinote/actions/runs/51473655665)
 passed both smoke tests but failed the same backend backup test. With a symlink

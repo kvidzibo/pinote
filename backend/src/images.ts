@@ -5,6 +5,9 @@ export const MAX_IMAGE_BYTES = 4 * 1024 * 1024, MAX_IMAGE_SIDE = 4096;
 /** Task text references a stored image as `![alt](pinote:sha256-<hex>)`. Any mention of a hash keeps it. */
 export const imageHashes = (text: string): string[] => Array.from(text.matchAll(/pinote:sha256-([0-9a-f]{64})/g), match => match[1]);
 export const validImageHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+/** An attached Markdown file is a row like an image's, with no size in pixels. */
+export const MARKDOWN = 'text/markdown', MAX_MARKDOWN_BYTES = 1024 * 1024;
+export type StoredInfo = ImageInfo | { mime: typeof MARKDOWN; width: 0; height: 0 };
 export type ImageInfo = { mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; width: number; height: number };
 
 // Type and size come from the bytes' own headers, never from a caller's label. SVG and other types are refused.

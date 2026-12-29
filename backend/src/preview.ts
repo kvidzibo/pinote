@@ -2,49 +2,50 @@ import { execFile } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { parse } from 'node:path';
+import { basename, parse } from 'node:path';
 import MarkdownIt, { type Token } from 'markdown-it';
 import { PNG } from 'pngjs';
 import { NoteError, validate_text } from './compat.ts';
 import { parsePreview } from './preview-markdown.ts';
-import { imageInfo, MAX_IMAGE_BYTES } from './images.ts';
+import { imageInfo, MARKDOWN, MAX_IMAGE_BYTES, MAX_MARKDOWN_BYTES, type StoredInfo } from './images.ts';
 import { cancellationSignal, checkCancelled, expandHome, findExecutable } from './runtime.ts';
 
-export type Preview = { bytes: Uint8Array; alt: string; attach(text: string, hash: string): string };
+/** `info` is set for a file whose type its bytes cannot show. */
+export type Preview = { bytes: Uint8Array; alt: string; info?: StoredInfo; attach(text: string, hash: string): string };
 
-function attach(text: string, hash: string, alt: string, marked = true): string {
+function attach(text: string, hash: string, alt: string, kind: 'preview' | 'image' | 'file' = 'preview'): string {
   const markdown = new MarkdownIt();
   const src = `pinote:sha256-${hash}`;
   const { heading, body } = parsePreview(markdown, text);
-  const sameImage = (token: Token) => token.type === 'image' && token.attrGet('src') === src;
-  if (heading?.some(sameImage) || body.some(t => t.type === 'inline' && t.children?.some(sameImage))) {
+  const same = (token: Token) => kind === 'file' ? token.type === 'link_open' && token.attrGet('href') === src : token.type === 'image' && token.attrGet('src') === src;
+  if (heading?.some(same) || body.some(t => t.type === 'inline' && t.children?.some(same))) {
     // A new literal reference would also enable the encoded image in Electron.
     // Don't rewrite the user's Markdown or store bytes pruning would discard.
-    if (!text.includes(src)) throw new NoteError(`This image already has an encoded URL. Use the literal URL ${src} before attaching it.`);
+    if (!text.includes(src)) throw new NoteError(`This ${kind === 'file' ? 'file' : 'image'} already has an encoded URL. Use the literal URL ${src} before attaching it.`);
     return text;
   }
 
   // The Markdown title distinguishes CLI previews from ordinary pasted or --image images.
   // Pi ignores just this suffix for Kitty launch matching, including any fence
   // we had to close to keep the preview visible.
-  const append = (fence = '') => `${text}${fence ? '\n' + fence : ''}\n\n![${alt}](${src}${marked ? ` "pinote:preview${fence ? ':fence' : ''}"` : ''})`;
+  const append = (fence = '') => `${text}${fence ? '\n' + fence : ''}\n\n${kind === 'file' ? '' : '!'}[${alt}](${src}${kind === 'preview' ? ` "pinote:preview${fence ? ':fence' : ''}"` : ''})`;
   const appended = append();
   const last = parsePreview(markdown, appended).body.at(-1);
   return validate_text(last?.type === 'fence' ? append(last.markup) : appended);
 }
 
 // Read a bounded snapshot before taking the display or database lock.
-function readSource(path: string): Buffer {
+function readSource(path: string, max = MAX_IMAGE_BYTES, kind = 'image'): Buffer {
   const fd = openSync(expandHome(path), constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || !stat.size || stat.size > MAX_IMAGE_BYTES)
-      throw new NoteError('Use a nonempty image file of at most 4 MiB.');
+    if (!stat.isFile() || !stat.size || stat.size > max)
+      throw new NoteError(`Use a nonempty ${kind} file of at most ${max / 1024 / 1024} MiB.`);
     const data = Buffer.alloc(stat.size);
     let offset = 0;
     while (offset < data.length) {
       const count = readSync(fd, data, offset, data.length - offset, null);
-      if (!count) throw new NoteError('Image file changed while reading.');
+      if (!count) throw new NoteError('The file changed while reading.');
       offset += count;
     }
     return data;
@@ -81,7 +82,21 @@ export async function readImage(path: string): Promise<Preview> {
     : mime === 'image/jpeg' ? !jpegEnds(bytes)
     : bytes.readUInt32LE(4) + 8 > bytes.length) throw new NoteError('The image file is incomplete.');
   const alt = parse(path).name.replace(/[\[\]\\`<\p{C}\p{Zl}\p{Zp}]/gu, ' ').trim() || 'Image';
-  return { bytes, alt, attach: (text, hash) => attach(text, hash, alt, false) };
+  return { bytes, alt, attach: (text, hash) => attach(text, hash, alt, 'image') };
+}
+
+/** A Markdown file, linked by its file name. */
+export function readMarkdown(path: string): Preview {
+  checkCancelled();
+  const name = basename(path);
+  if (!/\.md$/i.test(name)) throw new NoteError(`Only .md files can be attached: ${name}`);
+  const bytes = readSource(path, MAX_MARKDOWN_BYTES, 'Markdown');
+  let valid = !bytes.includes(0);
+  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { valid = false; }
+  if (!valid) throw new NoteError(`Not a UTF-8 text file: ${name}`);
+  // An underscore between letters or digits never formats text; escaping it would only make the name harder to read.
+  const alt = name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').trim().replace(/[\\`*[\]<&~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\$&');
+  return { bytes, alt, info: { mime: MARKDOWN, width: 0, height: 0 }, attach: (text, hash) => attach(text, hash, alt, 'file') };
 }
 
 export async function readPreview(path: string, alt = 'Preview'): Promise<Preview> {

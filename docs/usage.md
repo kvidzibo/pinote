@@ -54,6 +54,7 @@ authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
 pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
 pinote add --tag Website "Fix the menu" # Add with a tag
 pinote add --image before.png --image after.png "Fix overlap" # Attach images
+pinote add --file audit.md "Fix the findings" # Attach a Markdown file
 pinote add --after 12 "Announce it" # Link it into the task chain step after note 12
 pinote chain create 12 13,14 15 # 12 first, then 13 and 14 together, then 15
 pinote add --json "later"  # Save a task and return its details without notifying
@@ -68,11 +69,12 @@ pinote history             # All timestamped events, oldest first (UTC)
 pinote history 3           # Activity for one note
 pinote list --all          # Include done, removed, and scheduled notes
 pinote list --json         # id, text, state, tag; agent_status and agent_origin when present
+pinote list --tag Work     # Only notes with this tag; also with --all and --json
 pinote list --agent-status assigned --json  # Tasks waiting for an agent
 pinote start 2             # Mark a task in progress
 pinote kitty 2             # Open Pi in the task tag’s saved folder
 pinote show                # Show/reopen the persistent desktop notification
-pinote show 2 --json       # Read one task and its revision without notifying
+pinote show 2              # Read one task and its revision as JSON without notifying
 pinote --no-notify "later" # Save without refreshing the desktop
 pinote export              # Active notes as Markdown on stdout
 pinote export --all        # Active and done notes; removed/scheduled notes remain in the DB
@@ -96,6 +98,10 @@ pinote export --all        # Active and done notes; removed/scheduled notes rema
   side. Repeat it for up to 20 images. They follow the text in order, labelled by file
   name; an identical image is attached once. If any file is unsupported, too
   large or cut short, no note is saved.
+- `add --file FILE.md` (CLI 0.98.0+) attaches a copy of a Markdown file: UTF-8 text up to
+  1 MiB. Repeat it for up to 10 files. Each is linked by its name after any images, as
+  `[audit.md](pinote:sha256-HASH)`; identical content is attached once. If any file is
+  refused, no note is saved. Later changes to the original file do not change the copy.
 
 ### Agent handoffs
 
@@ -167,7 +173,8 @@ completion; a stale revision fails without changing anything.
   are rejected; use `--remove`. Conflicting set/remove labels are rejected.
   `field-events` and `task-events` report a list as text, one entry per line.
 - **`image`** (CLI 0.30.0+) reads a stored image by the 64-character hash in
-  its `![alt](pinote:sha256-HASH)` reference.
+  its `![alt](pinote:sha256-HASH)` reference, or an attached Markdown file by the
+  hash in its link.
 
 #### Attach the selected design
 
@@ -275,11 +282,11 @@ No need to resubmit after a restart. Unassigning, requeuing, asking a new human
 question or [requesting worker clarification](#local-pi-responses) discards the pending report.
 
 `list --json` adds `agent_status` only when delegated and `agent_origin` only
-when agent-created. `show ID --json` and `agent get ID` return the same detail,
-including all six metadata fields for agent-created or delegated tasks, with
+when agent-created. `show ID` and `agent get ID` return the same JSON detail
+(`show` needs `--json` before CLI 0.99.0), including all six metadata fields for agent-created or delegated tasks, with
 `null` for missing values. Ordinary tasks keep their existing JSON format.
 
-For `agent`, `add --json`, `show ID --json` and `list --json`, validation and store errors
+For `agent`, `add --json`, `show ID` and `list --json`, validation and store errors
 return exit 1 and `{"error":"…"}` on stdout. On a stale revision, read the task
 again before deciding whether to retry. Syntax errors exit 2 with usage on stderr.
 
@@ -401,8 +408,8 @@ pinote agent create --after 13,14 --text "Check both" --tag Docs
   task, in parallel with any tasks already there. Listed tasks without a chain
   become step 1 of a new one. It cannot be combined with `--cwd`.
 - These are rejected without changing or creating anything: unknown or archived tasks,
-  repeated IDs, fewer than two steps, tasks of another chain, and adding a task to a
-  step that has started or after a step that is done. `set` accepts done tasks already in the chain.
+  repeated IDs, done tasks outside a chain, fewer than two steps, tasks of another
+  chain, and adding a task to a step that has started or after a step that is done. `set` accepts done tasks already in the chain.
 - No chain command starts a task.
 
 Create and edit chains [in Electron](electron.md#task-chains), or through the backend bridge (backend 0.86.0+):

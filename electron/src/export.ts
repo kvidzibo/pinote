@@ -23,11 +23,11 @@ export function exportMarkdown(note: ExportNote): string {
     `created: ${time(note.created_at)}`, `updated: ${time(note.updated_at)}`];
   return `---\n${front.join('\n')}\n---\n\n${note.text}`;
 }
-export const IMAGE_EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
-/** The file an exported image is written to inside the assets folder. */
-export const exportImageName = (hash: string, mime: string) => `${hash.slice(0, 16)}.${IMAGE_EXTENSIONS[mime] ?? 'bin'}`;
-/** Points each stored image at its exported file inside `folder`, beside the Markdown file; one without a file keeps its reference. */
-export function linkExportedImages(markdown: string, folder: string, files: ReadonlyMap<string, string>): string {
+const EXTENSIONS: Record<string, string> = { 'text/markdown': 'md', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+/** The file an exported image or attached file is written to inside the assets folder. */
+export const exportAssetName = (hash: string, mime: string) => `${hash.slice(0, 16)}.${EXTENSIONS[mime] ?? 'bin'}`;
+/** Points each stored image and attached file at its exported file inside `folder`, beside the Markdown file; one without a file keeps its reference. */
+export function linkExportedAssets(markdown: string, folder: string, files: ReadonlyMap<string, string>): string {
   const base = encodeURIComponent(folder).replace(/[()]/g, c => `%${c.charCodeAt(0).toString(16)}`);
   return markdown.replace(/pinote:sha256-([0-9a-f]{64})/g, (reference, hash: string) => files.has(hash) ? `${base}/${files.get(hash)}` : reference);
 }

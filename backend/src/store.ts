@@ -7,7 +7,7 @@ import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
-import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
+import { decodeImage, imageHashes, imageInfo, MARKDOWN, type ImageInfo, type StoredInfo } from './images.ts';
 import type { Preview } from './preview.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
@@ -173,13 +173,13 @@ export class Store {
       return this.get(this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(fields)));
     });
   }
-  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview;images?:Preview[];after?:Id[]}={}):Note {
+  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview;attachments?:Preview[];after?:Id[]}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
       const related=options.origin?.related;
       if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
-      for(const image of options.images??[]) text=this.withPreview(text,image);
+      for(const attachment of options.attachments??[]) text=this.withPreview(text,attachment);
       // Checked first: a new tag may create a folder, which a rollback would leave behind.
       const link=options.after&&this.planAfter(options.after);
       const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),
@@ -392,7 +392,11 @@ export class Store {
   /** Puts the task about to be created in the step after the latest one holding a listed task. */
   private planAfter(after:Id[]):(created:Id)=>Id {
     this.rejectRepeated(after);
-    const links=after.map(id=>{ this.get(id); return this.row('SELECT chain_id FROM chain_tasks WHERE note_id=?',id)?.chain_id as Id|undefined; });
+    const links=after.map(id=>{
+      const {state}=this.get(id), chain=this.row('SELECT chain_id FROM chain_tasks WHERE note_id=?',id)?.chain_id as Id|undefined;
+      if(chain===undefined&&state==='done') throw new NoteError(`Note ${id} is already done, so there is nothing to wait for; add the task without --after ${id}.`);
+      return chain;
+    });
     const linked=links.findIndex(chain=>chain!==undefined), chain=links[linked];
     if(chain===undefined) return this.planChain([after,[null]]);
     const other=links.findIndex(link=>link!==chain);
@@ -750,9 +754,13 @@ export class Store {
     return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='follow_up_requests'")
       && !!this.row('SELECT 1 FROM follow_up_requests WHERE request_id=?',id);
   }
+  /** The saved spelling of a tag, or the given one if no saved tag matches. */
+  saved_tag(tag:string):string {
+    const tags=this.tags(); return tags.includes(tag)?tag:tags.find(n=>caseFold(n)===caseFold(tag))??tag;
+  }
   /** Open notes by ID, tag and title, narrowed to the saved tag that a new note would get. */
   open_notes(tag:string|null):{id:Id;tag:string|null;title:string}[] {
-    if(tag!==null) { const tags=this.tags(); if(!tags.includes(tag)) tag=tags.find(n=>caseFold(n)===caseFold(tag!))??tag; }
+    if(tag!==null) tag=this.saved_tag(tag);
     return this.query(`SELECT id,tag,${titleSQL('text')} AS title FROM notes WHERE state IN ('active','in_progress','scheduled')`+(tag===null?'':' AND tag=?')+' ORDER BY id',...(tag===null?[]:[tag]))
       .map(({id,tag,title})=>({id,tag,title:shortTitle(title)}));
   }
@@ -888,27 +896,30 @@ export class Store {
       WHERE e.action='add' AND e.tag=? AND n.agent_origin IS NULL GROUP BY title`,tag).map(r=>[r.title,r.used as string]));
     return texts.map(text=>latest.get(strip(text).split('\n')[0])??null);
   }
-  // Images live in their own table, created on first use.
+  // Images and attached Markdown files live in their own table, created on first use.
   private hasImages():boolean { return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'"); }
-  /** Read-only counts: tasks by state, stored images and their bytes, and history events. */
-  stats():{tasks:Record<NoteState,number>;images:{count:number;bytes:number};events:number} {
+  /** Read-only counts: tasks by state, stored images and Markdown files with their bytes, and history events. */
+  stats():{tasks:Record<NoteState,number>;images:{count:number;bytes:number};files:{count:number;bytes:number};events:number} {
     const tasks:Record<NoteState,number>={active:0,in_progress:0,scheduled:0,done:0,removed:0};
     for(const r of this.query('SELECT state,COUNT(*) AS count FROM notes GROUP BY state')) if(Object.hasOwn(tasks,r.state)) tasks[r.state as NoteState]=Number(r.count);
-    const images=this.hasImages()?this.row('SELECT COUNT(*) AS count,COALESCE(SUM(LENGTH(bytes)),0) AS bytes FROM images')!:{count:0n,bytes:0n};
-    return {tasks,images:{count:Number(images.count),bytes:Number(images.bytes)},events:Number(this.row('SELECT COUNT(*) AS count FROM events')!.count)};
+    const images={count:0,bytes:0}, files={count:0,bytes:0};
+    if(this.hasImages()) for(const r of this.query('SELECT mime,COUNT(*) AS count,SUM(LENGTH(bytes)) AS bytes FROM images GROUP BY mime')) {
+      const total=r.mime===MARKDOWN?files:images; total.count+=Number(r.count); total.bytes+=Number(r.bytes);
+    }
+    return {tasks,images,files,events:Number(this.row('SELECT COUNT(*) AS count FROM events')!.count)};
   }
   // Called inside the task write: pruning must never see an unreferenced preview.
   private withPreview(text:string,preview?:Preview):string {
     if(!preview) return text;
-    const {hash}=this.insertImage(preview.bytes);
+    const {hash}=this.insertImage(preview.bytes,preview.info);
     return preview.attach(text,hash);
   }
   /** Stores image bytes once by their SHA-256 hash. */
   add_image(bytes:Uint8Array):ImageInfo&{hash:string;changed:boolean} {
     return this.transaction(()=>this.insertImage(bytes));
   }
-  private insertImage(bytes:Uint8Array) {
-    const info=imageInfo(bytes), hash=createHash('sha256').update(bytes).digest('hex');
+  private insertImage<T extends StoredInfo=ImageInfo>(bytes:Uint8Array,info:T=imageInfo(bytes) as T) {
+    const hash=createHash('sha256').update(bytes).digest('hex');
     this.connection.exec('CREATE TABLE IF NOT EXISTS images (hash TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL)');
     const changed=this.run('INSERT OR IGNORE INTO images(hash,mime,width,height,bytes,created_at) VALUES (?,?,?,?,?,?)',hash,info.mime,info.width,info.height,bytes,timestamp()).changes>0;
     return {...info,hash,changed};

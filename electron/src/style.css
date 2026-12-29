@@ -382,6 +382,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .empty button { margin-left: 8px; vertical-align: middle; }
 .overlay { position: fixed; inset: 0; padding: calc(var(--notice-height, 0px) + 7px) 7px 7px; display: flex; align-items: center; justify-content: center; background: #10151c99; z-index: 10; }
 .panel { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid #718096; border-radius: 6px; background: #232832; box-shadow: 0 5px 18px #0008; width: 100%; max-height: 100%; min-height: 0; overflow: auto; }
+.file-content { overflow: auto; min-height: 0; padding: 4px 8px; }
 .panel header { display: flex; align-items: center; justify-content: space-between; gap: 5px; flex-shrink: 0; }
 .panel h2 { font-size: 12px; margin: 0; font-weight: bold; }
 .panel p { margin: 3px 0; line-height: 1.5; overflow-wrap: anywhere; }

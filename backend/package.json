@@ -1,6 +1,6 @@
 {
   "name": "pinote-backend",
-  "version": "0.98.0",
+  "version": "0.100.0",
   "private": true,
   "description": "Pinote's shared SQLite backend and pinote CLI",
   "license": "MIT",
@@ -22,7 +22,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types tests/*.test.ts tests/*/*.test.ts",
+    "test": "node --test --test-timeout=600000 --experimental-strip-types tests/*.test.ts tests/*/*.test.ts",
     "test:desktop": "node --test --experimental-strip-types tests/desktop/dunst.e2e.ts",
     "test:kitty-macos": "node --test --experimental-strip-types tests/desktop/kitty-macos.e2e.ts",
     "test:package": "npm run build && node tests/package.mjs",

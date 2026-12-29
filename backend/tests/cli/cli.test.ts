@@ -125,21 +125,21 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.98.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.100.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
   assert.equal(removed.status, 2);
   assert.match(removed.stderr, /use pinote agent create/);
   f.ok('--help');
-  for (const args of [['show', '1'], ['agent', 'show', '1'], ['agent', 'show']]) {
+  for (const args of [['agent', 'show', '1'], ['agent', 'show']]) {
     const read = f.cli(...args);
     assert.equal(read.status, 2);
-    assert.match(read.stderr, /to read a task use agent get ID or show ID --json/);
+    assert.match(read.stderr, /to read a task use show ID or agent get ID/);
   }
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);
-  for(const args of [['done','0'],['show','1'],['show','--json'],['list','--agent-status','unknown'],['show','unexpected'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
+  for(const args of [['done','0'],['show','--json'],['list','--agent-status','unknown'],['show','unexpected'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','create','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
   const malformed=join(f.root,'malformed.md'); writeFileSync(malformed,'- [ ] \n');
   assert.equal(f.cli('--no-notify','import',malformed).status,1);
@@ -155,6 +155,24 @@ test('help/version/invalid input are side effect free',t=>{
     assert.equal(db.prepare('SELECT state FROM notes WHERE id=1').get()!.state,'scheduled');
     assert.equal(db.prepare('SELECT count(*) AS n FROM events').get()!.n,before);
   } finally {db.close();}
+});
+test('show ID reads one note without the reminder, and list filters by tag', t => {
+  const f = fixture(t);
+  f.ok('--no-notify', 'add', '--tag', 'Work', 'First');
+  f.ok('--no-notify', 'add', '--tag', 'Home', 'Second');
+  f.ok('--no-notify', 'add', '--tag', 'Work', 'Third');
+  f.ok('--no-notify', 'done', '3');
+  assert.equal(f.ok('show', '1'), f.ok('agent', 'get', '1'));
+  assert.equal(existsSync(f.capture), false);
+  const missing = f.cli('show', '9');
+  assert.equal(missing.status, 1);
+  assert.match(JSON.parse(missing.stdout).error, /No note with ID 9/);
+  const ids = (...args: string[]) => JSON.parse(f.ok('list', '--json', ...args)).map((note: { id: number }) => note.id);
+  assert.equal(f.ok('list', '--tag', 'work'), '1. First\n');
+  assert.deepEqual(ids('--tag=Work'), [1]);
+  assert.deepEqual(ids('--tag=Work', '--all').sort(), [1, 3]);
+  assert.deepEqual(ids('--tag=Unknown'), []);
+  assert.equal(f.cli('list', '--tag', ' ').status, 1);
 });
 test('Markdown import with or without a UTF-8 BOM imports tagged children and the final bullet once', t => {
   const markdown = '- Work\r\n  - [ ] first\r\n  - [~] next\r\n- [x] last\r\n';
@@ -403,6 +421,32 @@ test('add attaches images after the text in order and saves nothing if one is in
   assert.equal(note.id, 1);
   assert.equal(note.text, `Fix overlap\n\n![before  1](pinote:sha256-${hash(previewPng)})\n\n![after](pinote:sha256-${hash(gifBytes)})`);
   assert.deepEqual(JSON.parse(f.ok('agent', 'image', hash(gifBytes))), { mime: 'image/gif', data: gifBytes.toString('base64') });
+});
+test('add attaches Markdown files as escaped links, keeps them while referenced and saves nothing if one is invalid', t => {
+  const f = fixture(t), report = join(f.root, 'audit_2026 [v1].md'), png = join(f.root, 'shot.png'), content = '# Audit\n\nžalia\n';
+  const write = (name: string, bytes: string | Buffer) => { const path = join(f.root, name); writeFileSync(path, bytes); return path; };
+  writeFileSync(report, content); writeFileSync(png, previewPng);
+  for (const [file, error] of [[write('audit.txt', content), /Only \.md files/], [write('empty.md', ''), /nonempty Markdown file of at most 1 MiB/],
+    [write('big.md', 'a'.repeat(1024 * 1024 + 1)), /at most 1 MiB/], [write('latin.md', Buffer.from([0x23, 0xe9])), /Not a UTF-8 text file: latin\.md/],
+    [write('nul.md', 'a\0b'), /Not a UTF-8/], [join(f.root, 'missing.md'), /ENOENT/]] as const) {
+    const result = f.cli('add', '--json', '--file', report, '--file', file, 'Broken');
+    assert.equal(result.status, 1); assert.match(JSON.parse(result.stdout).error, error);
+  }
+  mkdirSync(join(f.root, 'folder.md')); assert.equal(f.cli('add', '--file', join(f.root, 'folder.md'), 'Broken').status, 1);
+  assert.equal(f.cli('add', ...Array(11).fill(`--file=${report}`), 'Too many').status, 2);
+  const hash = createHash('sha256').update(content).digest('hex'), shot = createHash('sha256').update(previewPng).digest('hex');
+  const note = JSON.parse(f.ok('add', '--json', '--file', report, '--image', png, `--file=${report}`, 'Read', 'it'));
+  assert.equal(note.id, 1);
+  assert.equal(note.text, `Read it\n\n![shot](pinote:sha256-${shot})\n\n[audit_2026 \\[v1\\].md](pinote:sha256-${hash})`);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'image', hash)), { mime: 'text/markdown', data: Buffer.from(content).toString('base64') });
+  const store = new Store(f.database);
+  try {
+    assert.deepEqual(store.prune_images([]), []);
+    const { images, files } = store.stats();
+    assert.deepEqual({ images, files }, { images: { count: 1, bytes: previewPng.length }, files: { count: 1, bytes: Buffer.byteLength(content) } });
+    store.edit(1n, 'Read it', { expected_updated_at: store.get(1n).updated_at });
+    assert.deepEqual(store.prune_images([]).sort(), [hash, shot].sort());
+  } finally { store.close(); }
 });
 test('agent previews survive pruning and source removal; retries preserve the task and history', t => {
   const f = fixture(t), file = join(f.root, 'option 1.png');
