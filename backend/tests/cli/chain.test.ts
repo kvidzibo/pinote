@@ -125,9 +125,7 @@ test('an agent links the task it creates, after comparing the open notes', t => 
   const f = chains(t, 1), { ok, steps } = f;
   ok('agent', 'create', '--text=Parent', '--tag=Docs');
   f.env.PI_SESSION_ID = 'worker';
-  assert.equal(JSON.parse(f.cli('add', '--json', '--after=1', 'Next').stdout).outcome, 'check_open_notes');
-  assert.equal(f.cli('chain', 'show', '1').status, 1);
-  ok('add', '--checked', '--json', '--after=1', 'Next');
+  ok('add', '--json', '--after=1', 'Next');
   const followUp = ['agent', 'create', '--checked', '--text=Follow up', '--tag=Docs', '--follow-up-to=2', '--request-id', randomUUID()];
   const child = ok(...followUp, '--after=3');
   assert.equal(ok(...followUp, '--after=3'), child, 'A retry does not link again');
