@@ -1202,6 +1202,10 @@ class ScreensTest : AppTest() {
         try {
             sendTo("desk ·")
             await("Sent 1 to desk")
+            shot("sent-confirmation")
+            tap("Delete from phone")
+            gone("Kept later still")
+            assertTrue(app.model.all.none { it.text.contains("Kept later still") })
         } finally {
             computer.close()
         }

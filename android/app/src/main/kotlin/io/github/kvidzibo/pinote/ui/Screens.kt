@@ -249,6 +249,12 @@ fun App(model: Model) {
                     OutlinedButton(model::cancelSend, Modifier.fillMaxWidth()) { Text("Cancel") }
                 }
             }
+            model.sent?.let { sent ->
+                AlertDialog({ model.sent = null }, title = { Text("Sent ${sent.ids.size} to ${sent.computer}") },
+                    text = { Text("You can delete ${if (sent.ids.size == 1) "this task" else "these tasks"} from this phone. Copies on computers stay unchanged.") },
+                    dismissButton = { TextButton({ model.sent = null; model.delete(sent.ids) }) { Text("Delete from phone", color = Danger) } },
+                    confirmButton = { TextButton({ model.sent = null }) { Text("Done") } })
+            }
             model.message?.let { message ->
                 AlertDialog({ model.message = null }, text = { Text(message) },
                     confirmButton = { TextButton({ model.message = null }) { Text("Done") } })

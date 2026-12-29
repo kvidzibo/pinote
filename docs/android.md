@@ -164,8 +164,10 @@ where you set them; sending a task only sends a copy of the task.
    computer and its sent history without deleting tasks.
 2. Tap **Select tasks**, check one or more tasks, then tap **Send to PC**
    (up arrow). Choose a computer by name, port and address. The rows show where
-   they went and stay checked. Send to another PC, or tap **Delete selected**
-   and confirm to delete only the phone copies. Sending to the same PC again
+   they went and stay checked. The confirmation after sending offers **Delete
+   from phone**, which deletes only the phone copies of the tasks just sent.
+   Or tap **Done** to keep them, then send to another PC or tap **Delete
+   selected**. Sending to the same PC again
    asks before making duplicates.
 3. To receive, keep Pinote open. It checks the paired computers for tasks
    explicitly sent from Electron. Received rows are highlighted. **Keep
