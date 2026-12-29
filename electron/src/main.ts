@@ -836,7 +836,7 @@ async function boot() {
       const project = await tagFolder(id);
       let directory = project.directory;
       if (!directory) {
-        const result = await dialog.showOpenDialog(window!, { title: 'Folder to run the action in', properties: ['openDirectory'] });
+        const result = await dialog.showOpenDialog(window!, { title: `Folder to run the action in for task #${id}`, properties: ['openDirectory'] });
         directory = result.canceled ? null : result.filePaths[0];
       }
       if (!directory) return false;

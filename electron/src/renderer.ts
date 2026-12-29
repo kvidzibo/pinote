@@ -625,6 +625,7 @@ async function toggleChecklist(): Promise<void> {
 const collapseControl = button('collapse', 'Collapse checklist', toggleChecklist);
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
+const resumeAllControl = button({ src: 'icons/lucide-unplug.svg' }, 'Resume closed Pi sessions in Kitty', () => resumeAll()); resumeAllControl.className = 'resume-all';
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
 const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
@@ -685,6 +686,8 @@ function placeToolbar(fit = true): void {
   const focused = document.activeElement;
   const nodes = toolbarNodes(normalizeToolbar(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
+  // Shown only when needed, so it is not one of the items Settings arranges.
+  nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync();
@@ -698,6 +701,9 @@ function renderToolbar(): void {
   launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
   launchControl.setAttribute('aria-label', 'Launch options');
   for (const item of layers) if (item.kind === 'launch') item.update?.();
+  const closedCount = closedSessions().length;
+  resumeAllControl.hidden = closedCount < 2; resumeAllControl.disabled = readonly || resumingAll;
+  resumeAllControl.title = `Resume ${closedCount} closed Pi sessions in Kitty`; resumeAllControl.setAttribute('aria-label', resumeAllControl.title);
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
@@ -3427,12 +3433,58 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
+// A resumed Pi takes a moment to select its task. Until then its session still counts as closed, so
+// Resume all would open it again.
+const resumedAt = new Map<string, number>();
+const RESUME_WAIT = 60000;
+let resumingAll = false;
+/** Tasks shown whose Pi session closed. A session that held several is listed once, with the task changed last. */
+function closedSessions(): { task: Task; session: string }[] {
+  const closed = new Map<string, Task>();
+  for (const task of active?.notes ?? []) {
+    const session = active!.lostSessions?.[task.id];
+    if (!session || !visible(task) || active!.liveSessions?.includes(session) || Date.now() - (resumedAt.get(session) ?? 0) < RESUME_WAIT) continue;
+    const other = closed.get(session);
+    if (!other || other.updated_at < task.updated_at) closed.set(session, task);
+  }
+  return [...closed].map(([session, task]) => ({ task, session }));
+}
+/** Opens `session` in Kitty for the task. Returns why it did not start, if so. */
+async function launchSession(task: Task, session: string): Promise<string | undefined> {
+  let failure: string | undefined = readonly ? 'writes are paused' : 'no folder chosen';
+  await launch(task, false, 'Resume in Kitty', async current => {
+    failure = 'drafts could not be saved or writes are paused';
+    await submit(true, async () => {
+      failure = 'outcome unknown';
+      const result = await api.runAction({ session }, target(current)) as Result<Mutation>;
+      failure = result.ok ? undefined : result.error.message;
+      if (result.ok) resumedAt.set(session, Date.now());
+      return result;
+    });
+  });
+  return failure;
+}
+/** Resumes every closed session in turn, so the first can open the Kitty window the others join. */
+async function resumeAll(): Promise<void> {
+  if (resumingAll || readonly) return;
+  resumingAll = true; renderToolbar();
+  const failures: string[] = [];
+  try {
+    for (const { task: { id }, session } of closedSessions()) {
+      if (closing) return;
+      // Resumed or changed elsewhere since the click.
+      const task = closedSessions().find(entry => entry.session === session && entry.task.id === id)?.task;
+      if (!task || busyTasks.has(id)) continue;
+      const failure = await launchSession(task, session).catch(message);
+      if (failure) failures.push(`#${id}: ${failure}`);
+    }
+  } finally { resumingAll = false; renderToolbar(); }
+  if (failures.length) report(`Not resumed: ${failures.join('\n')}`);
+}
 /** Resumes `lost`, or asks which of several sessions to resume. One a running Pi moved to other work needs confirmation. */
 async function resumeSession(task: Task, lost?: string): Promise<void> {
   if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
-  const start = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
-    await submit(true, () => api.runAction({ session }, target(current)) as Promise<Result<Mutation>>);
-  });
+  const start = async (session: string) => { await launchSession(task, session); };
   const run = async (session: string) => {
     if (!active?.liveSessions?.includes(session)) return start(session);
     confirmAction('Session still open', `A running Pi still has this session open. Continue there, selecting task ${task.id} if needed. A second copy would write to the same conversation, and reopening it later shows only the last writer's messages; the rest are under /tree.`,

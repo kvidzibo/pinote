@@ -879,6 +879,30 @@ try {
   assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
+  // One button resumes every closed session. One that cannot start does not stop the others and is named.
+  {
+    call('create_tag',{name:'unplaced',folder:null});
+    const closed = ['d','e','e','f'].map((letter,index)=>{
+      const item = note('agent','create',`--text=Closed ${index}`,`--tag=${index ? 'work' : 'unplaced'}`);
+      return { ...note('agent','start',String(item.id),'--expected-updated-at',item.updated_at), session:`${letter}1234567-89ab-4cde-8fab-0123456789ab` };
+    });
+    const [noFolder,,shared,last] = closed;
+    await app.evaluate(({dialog})=>{ dialog.showOpenDialog = async()=>({canceled:true,filePaths:[]}); });
+    await writeFile(kittyLog,'');
+    const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
+    db.exec('PRAGMA busy_timeout=2000');
+    for (const {id,session} of closed) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,1)').run(id,session,iconFile,2147483647);
+    db.close();
+    const all = page.getByRole('button',{name:'Resume 3 closed Pi sessions in Kitty',exact:true});
+    await all.waitFor(); await shot('resume-all');
+    await all.click();
+    await page.locator('#notice').getByText(`Not resumed: #${noFolder.id}: no folder chosen`,{exact:true}).waitFor();
+    const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
+      .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
+    assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
+      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
+    await page.locator('.resume-all').waitFor({state:'hidden'});
+  }
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
     await window.pinote.actionFolder(id);
     return window.pinote.runAction({session},{id,revision:updated_at});
