@@ -7,7 +7,7 @@ import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
+import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -1778,7 +1778,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     }
     else if (id === 'actions') node = menuButton();
     else {
-      if (!sample && unavailable(task, id)) continue;
+      if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
@@ -2697,7 +2697,7 @@ function renderTasks(): void {
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -3018,6 +3018,24 @@ function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
   return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
 }
+/** What makes a row icon active, or undefined for an action that is never active. */
+function activeMeaning(id: TaskActionId): string | undefined {
+  if (id === 'launch') return 'the task has its own launch options';
+  if (id === 'preview') return 'the task has an unread agent update';
+  if (id === 'schedule') return 'the task has a reminder';
+  if (id === 'link') return 'the task is linked to others';
+  return customAction(id)?.mode === 'background' ? 'its command is running' : undefined;
+}
+function actionActive(task: Task, id: TaskActionId): boolean {
+  if (id === 'launch') return !!Object.keys(taskLaunch(task)).length;
+  if (id === 'preview') return unread(task);
+  if (id === 'schedule') return !!(task.reminder_due_at ?? task.remind_at);
+  if (id === 'link') return !!chainOf(task.id);
+  return runningActions.has(`${id}:${task.id}`);
+}
+function rowConditionMet(task: Task, id: TaskActionId, { when }: TaskActionPreferences): boolean {
+  return !when?.[id] || !activeMeaning(id) || actionActive(task, id) === (when[id] === 'active');
+}
 function actionBlocked(task: Task, id: TaskAction): boolean {
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
@@ -3090,8 +3108,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, styles, hideAgentOrigin, hideSlashCommand } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -3250,6 +3268,24 @@ function configureTaskActions(modal: Pane, select?: string): void {
     previewRow.replaceChildren(content); fitTaskRows();
     if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
+  // Only actions that can be active offer the choice, and only while the row shows them.
+  function rowCondition(id: TaskActionId, shown: HTMLInputElement): HTMLSelectElement | undefined {
+    const preferences = draft[selected], meaning = activeMeaning(id);
+    if (!meaning) return;
+    const select = el('select', undefined, 'row-condition');
+    select.append(new Option('Always', ''), new Option('If active', 'active'), new Option('If not active', 'inactive'));
+    select.value = preferences.when?.[id] ?? ''; select.disabled = locked(); select.hidden = !shown.checked;
+    select.setAttribute('aria-label', `When to show ${choice(id).label} in row`);
+    select.title = `When to show it in the row. Active: ${meaning}.`;
+    select.onchange = () => {
+      const when = preferences.when ??= {};
+      if (select.value) when[id] = select.value as TaskRowCondition; else delete when[id];
+      if (!Object.keys(when).length) delete preferences.when;
+      mark();
+    };
+    shown.addEventListener('change', () => { select.hidden = !shown.checked; });
+    return select;
+  }
   function drawList(focus?: TaskActionId): void {
     const preferences = draft[selected], order = preferences.order.filter(visible);
     orderedList(items, order, id => choice(id).label, name, locked, (id, to) => {
@@ -3258,7 +3294,9 @@ function configureTaskActions(modal: Pane, select?: string): void {
     }, (row, id) => {
       const custom = customAction(id);
       if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
-      row.append(inRow(id), check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
+      const shown = inRow(id), condition = rowCondition(id, shown);
+      if (condition) row.querySelector('.action-name')!.append(condition);
+      row.append(shown, check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
     });
     menuLine.replaceChildren(el('span'), name('actions'), inRow('actions'));
     focusHandle(items, focus);
