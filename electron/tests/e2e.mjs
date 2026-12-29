@@ -1250,7 +1250,7 @@ try {
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
     const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start')},
@@ -1392,7 +1392,7 @@ try {
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
     const customMenu=['edit','schedule','start','tag','done','copy','kitty','launch','link','resume','delegate','duplicate','export','preview','archive'];
-    assert.deepEqual(await menuOrder(),customMenu);
+    assert.deepEqual(await menuOrder(),customMenu,'Go to Kitty tab is not offered for tasks not started');
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
@@ -1417,7 +1417,7 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
-    assert.deepEqual(persisted.active,{order:customMenu,hidden:customMenu,row:customRow});
+    assert.deepEqual(persisted.active,{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow});
     assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
@@ -3327,6 +3327,8 @@ try {
   }
   for(const name of ['Copy note','Export to Markdown…','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);
   assert.ok(await readonlyBar.getByRole('button',{name:'Edit text…',exact:true}).evaluate(n=>n===document.activeElement));
+  await reopened.keyboard.press('ArrowRight');
+  assert.ok(await readonlyBar.getByRole('button',{name:'Go to Kitty tab',exact:true}).evaluate(n=>n===document.activeElement));
   await reopened.keyboard.press('ArrowRight');
   assert.ok(await readonlyBar.getByRole('button',{name:'Copy note',exact:true}).evaluate(n=>n===document.activeElement));
   await reopened.keyboard.press('ArrowRight');

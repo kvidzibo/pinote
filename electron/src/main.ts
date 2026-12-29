@@ -637,6 +637,7 @@ async function boot() {
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
         const response = early ?? await backend.call(op,op === 'chain_start' ? chainParams : params);
+        if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
           forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);

@@ -328,6 +328,19 @@ test('custom action commands expand to literal arguments, drop empty ones with t
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, ...bad } }, paths)).error.code, 'invalid');
   assert.equal(tools.calls().length, before);
 });
+test('focus_kitty focuses only the pane where a running Pi holds the task', { skip: !existsSync('/proc/self/environ') }, async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@test-12'; process.env.TEST_KITTY_PREFIX = 'unix:@test-'; // Not this host's Kitty.
+  const id = Number(add('Task')), send = () => respond({ protocol: 1, operation: 'focus_kitty', params: { id } }, paths);
+  const pi = spawn('sleep', ['60'], { env: process.env }); await once(pi, 'spawn');
+  const pane = (window: number, task: number, name: string) => ({ id: window, user_vars: { pinote_task: String(task) }, foreground_processes: [{ pid: pi.pid, cmdline: [name] }] });
+  const focused = () => tools.calls().filter((args: string[]) => args.includes('focus-window')).map((args: string[]) => args.slice(2));
+  try {
+    process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ windows: [pane(3, id + 1, 'pi'), pane(4, id, 'sh')] }] }]);
+    assert.deepEqual((await send()).result, { found: false }); assert.deepEqual(focused(), []);
+    process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ windows: [pane(3, id + 1, 'pi'), pane(4, id, 'sh')] }, { windows: [pane(5, id, 'pi')] }] }]);
+    assert.deepEqual((await send()).result, { found: true }); assert.deepEqual(focused(), [['unix:@test-12', 'focus-window', '--match=id:5']]);
+  } finally { pi.kill(); delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_PREFIX; }
+});
 test('duplicate_open copies only a task a running Pi in Kitty holds, with only the kept fields', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@test-12'; process.env.TEST_KITTY_PREFIX = 'unix:@test-'; // Not this host's Kitty.
   const id = add('# Task\nbody', { tag: 'work' });

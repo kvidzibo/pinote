@@ -256,6 +256,8 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .character-count { flex-shrink: 0; margin: 0 2px; color: #8f9bb0; font-size: 11px; }
 /* Four digits line up; longer numbers grow. */
 .task-id { flex-shrink: 0; min-width: 5ch; margin: 0 4px 0 2px; color: #8f9bb0; font-size: 11px; text-align: right; }
+.task-id[role="button"] { cursor: pointer; }
+.task-id[role="button"]:hover { color: #f3f5f8; text-decoration: underline; }
 .layout-preview .character-count { min-width: 22px; line-height: 24px; text-align: center; }
 .task-list-options { padding-left: 22px; }
 @media (max-width: 455px) {

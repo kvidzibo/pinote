@@ -63,7 +63,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
-  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str },
+  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id },
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
@@ -116,7 +116,7 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 }
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','claude_usage','image','stats','action_command'].includes(op);
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','focus_kitty','claude_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -134,9 +134,9 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
   for (const key of ['hideAgentOrigin', 'hideSlashCommand']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
   if (Object.hasOwn(value, 'when') && !(record(value.when) && Object.entries(value.when).every(([id, when]) => action(id) && (when === 'active' || when === 'inactive')))) return false;
-  // Older orders can predate Duplicate, Export, Delegate, Resume, Link tasks and Launch options.
+  // Older orders can predate Duplicate, Export, Delegate, Resume, Link tasks, Launch options and Go to Kitty tab.
   const order = value.order;
-  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || id === 'focus' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
   const elements = [...ids, 'task-id', 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
@@ -155,12 +155,12 @@ function validArchiveLayout(value: unknown): boolean {
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   const states = TASK_ACTION_STATES.filter(state => state !== 'assigned' || !legacy && Object.hasOwn(value, 'assigned'));
   return exact(value, states) && states.every(state =>
-    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch'), legacy, legacy ? [] : custom));
+    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
@@ -273,6 +273,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
   const result = value.result;
   if (operation === 'completions') return Array.isArray(result) && result.every(id);
+  if (operation === 'focus_kitty') return exact(result, ['found']) && typeof result.found === 'boolean';
   if (operation === 'tag_usage') return exact(result, ['tasks','open']) && count(result.tasks) && count(result.open) && (result.open as number) <= (result.tasks as number);
   if (operation === 'command_history') return exact(result, ['since','runs']) && (result.since === null || count(result.since)) && Array.isArray(result.runs) && result.runs.every(run => record(run) &&
     exact(run, ['id','title','state','command','args','tag','started','kind','usd', ...(run.finished === undefined ? [] : ['finished'])]) && id(run.id) && str(run.title) && ['active','in_progress','scheduled','done','removed'].includes(String(run.state)) &&

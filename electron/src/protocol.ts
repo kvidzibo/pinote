@@ -44,6 +44,8 @@ export type Operations = {
   duplicate: { params: Target; result: Mutation & { id: number } };
   // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
   duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
+  /** Brings the Kitty tab of the running Pi that has the task selected to the front. */
+  focus_kitty: { params: { id: number }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
@@ -99,7 +101,7 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
 // The default menu order: edit, run and copy actions, then Archive.
-export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
+export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -193,7 +195,7 @@ export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskRowCondition = 'active' | 'inactive';
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -201,7 +203,7 @@ type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: 
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
-const UNGROUPED_ORDER = ['kitty','launch','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
+const UNGROUPED_ORDER = ['kitty','focus','launch','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
 export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
 const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
 export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
@@ -269,6 +271,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
     if (!order.includes('link')) order.splice(order.indexOf('kitty') + 1, 0, 'link');
     if (!order.includes('launch')) order.splice(order.indexOf('kitty') + 1, 0, 'launch');
+    if (!order.includes('focus')) order.splice(order.indexOf('kitty') + 1, 0, 'focus');
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
     if (!order.includes('delegate')) order.splice(order.indexOf('start') + 1, 0, 'delegate');

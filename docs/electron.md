@@ -583,12 +583,16 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
-  **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
+  **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and **Remove to archive** in red. The
   hovered or focused action is named below. **Start** and **Preview** are left out
   while the row shows them. A menu order you changed stays as it was. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with the Actions button, **Escape**, **Tab** or a click outside.
+- **Go to Kitty tab** (in-progress tasks) brings the Kitty tab of the running Pi
+  that has the task selected to the front. It needs Kitty remote control, and
+  Pinote 0.106.0+ if you use an external backend. On macOS, it can go to a task
+  with the same ID from another Pinote database.
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields, pictures and launch options. It has
   its own history and no reminders or Pi sessions. Older action menus get
@@ -616,7 +620,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     title and its indicators. Move each one independently.
   - Check **Task ID** under the preview to show each task's number, such as
     `#1706`, before its tag. It is off by default and movable like the rest.
-    On rows too narrow for it, the number is hidden.
+    On rows too narrow for it, the number is hidden. On an in-progress task,
+    clicking the number runs **Go to Kitty tab**.
   - **Slash command** shows the command name after the title when the last
     line starts with a command such as `/review src/main.ts`. Hover for the
     full line. Narrow windows show only the icon. Uncheck it to hide the
