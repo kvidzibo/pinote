@@ -243,6 +243,8 @@ async function boot() {
   app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   logFile = join(profile, 'app.log');
+  // Window saves interrupted by a kill leave their temporary files. The lock is held, so no save is running.
+  for (const name of await readdir(dataDir).catch(() => [])) if (/^window\.json\.[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/.test(name)) await rm(join(dataDir, name), { force: true }).catch(error => logFailure('Cannot remove an old window save.', error));
   try {
     const raw = await readFile(join(dataDir, 'state.json'), 'utf8');
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
