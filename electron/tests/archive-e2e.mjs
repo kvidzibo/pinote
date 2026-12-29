@@ -67,7 +67,8 @@ try {
   ({ app, page } = await launch());
   const archive = () => page.getByRole('dialog',{name:'Archive',exact:true}), row = id => archive().locator(`[data-task="${id}"]`);
   const search = () => page.getByRole('searchbox',{name:'Find in archive',exact:true});
-  const open = async () => { await page.getByRole('button',{name:'Archive',exact:true}).click(); await search().waitFor(); };
+  const focused = () => search().evaluate(node=>node===document.activeElement);
+  const open = async () => { await page.getByRole('button',{name:'Archive',exact:true}).click(); await search().waitFor(); assert.ok(await focused(),'The Archive opens in its search'); };
   const shot = async name => { for (const width of [420,880]) {
     await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,620),width);
     await page.waitForFunction(width=>innerWidth===width,width); await page.screenshot({path:join(root,`${name}-${width}.png`)});
@@ -94,8 +95,7 @@ try {
   // The search marks the original text, also where lower case has another length.
   const mark = id => row(id).locator('mark');
   for (const [typed, marked] of [['istanbul','I\u0307stanbul'],['gezi','gezi'],['I\u0307STANBUL GEZI','I\u0307stanbul gezi']]) {
-    await search().fill(typed); await until(async()=>(await listed()).join()===String(trip),typed);
-    assert.equal(await mark(trip).textContent(),marked);
+    await search().fill(typed); await until(async()=>(await listed()).join()===String(trip) && await mark(trip).textContent()===marked,typed);
     assert.equal(await row(trip).locator('.task-title').textContent(),'Plan I\u0307stanbul gezisi');
   }
   // It reads the whole summary, and the addresses its links hide.
@@ -104,9 +104,31 @@ try {
   await search().fill('tail-of-log'); await until(async()=>(await listed()).join()===String(oldLog),'The end of a long address');
   assert.match(await summary(oldLog).textContent(),/^…?.*tail-of-log$/);
   assert.equal(await mark(oldLog).textContent(),'tail-of-log');
-  // A field is searched only while shown.
-  await search().fill('gateway'); await archive().getByText('No archived tasks match.').waitFor();
-  await search().fill('');
+  // What the row does not show is searched too, and its line is then on the row.
+  const match = id => row(id).locator('.archive-match');
+  for (const [typed, line] of [['gateway','Area:gateway'],['pull/12','PRs:https://github.com/org/repo/pull/12'],['keep the open','Task text:Keep the open page.'],['#12','PRs:#12']]) {
+    await search().fill(typed); await until(async()=>(await listed()).join()===String(login) && (await match(login).allTextContents()).join()===line,`${typed}: ${line}`);
+  }
+  await search().fill('login redirect'); await until(async()=>await mark(login).textContent().catch(()=>'')==='login redirect','The title');
+  assert.equal(await match(login).count(),0,'A match the row shows is not repeated');
+  // A range that hides matches says so.
+  const range = name => archive().locator('.segmented label').filter({hasText:name}), older = archive().locator('.archive-older');
+  await search().fill('log'); await range('7d').click(); await older.getByText('1 older task matches.',{exact:true}).waitFor();
+  assert.deepEqual(await listed(),[login]); await shot('archive-older');
+  await older.getByRole('button',{name:'Search all',exact:true}).click();
+  await until(async()=>(await listed()).join()===[login,oldLog].join(),'Search all');
+  assert.deepEqual([await older.isVisible(),await focused()],[false,true]);
+  // A click on a title line opens the details, and Ctrl+F returns to the search.
+  await row(login).locator('.task-title').click(); await row(login).locator('.preview').waitFor(); assert.equal(await focused(),false);
+  await page.keyboard.press('Control+f'); assert.ok(await focused(),'Ctrl+F'); assert.equal(await page.evaluate(()=>getSelection().toString()),'log');
+  await row(login).locator('.archive-state').click(); await row(login).locator('.preview').waitFor({state:'detached'});
+  await search().fill(''); await until(async()=>(await listed()).length===4,'All tasks');
+  // In a narrow window the time makes room for the buttons.
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(340,620)); await page.waitForFunction(()=>innerWidth===340);
+  assert.equal(await row(login).locator('.archive-time').isVisible(),false);
+  const tops = await row(login).locator('.aux-heading').evaluate(node=>[...node.querySelectorAll('.task-title, button')].map(n=>{ const box = n.getBoundingClientRect(); return box.top + box.height/2; }));
+  assert.ok(Math.max(...tops)-Math.min(...tops) < 6,'One title line: '+tops); await page.screenshot({path:join(root,'archive-340.png')});
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,620)); await page.waitForFunction(()=>innerWidth===880);
 
   // The gear opens the layout; its changes save themselves and reach the open list.
   await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click();
@@ -169,6 +191,23 @@ try {
   };
   await soon(()=>call('add',{text:'Added elsewhere',tag:null}),page.getByText('Added elsewhere',{exact:true}).first(),'A task added elsewhere appears without waiting for the recheck');
   await soon(()=>run('oldLog',oldLog,at-83_000,at),row(oldLog).getByText('00:01:23'),'Agent time recorded elsewhere appears without waiting for the recheck');
+
+  // A long archive is drawn in parts, and searched whole.
+  await page.getByRole('button',{name:'Back to tasks',exact:true}).click();
+  const db = new DatabaseSync(database), columns = db.prepare('PRAGMA table_info(notes)').all().map(c=>c.name).filter(name=>name!=='id');
+  const copy = db.prepare(`INSERT INTO notes (${columns}) SELECT ${columns.map(name=>name==='text' ? '?' : name)} FROM notes WHERE id=?`);
+  db.exec('BEGIN'); for (let i=1;i<=250;i++) copy.run(`Bulk ${String(i).padStart(3,'0')}`,trip); db.exec('COMMIT'); db.close();
+  // Until the first read succeeds, the page says what it waits for.
+  await app.evaluate(()=>{ const child = process.getBuiltinModule('node:child_process'), spawn = child.spawn; globalThis.__broken = true;
+    child.spawn = (command,args,options)=>globalThis.__broken ? spawn('/bin/sh',['-c','sleep 1; exit 1'],options) : spawn(command,args,options); });
+  await open(); await archive().getByText('Loading archive…',{exact:true}).waitFor();
+  await archive().getByText('The archive could not be read. Trying again…',{exact:true}).waitFor();
+  await app.evaluate(()=>{ globalThis.__broken = false; });
+  await until(async()=>(await listed()).length===100,'The first 100 rows');
+  const more = count => archive().getByRole('button',{name:`Show ${count} more`,exact:true});
+  await more(100).click(); await until(async()=>(await listed()).length===200,'100 more');
+  await more(54).click(); await until(async()=>(await listed()).length===254,'The rest'); assert.equal(await archive().locator('.archive-more').count(),0);
+  await search().fill('bulk 001'); await until(async()=>(await listed()).length===1,'A task beyond the first 100');
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});
