@@ -580,9 +580,15 @@ test('replacement workers get only the claimed Request changes feedback in their
     replacement.entries.push({ type: 'custom', customType: 'pi-child-stats', id: child, data: { tasks: [{ taskId: 1, cost: 0.5 }] } });
     await replacement.handlers.get('agent_settled')!({ aborted: false }, replacement.ctx);
   };
+  const preview = () => {
+    const store = new DatabaseSync(join(temp, 'data/pinote/notes.db'), { readOnly: true });
+    try { return LocalStore.desktopCosts(store, join(temp, 'data/pinote/notes.db'), false)?.taskChildren?.[id]; } finally { store.close(); }
+  };
   await turn('assigned');
+  const before = preview();
   await turn('taken over', ['user_bash', { command: 'ls' }]);
   await turn('private');
+  assert.deepEqual([before, preview()], [false, true].map(partial => ({ count: 1, usd: 0.5, partial })), 'The preview shows a lower bound once Pi Child work goes unrecorded');
   assert.deepEqual(LocalStore.taskChildren(join(temp, 'data/pinote/notes.db')), { [id]: { count: 1, usd: 0.5, partial: false } }, 'Private turns after a takeover are not counted');
 
   const fork = await open(undefined, structuredClone(replacement.entries), 'fork');

@@ -203,9 +203,9 @@ export default function pinote(pi: ExtensionAPI): void {
   let children: ChildRun | undefined, childTimer: ReturnType<typeof setTimeout> | undefined;
   const saveChildren = (ctx: ExtensionContext) => {
     if (!children || ctx.sessionManager.getSessionId() !== children.session) return true;
-    const { id, task, from } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
+    const { id, task, from, session } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
     children.from = entries.length;
-    if (task !== undefined && reports.length) writeLocal(() => LocalStore.recordChildren(database(), task, id, reports));
+    if (reports.length) writeLocal(() => task === undefined ? LocalStore.missChildren(database(), session) : LocalStore.recordChildren(database(), task, id, reports));
     return reports.length > 0;
   };
   // Pi Child reports in a later agent_settled handler, once its children have stopped and been priced.

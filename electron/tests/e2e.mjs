@@ -489,11 +489,14 @@ try {
     inbox.reserve(key.launch_id,review,revision,'',true);
     assert.ok(inbox.bind(key,review,revision));
     cli(['agent','work',String(review),'--expected-updated-at',revision,'--pi-session-id',sessions[0],'--launch-id',key.launch_id]);
-    inbox.recordUsage(key,{light:2,standard:0,cost:null,partial:true,review:'none',rounds:0});
+    const usage = {light:0,standard:0,cost:null,partial:true};
+    inbox.recordUsage(key,{...usage,review:'none',rounds:0});
+    const children = usd => LocalStore.recordChildren(database,review,'run',[1,2].map(child=>({child,usd,partial:true})));
+    children(null);
     await filter('working');
     await row(review).locator('.task-title').click();
     const metrics = details.locator('.review-metrics');
-    await metrics.getByRole('img',{name:'Pi Child · Light: 2'}).waitFor();
+    await metrics.getByRole('img',{name:'Pi Child tasks: 2'}).waitFor();
     assert.ok(await metrics.locator('.review-round').isHidden(),'A metric without a value is left out');
     assert.ok(await metrics.locator('.task-total').isHidden());
     const chip = metrics.locator('.review-round + .task-total > span');
@@ -502,13 +505,14 @@ try {
     assert.equal(await amounts.nth(3).textContent(), '—');
     const clock = metrics.locator('.run-time.live');
     const initialTime = await clock.textContent();
-    inbox.recordUsage(key,{light:5,standard:2,cost:0.3896,partial:true,review:'running',rounds:2});
+    children(0.1948);
+    inbox.recordUsage(key,{...usage,review:'running',rounds:2});
     await metrics.getByRole('img',{name:'Review in progress · Round 2'}).waitFor();
     await clock.filter({hasNotText:initialTime}).waitFor();
     assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
-    assert.equal(await chip.textContent(), 'Task total —', 'child alone is not a worker estimate');
+    assert.equal(await chip.textContent(), 'Task total ≥$0.389', 'a known Pi Child price is a lower bound');
     await back.click();
-    inbox.recordUsage(key,{light:6,standard:2,cost:0.4178,partial:false,review:'clean',rounds:2});
+    inbox.recordUsage(key,{...usage,review:'clean',rounds:2});
     inbox.finish(key,'response','Verified',revision,1.25);
     inbox.close();
     const worktree = '/tmp/pinote-review';
@@ -552,8 +556,8 @@ try {
     await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
     const duration = await metrics.locator('.run-time.final').textContent();
     assert.match(duration,/^\d+:\d\d:\d\d$/);
-    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'6','2','×2']);
-    assert.equal(await amounts.nth(3).textContent(), '$0.418');
+    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'2','×2']);
+    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
     assert.equal(await draft.isVisible(),false);
     assert.equal(await row(review).isVisible(),false);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
@@ -672,6 +676,7 @@ try {
     const checkWorkerEstimate = async () => {
       const id = workerStore.add('Check worker estimate', { assign: true }), rev = () => workerStore.get(id).updated_at;
       const target = row(Number(id));
+      const children = (child, usd) => LocalStore.recordChildren(database, Number(id), 'estimate', [{ child, usd, partial: false }]);
       const checkCost = async total => {
         await chip.filter({ hasText: 'Task total ' + total }).waitFor({ state: total === '—' ? 'attached' : 'visible' });
         assert.equal(await amounts.last().textContent(), total);
@@ -689,29 +694,29 @@ try {
           await target.locator('.task-title').click();
         }
         await details.getByText('Working', { exact: true }).waitFor();
-        await checkCost(first ? '—' : '≥$0.875');
+        await checkCost(first ? '—' : '≥$1.000');
         const revision = rev();
         if (first) {
-          workerInbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
+          children(1, 0.125);
           workerInbox.finish(key, 'response', 'Progress', rev(), 0.25);
-          await checkCost('≥$0.250');
+          await checkCost('≥$0.375');
           workerInbox.recordManagerCost(Number(id), randomUUID(), 0.125);
           await back.hover();
           await details.getByRole('button',{name:'Edit text…',exact:true}).focus();
           await page.keyboard.press('Tab');
           await tip.waitFor();
           assert.ok(await chip.evaluate(n => document.activeElement === n && n.getAttribute('aria-describedby') === n.nextSibling.id));
-          await checkCost('≈$0.375');
-          assert.deepEqual(await amounts.allTextContents(), ['$0.125','—','$0.250','$0.125','≈$0.375']);
+          await checkCost('≈$0.500');
+          assert.deepEqual(await amounts.allTextContents(), ['$0.125','—','$0.250','$0.125','≈$0.500']);
           await page.screenshot({path:join(root,'worker-review-progress.png')});
           assert.ok(workerInbox.beginWatcher(key));
-          await checkCost('≥$0.125');
+          await checkCost('≥$0.250');
         } else {
-          workerInbox.recordUsage(key, { light: 3, standard: 1, cost: 0, partial: false, review: 'clean', rounds: 1 });
+          children(2, 0.25);
           workerInbox.recordManagerCost(Number(id), randomUUID(), 0.25);
         }
         workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : 0.5);
-        const total = first ? '≈$0.875' : '≈$1.625';
+        const total = first ? '≈$1.000' : '≈$2.000';
         await checkCost(total);
         assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
@@ -722,8 +727,8 @@ try {
           await resize(Math.min(997,await page.evaluate(()=>screen.width)));
           await chip.hover();
           await tip.waitFor();
-          assert.deepEqual(await tip.locator('dt').allTextContents(), ['Manager','Earlier workers','Latest worker','Pi Child (not included)','Task total']);
-          assert.deepEqual(await amounts.allTextContents(), ['$0.375','$0.750','$0.500','$0.000','≈$1.625']);
+          assert.deepEqual(await tip.locator('dt').allTextContents(), ['Manager','Earlier workers','Latest worker','Pi Child','Task total']);
+          assert.deepEqual(await amounts.allTextContents(), ['$0.375','$0.750','$0.500','$0.375','≈$2.000']);
           await page.screenshot({path:join(root,'task-cost-all-runs.png')});
           await resize(420);
         }
