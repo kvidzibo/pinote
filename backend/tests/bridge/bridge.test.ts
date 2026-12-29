@@ -182,7 +182,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.102.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.103.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -923,4 +923,41 @@ test('an uncertain chained launch stays in progress and is never repeated', asyn
   assert.equal((await respond(request('chain_start', start), paths)).error.code, 'unknown');
   assert.equal((await call('snapshot', { view: 'active' })).notes[0].state, 'in_progress');
   assert.deepEqual(await call('chain_start', start), { changed: false });
+});
+test('command history keeps the tag at the start, follows renamed tags and estimates older tasks', async t => {
+  process.env.PI_CODING_AGENT_DIR = root;
+  const s = new Store(paths.database); t.after(() => s.close());
+  const old = s.add('Audit all\n/audit --cl src', { tag: 'web' }), plain = s.add('No command', { tag: 'web' }), idle = s.add('Not started\n/audit', { tag: 'web' });
+  s.transition(old, 'start'); s.transition(plain, 'start');
+  const history = async () => (await call('command_history', {})) as { since: number | null; runs: any[] };
+  for (const [text, commands] of [['Unsafe\n/audit \u202eargument', 0], [`Preview\n/audit\n\n![Draft](pinote:sha256-${'a'.repeat(64)} "pinote:preview")`, 1], ['Tab\n/audit\t--deep', 0],
+    [`Fence\n~~~\n/audit\n~~~\n\n![Draft](pinote:sha256-${'a'.repeat(64)} "pinote:preview:fence")`, 1]] as const) {
+    const id = s.add(text); s.transition(id, 'start');
+    assert.equal((await history()).runs.filter(run => run.id === Number(id)).length, commands, text);
+    s.connection.prepare("DELETE FROM events WHERE note_id=? AND action='start'").run(id);
+  }
+  s.transition(plain, 'reset'); s.edit(plain, 'No command\n/review', { expected_updated_at: s.get(plain).updated_at }); s.transition(plain, 'start');
+  assert.deepEqual((await history()).runs.map(run => [run.id, run.command]), [[Number(plain), 'review'], [Number(old), 'audit']], 'Every start counts');
+  s.connection.prepare("DELETE FROM events WHERE note_id=? AND action='start'").run(plain);
+  const [estimate, ...others] = (await history()).runs;
+  assert.deepEqual([others.length, estimate.id, estimate.title, estimate.command, estimate.args, estimate.tag, estimate.kind], [0, Number(old), 'Audit all', 'audit', '--cl src', 'web', 'estimated']);
+
+  s.connection.prepare("UPDATE events SET occurred_at='2020-01-01T00:00:00.000000+00:00'").run();
+  const started = Date.now(), use = { task: Number(plain), command: 'audit', args: '--deep', started, queued: false };
+  LocalStore.recordRun(paths.database, { id: 'one', task: Number(plain), file: join(root, 'one.jsonl'), started, finished: started + 5000, usd: 0.5 });
+  LocalStore.recordCommand(paths.database, { ...use, id: 'one' });
+  LocalStore.recordCommand(paths.database, { ...use, id: 'two', task: Number(idle), started: started + 1, queued: true });
+  // Moving the task later does not move its run; renaming the tag does, and deleting it clears it.
+  s.create_tag('api'); s.set_tag(plain, 'api', { expected_updated_at: s.get(plain).updated_at });
+  s.connection.prepare("UPDATE events SET occurred_at='2999-01-01T00:00:00.000000+00:00' WHERE action='tag'").run();
+  const tags = async () => { const { since, runs } = await history(); assert.equal(since, started); return runs.map(run => [run.id, run.kind, run.tag, run.finished, run.usd]); };
+  const shown = (tag: string | null) => [[Number(idle), 'queued', tag, undefined, null], [Number(plain), 'run', tag, started + 5000, 0.5], [Number(old), 'estimated', tag, undefined, null]];
+  assert.deepEqual(await tags(), shown('web'));
+  s.rename_tag('web', 'site'); assert.deepEqual(await tags(), shown('site'));
+  // Also without a task left on the tag, and when its old name is used again.
+  for (const id of [old, idle]) s.set_tag(id, 'api', { expected_updated_at: s.get(id).updated_at });
+  s.connection.prepare("UPDATE events SET occurred_at='2999-01-01T00:00:00.000000+00:00' WHERE action='tag'").run();
+  s.rename_tag('site', 'page'); s.create_tag('web'); assert.deepEqual(await tags(), shown('page'));
+  s.delete_tag('page'); assert.deepEqual(await tags(), shown(null));
+  assert.equal((await respond(request('command_history', { tag: 'web' }), paths)).error.code, 'invalid');
 });

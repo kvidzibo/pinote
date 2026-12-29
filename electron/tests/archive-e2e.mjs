@@ -28,7 +28,7 @@ await writeFile(join(bin,'pi'),`#!/bin/sh\ntouch '${asked}'\nexit 1\n`,{mode:0o7
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true}); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:880,height:620}));
 // The Archive has its button in the toolbar, and summaries are on: opening a task may ask the model, listing it may not.
-const initial = initialState(); initial.toolbar.hidden = initial.toolbar.hidden.filter(id => id !== 'archive');
+const initial = initialState(); initial.toolbar.hidden = initial.toolbar.hidden.filter(id => id !== 'archive' && id !== 'commands');
 await writeFile(stateFile,JSON.stringify({...initial,taskSummaries:true,summaryModel:'example/org/astra'}));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const until = async (check, text) => { for (let i=0;i<150;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -169,6 +169,25 @@ try {
   };
   await soon(()=>call('add',{text:'Added elsewhere',tag:null}),page.getByText('Added elsewhere',{exact:true}).first(),'A task added elsewhere appears without waiting for the recheck');
   await soon(()=>run('oldLog',oldLog,at-83_000,at),row(oldLog).getByText('00:01:23'),'Agent time recorded elsewhere appears without waiting for the recheck');
+  await page.keyboard.press('Escape');
+  // Command history: pick a command, filter by tag, open an archived and an open task.
+  const audit = call('add',{text:'Audit the parser',tag:'home'}).id;
+  const use = (id, task, command, args, started, finished, usd = null) => { LocalStore.recordRun(database,{id,task,file:join(root,id+'.jsonl'),started,finished,usd}); LocalStore.recordCommand(database,{id,task,command,args,started,queued:false}); };
+  use('c1',login,'audit','--cl src/login',Date.now()-2*86400e3,Date.now()-2*86400e3+18*60e3,1.42); use('c2',audit,'audit','',Date.now()-4*60e3-5000,null); use('c3',icons,'review','',Date.now()-3*86400e3,Date.now()-3*86400e3+5000,0.5);
+  await page.getByRole('button',{name:'Command history',exact:true}).click();
+  const commands = page.getByRole('dialog',{name:'Command history',exact:true}), rows = commands.locator('button.history-row');
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await rows.evaluateAll(all=>all.map(row=>row.getAttribute('aria-label'))),['Audit the parser, tag home, 4m ago, Working · 4m','Fix the login redirect, --cl src/login, tag app, 2d ago, 18m, $1.420']);
+  await shot('commands');
+  await commands.getByRole('button',{name:'Tag: All tags',exact:true}).click();
+  await page.getByRole('dialog',{name:'Tag',exact:true}).getByRole('button',{name:'app',exact:true}).click();
+  assert.equal(await rows.count(),1); await rows.click();
+  await archive().getByText('The login returns to the open page.').first().waitFor(); await page.keyboard.press('Escape');
+  await commands.getByRole('button',{name:'Command: /audit',exact:true}).click(); await shot('commands-pick');
+  await page.getByRole('searchbox',{name:'Search commands…',exact:true}).fill('rev'); await page.keyboard.press('Enter');
+  assert.deepEqual([await rows.count(),await commands.getByRole('button',{name:'Tag: All tags',exact:true}).count()],[1,1]);
+  await commands.getByRole('button',{name:'Command: /review',exact:true}).click(); await page.getByRole('dialog',{name:'Command',exact:true}).getByRole('button',{name:'/audit',exact:true}).click();
+  await rows.first().click(); await page.getByRole('dialog',{name:`Edit task ${audit}`,exact:true}).waitFor();
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});

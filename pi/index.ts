@@ -15,7 +15,7 @@ import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
-import { LocalStore, type OrdinaryRun } from './extension/local-store.ts';
+import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
@@ -239,13 +239,25 @@ export default function pinote(pi: ExtensionAPI): void {
       }
     }
   };
+  /** The task whose time, cost and commands are recorded: selected by hand, in a saved interactive session. */
+  const ordinaryTask = (ctx: ExtensionContext) => {
+    const state = session?.view?.state;
+    return ctx.mode === 'tui' && ctx.sessionManager.getSessionFile() && state?.dispatchedId === undefined && typeof state?.selectedId === 'number' ? state.selectedId : undefined;
+  };
+  /** `typed` is the last input sent while idle, `launching` a command Pinote itself sends, `expanded` the command of the run about to start. */
+  let typed: string | undefined, launching: string | undefined, expanded: { command: string; args: string } | undefined;
+  const commandIn = (text: string) => {
+    const [, command, args = ''] = /^\/(\S+)(?:\s+([^]*))?$/.exec(text) ?? [];
+    return command !== undefined && pi.getCommands().some(item => item.name === command && item.source !== 'extension') ? { command, args: args.trim() } : undefined;
+  };
+  const recordCommand = (use: CommandUse) => writeLocal(() => LocalStore.recordCommand(database(), use));
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;
     const state = session?.view?.state;
     // Completing or clearing the task does not stop its agent: the run lasts until it settles or takes another task.
     if (running && run && state?.dispatchedId === undefined && typeof state?.selectedId !== 'number') return;
     const file = ctx.sessionManager.getSessionFile();
-    const task = running && ctx.mode === 'tui' && file && state?.dispatchedId === undefined && typeof state?.selectedId === 'number' ? state.selectedId : undefined;
+    const task = running ? ordinaryTask(ctx) : undefined;
     if (task === run?.task) return;
     if (run) {
       run.finished = Date.now();
@@ -533,6 +545,7 @@ export default function pinote(pi: ExtensionAPI): void {
             return;
           }
         }
+        launching = run.text;
         pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
       } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
@@ -540,6 +553,7 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
     running = false; trackRun(ctx); awaitChildren(ctx, 0);
+    typed = launching = expanded = undefined;
     // Pi Child can still report after /reload has replaced this extension.
     if (event.reason === 'reload' && children) childRuns.set(children.session, children);
     children = undefined;
@@ -563,7 +577,21 @@ export default function pinote(pi: ExtensionAPI): void {
     if (opened) trackTask(ctx, opened, true);
     if (!running) trackChildren(ctx, true); // Retries and queued follow-ups continue the run.
     running = true; trackRun(ctx);
+    if (expanded && run) recordCommand({ id: run.id, task: run.task, ...expanded, started: run.started, queued: false });
+    expanded = undefined;
     session?.recheckPRs();
+  });
+  // Raw text, before Pi expands templates and skills.
+  pi.on('input', (event, ctx) => {
+    const own = event.source === 'extension' && event.text === launching;
+    if (own) launching = undefined;
+    const command = event.source === 'interactive' || own;
+    // Any other message also replaces an earlier input that Pi rejected.
+    if (ctx.isIdle()) { typed = command ? event.text : undefined; return; }
+    if (!command) return;
+    // Pi's queue does not tell when, or whether, this one is delivered.
+    const task = ordinaryTask(ctx), sent = task === undefined ? undefined : commandIn(event.text);
+    if (task !== undefined && sent) recordCommand({ id: randomUUID(), task, ...sent, started: Date.now(), queued: true });
   });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
@@ -660,6 +688,12 @@ export default function pinote(pi: ExtensionAPI): void {
   // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
   // Sent during run preparation, Pi appends the message before the initiating prompt.
   pi.on('before_agent_start', async (event, ctx) => {
+    expanded = undefined;
+    if ('prompt' in event) {
+      // An unchanged prompt was not expanded, as when a skill's file is gone.
+      if (typed !== undefined && typed !== event.prompt) expanded = commandIn(typed);
+      typed = undefined;
+    }
     try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
     catch { latestContextOnly = false; } // Append-only for unreadable or invalid settings.
     const options = event.systemPromptOptions;
