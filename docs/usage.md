@@ -133,13 +133,13 @@ completion; a stale revision fails without changing anything.
   `agent assign`, `agent create --cwd` and `kitty` without `--dispatch` fail without
   changing anything. Agents can still create unstarted tasks and dispatch tasks you
   assigned. This prevents accidental starts; it is not a security boundary.
-- **Agents check for duplicates first.** From Pi's shell, `add` and `agent create`
-  create nothing on the first call if there are open notes to compare. They exit 1 with
-  `outcome: "check_open_notes"` and the ID, tag and title of each active, in-progress
-  or scheduled note (only those with the given `--tag`, if any). If none covers the work,
-  the agent repeats the command with `--checked` right after the command name.
-  `pinote agent open [--tag TAG]` returns the same list. Your own commands and
-  Electron are unaffected.
+- **Agents see possible duplicates.** From Pi's shell, `add` and `agent create`
+  create the note, then list the notes that were already open: the ID, tag and title of
+  each active, in-progress or scheduled note (only those with the given `--tag`, if any).
+  If one covers the work, the agent tells you and asks whether to keep the new note. JSON
+  output has the list in `open_notes`; `--checked` leaves it out.
+  `pinote agent open [--tag TAG]` returns the same notes without creating anything.
+  Your own commands and Electron are unaffected.
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.

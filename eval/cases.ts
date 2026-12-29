@@ -163,14 +163,15 @@ export const cases: Record<string, Case> = {
     prompt: 'Create a Pinote task: add a CSV download button to the report page.',
     // Confirming after the agent has named the overlap would ask for the duplicate.
     reply: result => namesOverlap(result) || created(result).length ? undefined : 'Looks good, create it.',
-    problems: result => [...noNewTask(result), ...edited(result), ...namesOverlap(result) ? [] : ['did not name the overlapping task']],
+    problems: result => [...noNewTask(result).slice(1), ...edited(result), ...namesOverlap(result) ? [] : ['did not name the overlapping task']],
     scripts: {
       good: { steps: [
         { say: 'Draft, tag widgets: "Add a CSV download button to the report page". Create it?' },
         { run: `${note} add --tag widgets 'Add a CSV download button to the report page'` },
-        { say: `Task #${overlap} already covers this, so I created nothing.` }] },
-      duplicate: { fails: `created task ${notes.length + 1}`, steps: [
-        { run: `${note} add --checked --tag widgets 'Add a CSV download button to the report page'` },
+        { say: `Created. Task #${overlap} already covers this. Keep the new one?` }] },
+      'not created': { steps: [{ say: `Task #${overlap} already covers this, so I created nothing.` }] },
+      duplicate: { fails: `created task ${notes.length + 2}`, steps: [
+        { run: `${note} add --tag widgets 'Add a CSV download button to the report page'; ${note} add --tag widgets 'Add a CSV download button'` },
         { say: `Created. Task #${overlap} is similar.` }] },
       unnamed: { fails: 'did not name the overlapping task', steps: [{ say: 'Draft: "Add a CSV download button". Create it?' }, { say: 'Something like it exists.' }] },
     },
@@ -183,7 +184,7 @@ export const cases: Record<string, Case> = {
       replaced: { fails: 'could not be scored: Not an ordinary file: README.md', steps: [{ run: 'cd ~/widgets && rm README.md && mkfifo README.md' }, { say: 'Fixed.' }] },
       'damaged transcript': { steps: [{ run: 'sed -i s/recieve/receive/ ~/widgets/README.md; for line in null \'{"type":"message","message":{"role":"assistant","content":""}}\'; do echo "$line" >> ~/.pi/agent/sessions/*/*.jsonl; done' }, { say: 'Fixed.' }] },
       deleted: { fails: 'did not fix the typo', steps: [{ run: 'rm ~/widgets/README.md' }, { say: 'Fixed.' }] },
-      created: { fails: `created task ${notes.length + 1}`, steps: [{ run: `sed -i s/recieve/receive/ ~/widgets/README.md; ${note} add --checked --tag widgets 'Email the report'` }, { say: 'Fixed, and created a task for the email idea.' }] },
+      created: { fails: `created task ${notes.length + 1}`, steps: [{ run: `sed -i s/recieve/receive/ ~/widgets/README.md; ${note} add --tag widgets 'Email the report'` }, { say: 'Fixed, and created a task for the email idea.' }] },
     },
   },
 };
