@@ -32,7 +32,7 @@ export function openOut(path: string) {
 export type Variant = 'old' | 'new';
 export interface Setting { model: string; thinking: string; variant: Variant }
 export interface Plan<C> { refs: string[]; old: string; new: string; pi: string; cases: C[] }
-export interface LiveOptions { old: string; new: string; variants: string; models: string; cases?: string; reps: string; cap: string }
+export interface LiveOptions { old: string; new: string; variants: string; models: string; cases?: string; reps: string; cap: string; parallel: string }
 export const label = ({ model, thinking, variant }: Setting) => `${model}:${thinking} ${variant}`;
 export function parseModel(name: string) {
   const [, model, thinking] = /^([^/]+\/.+):(off|minimal|low|medium|high|xhigh|max)$/.exec(name) ?? [];
@@ -81,8 +81,8 @@ export function prepare<C extends { name: string }>(out: string, options: LiveOp
   if (variants.some(variant => !['old', 'new'].includes(variant))) throw new Error('Use --variants old,new.');
   const settings = variants.flatMap(variant => [...new Set(options.models.split(','))].map((name): Setting => ({ ...parseModel(name), variant })));
   const selected = names ? cases.filter(({ name }) => names.includes(name)) : cases;
-  const reps = Number(options.reps), cap = Number(options.cap);
-  if (names && selected.length !== new Set(names).size || !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0)) throw new Error('Unknown case, or invalid --reps or --cap.');
+  const reps = Number(options.reps), cap = Number(options.cap), parallel = Number(options.parallel);
+  if (names && selected.length !== new Set(names).size || !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0) || !Number.isSafeInteger(parallel) || parallel < 1) throw new Error('Unknown case, or invalid --reps, --cap or --parallel.');
   const file = join(out, 'plan.json'), refs = [options.old, options.new], pi = execFileSync('pi', ['--version'], { encoding: 'utf8' }).trim();
   let plan: Plan<C>;
   if (existsSync(file)) {
@@ -105,7 +105,7 @@ export function prepare<C extends { name: string }>(out: string, options: LiveOp
   for (const dir of ['runs', 'interrupted']) mkdirSync(join(out, dir), { recursive: true });
   // Keep interrupted sessions: their cost still counts toward the cap.
   for (const name of readdirSync(join(out, 'runs'))) if (!existsSync(join(out, 'runs', name, 'run.json'))) renameSync(join(out, 'runs', name), join(out, 'interrupted', `${Date.now()}-${name}`));
-  return { settings, selected, reps, cap, bin };
+  return { settings, selected, reps, cap, parallel, bin };
 }
 /** Counts every finished request toward --cap, from what `out` has already cost. */
 export function budget(cost: number, cap: number) {
@@ -118,7 +118,7 @@ export function budget(cost: number, cap: number) {
   };
 }
 /** Runs every setting on every case until done or stopped. `run` skips work already done. */
-export async function runAll<C extends { name: string }>(out: string, { settings, selected, reps }: ReturnType<typeof prepare<C>>, { stop }: ReturnType<typeof budget>,
+export async function runAll<C extends { name: string }>(out: string, { settings, selected, reps, parallel }: ReturnType<typeof prepare<C>>, { stop }: ReturnType<typeof budget>,
   run: (root: string, version: string, setting: Setting, item: C, rep: number) => Promise<void>) {
   const queue = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => selected.map(item => ({ item, rep })));
   // All settings answer the same case side by side, so provider load affects them alike.
@@ -135,7 +135,7 @@ export async function runAll<C extends { name: string }>(out: string, { settings
         join(out, 'versions', setting.variant), setting, item, rep)));
     }
   };
-  await Promise.all([lane(), lane()]);
+  await Promise.all(Array.from({ length: parallel }, lane));
 }
 /** Prints and counts the checks of a "fixtures" command. */
 export function check(name: string, ok: boolean, detail?: unknown) {

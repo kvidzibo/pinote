@@ -1,5 +1,8 @@
 // See README.md, "Task summaries". "live" uses real model quota. "fixtures" and "score" are offline.
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { json } from 'node:stream/consumers';
@@ -25,13 +28,25 @@ Answer two questions:
 
 Reply with only this JSON: {"bad_checks": ["quote", ...], "wrong_outcome": "quote" or null}`;
 
+/** What Pinote asked a local model, and its raw answer. */
+interface LocalRequest { sent: Sent; thinking: string; answer: string }
 /** Child process: runs one version's real summarize() on session files and a database of its own, or asks the judge. */
 async function ask(version: string) {
   const { model, thinking, root, item, judge } = await json(process.stdin) as Judge & { root: string; item?: AnyCase; judge?: object };
   const load = (path: string) => import(pathToFileURL(join(version, path)).href);
-  const start = performance.now(), reply: { summary?: string; error?: string } = {};
+  const start = performance.now(), reply: { summary?: string; error?: string; local?: LocalRequest } = {};
   try {
     if (item) {
+      // Pinote asks local models without Pi, so no session records the request.
+      const send = globalThis.fetch;
+      globalThis.fetch = async (url, init) => {
+        if (init?.method !== 'POST') return send(url, init);
+        const { messages, chat_template_kwargs: kwargs } = JSON.parse(String(init.body));
+        const local: LocalRequest = reply.local = { sent: JSON.parse(messages.at(-1).content), thinking: kwargs?.enable_thinking === false ? 'off' : 'unknown', answer: '' };
+        const response = await send(url, init);
+        local.answer = (await response.clone().json().catch(() => undefined))?.choices?.[0]?.message?.content ?? '';
+        return response;
+      };
       const [{ summarize }, { Store }, { LocalStore }] = await Promise.all(['backend/src/task-summary.ts', 'backend/src/store.ts', 'pi/extension/local-store.ts'].map(load));
       const database = join(root, 'notes.db'), store = new Store(database);
       try {
@@ -68,7 +83,7 @@ function recorded(root: string, { work }: AnyCase) {
 /** Reads the one request in `sessions`, which must have run through Pi as asked. */
 function requested(sessions: string, { model, thinking }: Judge, answered: boolean) {
   const session = inspect(sessions);
-  if (answered && !session.messages.length) throw new Error(model + ' was asked without Pi. Local models are not supported.');
+  if (answered && !session.messages.length) throw new Error(model + ' was asked without Pi. A local model cannot judge.');
   // Older versions ignore the thinking level, and Pi lowers one the model lacks.
   if (session.messages.length && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
   return session;
@@ -77,7 +92,13 @@ const answerOf = (messages: any[]): string => (messages.at(-1)?.content ?? []).m
 async function run(root: string, version: string, bin: string, { model, thinking, variant }: Setting, item: AnyCase, rep: number, env: NodeJS.ProcessEnv = {}): Promise<Run> {
   const sessions = join(root, 'summary');
   // The database is named explicitly. The profile is moved too, so that nothing can reach the real one.
-  const reply = await askChild<Pick<Run, 'summary' | 'error' | 'seconds'>>(import.meta.filename, version, bin, sessions, { model, thinking, root, item }, { XDG_DATA_HOME: join(root, 'xdg'), XDG_STATE_HOME: join(root, 'xdg'), ...env });
+  const { local, ...reply } = await askChild<Pick<Run, 'summary' | 'error' | 'seconds'> & { local?: LocalRequest }>(import.meta.filename, version, bin, sessions, { model, thinking, root, item }, { XDG_DATA_HOME: join(root, 'xdg'), XDG_STATE_HOME: join(root, 'xdg'), ...env });
+  if (local) {
+    if (local.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${local.thinking} thinking.`);
+    const result: Run = { model, thinking, variant, case: item.name, rep, sent: local.sent, ...reply, answer: local.answer, cost: 0, costKnown: true };
+    save(join(root, 'run.json'), result);
+    return result;
+  }
   const { entries, messages, cost, costKnown } = requested(sessions, { model, thinking }, !!reply.summary);
   const content = entries.find(({ message }) => message?.role === 'user')?.message.content;
   const result: Run = { model, thinking, variant, case: item.name, rep, sent: content && JSON.parse(typeof content === 'string' ? content : content.map(({ text = '' }) => text).join('')),
@@ -338,6 +359,17 @@ async function fixtures() {
       const count = sent?.conversation.length ?? 0, size = (sent?.conversation ?? []).reduce((total, { text }) => total + text.length, 0);
       check('sent the newest part: ' + item.name, count < whole.conversation.length && isDeepStrictEqual(sent?.conversation, whole.conversation.slice(-count)) && size <= 24_000 && size > 20_000, { count, size });
     }));
+    // A stand-in for llama.cpp with one loaded model.
+    const server = createServer((request, response) => response.end(JSON.stringify(request.method === 'POST' ? { choices: [{ message: { content: 'Done.' } }] }
+      : request.url!.startsWith('/props') ? { is_sleeping: false } : { data: [{ id: 'm', owned_by: 'llamacpp' }] })));
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    try {
+      const home = join(dir, 'local-agent');
+      mkdirSync(home);
+      writeFileSync(join(home, 'models.json'), JSON.stringify({ providers: { local: { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: 'm' }] } } }));
+      const local = await run(join(dir, 'local'), repo, bin, { model: 'local/m', thinking: 'off', variant: 'new' }, csv, 1, { PI_CODING_AGENT_DIR: home });
+      check('local model', local.summary === 'Done.' && local.answer === 'Done.' && local.cost === 0 && local.costKnown && isDeepStrictEqual(local.sent, expected(csv)), local);
+    } finally { server.close(); }
     const huge = await summarized('huge', { ...csv, work: [{ turns: [['agent', 'x'.repeat(7000)]] as Turn[] }] }, 'Done.');
     check('a long message is cut', huge.sent?.conversation[0].text === 'x'.repeat(6000) + '…', huge.sent?.conversation[0].text.length);
     const tooLong = await summarized('too-long', csv, 'x'.repeat(4001)), empty = await summarized('empty', csv, ' ');
@@ -362,7 +394,7 @@ async function fixtures() {
 const { positionals: [mode, version], values } = parseArgs({ allowPositionals: true, options: {
   out: { type: 'string' }, old: { type: 'string', default: 'origin/main' }, new: { type: 'string', default: 'HEAD' }, variants: { type: 'string', default: 'new' },
   models: { type: 'string', default: ['off', 'low', 'medium'].map(level => 'openai-codex/gpt-6-luna:' + level).join() }, judge: { type: 'string', default: 'openai-codex/gpt-6.1-terra:medium' },
-  cases: { type: 'string' }, set: { type: 'string', default: 'tuning' }, local: { type: 'boolean', default: false }, reps: { type: 'string', default: '3' }, cap: { type: 'string', default: '2' },
+  cases: { type: 'string' }, set: { type: 'string', default: 'tuning' }, local: { type: 'boolean', default: false }, reps: { type: 'string', default: '3' }, cap: { type: 'string', default: '2' }, parallel: { type: 'string', default: '2' },
 } });
 // Results can hold private conversations.
 process.umask(0o077);
