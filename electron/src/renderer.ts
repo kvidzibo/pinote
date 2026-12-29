@@ -5376,11 +5376,11 @@ function archiveMatch(task: Task, query: string): { from: string; text: string }
   if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query) };
   for (const [name, value] of Object.entries(task.agent_notes)) for (const part of fieldSearchTexts(name, value)) { const text = line(part); if (text) return { from: name, text }; }
 }
-/** Whether a row's item already shows the search. A long text field may be cut off before it. */
+/** Whether a row's item already shows the search. A long tag or text field may be cut off before it, by its width in a narrow window. */
 function showsMatch(item: HTMLElement, query: string): boolean {
-  const id = item.dataset.item!, at = folded(item.textContent ?? '').indexOf(query);
+  const id = item.dataset.item!, at = folded(item.textContent ?? '').indexOf(query), end = at + query.length;
   if (id === 'task-text' || id === 'summary') return !!item.querySelector('mark');
-  return at >= 0 && (id === 'task-tag' || id === 'task-id' || isLayoutField(id) && (item.classList.contains('archive-field') || at + query.length <= 40));
+  return at >= 0 && (id === 'task-id' || id === 'task-tag' && end <= 8 || isLayoutField(id) && (item.classList.contains('archive-field') || end <= 40));
 }
 const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
@@ -5402,7 +5402,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
     if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(done ? 'archived_done' : 'archived_deleted'); image.alt = image.title = status; return image; }
-    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = task.text; return title; }
+    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title', true); title.title = task.text; return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
     if (id === 'archived-at') { const time = el('span', at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) ?? '', 'archive-time'); time.title = status; return time; }
@@ -5439,7 +5439,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
   const shown = (ids: ArchiveItemId[]) => ids.filter(id => !layout.hidden.includes(id)).flatMap(id => { const node = item(id); if (node) node.dataset.item = id; return node ?? []; });
   const row = el('article', undefined, 'aux-row archive-row'), heading = el('div', undefined, 'aux-heading'); heading.append(...shown(layout.title)); row.append(heading);
   if (data.toggle) heading.addEventListener('click', event => {
-    // Dragging selects text, and a double click selects a word. Text selected in the search field does not count.
+    // Dragging selects text. A double click opens the details once. Text selected in the search field does not count.
     const selection = window.getSelection();
     if (event.detail > 1 || (event.target as HTMLElement).closest('button, a') || selection && !selection.isCollapsed && heading.contains(selection.anchorNode)) return;
     data.toggle!();
@@ -5449,7 +5449,8 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
   const match = query && !data.expanded && ![...heading.children, ...below].some(node => showsMatch(node as HTMLElement, query)) ? archiveMatch(task, query) : undefined;
   if (match) {
     const line = el('span', undefined, 'archive-summary archive-match'), image = el('img'); image.src = iconUrl('find'); image.alt = '';
-    line.title = `${match.from}: ${match.text}`; line.append(image, el('span', match.from + ':', 'archive-from'), matched(match.text, query, 'archive-summary-text', true)); below.push(line);
+    const age = match.from === 'Agent summary' ? reportAge(run, generated, outdated) : undefined, from = age ? age + ' agent summary' : match.from;
+    line.title = `${from}: ${match.text}`; line.append(image, el('span', from + ':', age ? 'archive-earlier' : 'archive-from'), matched(match.text, query, 'archive-summary-text', true)); below.push(line);
   }
   if (below.length) { const line = el('div', undefined, 'archive-below'); line.append(...below); row.append(line); }
   return row;
@@ -5607,7 +5608,8 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   };
   // Called from the single refresh loop, so auxiliary reads never overlap themselves.
   modal.update = unchanged => { void track(update(unchanged)); };
-  draw(); void track(update());
+  if (view === 'archive') draw();
+  void track(update());
 }
 // Filter recovery and Undo need a snapshot taken after the committed write,
 // not a still-running poll from before it.

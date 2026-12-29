@@ -159,6 +159,12 @@ try {
     await search().fill('');
   };
   await check(); await shot('archive-fields');
+  // A hidden summary that matches still says that it is old.
+  await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click(); await shown('Agent summary').uncheck(); await settingsSaved(page,'Actions');
+  await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
+  await search().fill('23 icons'); await until(async()=>(await match(icons).allTextContents()).join()==='Earlier agent summary:Removed 23 icons.','The age of a hidden summary');
+  await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click(); await shown('Agent summary').check(); await settingsSaved(page,'Actions');
+  await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click(); await search().fill('');
   await closeApp(app); app = undefined;
   ({ app, page } = await launch()); await open(); await check();
 
@@ -196,6 +202,7 @@ try {
   await page.getByRole('button',{name:'Back to tasks',exact:true}).click();
   const db = new DatabaseSync(database), columns = db.prepare('PRAGMA table_info(notes)').all().map(c=>c.name).filter(name=>name!=='id');
   const copy = db.prepare(`INSERT INTO notes (${columns}) SELECT ${columns.map(name=>name==='text' ? '?' : name)} FROM notes WHERE id=?`);
+  copy.run('A title '+'that goes on '.repeat(30)+'to its lastword',trip);
   db.exec('BEGIN'); for (let i=1;i<=250;i++) copy.run(`Bulk ${String(i).padStart(3,'0')}`,trip); db.exec('COMMIT'); db.close();
   // Until the first read succeeds, the page says what it waits for.
   await app.evaluate(()=>{ const child = process.getBuiltinModule('node:child_process'), spawn = child.spawn; globalThis.__broken = true;
@@ -206,8 +213,11 @@ try {
   await until(async()=>(await listed()).length===100,'The first 100 rows');
   const more = count => archive().getByRole('button',{name:`Show ${count} more`,exact:true});
   await more(100).click(); await until(async()=>(await listed()).length===200,'100 more');
-  await more(54).click(); await until(async()=>(await listed()).length===254,'The rest'); assert.equal(await archive().locator('.archive-more').count(),0);
+  await more(55).click(); await until(async()=>(await listed()).length===255,'The rest'); assert.equal(await archive().locator('.archive-more').count(),0);
   await search().fill('bulk 001'); await until(async()=>(await listed()).length===1,'A task beyond the first 100');
+  await search().fill('lastword'); await until(async()=>(await archive().locator('mark').allTextContents()).join()==='lastword','The end of a long title');
+  assert.ok(await archive().locator('mark').evaluate(node=>node.getBoundingClientRect().right <= node.closest('.task-title').getBoundingClientRect().right),'The match in a long title is in sight');
+  await page.screenshot({path:join(root,'archive-long.png')});
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});
