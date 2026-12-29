@@ -197,11 +197,17 @@ export function runFieldHandler(handler: string, input: unknown, signal: AbortSi
 
 // Renewing only in the second half saves disk writes, which block the desktop's main process.
 const LEASE_MS = 90_000, RENEW_MS = LEASE_MS / 2;
+/** Whether a lease owner's process is gone. False when unknown: older versions saved no process ID. */
+function exited(owner: string | null): boolean {
+  const pid = Number(/^(\d+):/.exec(owner ?? '')?.[1]);
+  if (!pid) return false;
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
 /** Durable watcher state. start() runs the scheduler; a SQLite lease fences competing processes.
  * Without start() this is a reader of the results another process saves. */
 export class FieldAutomation {
   private db: DatabaseSync;
-  private owner = randomUUID();
+  private owner = `${process.pid}:${randomUUID()}`;
   private lifetime = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
@@ -329,6 +335,17 @@ export class FieldAutomation {
     // More than a whole lease left: the clock was set back.
     if (left > RENEW_MS && left <= LEASE_MS) return true;
     return Boolean(this.db.prepare('UPDATE fw_scheduler SET lease_until=? WHERE id=1 AND owner=? AND lease_until>?').run(now + LEASE_MS, this.owner, now).changes);
+  }
+  /** Take or keep the lease. Another process's lease must have ended, or that process must have crashed:
+   * waiting for expiry would miss task events, which are read only from the takeover on. */
+  private acquire(): boolean {
+    if (this.renew()) return true;
+    const now = Date.now();
+    const held = this.db.prepare('SELECT owner, lease_until FROM fw_scheduler WHERE id=1').get() as { owner: string | null; lease_until: number };
+    // More than a whole lease left: the clock was set back.
+    if (held.lease_until > now && held.lease_until <= now + LEASE_MS && !exited(held.owner)) return false;
+    return Boolean(this.db.prepare('UPDATE fw_scheduler SET owner=?, lease_until=? WHERE id=1 AND owner IS ? AND lease_until=?')
+      .run(this.owner, now + LEASE_MS, held.owner, held.lease_until).changes);
   }
   private transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -671,9 +688,7 @@ export class FieldAutomation {
   }
   private async performTick(): Promise<void> {
     this.lifetime.signal.throwIfAborted();
-    const acquired = this.renew() || this.db.prepare('UPDATE fw_scheduler SET owner=?, lease_until=? WHERE id=1 AND lease_until<=?')
-      .run(this.owner, Date.now() + LEASE_MS, Date.now()).changes;
-    if (!acquired) return;
+    if (!this.acquire()) return;
     try {
       this.reconcile(true);
       // Without start() (tick() alone), the first step is the start.

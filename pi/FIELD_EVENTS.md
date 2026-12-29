@@ -372,8 +372,9 @@ desktop per notes database. Restoring an older notes backup can invalidate the
 cursor: close the desktop and all Pi sessions, then back up or reset this state
 before restarting. Keep `state.db`, `state.db-wal` and `state.db-shm` together:
 recent changes may be only in the `-wal` file. After a power cut the last
-changes may be lost, so a check may run again. After a crash, a restarted desktop
-resumes checks within 90 seconds, once the old scheduler lease expires.
+changes may be lost, so a check may run again. A desktop
+restarted after a crash resumes at once, or within 90 seconds if another process
+has reused the old process ID.
 
 **Intake.** Monitoring needs no open Pi session; it pauses while the desktop is
 closed and catches up on the next start. History is read after `notes.db`

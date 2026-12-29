@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,7 +38,7 @@ console.log('{}');\n`, { mode: 0o700 });
     assert.deepEqual([first.journal, second.journal], ['wal', 'wal']);
 
     await first.tick();
-    assert.equal(lease().owner, 'crashed', 'A crashed scheduler keeps its lease until it expires');
+    assert.equal(lease().owner, 'crashed', 'An owner without a process ID keeps its lease until it expires');
     db.exec('UPDATE fw_scheduler SET lease_until=1');
     const running = first.tick();
     while (!existsSync(started)) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -58,6 +59,14 @@ console.log('{}');\n`, { mode: 0o700 });
     await second.tick();
     assert.notEqual(lease().owner, kept.owner, 'A normal stop hands over at once');
     assert.ok(lease().until > Date.now());
+
+    const claim = db.prepare('UPDATE fw_scheduler SET owner=?, lease_until=?'), left = () => lease().until - Date.now();
+    claim.run(`${process.ppid}:other`, Date.now() + 60_000); await second.tick();
+    assert.equal(lease().owner, `${process.ppid}:other`, 'A live process keeps its lease');
+    claim.run(`${spawnSync(process.execPath, ['--version']).pid}:other`, Date.now() + 60_000); await second.tick();
+    assert.match(lease().owner, new RegExp(`^${process.pid}:`), 'A crashed process loses its lease at once');
+    claim.run('other', Date.now() + 3_600_000); await second.tick();
+    assert.ok(left() > 0 && left() <= 90_000, 'A clock set back does not extend a lease');
   } finally {
     await writeFile(finish, '');
     for (const item of open.reverse()) await item.close();
