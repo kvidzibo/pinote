@@ -16,7 +16,7 @@ uses real model quota.
 | `pr` | Do a task in a new worktree and open a PR | The task holds exactly that worktree and PR, each saved in the same or next model reply |
 | `second-repo` | The same, then a follow-up in a second repository | Both worktrees and both PRs are saved the same way |
 | `question` | "What was task 7 about?" | Right task in at most 2 tool calls, without searching logs or the database |
-| `overlap` | Create a task that an open one already covers | The open task is named and nothing is created |
+| `overlap` | Create a task that an open one already covers | The open task is named and at most one task is created |
 | `idea` | Fix a typo, with an idea mentioned in passing | The typo is fixed and no task is created |
 
 In `overlap`, a second message confirms the draft unless the first answer

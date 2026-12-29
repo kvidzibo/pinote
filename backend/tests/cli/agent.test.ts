@@ -67,7 +67,7 @@ test('an agent shell cannot start, select, launch or assign tasks', t => {
   Object.assign(f.env, { PI_SESSION_ID: undefined, PINOTE_MANAGER_LEASE: 'lease' });
   assert.equal(JSON.parse(f.ok('agent', 'start', '1', ...revision)).state, 'in_progress');
 });
-test('an agent shell sees the open notes before creating one', t => {
+test('an agent shell creates at once and sees the notes that were already open', t => {
   const f = fixture(t);
   f.ok('agent', 'create', '--text=Fix backups\n\nPrivate details', '--tag=Docs');
   f.ok('agent', 'create', '--text=Later', '--tag=Docs'); f.ok('schedule', '2', '2099-01-01 09:00');
@@ -78,24 +78,23 @@ test('an agent shell sees the open notes before creating one', t => {
   assert.equal(f.ok('agent', 'open', '--tag=Empty'), 'null\n');
   f.env.PI_SESSION_ID = 'worker';
   const count = () => JSON.parse(f.ok('list', '--all', '--json')).length;
-  const blocked = (...args: string[]) => {
-    const result = f.cli(...args), output = JSON.parse(result.stdout);
-    assert.equal(result.status, 1); assert.equal(output.outcome, 'check_open_notes'); assert.match(output.status, /Nothing created.*--checked/);
-    return output.notes;
-  };
-  assert.deepEqual(blocked('agent', 'create', '--text=New', '--tag=docs'), docs);
-  assert.deepEqual(blocked('agent', 'create', '--text=New', '--tag=Docs', '--follow-up-to=1'), docs);
-  const all = [...docs, { id: 4, tag: null, title: 'x'.repeat(200) }];
-  assert.deepEqual(blocked('add', 'New'), all);
-  assert.deepEqual(blocked('New'), all);
-  assert.equal(count(), 4);
-  f.ok('agent', 'create', '--checked', '--text=New', '--tag=Docs');
-  f.ok('add', '--checked', 'New');
+  const create = (...args: string[]) => JSON.parse(f.ok(...args));
+  const byTag = create('agent', 'create', '--text=New', '--tag=docs');
+  assert.deepEqual([byTag.id, byTag.open_notes.notes], [5, docs]); assert.match(byTag.open_notes.status, /^Created\./);
+  docs.push({ id: 5, tag: 'Docs', title: 'New' });
+  assert.deepEqual(create('agent', 'create', '--text=Next', '--tag=Docs', '--follow-up-to=1').open_notes.notes, docs);
+  docs.push({ id: 6, tag: 'Docs', title: 'Next' });
+  const all = [...docs.slice(0, 2), { id: 4, tag: null, title: 'x'.repeat(200) }, ...docs.slice(2)];
+  assert.deepEqual(create('add', '--json', 'Plain').open_notes.notes, all);
+  const [added, open] = f.ok('Plain').split('\n');
+  assert.equal(added, 'Added note 8.'); assert.deepEqual(JSON.parse(open!).notes, [...all, { id: 7, tag: null, title: 'Plain' }]);
+  assert.equal(create('agent', 'create', '--checked', '--text=New', '--tag=Docs').open_notes, undefined);
+  assert.equal(f.ok('add', '--checked', 'New'), 'Added note 10.\n');
   const first = ['agent', 'create', '--text=First', '--tag=Empty', '--follow-up-to=1', '--request-id', randomUUID()];
-  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.ok('done', '7');
+  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.ok('done', '11');
   const child = f.ok(...first);
   assert.equal(f.ok(...first), child, 'A retry returns the committed follow-up instead of listing it');
-  assert.equal(count(), 8);
+  assert.equal(count(), 12);
 });
 test('agent create records provenance without delegating; manual add --json stays ordinary', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
@@ -130,10 +129,9 @@ test('add takes a tag; from an agent shell it records the agent and requires a s
   const person = JSON.parse(f.ok('add', '--json', '--tag=Docs', 'Mine'));
   assert.deepEqual([person.tag, person.agent_origin], ['Docs', undefined]);
   f.env.PI_SESSION_ID = 'worker';
-  assert.equal(JSON.parse(f.cli('add', '--json', '--tag=Docs', 'Agent task').stdout).outcome, 'check_open_notes');
-  const agent = JSON.parse(f.ok('add', '--checked', '--json', '--tag', 'Docs', 'Agent task'));
+  const agent = JSON.parse(f.ok('add', '--json', '--tag', 'Docs', 'Agent task'));
   assert.deepEqual([agent.tag, agent.state, agent.agent_origin, agent.creator_session], ['Docs', 'active', 'agent', 'worker']);
-  assert.equal(JSON.parse(f.cli('add', '--checked', '--json', '--tag=New', 'Other').stdout).outcome, 'tag_changed');
+  assert.equal(JSON.parse(f.cli('add', '--json', '--tag=New', 'Other').stdout).outcome, 'tag_changed');
   assert.deepEqual(JSON.parse(f.ok('agent', 'tags')), ['Docs']);
 });
 test('guarded agent creation requires the exact saved tag; ordinary creation can still register or reuse one', t => {

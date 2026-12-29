@@ -177,8 +177,8 @@ test('default package loads through Pi and two sessions share real local notes',
       const shellEnv = { env: { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() }, encoding: 'utf8' as const };
       execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tag fixture', '--tag=Docs', '--pi-session-id=fixture']);
       const create = prompt.match(/before running `(.*? add --tag .*?)`/)![1].replace(' TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... ', ' Docs ').replace(/TEXT$/, "'Check backups'");
-      assert.match(execFileSync('bash', ['-c', `${create} || true`], shellEnv), /check_open_notes/, 'Open notes are compared first');
-      const created = JSON.parse(execFileSync('bash', ['-c', create.replace(' add --tag', ' add --checked --json --tag')], shellEnv));
+      const created = JSON.parse(execFileSync('bash', ['-c', create.replace(' add --tag', ' add --json --tag')], shellEnv));
+      assert.ok(created.open_notes.notes.some((note: { title: string }) => note.title === 'Tag fixture'), 'Open notes are listed for comparison');
       assert.deepEqual([created.text, created.tag, created.state, created.creator_session], ['Check backups', 'Docs', 'active', ctx.sessionManager.getSessionId()]);
       await assert.rejects(run(['pr', '999', 'Wrong task']), /active Pinote task changed/);
       await assert.rejects(run(['tags', id, 'x']), /Unknown or disabled command/);
