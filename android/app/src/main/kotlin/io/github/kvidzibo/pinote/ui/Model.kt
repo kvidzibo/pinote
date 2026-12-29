@@ -437,7 +437,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             return done(NO_KEY)
         }
         pairing = true
-        val pc = Pairing(code.hosts, code.port, code.name, alias, old?.received, old?.sent.orEmpty())
+        val pc = Pairing(code.hosts, code.port, code.name, alias, old?.received, old?.sent.orEmpty(), old?.default == true)
         commit(saved?.copy(computers = previous.filterNot { it == old } + pc))
         files.execute {
             main.post {
@@ -459,6 +459,19 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         pcTags = suggestions.tags
         commit(saved?.copy(computers = computers.filterNot { it.key == pc.key }))
         files.execute { if (store?.read()?.computers?.none { it.key == pc.key } == true) KeystoreVault.delete(pc.key) }
+    }
+
+    val defaultPc get() = computers.find { it.default }
+
+    /** Makes [pc] the only default, or clears it when it already is. */
+    fun toggleDefault(pc: Pairing) = commit(saved?.copy(computers = computers.map { it.copy(default = it.key == pc.key && !it.default) }))
+
+    /** Sends the selection to the default PC. False without one, or when a repeat needs the user's confirmation. */
+    fun sendToDefault(): Boolean {
+        val pc = defaultPc ?: return false
+        if (selected.any { it in pc.sent }) return false
+        send(pc)
+        return true
     }
 
     private class Attempt(val launch: Boolean) {

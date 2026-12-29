@@ -56,6 +56,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -296,7 +297,7 @@ private fun Mark(@DrawableRes icon: Int, color: Color) = Box(Modifier.size(40.dp
 @Composable
 private fun Computers(model: Model, startLive: Boolean = false, close: () -> Unit) {
     var resend by remember { mutableStateOf<Pairing?>(null) }
-    var destination by rememberSaveable { mutableStateOf(model.computers.firstOrNull()?.key) }
+    var destination by rememberSaveable { mutableStateOf((model.defaultPc ?: model.computers.firstOrNull())?.key) }
     val task = model.selected.singleOrNull()?.let { id -> model.all.find { it.id == id } }
     val canLaunch = task != null && task.state != TaskState.DONE && task.id !in model.live.links && model.computers.isNotEmpty()
     var live by rememberSaveable { mutableStateOf(startLive) }
@@ -332,8 +333,15 @@ private fun Computers(model: Model, startLive: Boolean = false, close: () -> Uni
                     if (model.selected.any { it in pc.sent }) resend = pc
                     else { model.send(pc); close() }
                 }, Modifier.weight(1f)) { Text(label) }
+                val name = if (pc.default) "Stop sending to ${pc.title()} by default" else "Send to ${pc.title()} by default"
+                Action(name, onClick = { model.toggleDefault(pc) }) {
+                    Icon(painterResource(R.drawable.ic_star), null, tint = if (pc.default) Accent else Dim)
+                }
                 IconAction(R.drawable.ic_delete, "Forget ${pc.title()}") { forget = pc }
             }
+        }
+        if (!live || !canLaunch) model.defaultPc?.let {
+            Text("Send to PC goes straight to ${it.title()}. Hold the arrow to choose another PC.", color = Muted, fontSize = 13.sp)
         }
         OutlinedButton({ close(); model.save(); model.screen = Screen.SCAN }, Modifier.fillMaxWidth()) { Text("Pair with computer") }
     }
@@ -557,7 +565,11 @@ private fun ColumnScope.EditorScreen(model: Model) {
         Box {
             IconAction(R.drawable.ic_more, "More", written) { over = Over.MENU }
             DropdownMenu(over == Over.MENU, { over = null }) {
-                DropdownMenuItem({ Text("Send to PC") }, { sendToPc(Over.SEND) })
+                DropdownMenuItem({ Text("Send to PC") }, {
+                    sendToPc(Over.SEND)
+                    if (model.sendToDefault()) { over = null; model.selection = null }
+                })
+                if (model.defaultPc != null) DropdownMenuItem({ Text("Send options…") }, { sendToPc(Over.SEND) })
                 DropdownMenuItem({ Text("Complete") }, { model.setState(model.id, TaskState.DONE); over = null })
                 if (unfinished)
                     ReminderItems(model, model.id) { over = null }
@@ -688,7 +700,13 @@ private fun SelectionBar(model: Model, shown: List<Task>, send: () -> Unit, dele
             Text(if (all) "Clear all" else "Select all", Modifier.padding(start = 4.dp), color = Accent,
                 style = MaterialTheme.typography.labelLarge, autoSize = TextAutoSize.StepBased(10.sp, 14.sp), maxLines = 1)
         }
-        IconAction(R.drawable.ic_sent, "Send to PC", count > 0, send)
+        if (model.defaultPc == null) IconAction(R.drawable.ic_sent, "Send to PC", count > 0, send)
+        else Box(
+            Modifier.size(48.dp).clip(CircleShape).combinedClickable(enabled = count > 0, role = Role.Button, onLongClickLabel = "Send options", onLongClick = send) {
+                if (!model.sendToDefault()) send()
+            }.semantics { contentDescription = "Send to PC" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(R.drawable.ic_sent), null, tint = if (count > 0) LocalContentColor.current else Dim) }
         IconAction(R.drawable.ic_delete, "Delete selected", count > 0, delete)
     }
 }

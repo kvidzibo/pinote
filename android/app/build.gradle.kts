@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.kvidzibo.pinote"
         minSdk = 35
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.20.0"
+        versionCode = 32
+        versionName = "0.21.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The key of the published APKs, see docs/development.md. Only a build given it can update an installed release.

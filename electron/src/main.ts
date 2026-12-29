@@ -481,7 +481,14 @@ async function boot() {
     if (!phoneOn || !phone || phoneServer) return;
     const port = phone.port, paired = phone.key;
     phoneUnheard?.stop();
-    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(paired, 'base64url'),
+    let received = false;
+    // With "Turn off after receiving", one import ends the link, once its reply is out and nothing waits for the phone.
+    const onReplied = (request: PhoneRequest, reply: PhoneReply) => {
+      if (!phoneOn || phone?.key !== paired || !state.phoneOnce || liveTasks) return;
+      if (reply.ok && !reply.missing && Array.isArray(request.tasks) && request.tasks.length) received = true;
+      if (received && !outbox && !preparing) { log('Phone link: tasks received, turning off'); void stopPhone(); }
+    };
+    try { phoneServer = await startPhoneLink({ port, onReplied, key: () => Buffer.from(paired, 'base64url'),
       handle: request => phoneOn && phone?.key === paired ? phoneHandle(request) : Promise.resolve({ ok: false, error: 'Phone link closed.' }), latest: phone.latest,
       // Saved, so that a request captured earlier is still refused after the link or Pinote starts again.
       onTaken: async ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; await savePhone(); } }, idleMs: PHONE_IDLE_MS, keepOpen: () => !!liveTasks, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }

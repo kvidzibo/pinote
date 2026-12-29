@@ -254,6 +254,23 @@ if (operation !== 'kitty') {
   await page.keyboard.press('Escape');
   await page.getByText('Delivery not confirmed.',{exact:false}).waitFor();
   assert.deepEqual(await poll(),{ok:true});
+  // With "Turn off after receiving", polls keep the link and one import ends it; the pairing stays.
+  await page.keyboard.press('Escape');
+  const single = await openPhone(page);
+  await single.pane.getByLabel('Turn off after receiving').click();
+  await single.pane.getByText('On · switches off after receiving tasks or 10 minutes',{exact:false}).waitFor();
+  await page.screenshot({path:join(root,'phone-once.png')});
+  assert.deepEqual(await poll(),{ok:true});
+  await shows(true);
+  assert.deepEqual(await phone(pairing,{op:'transfer',batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a11',tasks:[{id:71,text:'Sent once',tag:null,state:'open'}]}),{ok:true});
+  await shows(false);
+  await assert.rejects(poll());
+  // Close the arrival report, then Settings.
+  await page.getByRole('dialog',{name:'Received from phone'}).waitFor();
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await page.locator('.task-row',{hasText:'Sent once'}).waitFor();
+  await shortcut.click(); await shows(true);
+  assert.deepEqual(await poll(),{ok:true});
   // Unused tags precede Garden in the snapshot. Sort names before applying the cap.
   const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote','notes.db'), {timeout:2000});
   try {

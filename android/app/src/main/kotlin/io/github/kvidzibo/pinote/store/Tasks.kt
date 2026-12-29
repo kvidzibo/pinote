@@ -7,7 +7,7 @@ data class Task(val id: Long, val text: String, val tag: String?, val state: Tas
 
 /** One saved computer. Its key stays in the Keystore under [key]. */
 data class Pairing(val hosts: List<String>, val port: Int, val name: String, val key: String,
-    val received: String? = null, val sent: Map<Long, String> = emptyMap())
+    val received: String? = null, val sent: Map<Long, String> = emptyMap(), val default: Boolean = false)
 
 /** Local composer and receipt state. Attachment sets authorize only explicitly added photos, not pasted hashes. */
 data class LiveLink(val pc: String, val run: String, val cursor: Long = 0, val unread: Boolean = false,

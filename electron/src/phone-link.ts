@@ -105,9 +105,9 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
  * Listens on every interface. Anything but a frame sealed with the current key gets an empty 404; a sealed request gets
  * a sealed reply. Requests are taken in the order of their timestamps: one no newer than the last taken, such as a
  * replay or an attempt overtaken by its retry, is refused; `latest` is the last one taken before, and `onTaken` saves each before it is handled. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
- * nothing is answered.
+ * nothing is answered. `onReplied` follows each handled request whose whole reply was handed to the network.
  */
-export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => Promise<void>; now?: () => number; idleMs?: number; keepOpen?: () => boolean; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
+export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => Promise<void>; now?: () => number; idleMs?: number; keepOpen?: () => boolean; onIdle?: () => void; onReplied?: (request: PhoneRequest, reply: PhoneReply) => void }): Promise<{ port: number; close(): Promise<void> }> {
   const now = options.now ?? (() => Date.now());
   let pending = 0, latest = options.latest ?? -Infinity, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
@@ -124,6 +124,7 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       // Counted until answered, even if the phone has gone: the work stays queued.
       else { latest = ts; idle?.again(); pending++; reply = await (options.onTaken?.(ts) ?? Promise.resolve()).then(() => options.handle(parsed)).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' })).finally(() => { pending--; }); }
       const sealed = seal(key, reply, opened.nonce);
+      if (typeof parsed !== 'string') response.once('finish', () => options.onReplied?.(parsed, reply));
       // A phone that stops reading its reply is dropped, so it cannot hold a connection.
       request.socket.setTimeout(30000, () => request.socket.destroy());
       response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': sealed.length, 'Cache-Control': 'no-store', Connection: 'close' }).end(sealed);

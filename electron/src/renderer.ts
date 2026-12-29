@@ -1338,6 +1338,7 @@ function configureWindow(modal: Pane): void {
 function configurePhone(modal: Pane): void {
   const toggle = settingSwitch(), shown = el('span', undefined, 'tag-hint'); toggle.setAttribute('aria-label', 'Allow a paired phone to connect');
   const live = settingSwitch(); live.setAttribute('aria-label', 'Allow live tasks');
+  const once = settingSwitch(); once.setAttribute('aria-label', 'Turn off after receiving');
   const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
   const address = el('span', undefined, 'data-path');
   let status: PhoneStatus | undefined, busy = false, problem = '';
@@ -1354,9 +1355,10 @@ function configurePhone(modal: Pane): void {
   const update = () => {
     renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
     live.disabled = busy || !status?.listening || (readonly && !status.live);
+    once.disabled = readonly; once.checked = !!state.phoneOnce;
     if (!busy) { toggle.checked = !!status?.enabled; live.checked = !!status?.live; }
     modal.note(problem, true);
-    shown.textContent = status?.live ? 'On · stays available until switched off or Pinote quits' : status?.enabled ? 'On · switches off after 10 minutes without a request from the phone' : 'Off';
+    shown.textContent = status?.live ? 'On · stays available until switched off or Pinote quits' : status?.enabled ? `On · switches off after ${state.phoneOnce ? 'receiving tasks or ' : ''}10 minutes without a request from the phone` : 'Off';
     row.hidden = pairing.hidden = !status?.enabled;
     address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
     code.hidden = !status?.qr;
@@ -1371,6 +1373,12 @@ function configurePhone(modal: Pane): void {
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
   live.addEventListener('change', () => { void track(apply(live.checked, false, true)); });
+  once.addEventListener('change', () => { void track((async () => {
+    const previous = state.phoneOnce;
+    state.phoneOnce = once.checked; problem = ''; update();
+    try { await persist(); }
+    catch (error) { state.phoneOnce = previous; problem = ipcMessage(error); update(); }
+  })()); });
   const how = el('ul', undefined, 'settings-list');
   const access = el('li', 'Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).');
   const liveAccess = el('p', 'Anyone with the pairing code can run Pi with your permissions in configured tag folders, read live output, send prompts and stop active turns. The link stays on without an idle timeout. Turning this off ends sharing, not Pi.', 'tag-hint');
@@ -1381,6 +1389,7 @@ function configurePhone(modal: Pane): void {
     el('li', 'The link starts off. Send to Phone turns it on. The phone stays paired between sessions.'),
     el('li', 'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'));
   modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown),
+    settingRow('Turn off after receiving', once, 'Each connection takes one transfer from the phone, then switches off. Live tasks keeps it on.'),
     settingRow('Live tasks', live, liveAccess), row, pairing), settingSection('How it works', how));
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, seen = '';

@@ -1157,6 +1157,41 @@ class ScreensTest : AppTest() {
         }
     }
 
+    @Test fun defaultComputerReceivesWithoutAskingWhich() {
+        type("Mine")
+        FakeComputer().use { desk ->
+            pair("pinote://pair?v=2&h=127.0.0.1&p=${desk.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+            pair("pinote://pair?v=2&h=127.0.0.1&p=2048&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=laptop")
+            desk.answer = { """{"ok":true}""" }
+            tap("Tasks")
+            tap("More")
+            tap("Paired computers")
+            tap("Send to laptop · 2048 by default")
+            tap("Send to desk · ${desk.port} by default")
+            await("Send to PC goes straight to desk")
+            shot("default-computer")
+            // One default at a time, kept across a restart.
+            screen.onNodeWithContentDescription("Send to laptop · 2048 by default").assertIsDisplayed()
+            launch()
+            assertEquals(listOf("desk"), app.model.computers.filter { it.default }.map { it.name })
+            tap("Tasks")
+            tap("Select tasks")
+            tap("Mine")
+            shot("default-selection")
+            tap("Send to PC")
+            await("Sent 1 to desk")
+            tap("Done")
+            // A repeat asks instead of silently making a copy.
+            tap("Send to PC")
+            await("Send independent copies.")
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            gone("Pair with computer")
+            screen.onNodeWithContentDescription("Send to PC").performTouchInput { longClick() }
+            await("laptop")
+            assertEquals(1, desk.requests.count { (it["tasks"] as? JsonArray).orEmpty().isNotEmpty() })
+        }
+    }
+
     @Test fun aFailedSaveIsShownUntilOneSucceeds() {
         val computer = FakeComputer()
         pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
