@@ -1966,7 +1966,7 @@ try {
     const later = page.getByRole('dialog',{name:'Later',exact:true});
     await later.waitFor(); assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await later.getByRole('radio',{name:'No date'}).check();
-    await page.getByRole('button',{name:'Scheduled reminders',exact:true}).evaluate(button=>button.click());
+    await page.getByRole('button',{name:'Scheduled reminders',exact:true,includeHidden:true}).evaluate(button=>button.click());
     assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await page.keyboard.press('Escape'); await later.waitFor({state:'detached'});
     await openSettingsTab(page,'editor');
@@ -2574,6 +2574,8 @@ try {
   await page.keyboard.press('Control+f'); await find.fill('from electron');
   assert.equal(await page.locator(`[data-id="${added.id}"]`).count(),0);
   await page.keyboard.press('Escape'); await openLater();
+  assert.equal(await page.locator('#checklist').isVisible(),false,'Later opens as a page');
+  await page.screenshot({path:join(root,'later.png')});
   assert.ok(await later.getByRole('radio',{name:'No date'}).isChecked());
   await parked.getByRole('button',{name:'Bring back to checklist'}).click();
   await page.locator(`[data-id="${added.id}"].progress`).waitFor();
@@ -2619,7 +2621,7 @@ try {
   await parked.waitFor({state:'detached'});
   await later.getByRole('radio',{name:'Scheduled'}).check();
   await parked.getByRole('button',{name:'Release reminder now',exact:true}).click();
-  await page.keyboard.press('Escape');
+  await later.getByRole('button',{name:'Back to tasks',exact:true}).click(); await later.waitFor({state:'detached'});
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   await searchListKeys(page,page.getByRole('searchbox',{name:'Search tags',exact:true}),page.getByRole('dialog',{name:'New-task tag',exact:true}).locator('.tag-list'),false);
@@ -3041,6 +3043,17 @@ try {
     await reopened.waitForTimeout(350);
     assert.equal(await reopened.locator('#checklist').isVisible(),false);
     assert.equal(await reopened.evaluate(()=>innerHeight),await reopened.evaluate(()=>document.querySelector('#composer').offsetHeight+12),'A collapsed window fits the editor and toolbar');
+    // Later is a page that makes room for itself, also when collapsed.
+    const collapsedHeight=await reopened.evaluate(()=>innerHeight), later=reopened.getByRole('dialog',{name:'Later',exact:true});
+    for(const leave of [()=>later.getByRole('button',{name:'Back to tasks',exact:true}).click(),()=>reopened.keyboard.press('Escape')]) {
+      await selectNativeMenu(() => reopened.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
+      await reopened.waitForFunction(()=>innerHeight===320);
+      const box=await later.boundingBox();
+      assert.deepEqual([box.width,box.height],await reopened.evaluate(()=>[document.querySelector('.overlay').clientWidth,innerHeight]),'Later fills the window');
+      await reopened.screenshot({path:join(root,'later-collapsed.png')});
+      await leave(); await later.waitFor({state:'detached'});
+      await reopened.waitForFunction(height=>innerHeight===height,collapsedHeight);
+    }
     assert.equal(await sourceValue(composer()),'Restart keeps the draft and its tag');
     assert.equal(await reopened.getByRole('button',{name:'New-task tag: Work',exact:true}).count(),1);
     const restored=await reopened.evaluate(()=>window.pinote.loadState());
