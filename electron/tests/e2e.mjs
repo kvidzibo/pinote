@@ -1250,7 +1250,7 @@ try {
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
     const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start')},
@@ -1391,7 +1391,7 @@ try {
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
-    const customMenu=['edit','schedule','start','tag','done','copy','kitty','launch','link','resume','delegate','duplicate','export','preview','archive'];
+    const customMenu=['edit','schedule','start','tag','done','copy','kitty','focus','launch','link','resume','delegate','duplicate','export','preview','archive'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
@@ -3327,6 +3327,8 @@ try {
   }
   for(const name of ['Copy note','Export to Markdown…','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);
   assert.ok(await readonlyBar.getByRole('button',{name:'Edit text…',exact:true}).evaluate(n=>n===document.activeElement));
+  await reopened.keyboard.press('ArrowRight');
+  assert.ok(await readonlyBar.getByRole('button',{name:'Go to Kitty tab',exact:true}).evaluate(n=>n===document.activeElement));
   await reopened.keyboard.press('ArrowRight');
   assert.ok(await readonlyBar.getByRole('button',{name:'Copy note',exact:true}).evaluate(n=>n===document.activeElement));
   await reopened.keyboard.press('ArrowRight');

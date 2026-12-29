@@ -652,7 +652,7 @@ try {
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.
   holder = spawn('sleep',['600'],{env,stdio:'ignore'});
-  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
+  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{id:7,user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
   {
     const launched = async () => {
       await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Start in Kitty…');
@@ -664,6 +664,22 @@ try {
     const known = activeIds();
     await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
     assert.equal((await launched()).request.task_id,task.id,'Off by default');
+    await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Go to Kitty tab');
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"focus-window","--match=id:7"'),'Go to Kitty tab focuses the pane holding the task');
+    // A shown task number does the same.
+    const showId = async on => {
+      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+      await page.getByRole('tab',{name:'In progress',exact:true}).click();
+      await page.getByRole('checkbox',{name:'Show Task ID in row',exact:true}).setChecked(on); await page.keyboard.press('Control+s');
+      await until(async()=>!!(await saved()).taskActions?.in_progress.row.includes('task-id')===on,'The task number setting is saved');
+      await page.keyboard.press('Escape'); await page.getByRole('tab',{name:'In progress',exact:true}).waitFor({state:'detached'});
+    };
+    await showId(true); await writeFile(kittyLog,'');
+    await page.getByRole('button',{name:`Task ${task.id}: Go to Kitty tab`,exact:true}).click();
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"focus-window","--match=id:7"'),'The task number focuses the pane');
+    await shot('task-id-focus'); await showId(false);
+    await writeFile(env.TEST_KITTY_LS,'[]'); await selectTaskAction(page,task.id,'Go to Kitty tab');
+    await page.getByText(`Task #${task.id} is not open in a running Pi in Kitty.`).waitFor();
     await setDuplicates(true);
     await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(other.id)}));
     assert.equal((await launched()).request.task_id,task.id,'A task open nowhere starts itself');

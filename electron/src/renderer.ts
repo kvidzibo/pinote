@@ -322,7 +322,7 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history' && name !== 'focus_kitty', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit))) { report('Nothing was saved: Pinote is locked or closing. Copy your text to keep it.'); return null; }
@@ -1773,7 +1773,15 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
-    else if (id === 'task-id') node = el('span', `#${sample ? 1234 : task.id}`, 'task-id');
+    else if (id === 'task-id') {
+      node = el('span', `#${sample ? 1234 : task.id}`, 'task-id');
+      if (!sample && !unavailable(task, 'focus')) {
+        node.title = 'Go to Kitty tab'; node.tabIndex = 0;
+        node.setAttribute('role', 'button'); node.setAttribute('aria-label', `Task ${task.id}: Go to Kitty tab`);
+        node.addEventListener('click', () => void focusKitty(task));
+        node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void focusKitty(task); } });
+      }
+    }
     else if (id === 'agent-status') {
       if (!sample && !showAgentBadge(task, preferences)) continue;
       node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
@@ -3004,6 +3012,7 @@ function actionsVersion(): number {
 const customAction = (id: string) => findCustomAction(id, state.customActions);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
+  focus: { icon: { src: customIconUrl('square-terminal') }, label: 'Go to Kitty tab' },
   launch: { icon: launchIcon, label: 'Launch options…' }, link: { icon: linkIcon, label: 'Link tasks…' },
   delegate: { icon: bot, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
@@ -3032,6 +3041,7 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
+  if (id === 'focus') return !isProgress(task);
   return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
 }
 /** What makes a row icon active, or undefined for an action that is never active. */
@@ -3053,7 +3063,7 @@ function rowConditionMet(task: Task, id: TaskActionId, { when }: TaskActionPrefe
   return !when?.[id] || !activeMeaning(id) || actionActive(task, id) === (when[id] === 'active');
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
-  return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
+  return id !== 'copy' && id !== 'focus' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
 // Settings lists share one keyboard and pointer interaction: drag a handle, or press the arrow keys on it. `moved` runs
 // once an item has changed place. The result wires one item: where it takes a drop, and what is dragged. `across` orders
@@ -3714,6 +3724,11 @@ async function duplicate(task: Task): Promise<boolean> {
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
+async function focusKitty(task: Task): Promise<void> {
+  if (closing) return;
+  const result = await call('focus_kitty', { id: task.id });
+  if (result && !result.found) report(`Task #${task.id} is not open in a running Pi in Kitty.`);
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();
@@ -3723,6 +3738,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'copy': await api.copy(task.text); break;
     case 'duplicate': if (!actionBlocked(task, action)) await duplicate(task); break;
     case 'resume': await resumeSession(task); break;
+    case 'focus': await focusKitty(task); break;
     // A closed editor may still be saving the options picked there.
     case 'launch': await closedEdits.get(task.id); launchMenu({ values: () => taskLaunch(task), set: options => setTaskLaunch(task, options) }); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }

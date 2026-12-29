@@ -95,18 +95,27 @@ async function* reachable(kitty: string, match?: string, all = !!match): AsyncGe
     } catch (error) { if ((error as Error).name === 'AbortError') throw error; /* Inaccessible or unavailable instance. */ }
   }
 }
-// Whether a running Pi has the task selected: pi-note names it in its pane's user variables. A crashed Pi leaves the
+// The pane where a running Pi has the task selected: pi-note names it in its pane's user variables. A crashed Pi leaves the
 // variable behind, so Pi must also be in the pane's foreground. Pi sets its process title to `pi`.
-export async function open_in_kitty(id: bigint, database: string): Promise<boolean> {
+async function task_pane(id: bigint, database: string): Promise<{ kitty: string; target: string; window?: number } | undefined> {
   const kitty = locate('kitty');
-  if (!kitty) return false;
-  type Window = { user_vars?: Record<string, string>; foreground_processes?: { pid?: number; cmdline?: string[] }[] };
-  for await (const [, output] of reachable(kitty, undefined, true)) {
+  if (!kitty) return undefined;
+  type Window = { id?: number; user_vars?: Record<string, string>; foreground_processes?: { pid?: number; cmdline?: string[] }[] };
+  for await (const [target, output] of reachable(kitty, undefined, true)) {
     const listed = JSON.parse(output) as { tabs: { windows: Window[] }[] }[];
-    if (listed.some(os => os.tabs.some(tab => tab.windows.some(window => window.user_vars?.pinote_task === String(id) &&
-      window.foreground_processes?.some(({ pid, cmdline }) => basename(cmdline?.[0] ?? '') === 'pi' && uses_database(pid, database)))))) return true;
+    const pane = listed.flatMap(os => os.tabs.flatMap(tab => tab.windows)).find(window => window.user_vars?.pinote_task === String(id) &&
+      window.foreground_processes?.some(({ pid, cmdline }) => basename(cmdline?.[0] ?? '') === 'pi' && uses_database(pid, database)));
+    if (pane) return { kitty, target, window: pane.id };
   }
-  return false;
+  return undefined;
+}
+export const open_in_kitty = async (id: bigint, database: string): Promise<boolean> => !!await task_pane(id, database);
+/** Brings the pane where a running Pi has the task selected to the front, with its tab. False without one. */
+export async function focus_task_in_kitty(id: bigint, database: string): Promise<boolean> {
+  const pane = await task_pane(id, database);
+  if (!pane) return false;
+  await remote(pane.kitty, pane.target, 'focus-window', `--match=id:${pane.window}`);
+  return true;
 }
 // Task IDs repeat across databases, and pi-note finds its own from its environment. macOS has no /proc to read it
 // from: there the ID alone decides.
