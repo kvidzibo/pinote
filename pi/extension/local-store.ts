@@ -204,6 +204,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS task_sessions (
         task_id INTEGER NOT NULL, session TEXT NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         open INTEGER NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(task_id,session,pid));
+      CREATE TABLE IF NOT EXISTS agent_turns (pid INTEGER PRIMARY KEY, identity TEXT);
       CREATE TABLE IF NOT EXISTS task_runs (
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
@@ -290,6 +291,17 @@ export class LocalStore {
           .run(task, session, file, process.pid, identity, Date.now());
       }, true);
     } finally { store.close(); }
+  }
+
+  /** Whether this process's agent is in a turn, on any task or none. */
+  static recordTurn(database: string, working: boolean) {
+    const store = LocalStore.open(database);
+    try {
+      store?.write(() => {
+        if (working) store.db.prepare('INSERT OR REPLACE INTO agent_turns VALUES(?,?)').run(process.pid, processIdentity(process.pid) ?? null);
+        else store.db.prepare('DELETE FROM agent_turns WHERE pid=?').run(process.pid);
+      }, true);
+    } finally { store?.close(); }
   }
 
   // One agent run on an ordinary task, written when it starts and again when it settles.
@@ -535,6 +547,19 @@ export class LocalStore {
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
         const read = db.prepare('SELECT pid,identity FROM task_sessions WHERE task_id=? AND open=1');
+        return new Set(tasks.filter(id => read.all(id).some(row => !dead(Number(row.pid), row.identity))));
+      } finally { db.close(); }
+    } catch { return new Set(); /* As for lostSessions. */ }
+  }
+  /** Tasks open in a Pi session whose agent is in a turn now. */
+  static workingTasks(database: string, tasks: number[]): Set<number> {
+    if (!tasks.length) return new Set();
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return new Set();
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        const read = db.prepare('SELECT pid,t.identity FROM task_sessions JOIN agent_turns t USING(pid) WHERE task_id=? AND open=1');
         return new Set(tasks.filter(id => read.all(id).some(row => !dead(Number(row.pid), row.identity))));
       } finally { db.close(); }
     } catch { return new Set(); /* As for lostSessions. */ }

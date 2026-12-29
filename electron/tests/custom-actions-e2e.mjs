@@ -898,6 +898,10 @@ try {
     note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
     const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} on task ${lostTask.id}`,exact:true});
     await alertIcon('wake agent').waitFor({timeout:45_000}); await shot('watcher-alert');
+    // An agent still in its turn may be fixing it already: the alert waits for the turn to end.
+    const turn = working => LocalStore.recordTurn(join(env.XDG_DATA_HOME,'pinote/notes.db'),working);
+    turn(true); await alertIcon('wake agent').waitFor({state:'detached'});
+    turn(false); await alertIcon('wake agent').waitFor();
     await writeFile(kittyLog,'');
     await alertIcon('wake agent').click();
     await alertIcon('waiting for the agent').and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');

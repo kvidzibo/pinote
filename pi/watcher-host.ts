@@ -39,10 +39,12 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
   return {
     logPath,
     close: async () => { try { await automation.close(); } finally { failures.close(); } },
-    /** Alerts the task list shows, and whether a running Pi can receive each. */
+    /** Alerts the task list shows, and whether a running Pi can receive each. An agent still in its turn may be fixing
+     * the problem already, so its task's alerts wait until the turn ends. */
     alerts() {
-      const alerts = automation.alerts(), open = LocalStore.openTasks(automation.database, alerts.map(({ taskId }) => taskId));
-      return alerts.map((alert) => ({ ...alert, open: open.has(alert.taskId) }));
+      const alerts = automation.alerts(), ids = alerts.map(({ taskId }) => taskId);
+      const open = LocalStore.openTasks(automation.database, ids), working = LocalStore.workingTasks(automation.database, ids);
+      return alerts.filter(({ taskId }) => !working.has(taskId)).map((alert) => ({ ...alert, open: open.has(alert.taskId) }));
     },
     wake: (id: number, ids: string[]) => automation.wake(id, ids),
     reviewPRs(id: number, prs: string) {

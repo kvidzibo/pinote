@@ -224,17 +224,20 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
   const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
   const spend = (total: number) => client.entries.push({ type: 'message', message: { role: 'assistant', usage: { totalTokens: 10, cost: { total } } } });
-  const runs = () => LocalStore.taskRuns(database);
+  const runs = () => LocalStore.taskRuns(database), working = () => [...LocalStore.workingTasks(database, [task.id, other.id])];
   let now = 1_000_000;
   t.mock.method(Date, 'now', () => now);
   spend(9);
   await fire('agent_start');
   assert.deepEqual(runs()[task.id].running, [now]);
+  assert.deepEqual(working(), [task.id]);
   now += 5000; spend(0.25);
   await fire('agent_start'); // A retry or queued follow-up continues the same run.
   now += 1000; await fire('agent_settled');
+  assert.deepEqual(working(), []);
   now += 60_000; await fire('agent_start');
   now += 2000; spend(0.5); await client.choose('Clear'); await client.choose('Other');
+  assert.deepEqual(working(), [other.id], 'the turn follows the selected task');
   now += 1000; await client.choose('Clear'); // Its agent works on, as after completing the task elsewhere.
   now += 2000; spend(1); await fire('agent_settled');
   assert.deepEqual(runs(), {

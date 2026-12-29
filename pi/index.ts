@@ -198,6 +198,8 @@ export default function pinote(pi: ExtensionAPI): void {
     try { write(); }
     catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), 2000).unref(); }
   };
+  // A late retry writes the current state, not the one that failed.
+  const trackTurn = (ctx: ExtensionContext) => { if (ctx.mode === 'tui') writeLocal(() => LocalStore.recordTurn(database(), running)); };
   const writeRun = (record: OrdinaryRun) => writeLocal(() => LocalStore.recordRun(database(), record));
   /** Count and price the Pi Child tasks of each agent run, for the last task it had: ordinary or assigned. */
   let children: ChildRun | undefined, childTimer: ReturnType<typeof setTimeout> | undefined;
@@ -552,7 +554,8 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
-    running = false; trackRun(ctx); awaitChildren(ctx, 0);
+    if (running) { running = false; trackTurn(ctx); }
+    trackRun(ctx); awaitChildren(ctx, 0);
     typed = launching = expanded = undefined;
     // Pi Child can still report after /reload has replaced this extension.
     if (event.reason === 'reload' && children) childRuns.set(children.session, children);
@@ -576,7 +579,7 @@ export default function pinote(pi: ExtensionAPI): void {
     turnStarted = true; watcherDispatchPending = false;
     if (opened) trackTask(ctx, opened, true);
     if (!running) trackChildren(ctx, true); // Retries and queued follow-ups continue the run.
-    running = true; trackRun(ctx);
+    running = true; trackTurn(ctx); trackRun(ctx);
     if (expanded && run) recordCommand({ id: run.id, task: run.task, ...expanded, started: run.started, queued: false });
     expanded = undefined;
     session?.recheckPRs();
@@ -618,7 +621,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
-    running = false; trackRun(ctx); awaitChildren(ctx);
+    running = false; trackTurn(ctx); trackRun(ctx); awaitChildren(ctx);
     checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);
