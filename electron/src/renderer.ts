@@ -2763,16 +2763,16 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
 function holdRowFocus(id: number): () => void {
   const focused = document.activeElement, row = rowNodes.get(id);
   if (!row?.contains(focused)) return () => {};
-  // An action from the open bar returns to the control that opened the bar.
-  const source = taskActions?.task.id === id && focused?.closest('.task-actions') ? taskActions.source : focused;
-  const element = source?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement;
+  const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '', same = `[data-row-element="${CSS.escape(element)}"]`;
+  // Start becomes Complete in the same place, even in a row that also has Reset progress.
+  const preferred = focused?.matches('[role="checkbox"]') ? ['[role="checkbox"]', same] : [same];
   return () => {
     if (closing || document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
-    // Start becomes Complete in the same place, and a finished row has only Undo.
-    const selectors = exiting.has(id) ? ['button'] : [`[data-row-element="${CSS.escape(element ?? '')}"]`, '[role="checkbox"]', '.task-title'];
-    for (const selector of selectors) {
-      rowNodes.get(id)?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
-      if (document.activeElement !== document.body) return;
+    const row = rowNodes.get(id);
+    // A finished row has only Undo.
+    for (const selector of exiting.has(id) ? ['button'] : [...preferred, '.task-title']) {
+      row?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      if (row?.contains(document.activeElement)) { row.scrollIntoView({ block: 'nearest' }); return; }
     }
   };
 }
@@ -2782,7 +2782,7 @@ async function transition(task: Task, action: Transition): Promise<void> {
   busyTasks.add(task.id); renderTasks();
   try {
     if (!await changeState(task, action)) return;
-    await refresh();
+    await refreshAfterWrite();
     if (action === 'restore') showSaved(task.id);
   } finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
 }
@@ -5863,14 +5863,16 @@ async function poll(): Promise<void> {
   } finally { polling = undefined; }
 }
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
+// Focus stays in the row after an action, so a held Enter would go on to complete or open the task.
+document.addEventListener('keydown', e => {
+  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
   if (!nativeMenuOpen && !layers.length && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); void openFind(); return; }
   // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
   if (!nativeMenuOpen && !layers.length && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
-  // Focus stays in the row after Start, so a held Enter would go on to complete the task.
-  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row button')) { e.preventDefault(); return; }
   if (nativeMenuOpen || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
