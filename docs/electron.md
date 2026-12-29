@@ -846,8 +846,8 @@ reports waiting for **Review**, show no plug. A session closed before its
 first reply can't be reopened, so it isn't offered. Resuming an exited agent worker
 continues its session but doesn't reconnect it to the Manager.
 
-When two or more tasks shown have a closed session, the same amber plug appears in the
-toolbar. It resumes them one after another, each in its own tab, with `continue`
+When the tasks shown have two or more closed sessions between them, the same amber plug
+appears in the toolbar. It resumes them one after another, each in its own tab, with `continue`
 drafted but not sent. It skips sessions a running Pi still has open and, for a minute,
 ones just resumed. A session that several tasks share opens once, for the task changed
 last. If one fails, the others still open and a notice lists the failures. If it is

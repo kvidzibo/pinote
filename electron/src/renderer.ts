@@ -3464,12 +3464,16 @@ async function launchSession(task: Task, session: string): Promise<string | unde
   resuming.add(session);
   try {
     await launch(task, false, 'Resume in Kitty', async current => {
-      // A Pi may have opened the session while the folder was being picked, on this task or another.
-      const now = await call('snapshot', { view: 'active' });
-      if (!now) { failure = 'its session could not be checked'; return; }
-      if (wasLost && !lost(now) || !wasLive && live(now)) { failure = 'its session was opened meanwhile'; report(`Task #${task.id} not resumed: ${failure}`); return; }
       failure = 'drafts could not be saved or writes are paused';
       await submit(true, async () => {
+        // A Pi may have opened the session, on this task or another, while the folder was picked or drafts were saved.
+        failure = 'its session could not be checked';
+        const now = await api.snapshot({ view: 'active' });
+        if (!now.ok) return now;
+        if (wasLost && !lost(now.result) || !wasLive && live(now.result)) {
+          failure = 'its session was opened meanwhile';
+          return { protocol: 1, ok: false, error: { code: 'conflict', message: `Task #${task.id} not resumed: ${failure}` } };
+        }
         failure = 'outcome unknown';
         const result = await api.runAction({ session }, target(current)) as Result<Mutation>;
         failure = result.ok ? undefined : result.error.message;
@@ -3486,11 +3490,10 @@ async function resumeAll(): Promise<void> {
   resumingAll = true; renderToolbar();
   const failures: string[] = [];
   try {
-    for (const { session } of closedSessions()) {
+    for (const { task: { id }, session } of closedSessions()) {
       if (closing) return;
-      // Gone when it was resumed elsewhere since the click.
       const task = closedSessions().find(entry => entry.session === session)?.task;
-      if (!task) continue;
+      if (!task) { failures.push(`#${id}: its session no longer shows as closed`); continue; }
       const failure = await launchSession(task, session).catch(message);
       if (failure) failures.push(`#${task.id}: ${failure}`);
     }

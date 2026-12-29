@@ -912,7 +912,7 @@ try {
     opened.prepare('UPDATE task_sessions SET pid=? WHERE task_id=?').run(process.pid,noFolder.id);
     opened.close();
     await app.evaluate(()=>globalThis.pickFolder());
-    await page.locator('#notice').getByText(`Task #${noFolder.id} not resumed: its session was opened meanwhile`,{exact:true}).waitFor();
+    await page.locator('#notice').getByText(`conflict: Task #${noFolder.id} not resumed: its session was opened meanwhile`,{exact:true}).waitFor();
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
   }
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
