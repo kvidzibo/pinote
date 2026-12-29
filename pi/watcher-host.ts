@@ -1,9 +1,10 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { LocalStore } from './extension/local-store.ts';
 import { FieldAutomation, prDisplay, type PublishReview } from './field-events.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
-import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
+import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskCompletion, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
 import { getAgentDir } from './config-path.js';
 import { countRepeats } from './failure-cause.ts';
@@ -37,6 +38,12 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
   return {
     logPath,
     close: async () => { try { await automation.close(); } finally { failures.close(); } },
+    /** Alerts the task list shows, and whether a running Pi can receive each. */
+    alerts() {
+      const alerts = automation.alerts(), open = LocalStore.openTasks(automation.database, alerts.map(({ taskId }) => taskId));
+      return alerts.map((alert) => ({ ...alert, open: open.has(alert.taskId) }));
+    },
+    wake: (id: number, ids: string[]) => automation.wake(id, ids),
     reviewPRs(id: number, prs: string, legacy: string) {
       const urls = new Set([prs, legacy].flatMap((value) => parsePullRequests(value).map(({ url }) => url)));
       if (!urls.size) return [];
@@ -67,7 +74,7 @@ export { saveFieldWatchers as saveWatcherSettings } from './footer-config.ts';
 export function kittySettings() {
   const { raw, value } = readConfigDocument();
   return { raw, oneTaskPerTab: parseKittyOneTaskPerTab(value), onTaskComplete: parseTaskCompletion(value),
-    taskContextUpdates: parseTaskContextUpdates(value), ...parseAutostart(value), startPriority: parseStartPriority(value) };
+    taskContextUpdates: parseTaskContextUpdates(value), ...parseAutostart(value), startPriority: parseStartPriority(value), watcherPrompt: parseWatcherPrompt(value), watcherPromptDefault: WATCHER_PROMPT };
 }
 export { saveKittySettings } from './footer-config.ts';
 /** The desktop's Fields settings: every definition (saved ones, then unsaved presets) with its effective values, and the footer layout.

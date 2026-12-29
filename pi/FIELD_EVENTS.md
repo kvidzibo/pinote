@@ -2,15 +2,15 @@
 
 Independently enabled executables that run on task-field and task changes. The
 [Pinote desktop](../docs/electron.md#field-watchers) runs them while it is open;
-Pi sessions read the saved results and receive the alerts. Pi never runs
+Pi sessions read the saved results. The desktop shows alerts on tasks. Pi never runs
 watchers, and no extra daemon is installed.
 
 Requires **note 0.25.0+** (task events: **0.27.0+**); in Pi, pi-note **0.47.0+**.
 
 > Watchers are **trusted code, not sandboxed**. They run with the desktop user's
-> permissions, environment and credentials. Enabling one authorizes its alerts to
-> trigger the owning Pi worker to investigate and fix the task within existing
-> permissions. It never authorizes task selection or completion, PR merging, or
+> permissions, environment and credentials. Its alerts only mark the task.
+> Selecting the mark lets the owning Pi worker investigate and fix it within
+> existing permissions. It never authorizes task selection or completion, PR merging, or
 > bypassing approvals. Watchers UI changes require human confirmation and agent
 > tools cannot configure executable paths, but an enabled path written directly
 > to `pi-note.json` also runs: keep that file trusted.
@@ -242,7 +242,7 @@ must be executable (`chmod u+x`).
   When a Pi agent run starts or finishes, its selected task's next check is
   brought forward (pi-note 0.119.0+), at least 10 seconds after the last one.
   The desktop must be running; failed checks keep their retry delay.
-  For managed tasks, reports waiting for merges and **Wake agent when all PRs
+  For managed tasks, reports waiting for merges and **Flag task when all PRs
   merge**, both PR watchers recheck closed PRs in case they reopen. Only `merged` for every linked
   PR releases the report for human review. Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
@@ -266,12 +266,11 @@ must be executable (`chmod u+x`).
   scripts; an older saved path may provide only aggregate states.
 - Otherwise each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
-- **Wake agent when all PRs merge** (`wakeOnMerge`, off by default,
-  pi-note 0.120.0+) starts one worker turn once every linked PR is merged, for
-  remaining follow-up work. The [alert rules](#delivery-and-reliability) apply.
+- **Flag task when all PRs merge** (`wakeOnMerge`, off by default,
+  pi-note 0.120.0+) marks the task once every linked PR is merged, so you can
+  wake the agent for remaining follow-up work. The [alert rules](#delivery-and-reliability) apply.
   With links to both providers, both watchers must be enabled; the setting in
-  either is enough. Changing the set of links allows another alert, as does
-  selecting the task in another conversation. Managed tasks and reports
+  either is enough. Changing the set of links allows another alert. Managed tasks and reports
   waiting for merges are excluded.
 - **Passing** means reported checks passed, not that review or protection rules did.
 - A mergeable PR without checks is pending on the first check and passing once
@@ -403,22 +402,17 @@ a minute.
   Manager independently of selection. Unacknowledged changes survive restart;
   earlier changes for the same PR are marked superseded. Internal fields
   remain user-only.
-- Other alerts belong to the conversation that last explicitly selected or updated the
-  task; for an unowned task, the first selected-task view claims them. Other
-  sessions still see field status. None is delivered while that conversation
-  has another task selected.
-- Pi triggers one worker turn per current alert; several PR alerts arrive as one
-  group. Busy workers defer delivery until idle, then recheck ownership,
-  selection and status. A closed Pi is never launched.
-- Merge conflicts from the bundled PR watchers alert one PR per repository at a
-  time, because each merge can conflict every other open PR again. The next
-  conflicting PR is alerted once the first is merged, closed or no longer on an
-  open task, or after an hour of conflicts, failures or unavailable checks. Until
-  then its status stays red. An updated PR awaiting its merge keeps the turn.
-  Manager events are not held back.
+- Since pi-note 0.135.0, an alert waits on the task in the desktop's list. Selecting its
+  icon releases the task's current alerts to Pi, which starts one worker turn per alert;
+  several PR alerts arrive as one group. Busy workers defer delivery until idle, then
+  recheck selection and status. Any open Pi showing the task can take the alert. With
+  none open, the last session is resumed in Kitty.
+- Each alert is delivered once, even if another conversation selects the task later.
+  Older pi-note versions still start turns by themselves.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not
   delivered later.
-- Worker messages use fixed instructions plus explicitly untrusted observations.
+- Worker messages use the **Alert prompt** from **Settings → Pi → Agent tasks**
+  (`watcherPrompt`) plus explicitly untrusted observations.
   The worker acts only if the latest Pinote context message, refreshed before
   its turn, still shows the task. The `checks` section includes current alerts,
   failures (`failed`), conflicts (`conflict`) and results marked with error or

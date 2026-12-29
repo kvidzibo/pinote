@@ -751,10 +751,10 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
       release();
       managed = false;
     },
-    beginWatcher(task: number, dispatched: boolean) {
-      // A takeover or legacy launch has no activity reservation. Warn the
-      // human instead of silently dropping the alert or starting untracked work.
-      if (!worker) return dispatched ? 'notify' as const : true;
+    beginWatcher(task: number) {
+      // A takeover, resumed or legacy launch has no activity reservation. The user
+      // asked for this turn, so it runs like a message typed there.
+      if (!worker) return true;
       if (worker.task !== task || worker.startup || worker.pending || worker.running || worker.result || worker.reconnecting || worker.session.view?.reviewing || !idle(worker.ctx)) return false;
       if (!worker.store.beginWatcher(worker.key)) return false;
       worker.pending = Date.now();

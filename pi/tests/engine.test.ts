@@ -178,7 +178,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const watcherFile = join(dir, 'custom-watcher.mjs');
     await writeFile(watcherFile, '#!/usr/bin/env node\nconsole.log("{}");\n', { mode: 0o700 });
     assert.ok(view.controls.some((c) => c.id.startsWith('watcher:') && c.value === false), 'Bundled watchers are discovered disabled');
-    assert.match(view.controls.find((c) => c.id.startsWith('watcher:'))!.confirm!, /permissions.*credentials[\s\S]*trigger.*worker/);
+    assert.match(view.controls.find((c) => c.id.startsWith('watcher:'))!.confirm!, /permissions.*credentials[\s\S]*wakes.*worker/);
     await assert.rejects(act(view, 'add-watcher', 'relative.mjs'));
     view = (await act(view, 'add-watcher', watcherFile)).view;
     const watcherControl = view.controls.find((c) => c.id.startsWith('watcher:') && c.description?.includes(watcherFile))!;
