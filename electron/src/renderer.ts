@@ -3458,13 +3458,16 @@ async function launchSession(task: Task, session: string): Promise<string | unde
   if (readonly) return 'writes are paused';
   if (busyTasks.has(task.id)) return 'another action on it is still running';
   let failure: string | undefined = 'no folder chosen';
-  const wasLive = active?.liveSessions?.includes(session);
+  const lost = (snapshot: Snapshot | null) => snapshot?.lostSessions?.[task.id] === session;
+  const live = (snapshot: Snapshot | null) => !!snapshot?.liveSessions?.includes(session);
+  const wasLost = lost(active), wasLive = live(active);
   resuming.add(session);
   try {
     await launch(task, false, 'Resume in Kitty', async current => {
-      // A Pi may have opened the session while the folder was being picked.
-      await refresh();
-      if (!wasLive && active?.liveSessions?.includes(session)) { failure = 'its session was opened meanwhile'; report(`Task #${task.id} not resumed: ${failure}`); return; }
+      // A Pi may have opened the session while the folder was being picked, on this task or another.
+      const now = await call('snapshot', { view: 'active' });
+      if (!now) { failure = 'its session could not be checked'; return; }
+      if (wasLost && !lost(now) || !wasLive && live(now)) { failure = 'its session was opened meanwhile'; report(`Task #${task.id} not resumed: ${failure}`); return; }
       failure = 'drafts could not be saved or writes are paused';
       await submit(true, async () => {
         failure = 'outcome unknown';
