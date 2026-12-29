@@ -152,7 +152,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
   const fieldStatuses = task ? automation?.statuses(task) ?? [] : [];
-  const fieldNotifications = task && !awaitingWork(task) && contextId ? automation?.notices(task, contextId, receipts, groupReceipts) ?? [] : [];
+  const fieldNotifications = task && !awaitingWork(task) && contextId ? automation?.notices(task, receipts, groupReceipts) ?? [] : [];
   const watcherFailures = automation?.failures() ?? [];
   const revision = createHash('sha256').update(JSON.stringify({ state, tasks, task, raw: config.raw, fieldStatuses, fieldNotifications, watcherFailures })).digest('hex');
   return { state, tasks, task, managedFooter, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
@@ -761,7 +761,6 @@ return {
     // The desktop may be closed: forget a disabled watcher's results now, so re-enabling checks afresh.
     if (reset) options.fieldAutomation?.reset(reset);
   }
-  if (next.selectedId && (action.startsWith('select:') || action === 'add')) options.fieldAutomation?.claim(next.selectedId, owner, true);
   const result = { view: view(await snapshot(next, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups), scoped, footerFeatures(params._meta), options.watcherLogPath), ...(draft ? { draft } : {}), ...(preview ? { preview } : {}) };
   changed();
   return result;
@@ -811,7 +810,6 @@ return {
           throw error;
         }
         result = Object.hasOwn(updated.agent_notes, args.field) ? updated.agent_notes[args.field] : null;
-        options.fieldAutomation?.claim(task.id, caller.contextId ?? caller.conversationId, true);
         changed();
         break;
       }

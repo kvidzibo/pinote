@@ -143,22 +143,21 @@ test('independent durable watchers, ignored results, immediate disable/removal a
     await automation.tick();
     for (let i = 0; i < 3; i++) await automation.tick();
     assert.deepEqual(automation.statuses(task).map((s) => s.result.state), ['0', '1']);
-    const notices = releasedNotices(automation, task, 'a');
+    const notices = releasedNotices(automation, task);
     assert.equal(notices.length, 2);
     assert.notEqual(notices[0].id, notices[1].id);
-    assert.deepEqual(releasedNotices(automation, task, 'b'), []);
     await automation.close(); automation = await open();
-    assert.deepEqual(releasedNotices(automation, task, 'a'), notices);
+    assert.deepEqual(releasedNotices(automation, task), notices);
     configs[0].enabled = false;
     assert.deepEqual(automation.statuses(task).map((s) => s.result.state), ['1']);
     configs = [configs[0]];
-    assert.deepEqual(releasedNotices(automation, task, 'a'), []);
+    assert.deepEqual(releasedNotices(automation, task), []);
     // Reads never clear saved state; disabling in settings resets that watcher explicitly, with the desktop closed too.
     for (const watcher of discoverFieldWatchers({ fieldWatchers: scripts.slice(0, 2).map((path) => ({ path, enabled: false })) }).filter((w) => scripts.slice(0, 2).includes(w.path))) automation.reset(watcher.id);
     configs[0].enabled = true;
-    assert.deepEqual(releasedNotices(automation, task, 'a'), [], 'old notices cannot reappear before new checks');
+    assert.deepEqual(releasedNotices(automation, task), [], 'old notices cannot reappear before new checks');
     await automation.tick(); await automation.tick();
-    assert.equal(releasedNotices(automation, task, 'a').length, 1);
+    assert.equal(releasedNotices(automation, task).length, 1);
     configs = [{ path: scripts[3], enabled: true }];
     await automation.tick();
     const running = automation.tick();
@@ -166,7 +165,7 @@ test('independent durable watchers, ignored results, immediate disable/removal a
     configs = [];
     assert.deepEqual(automation.statuses(task), []);
     await running;
-    assert.deepEqual(releasedNotices(automation, task, 'a'), []);
+    assert.deepEqual(releasedNotices(automation, task), []);
     const db = new DatabaseSync(path);
     try { assert.equal(db.prepare('SELECT count(*) AS n FROM fw_jobs').get()?.n, 0); } finally { db.close(); }
 
@@ -196,7 +195,7 @@ test('independent durable watchers, ignored results, immediate disable/removal a
     const session = new PinoteSession(() => {}, async () => ({
       view: async (meta) => {
         const caller = meta['native-ui/context'] as { fieldReceipts: string[] };
-        const fieldNotifications = releasedNotices(automation!, many, 'a', caller.fieldReceipts);
+        const fieldNotifications = releasedNotices(automation!, many, caller.fieldReceipts);
         assert.ok(fieldNotifications.length <= 64);
         return { version: 1, title: 'Alerts', revision: 'r', state: { selectedId: 1 }, controls: [], fieldNotifications };
       },

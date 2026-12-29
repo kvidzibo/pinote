@@ -41,36 +41,36 @@ import {readFileSync} from 'node:fs';const event=JSON.parse(readFileSync(0,'utf8
   try {
     await save(); await setMode(failureA, {}); automation = await open();
     await automation.tick(); await automation.tick();
-    const legacy = releasedNotices(automation, task, 'owner')[0];
+    const legacy = releasedNotices(automation, task)[0];
     assert.equal(legacy.field, 'PR');
     task.agent_notes.PRs = `${a}\n${b}`; task.updated_at = '2';
     events.push({ id: 2, taskId: 1, field: 'PRs', event: 'added', value: task.agent_notes.PRs, previousValue: null });
     await save(); await setMode(failureA, batch([{ url: a, state: 'error' }, { url: b, ...failureB }]));
     await automation.tick(); await automation.tick();
-    const pending = releasedNotices(automation, task, 'owner', [legacy.id]);
+    const pending = releasedNotices(automation, task, [legacy.id]);
     assert.equal(pending.length, 1); assert.match(pending[0].message, /B failed/);
     const bId = pending[0].id;
     await setMode(failureA, batch([{ url: a, ...failureA }, { url: b, ...failureB }]));
     due('PRs'); await automation.tick();
-    assert.equal(releasedNotices(automation, task, 'owner', [legacy.id])[0].id, bId, 'A recovery never overwrites B’s undelivered receipt');
-    const grouped = releasedNotices(automation, task, 'owner', [], true);
+    assert.equal(releasedNotices(automation, task, [legacy.id])[0].id, bId, 'A recovery never overwrites B’s undelivered receipt');
+    const grouped = releasedNotices(automation, task, [], true);
     assert.equal(grouped.length, 1);
     assert.deepEqual(new Set(grouped[0].receiptIds), new Set([legacy.id, bId]));
     await setMode(failureA, batch([{ url: a, ...failureA }, { url: b, ...failureB, notification: { ...failureB.notification, message: 'B'.repeat(980) } }]));
     due('PRs'); await automation.tick();
-    const bounded = releasedNotices(automation, task, 'owner', [], true);
+    const bounded = releasedNotices(automation, task, [], true);
     assert.equal(bounded.length, 2, 'A group never acknowledges a PR omitted by the message budget');
     assert.ok(bounded.every((notice) => !notice.receiptIds && notice.message.length <= 1000));
     await automation.close(); automation = await open();
-    assert.equal(releasedNotices(automation, task, 'owner', [legacy.id], true)[0].id, bId);
-    assert.deepEqual(releasedNotices(automation, task, 'owner', [legacy.id, bId], true), []);
+    assert.equal(releasedNotices(automation, task, [legacy.id], true)[0].id, bId);
+    assert.deepEqual(releasedNotices(automation, task, [legacy.id, bId], true), []);
 
     // A confirmed recovery ends the condition even if the batch still holds its old failure.
     await setMode({ state: 'passing', recheckAfterSeconds: 60 }, batch([{ url: a, ...failureA }, { url: b, ...failureB }]));
     due('PR'); await automation.tick();
-    assert.deepEqual(releasedNotices(automation, task, 'owner', [legacy.id, bId]), []);
+    assert.deepEqual(releasedNotices(automation, task, [legacy.id, bId]), []);
     due('PRs'); await automation.tick();
-    const recurrence = releasedNotices(automation, task, 'owner', [legacy.id, bId]);
+    const recurrence = releasedNotices(automation, task, [legacy.id, bId]);
     assert.equal(recurrence.length, 1); assert.notEqual(recurrence[0].id, legacy.id, 'A new same-head failure gets a new receipt');
 
     const previousValue = task.agent_notes.PRs;
@@ -78,11 +78,11 @@ import {readFileSync} from 'node:fs';const event=JSON.parse(readFileSync(0,'utf8
     events.push({ id: 3, taskId: 1, field: 'PRs', event: 'changed', value: task.agent_notes.PRs, previousValue });
     await save(); await setMode({ state: 'passing' }, batch([{ url: b, ...failureB }, { url: c, state: 'passing' }]));
     await automation.tick(); await automation.tick();
-    assert.deepEqual(releasedNotices(automation, task, 'owner', [legacy.id, bId, recurrence[0].id]), [], 'Unchanged B retains its acknowledgement across list edits');
+    assert.deepEqual(releasedNotices(automation, task, [legacy.id, bId, recurrence[0].id]), [], 'Unchanged B retains its acknowledgement across list edits');
 
     // Upgrade a released single-PR scheduler without losing its client receipt.
     await setMode(failureA, {}); due('PR'); await automation.tick();
-    const oldId = releasedNotices(automation, task, 'owner').find((notice) => notice.field === 'PR')!.id;
+    const oldId = releasedNotices(automation, task).find((notice) => notice.field === 'PR')!.id;
     const canonicalKey = `pr:example/repo:1:${'a'.repeat(64)}`;
     task.agent_notes.PR = a.replace('/example/repo/', '/Example/Repo/'); task.updated_at = '4'; await save();
     await automation.close(); automation = undefined;
@@ -95,12 +95,12 @@ import {readFileSync} from 'node:fs';const event=JSON.parse(readFileSync(0,'utf8
     } finally { db.close(); }
     automation = await open();
     assert.ok(oldId);
-    assert.equal(releasedNotices(automation, task, 'owner')[0].id, oldId);
-    assert.deepEqual(releasedNotices(automation, task, 'owner', [oldId, bId, recurrence[0].id]), [], 'Historical legacy IDs remain valid after the additive migration');
+    assert.equal(releasedNotices(automation, task)[0].id, oldId);
+    assert.deepEqual(releasedNotices(automation, task, [oldId, bId, recurrence[0].id]), [], 'Historical legacy IDs remain valid after the additive migration');
     await setMode({ ...failureA, notification: { ...failureA.notification, key: canonicalKey } }, {});
     due('PR'); await automation.tick();
-    assert.equal(releasedNotices(automation, task, 'owner')[0].id, oldId, 'Canonicalized GitHub owner/repo casing does not replace a migrated receipt');
-    assert.deepEqual(releasedNotices(automation, task, 'owner', [oldId]), []);
+    assert.equal(releasedNotices(automation, task)[0].id, oldId, 'Canonicalized GitHub owner/repo casing does not replace a migrated receipt');
+    assert.deepEqual(releasedNotices(automation, task, [oldId]), []);
   } finally {
     await automation?.close(); await rm(dir, { recursive: true, force: true });
     if (dataHome === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = dataHome;

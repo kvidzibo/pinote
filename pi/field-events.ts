@@ -246,7 +246,6 @@ export class FieldAutomation {
       CREATE TABLE IF NOT EXISTS fw_scheduler (id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT, lease_until INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS fw_watchers (id TEXT PRIMARY KEY, path TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, config TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS fw_jobs (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, field TEXT NOT NULL, job TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,field));
-      CREATE TABLE IF NOT EXISTS owners (task_id INTEGER PRIMARY KEY, context_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS fw_notices (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, field TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,field));
       CREATE TABLE IF NOT EXISTS fw_pr_notices (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, url TEXT NOT NULL, notification_key TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,url));
       CREATE TABLE IF NOT EXISTS fw_releases (task_id INTEGER NOT NULL, id TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,id));
@@ -446,12 +445,6 @@ export class FieldAutomation {
       }
     }
   }
-  /** Explicit selection/write owns alerts; background reads can only claim unowned tasks. */
-  claim(taskId: number, contextId: string, replace = false): void {
-    this.db.prepare(replace
-      ? 'INSERT INTO owners(task_id,context_id) VALUES (?,?) ON CONFLICT(task_id) DO UPDATE SET context_id=excluded.context_id'
-      : 'INSERT OR IGNORE INTO owners(task_id,context_id) VALUES (?,?)').run(taskId, contextId);
-  }
   statuses(task: Pick<Task, 'id' | 'agent_notes'>): FieldStatus[] {
     this.reconcile();
     return this.savedStatuses(task);
@@ -516,16 +509,12 @@ export class FieldAutomation {
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
-  /** Alerts the user released to the agent, for the conversation that owns the task. */
-  notices(task: Task, contextId: string, receipts: readonly string[] = [], grouped = false): FieldNotice[] {
-    this.claim(task.id, contextId);
-    const owner = this.db.prepare('SELECT context_id FROM owners WHERE task_id=?').get(task.id);
-    if (owner?.context_id !== contextId) return [];
+  /** Alerts the user released to the agent. Any conversation showing the task may accept them. */
+  notices(task: Task, receipts: readonly string[] = [], grouped = false): FieldNotice[] {
     this.reconcile();
     const released = this.releases(task.id), received = new Set(receipts);
     // A receipt also counts for alerts delivered before releases existed: they are not shown as new.
-    if (receipts.length) for (const { id } of this.openNotices(task, () => true)) {
-      if (!received.has(id) || released.get(id)) continue;
+    if (receipts.length) for (const { id } of this.openNotices(task, (id) => received.has(id) && !released.get(id))) {
       this.db.prepare('INSERT INTO fw_releases(task_id,id,delivered) VALUES (?,?,1) ON CONFLICT(task_id,id) DO UPDATE SET delivered=1').run(task.id, id);
       released.set(id, true);
     }
@@ -556,15 +545,20 @@ export class FieldAutomation {
     const task = this.notes.startedTasks().find(({ id }) => id === taskId);
     if (!task) return 0;
     const add = this.db.prepare('INSERT OR IGNORE INTO fw_releases(task_id,id) VALUES (?,?)');
-    const count = this.openNotices(task, () => true).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
-    // Any open Pi showing the task may take them: the last one to select it can be closed.
-    if (count) { this.db.prepare('DELETE FROM owners WHERE task_id=?').run(taskId); this.changed(); }
+    const released = this.releases(taskId);
+    const count = this.openNotices(task, (id) => !released.has(id)).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
+    if (count) this.changed();
     return count;
   }
-  /** Takes released alerts just before they are sent, so no other conversation sends them too; undo when sending failed. */
+  /** Takes released alerts just before they are sent, all or none, so no other conversation sends them too; undo when sending failed. */
   accept(taskId: number, ids: readonly string[], undo = false): boolean {
     const take = this.db.prepare('UPDATE fw_releases SET delivered=? WHERE task_id=? AND id=? AND delivered=?');
-    return ids.reduce((sum, id) => sum + Number(take.run(undo ? 0 : 1, taskId, id, undo ? 1 : 0).changes), 0) > 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const taken = ids.every((id) => take.run(undo ? 0 : 1, taskId, id, undo ? 1 : 0).changes > 0);
+      this.db.exec(taken ? 'COMMIT' : 'ROLLBACK');
+      return taken;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   /** Current alerts whose ID passes the filter. */
   private openNotices(task: Task, keep: (id: string) => boolean, grouped = false): FieldNotice[] {

@@ -236,33 +236,32 @@ test('an opted-in watcher wakes a standalone worker once, when every linked PR i
   };
   await settle();
   assert.ok(automation.statuses(task)[0].result.items?.every(item => item.state === 'merged'));
-  assert.deepEqual(releasedNotices(automation, task, 'worker'), [], 'off by default');
+  assert.deepEqual(releasedNotices(automation, task), [], 'off by default');
 
   await writeFile(join(dir, 'state'), 'OPEN\n');
   await configure({ wakeOnMerge: true });
   await settle();
-  assert.deepEqual(releasedNotices(automation, task, 'worker'), [], 'one PR is still open');
+  assert.deepEqual(releasedNotices(automation, task), [], 'one PR is still open');
   await writeFile(join(dir, 'state'), 'CLOSED\n');
   await recheck();
-  assert.deepEqual(releasedNotices(automation, task, 'worker'), [], 'closed is not merged');
+  assert.deepEqual(releasedNotices(automation, task), [], 'closed is not merged');
   await writeFile(join(dir, 'state'), 'MERGED\n');
   await recheck();
-  const [notice, ...rest] = releasedNotices(automation, task, 'worker');
+  const [notice, ...rest] = releasedNotices(automation, task);
   assert.deepEqual(rest, []);
   assert.ok(z.string().uuid().safeParse(notice.id).success, 'a valid receipt');
   assert.deepEqual([notice.field, notice.message], ['PRs', 'All 2 linked PRs are merged']);
-  assert.deepEqual(releasedNotices(automation, task, 'other'), [], 'only the owning conversation');
-  assert.deepEqual(releasedNotices(automation, { ...task, waiting_for_prs: true }, 'worker'), [], 'a held report is released instead');
+  assert.deepEqual(releasedNotices(automation, { ...task, waiting_for_prs: true }), [], 'a held report is released instead');
 
   await automation.close();
   automation = await FieldAutomation.open({ noteCommand: note });
-  assert.deepEqual(releasedNotices(automation, task, 'worker', [notice.id]), [], 'acknowledged across restarts');
+  assert.deepEqual(releasedNotices(automation, task, [notice.id]), [], 'acknowledged across restarts');
   task = await link([url(352), url(353), 'https://forgejo.example/org/repo/pulls/1']);
   await settle();
-  assert.deepEqual(releasedNotices(automation, task, 'worker', [notice.id]), [], 'an unchecked PR of another provider blocks the alert');
+  assert.deepEqual(releasedNotices(automation, task, [notice.id]), [], 'an unchecked PR of another provider blocks the alert');
   task = await link([url(352), url(353), url(354)]);
   await settle();
-  const again = releasedNotices(automation, task, 'worker', [notice.id]);
+  const again = releasedNotices(automation, task, [notice.id]);
   assert.equal(again.length, 1, 'a further merged PR alerts anew');
   assert.notEqual(again[0].id, notice.id);
 });
@@ -327,7 +326,7 @@ echo "$data"
   await set(1, 'OPEN', 'FAILURE');
   await check(a.task);
   assert.equal(read()[0].state, 'failed');
-  assert.deepEqual(releasedNotices(automation, await cli('agent', 'get', String(a.id)), 'worker'), []);
+  assert.deepEqual(releasedNotices(automation, await cli('agent', 'get', String(a.id))), []);
   await set(1, 'OPEN', 'PENDING');
   await check(a.task);
   assert.match(read()[0].next, /Wait/);
@@ -431,7 +430,7 @@ test('a Pi session reads results and alerts saved by a scheduler in another proc
     try { for (const deadline = Date.now() + 30_000; !notices.length;) {
       assert.ok(Date.now() < deadline, 'The reader never saw the scheduler result');
       await new Promise((resolve) => setTimeout(resolve, 200));
-      releasedNotices(reader, await cli('agent', 'get', String(task.id)), 'reader');
+      releasedNotices(reader, await cli('agent', 'get', String(task.id)));
       notices = (await peer.view(meta, signal) as { fieldNotifications?: { message: string }[] }).fieldNotifications ?? [];
     } } finally { await reader.close(); }
     assert.equal(notices[0].message, 'Build failed');

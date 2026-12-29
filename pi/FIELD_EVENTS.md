@@ -402,10 +402,6 @@ a minute.
   Manager independently of selection. Unacknowledged changes survive restart;
   earlier changes for the same PR are marked superseded. Internal fields
   remain user-only.
-- Other alerts belong to the conversation that last explicitly selected or updated the
-  task; for an unowned task, the first selected-task view claims them. Other
-  sessions still see field status. None is delivered while that conversation
-  has another task selected.
 - Since pi-note 0.135.0, an alert waits on the task in the desktop's list. Selecting its
   icon releases the task's current alerts to Pi, which starts one worker turn per alert;
   several PR alerts arrive as one group. Busy workers defer delivery until idle, then

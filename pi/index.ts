@@ -264,13 +264,14 @@ export default function pinote(pi: ExtensionAPI): void {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
       if (reason === 'reload' && !request && !manager) local.restore(database(), session, ctx);
       session.onFieldNotification = (notice) => {
-        // Wait for idle rather than queue an alert that can resolve or change owners meanwhile.
-        // A fresh view on settle rechecks selection, ownership, enablement and current status.
+        // Wait for idle rather than queue an alert that can resolve meanwhile.
+        // A fresh view on settle rechecks selection, enablement and current status.
         // Before startup has applied tools and context, the fresh view at its end does.
         if (!ctx.hasUI || notice.triggerWorker && (!ready || watcherDispatchPending || !ctx.isIdle())) return false;
         const owner = session!;
-        try { if (!owner.acceptAlert(notice)) return true; } catch { return false; } // Taken elsewhere, or tried again at the next view.
-        const delivery = notice.triggerWorker ? local.beginWatcher(notice.taskId, session?.view?.state.dispatchedId === notice.taskId) : 'notify';
+        try { if (!owner.acceptAlert(notice)) { void owner.refresh().catch(() => {}); return false; } } // Another conversation took some of them.
+        catch { return false; } // Tried again at the next view.
+        const delivery = notice.triggerWorker ? local.beginWatcher(notice.taskId) : 'notify';
         if (!delivery) { owner.acceptAlert(notice, true); return false; }
         if (delivery !== 'notify') {
           // During agent_settled Pi remains idle until deferred turns start. Reserve
