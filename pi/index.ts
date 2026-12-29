@@ -554,7 +554,8 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
-    running = false; trackTurn(ctx); trackRun(ctx); awaitChildren(ctx, 0);
+    if (running) { running = false; trackTurn(ctx); }
+    trackRun(ctx); awaitChildren(ctx, 0);
     typed = launching = expanded = undefined;
     // Pi Child can still report after /reload has replaced this extension.
     if (event.reason === 'reload' && children) childRuns.set(children.session, children);
