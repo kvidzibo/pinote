@@ -2658,7 +2658,10 @@ function renderTasks(): void {
     let cursor: ChildNode | null = parent.firstChild;
     for (const row of rows) {
       while (cursor instanceof HTMLElement && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
-      if (row === cursor) cursor = cursor.nextSibling; else parent.insertBefore(row, cursor);
+      if (row === cursor) cursor = cursor.nextSibling;
+      // Unlike insertBefore, moveBefore keeps focus; TypeScript's DOM types lack it.
+      else if (row.isConnected) (parent as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(row, cursor);
+      else parent.insertBefore(row, cursor);
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
@@ -2763,14 +2766,14 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
 function holdRowFocus(id: number): () => void {
   const focused = document.activeElement, row = rowNodes.get(id);
   if (!row?.contains(focused)) return () => {};
-  const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '', same = `[data-row-element="${CSS.escape(element)}"]`;
-  // Start becomes Complete in the same place, even in a row that also has Reset progress.
-  const preferred = focused?.matches('[role="checkbox"]') ? ['[role="checkbox"]', same] : [same];
+  const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '';
+  // Start becomes Complete. The started row's own "start" element is Reset progress.
+  const same = focused?.matches('[role="checkbox"]') ? '[role="checkbox"]' : `[data-row-element="${CSS.escape(element)}"]`;
   return () => {
     if (closing || document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
     const row = rowNodes.get(id);
     // A finished row has only Undo.
-    for (const selector of exiting.has(id) ? ['button'] : [...preferred, '.task-title']) {
+    for (const selector of exiting.has(id) ? ['button'] : [same, '.task-title']) {
       row?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
       if (row?.contains(document.activeElement)) { row.scrollIntoView({ block: 'nearest' }); return; }
     }
@@ -5822,12 +5825,16 @@ async function tick(): Promise<void> {
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
-  const epoch = editEpoch;
   try {
-    refreshedAt = performance.now(); shownVersion = undefined;
-    // Read before the snapshot: a change made meanwhile is then seen at the next tick.
-    const version = await dataVersion();
-    const [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next || epoch !== editEpoch) return;
+    let epoch: number, version: string | undefined, next: Snapshot | null;
+    // A write during the read makes it stale: read again, as others may be waiting for this poll.
+    do {
+      epoch = editEpoch;
+      refreshedAt = performance.now(); shownVersion = undefined;
+      // Read before the snapshot: a change made meanwhile is then seen at the next tick.
+      version = await dataVersion();
+      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next) return;
+    } while (epoch !== editEpoch);
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);
@@ -5855,8 +5862,8 @@ async function poll(): Promise<void> {
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
-    // A restored row must cancel a still-running exit animation.
-    for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
+    // A restored row must cancel a still-running exit animation. A task finished since the read is not restored.
+    if (epoch === editEpoch) for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
     renderTasks(); renderToolbar();
     if (!scrollReady) { restoreScroll(); scrollReady = true; }
     for (const modal of [...layers]) modal.update?.();

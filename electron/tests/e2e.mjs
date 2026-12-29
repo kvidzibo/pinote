@@ -2669,8 +2669,12 @@ try {
     await row.waitFor();
     // Start keeps focus on the row's button, where a held Enter does not complete the task; Complete moves it to Undo.
     const focused=selector=>page.waitForFunction(([id,selector])=>document.activeElement===document.querySelector(`[data-id="${id}"]${selector}`),[id,selector]);
+    const pointer=type=>page.evaluate(type=>document.documentElement.dispatchEvent(new PointerEvent(type)),type);
+    await pointer('pointerenter'); // rows keep their place while the pointer is inside
     await row.locator('[data-row-element="start"]').focus();
     await page.keyboard.down('Enter');
+    await focused('.progress [data-row-element="done"]');
+    await pointer('pointerleave'); await page.locator(`#pinned [data-id="${id}"]`).waitFor();
     await focused('.progress [data-row-element="done"]');
     await page.keyboard.down('Enter'); await page.keyboard.up('Enter'); await page.waitForTimeout(300);
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===id)?.state,'in_progress');
