@@ -31,6 +31,8 @@ try {
   const gauge = page.locator('#toolbar .usage-control'), dialog = page.getByRole('dialog', { name: 'Claude usage', exact: true });
   const says = text => page.waitForFunction(text => document.querySelector('#toolbar .usage-control').getAttribute('aria-label').includes(text), text);
   await page.locator('.task-row').nth(1).waitFor(); await says('no reading yet');
+  // The list can appear before the first reading ends. Readings queue, so another one ends after it.
+  await page.evaluate(() => window.pinote.claudeUsage());
   await answer(reading(30, [[first, 60], [second, 30]]));
   // Opening the page reads again once the last reading is ten seconds old.
   await page.clock.install(); await page.clock.fastForward(11_000);
