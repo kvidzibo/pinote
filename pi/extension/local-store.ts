@@ -343,7 +343,7 @@ export class LocalStore {
     try {
       store.write(() => {
         const save = store.db.prepare(`INSERT INTO task_children VALUES(?,?,?,?,?)
-          ON CONFLICT(run,child) DO UPDATE SET usd=excluded.usd,partial=excluded.partial WHERE excluded.partial<=task_children.partial`);
+          ON CONFLICT(run,child) DO UPDATE SET usd=coalesce(excluded.usd,usd),partial=excluded.partial WHERE excluded.partial<=task_children.partial`);
         for (const { child, usd, partial } of children) save.run(run, child, task, usd, Number(partial));
       }, true);
     } finally { store.close(); }

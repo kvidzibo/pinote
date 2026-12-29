@@ -574,14 +574,14 @@ test('replacement workers get only the claimed Request changes feedback in their
   assert.equal(update.requestChangesFeedback, undefined, 'A changed truncation notice is not new feedback');
   assert.equal(update.text, undefined);
 
-  const turn = async (child: string, input?: string) => {
+  const turn = async (child: string, takeover?: [string, object]) => {
     await replacement.handlers.get('agent_start')!({}, replacement.ctx);
-    if (input) await replacement.handlers.get('input')!({ source: 'interactive', text: input }, replacement.ctx);
+    if (takeover) await replacement.handlers.get(takeover[0])!(takeover[1], replacement.ctx);
     replacement.entries.push({ type: 'custom', customType: 'pi-child-stats', id: child, data: { tasks: [{ taskId: 1, cost: 0.5 }] } });
     await replacement.handlers.get('agent_settled')!({ aborted: false }, replacement.ctx);
   };
   await turn('assigned');
-  await turn('taken over', 'Private question');
+  await turn('taken over', ['user_bash', { command: 'ls' }]);
   await turn('private');
   assert.deepEqual(LocalStore.taskChildren(join(temp, 'data/pinote/notes.db')), { [id]: { count: 1, usd: 0.5, partial: false } }, 'Private turns after a takeover are not counted');
 

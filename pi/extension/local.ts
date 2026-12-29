@@ -75,7 +75,7 @@ export function childReports(entries: SessionEntry[], from: number): ChildReport
   });
 }
 
-export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
+export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
   type Usage = Pick<Link, 'key' | 'database'> & { ctx: ExtensionContext; metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
@@ -346,13 +346,13 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   pi.on('input', event => {
     if (!worker || event.source !== 'extension' || event.text !== worker.expected) {
       review = undefined;
-      if (worker) stop();
+      if (worker) { stop(); onTakeover?.(); }
       else busy();
     }
   });
   function startShell() {
     review = undefined;
-    if (worker) stop();
+    if (worker) { stop(); onTakeover?.(); }
     busy();
     const d = detached;
     if (!d || d.exitOnly) return;

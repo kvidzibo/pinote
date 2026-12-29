@@ -113,7 +113,10 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: (Snapshot & { since: number }) | undefined, syncs = Promise.resolve();
-  const live = liveSession(pi), local = localSessions(pi, kitty);
+  const live = liveSession(pi), local = localSessions(pi, kitty, () => {
+    // Pi Child reports only when the whole run settles, so a run taken over halfway is not counted: part of it is private.
+    if (running && children) children.task = undefined;
+  });
   let phone: { token: string; revision: string } | undefined;
   let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
   delete process.env.PINOTE_QUEUE_MANAGER;
@@ -538,12 +541,6 @@ export default function pinote(pi: ExtensionAPI): void {
     // Invalidate synchronously: pending actions, such as a Kitty pane check, must not act during cleanup.
     const stopped = session?.stop(event.reason);
     await ui?.release(); await stopped;
-  });
-  // Registered after the worker's own handler, which ends its assignment on manual input. Pi Child reports only
-  // when the whole run settles, so a run taken over halfway is not counted: part of it is private.
-  pi.on('input', () => {
-    const task = children?.task;
-    if (running && task !== undefined && session?.view?.state.dispatchedId === task && !local.works(task)) children!.task = undefined;
   });
   pi.on('agent_start', (_event, ctx) => {
     turnStarted = true; watcherDispatchPending = false;
