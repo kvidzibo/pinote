@@ -467,8 +467,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   task for verification, not automatic acceptance or redispatch.
 - In the task preview, **Task total** estimates USD across runs. Hover or Tab to
   it for Manager, earlier workers and the latest worker. Escape dismisses
-  the breakdown. Pi Child is already included in its worker's session,
-  not an extra charge. **—** means no estimate, **$0.000** a recorded zero
+  the breakdown. Pi Child is a separate charge, not included in its worker's session
+  or the total. **—** means no estimate, **$0.000** a recorded zero
   and **≥** a partial sum. The total updates as turns settle.
 - With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
   triggered by notices for a single task are attributable. Shared turns,
@@ -478,7 +478,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   total, including follow-ups, not the Manager's work or earlier workers.
   The estimate is unavailable during a turn, when usage is missing, or
   after a manual takeover of the active task. Private turns aren't tracked.
-  Don't add Pi Child usage to this total. With pi-note 0.103.0+ and backend
+  Pi Child usage is not in this total. With pi-note 0.103.0+ and backend
   0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.
 
@@ -803,9 +803,10 @@ Raw HTML and remote images are not loaded, and links open externally only on exp
 
 ### Archive
 
+The Archive opens as a page over the task list; **Back to tasks** or Escape returns to it.
 Archived tasks are grouped by the day they were archived. A green check means completed and
 a red cross deleted; point at it for the full date. **Show details** opens the task's
-text, agent summary, cost, time and saved fields.
+text, agent summary, cost, time, Pi Child tasks and saved fields.
 
 The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
 Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
@@ -815,7 +816,7 @@ The gear, or **Settings → Actions → Archive**, chooses what each row shows a
 - **Title line**: status, tag and archive time by default, also task ID and body character count. The
   task text, **Show details** and **Duplicate task** are always there.
 - **Below the title**, only where the task has it: the first line of the agent summary by default, also
-  agent time, agent cost and any saved field. The choice does not depend on a field's **Show in task list**.
+  agent time, agent cost, Pi Child tasks and any saved field. The choice does not depend on a field's **Show in task list**.
 
 The search also reads what is shown: the whole agent summary and the values of shown fields. For a
 Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
@@ -823,6 +824,11 @@ Manager's agent, time runs from its start to its report, waiting included, and c
 known). A task completed by force keeps the agent's last question there. Listing the Archive never writes
 a summary; showing the details of a task with new work can. Electron keeps these choices in
 `electron/state.json`.
+
+**Pi Child tasks** shows how many Pi Child tasks the agent started and their estimated cost, for example
+`3 · ≈$0.030`. That cost is not part of the agent cost; `≥` means some had no complete price. It counts for the
+last task selected in that agent run; an assigned agent's run you take over by hand is not counted. This needs pi-note 0.136.0+ and, with an external backend, Pinote 0.101.0+.
+Earlier work is not counted.
 
 ### Agent time, cost and summary
 

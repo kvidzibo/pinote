@@ -308,6 +308,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
     for (const ids of [result.generated, result.outdated, result.workerTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
     if (result.workerTimes !== undefined && (!record(result.workerTimes) || !Object.entries(result.workerTimes).every(([key, time]) => id(Number(key)) && String(Number(key)) === key && count(time)))) return false;
+    if (result.taskChildren !== undefined && (!record(result.taskChildren) || !Object.entries(result.taskChildren).every(([key, children]) => id(Number(key)) && String(Number(key)) === key &&
+      exact(children, ['count','usd','partial']) && count(children.count) && workerCost(children.usd) && typeof children.partial === 'boolean'))) return false;
     if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
       !Object.entries(result.taskRuns).every(([key, run]) => id(Number(key)) && String(Number(key)) === key &&
         exact(run, ['worked','running','finished','usd','partial','pending']) && count(run.worked) &&

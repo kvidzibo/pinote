@@ -14,7 +14,7 @@ import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
-import { localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
+import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
 import { LocalStore, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
@@ -24,6 +24,9 @@ import { agentMessage, database, noteShellCommand, requestHash, selectable, type
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
+type ChildRun = { id: string; session: string; from: number; task?: number };
+const childRunsKey = Symbol.for('pinote.child-runs.v1');
+const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= new Map());
 
 // Pi can reuse the loaded factory across sessions. Snapshot the release with the
 // code that generates the instructions and handles the session socket, not at session_start.
@@ -110,7 +113,10 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: (Snapshot & { since: number }) | undefined, syncs = Promise.resolve();
-  const live = liveSession(pi), local = localSessions(pi, kitty);
+  const live = liveSession(pi), local = localSessions(pi, kitty, () => {
+    // Pi Child reports only when the whole run settles, so a run taken over halfway is not counted: part of it is private.
+    if (running && children) children.task = undefined;
+  });
   let phone: { token: string; revision: string } | undefined;
   let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
   delete process.env.PINOTE_QUEUE_MANAGER;
@@ -187,10 +193,35 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
   let running = false, run: OrdinaryRun & { entries: number } | undefined;
-  const writeRun = (record: OrdinaryRun, retries = 300) => {
+  const writeLocal = (write: () => void, retries = 300) => {
     // Keep trying for ten minutes: a run without its end would count as still working.
-    try { LocalStore.recordRun(database(), record); }
-    catch { if (retries) setTimeout(() => writeRun(record, retries - 1), 2000).unref(); }
+    try { write(); }
+    catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), 2000).unref(); }
+  };
+  const writeRun = (record: OrdinaryRun) => writeLocal(() => LocalStore.recordRun(database(), record));
+  /** Count and price the Pi Child tasks of each agent run, for the last task it had: ordinary or assigned. */
+  let children: ChildRun | undefined, childTimer: ReturnType<typeof setTimeout> | undefined;
+  const saveChildren = (ctx: ExtensionContext) => {
+    if (!children || ctx.sessionManager.getSessionId() !== children.session) return true;
+    const { id, task, from } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
+    children.from = entries.length;
+    if (task !== undefined && reports.length) writeLocal(() => LocalStore.recordChildren(database(), task, id, reports));
+    return reports.length > 0;
+  };
+  // Pi Child reports in a later agent_settled handler, once its children have stopped and been priced.
+  const awaitChildren = (ctx: ExtensionContext, retries = 24) => {
+    clearTimeout(childTimer);
+    try { if (saveChildren(ctx) || !retries) return; } catch { return; /* The session was replaced. */ }
+    childTimer = setTimeout(() => awaitChildren(ctx, retries - 1), 250).unref();
+  };
+  const trackChildren = (ctx: ExtensionContext, starting = false) => {
+    const state = session?.view?.state, task = state?.selectedId, manager = ctx.sessionManager;
+    if (starting) {
+      awaitChildren(ctx, 0); // A late report belongs to the previous run.
+      children = ctx.mode === 'tui' && manager.getSessionFile() ? { id: randomUUID(), session: manager.getSessionId(), from: manager.getEntries().length } : undefined;
+    }
+    // After a manual takeover, turns in an assigned task's session are private.
+    if (children && typeof task === 'number' && (state?.dispatchedId === undefined || local.works(task))) children.task = task;
   };
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;
@@ -215,7 +246,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const view = session?.view;
     if (!ready || !view) return;
     trackTask(ctx, typeof view.state.selectedId === 'number' ? view.state.selectedId : null);
-    trackRun(ctx);
+    trackRun(ctx); if (running) trackChildren(ctx);
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
@@ -262,6 +293,11 @@ export default function pinote(pi: ExtensionAPI): void {
     ready = false; shownSelection = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
+      if (reason === 'reload') {
+        const piSession = ctx.sessionManager.getSessionId();
+        children = childRuns.get(piSession); childRuns.delete(piSession);
+        awaitChildren(ctx);
+      }
       if (reason === 'reload' && !request && !manager) local.restore(database(), session, ctx);
       session.onFieldNotification = (notice) => {
         // Wait for idle rather than queue an alert that can resolve meanwhile.
@@ -487,7 +523,10 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
-    running = false; trackRun(ctx);
+    running = false; trackRun(ctx); awaitChildren(ctx, 0);
+    // Pi Child can still report after /reload has replaced this extension.
+    if (event.reason === 'reload' && children) childRuns.set(children.session, children);
+    children = undefined;
     // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
     clearTimeout(trackRetry); opened = undefined;
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
@@ -506,6 +545,7 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('agent_start', (_event, ctx) => {
     turnStarted = true; watcherDispatchPending = false;
     if (opened) trackTask(ctx, opened, true);
+    if (!running) trackChildren(ctx, true); // Retries and queued follow-ups continue the run.
     running = true; trackRun(ctx);
     session?.recheckPRs();
   });
@@ -534,7 +574,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
-    running = false; trackRun(ctx);
+    running = false; trackRun(ctx); awaitChildren(ctx);
     checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);
