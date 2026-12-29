@@ -1522,7 +1522,25 @@ try {
     const completeTask=call('snapshot',{view:'active'}).notes.find(n=>n.id===completeId);
     call('transition',{id:completeId,revision:completeTask.updated_at,state:'active',action:'start'});
     const completeRow=page.locator(`[data-id="${completeId}"]`); await completeRow.waitFor();
-    await completeRow.locator('[data-row-element="done"]').click(); await completeRow.waitFor({state:'detached'});
+    // At rest the button shows a ring for "started"; its checkmark appears on hover or keyboard focus.
+    const complete=completeRow.locator('[data-row-element="done"]'), ring=()=>complete.locator('img').evaluate(n=>getComputedStyle(n).content.includes('task-started-symbolic.svg'));
+    await page.mouse.move(0,0); assert.equal(await ring(),true);
+    assert.equal(await complete.getAttribute('aria-checked'),'mixed'); assert.match(await complete.getAttribute('title'),/: Complete; right-click reset$/);
+    await complete.focus(); await page.keyboard.press('Shift+Tab'); assert.equal(await ring(),true);
+    await page.keyboard.press('Tab'); assert.ok(await complete.evaluate(n=>n===document.activeElement)); assert.equal(await ring(),false);
+    await complete.evaluate(n=>n.blur()); assert.equal(await ring(),true);
+    await complete.hover(); assert.equal(await ring(),false);
+    await complete.click(); await completeRow.waitFor({state:'detached'});
+    // A task completed elsewhere leaves with a checkmark, not the ring.
+    const elsewhere=call('add',{text:'Complete elsewhere',tag:null}).id, revision=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===elsewhere).updated_at;
+    call('transition',{id:elsewhere,revision:revision(),state:'active',action:'start'});
+    await page.locator(`[data-id="${elsewhere}"] .in-progress-check`).first().waitFor(); await page.mouse.move(0,0);
+    const leaving=page.waitForFunction(id=>{
+      const button=document.querySelector(`[data-id="${id}"] [data-row-element="done"][aria-checked="true"]`);
+      return button && getComputedStyle(button.querySelector('img')).content;
+    },elsewhere);
+    call('transition',{id:elsewhere,revision:revision(),state:'in_progress',action:'done'});
+    assert.doesNotMatch(await (await leaving).jsonValue(),/task-started-symbolic/);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===completeId).state,'done');
     await action('start').click({button:'right'});
     assert.ok(await row.evaluate(n=>n.classList.contains('marked')));
@@ -1953,7 +1971,7 @@ try {
     const later = page.getByRole('dialog',{name:'Later',exact:true});
     await later.waitFor(); assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await later.getByRole('radio',{name:'No date'}).check();
-    await page.getByRole('button',{name:'Scheduled reminders',exact:true}).evaluate(button=>button.click());
+    await page.getByRole('button',{name:'Scheduled reminders',exact:true,includeHidden:true}).evaluate(button=>button.click());
     assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await page.keyboard.press('Escape'); await later.waitFor({state:'detached'});
     await openSettingsTab(page,'editor');
@@ -2561,6 +2579,8 @@ try {
   await page.keyboard.press('Control+f'); await find.fill('from electron');
   assert.equal(await page.locator(`[data-id="${added.id}"]`).count(),0);
   await page.keyboard.press('Escape'); await openLater();
+  assert.equal(await page.locator('#checklist').isVisible(),false,'Later opens as a page');
+  await page.screenshot({path:join(root,'later.png')});
   assert.ok(await later.getByRole('radio',{name:'No date'}).isChecked());
   await parked.getByRole('button',{name:'Bring back to checklist'}).click();
   await page.locator(`[data-id="${added.id}"].progress`).waitFor();
@@ -2606,7 +2626,7 @@ try {
   await parked.waitFor({state:'detached'});
   await later.getByRole('radio',{name:'Scheduled'}).check();
   await parked.getByRole('button',{name:'Release reminder now',exact:true}).click();
-  await page.keyboard.press('Escape');
+  await later.getByRole('button',{name:'Back to tasks',exact:true}).click(); await later.waitFor({state:'detached'});
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   await searchListKeys(page,page.getByRole('searchbox',{name:'Search tags',exact:true}),page.getByRole('dialog',{name:'New-task tag',exact:true}).locator('.tag-list'),false);
@@ -3028,6 +3048,17 @@ try {
     await reopened.waitForTimeout(350);
     assert.equal(await reopened.locator('#checklist').isVisible(),false);
     assert.equal(await reopened.evaluate(()=>innerHeight),await reopened.evaluate(()=>document.querySelector('#composer').offsetHeight+12),'A collapsed window fits the editor and toolbar');
+    // Later is a page that makes room for itself, also when collapsed.
+    const collapsedHeight=await reopened.evaluate(()=>innerHeight), later=reopened.getByRole('dialog',{name:'Later',exact:true});
+    for(const leave of [()=>later.getByRole('button',{name:'Back to tasks',exact:true}).click(),()=>reopened.keyboard.press('Escape')]) {
+      await selectNativeMenu(() => reopened.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
+      await reopened.waitForFunction(()=>innerHeight===320);
+      const box=await later.boundingBox();
+      assert.deepEqual([box.width,box.height],await reopened.evaluate(()=>[document.querySelector('.overlay').clientWidth,innerHeight]),'Later fills the window');
+      await reopened.screenshot({path:join(root,'later-collapsed.png')});
+      await leave(); await later.waitFor({state:'detached'});
+      await reopened.waitForFunction(height=>innerHeight===height,collapsedHeight);
+    }
     assert.equal(await sourceValue(composer()),'Restart keeps the draft and its tag');
     assert.equal(await reopened.getByRole('button',{name:'New-task tag: Work',exact:true}).count(),1);
     const restored=await reopened.evaluate(()=>window.pinote.loadState());

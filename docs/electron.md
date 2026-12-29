@@ -92,9 +92,11 @@ Upgrading from older versions:
 Each row shows the task's first line as its title. **+N** counts the characters
 below the title, excluding leading and trailing whitespace. Counts of 1,000 or
 more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
-the exact number. Click a task's play icon to start it, then its checkmark to
-complete it. Click the text, or press **Enter** on it, to open the editor; a managed
-or agent-created task opens its review instead. Dragging selects and copies text,
+the exact number. Click a task's play icon to start it. It becomes an amber ring
+with a dot, which means only that the task is started. Point at the ring, or
+focus it with the keyboard, to see a checkmark; click it to complete the task.
+Click the text, or press **Enter** on it, to open the editor; a managed or
+agent-created task opens its review instead. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
@@ -114,7 +116,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   again if it was in progress. Tasks changed elsewhere or through Multi-select,
   which asks first, leave without it.
 - **Collapsed**, the window is as tall as the editor and toolbar; a dialog
-  opened from the toolbar makes room for itself. The toolbar then always has the
+  or page opened from the toolbar makes room for itself. The toolbar then always has the
   button to expand it again.
 - While a filter hides tasks, a bar above the list names it, counts the hidden
   tasks and offers **Show all**.
@@ -629,7 +631,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.
 - **Later or reminder… → Move to Later** hides the task from the Electron checklist,
-  including Find, tag counts and the in-progress section. **Menu → Later → No date**
+  including Find, tag counts and the in-progress section. **Menu → Later** opens as a
+  page over the task list; **Back to tasks** or Escape returns to it. Its **No date** tab
   lists these tasks regardless of the tag filter. Use the return arrow to bring one
   back, or the bell to set a reminder. The brief **Undo** after a move also brings it back.
   Electron saves the choice in `electron/state.json`, not in the task. The task keeps

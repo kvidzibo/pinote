@@ -24,6 +24,8 @@ textarea { resize: none; line-height: 1.5; }
 .task-list { min-height: 0; overflow: auto; scrollbar-gutter: stable; flex: 1 1 0; padding-right: 3px; }
 .pinned { border-top: 1px solid #4b5563; flex: 0 1 auto; max-height: 100%; }
 #checklist.mixed .pinned { max-height: 50%; }
+/* Spare height goes above the first task, so both lists stay next to the new-task field. */
+#app:not(.composer-top) #ordinary { align-content: safe end; }
 .composer-top .pinned { border-top: 0; border-bottom: 1px solid #4b5563; }
 .task-row { position: relative; display: flex; align-items: center; min-height: 33px; gap: 2px; border: 1px solid transparent; border-radius: 4px; overflow: hidden; }
 .task-row::after { content: ''; position: absolute; left: var(--separator-left); right: var(--separator-right); bottom: 0; height: 1px; background: rgb(89 101 119 / 38%); pointer-events: none; }
@@ -251,6 +253,9 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-row.progress { background: #30333a; }
 .task-row.progress .checkbox { background: #594624; }
+/* Complete shows that the task is started until it is pointed at or focused, when its checkmark says what a click does. */
+.task-row.progress .in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) { background: transparent; }
+.in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) img { content: url(icons/task-started-symbolic.svg); }
 .task-row.marked { background: #4a2e35; }
 .task-row.marked .checkbox { background: #733341; }
 .task-title { min-width: 12px; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.6; user-select: text; cursor: text; }
@@ -563,8 +568,6 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .agent { margin-top: 12px; padding-top: 6px; border-top: 1px solid #4b5563; }
 .agent h3, .agent h4 { margin: 2px 0; }
 .agent p { margin: 2px 0; }
-.aux-list { max-height: 70vh; }
-.later-list { min-height: 56px; }
 .aux-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .aux-tools > input { flex: 1; min-width: 0; }
 .aux-tools .segmented { flex-wrap: nowrap; flex-shrink: 0; }
@@ -916,12 +919,13 @@ input.switch:focus-visible { outline-offset: 2px; }
 .panel .backup-keep input { width: 5em; padding: 4px; }
 .backup-keep:has(:disabled) { opacity: .5; }
 .backup-list { overflow: auto; white-space: pre-wrap; user-select: text; }
+/* Archive and Later cover the task list. */
+body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
+.overlay.aux-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
+.aux-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
+.aux-page h2 { margin-right: auto; font-size: 14px; }
+.aux-page .aux-list { flex: 1; min-height: 0; }
 /* Archive rows: a title line, and below it what the task has. */
-body:has(.archive-page) :is(#checklist, #composer) { visibility: hidden; }
-.overlay.archive-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
-.archive-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
-.archive-page h2 { margin-right: auto; font-size: 14px; }
-.archive-page .aux-list { flex: 1; max-height: none; min-height: 0; }
 .archive-day { position: sticky; top: 0; z-index: 1; margin: 0; padding: 7px 4px 3px; background: #232832; border-bottom: 1px solid #4b5563; color: #bac4d3; font-size: 11px; font-weight: bold; }
 .aux-list:has(> .archive-day) { scroll-padding-top: 30px; }
 @media (max-height: 300px) { .archive-day { position: static; } .aux-list:has(> .archive-day) { scroll-padding-top: 0; } }

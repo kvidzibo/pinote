@@ -203,6 +203,14 @@ try {
   assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3], 'Unassign updates controls without moving rows under the pointer');
   await page.mouse.move(-20, -20);
   assert.deepEqual(await order('pinned'), [5, 6, 2, 1, 3]);
+  // Spare height goes above the first task, not between the lists.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 20, y: 20, width: 360, height: 560 }));
+  await page.waitForFunction(() => innerHeight === 560);
+  const { above, between } = await page.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return { above: box('#ordinary .task-row').top - box('#checklist').top, between: box('#pinned .task-row').top - box('#ordinary .task-row:last-child').bottom };
+  });
+  assert.ok(above > 100 && between >= 0 && between < 10, `Both lists stay next to the new-task field: ${above} px above, ${between} px between`);
   assert.deepEqual(errors, []);
   passed = true; console.log('Queue manager states, keyboard, IPC, foreground polling and task ordering verified.');
 } finally {
