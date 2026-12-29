@@ -3268,6 +3268,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   const visible = (id: TaskRowElementId) => {
     if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
+    if (id === 'focus' && selected === 'active') return false; // Only in-progress tasks have a tab to go to.
     return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
   };
   // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.

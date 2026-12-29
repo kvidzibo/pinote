@@ -591,7 +591,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   with the Actions button, **Escape**, **Tab** or a click outside.
 - **Go to Kitty tab** (in-progress tasks) brings the Kitty tab of the running Pi
   that has the task selected to the front. It needs Kitty remote control, and
-  Pinote 0.106.0+ if you use an external backend.
+  Pinote 0.106.0+ if you use an external backend. On macOS, it can go to a task
+  with the same ID from another Pinote database.
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields, pictures and launch options. It has
   its own history and no reminders or Pi sessions. Older action menus get
