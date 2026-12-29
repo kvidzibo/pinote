@@ -1270,7 +1270,7 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
-    settingRow('Titles to add to', addEndings, 'Adds the text below to tasks whose title ends with any of these, one per line. Pi saves it in the task just before giving it to the agent, unless it is already there. Requires pi-note 0.139.0+.'),
+    settingRow('When title ends with', addEndings, 'Adds the text below to the task. One ending per line, any of them matches. Pi saves it in the task just before giving it to the agent, unless it is already there. Requires pi-note 0.139.0+.'),
     settingRow('Prepend', prepend, 'Goes at the start of the title, e.g. READ ONLY. Leave empty for none.'),
     settingRow('Append', append, 'Goes at the end of the task, before a last-line command. Leave empty for none.'),
     settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
