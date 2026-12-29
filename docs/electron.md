@@ -902,8 +902,8 @@ relative API prices (output 5, cache read 0.1, cache write 1.25), the same for e
 the real formula.
 
 It updates once a minute while visible. The first time reads a week of session files, which can take up to a minute. Pinote
-keeps their paths, session and message IDs, token counts, times and models for a week in `claude-usage.db` in its state
-directory, never their text; deleting that file is safe. An external backend needs Pinote 0.104.0+.
+keeps their paths, session and message IDs, token counts, times and models for a week in `claude-usage-*.db` in its
+state directory, never their text; deleting it is safe. An external backend needs Pinote 0.104.0+.
 
 ### Agent time, cost and summary
 

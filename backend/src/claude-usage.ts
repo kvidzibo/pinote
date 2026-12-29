@@ -1,5 +1,6 @@
 // How fast the Claude limits are being used, by which agents and on which models. Pi stores the latest limit readings;
 // the token counts in Claude's and Pi's own session files give the curve between them. Message text is never kept.
+import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, sep } from 'node:path';
@@ -104,23 +105,25 @@ function readLines(path: string, from: number, marks: Buffer[], each: (line: Buf
 const usageMark = Buffer.from('"usage"'), quotaMark = Buffer.from('"quotaLimits"'), claudeMark = Buffer.from('claude');
 function parse(line: Buffer): any { try { return JSON.parse(line.toString('utf8')); } catch { return null; } }
 
+const claudeLogs = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
 /** Token counts read so far. Only the new end of each file is read again; deleting this file only costs one full read. */
 function openCache(paths: Paths): DatabaseSync {
   mkdirSync(paths.state, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(paths.state, 'claude-usage.db'));
+  // Another Claude or Pi configuration can be another account, and both can be in use at once.
+  const source = createHash('sha256').update(JSON.stringify([claudeLogs(), getAgentDir()])).digest('hex').slice(0, 8);
+  const db = new DatabaseSync(join(paths.state, `claude-usage-${source}.db`));
   try {
     db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
       CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS claude (id TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS pi (id TEXT PRIMARY KEY, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS source (roots TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;`);
     return db;
   } catch (error) { db.close(); throw error; }
 }
 
 function scan(db: DatabaseSync, now: number): void {
-  const started = Date.now(), agent = getAgentDir(), logs = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'), since = now - WEEK - HOUR;
+  const started = Date.now(), agent = getAgentDir(), since = now - WEEK - HOUR;
   const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO pi VALUES(?,?,?,?,?,?,?,?,?,?)');
   const refused = db.prepare('INSERT OR IGNORE INTO refused VALUES(?,?,?)');
   const claudeLine = (line: Buffer) => {
@@ -148,17 +151,11 @@ function scan(db: DatabaseSync, now: number): void {
         Number(source.provider === 'claude-bridge'));
     };
   };
-  // Another Claude or Pi configuration can be another account: start over.
-  const roots = JSON.stringify([logs, agent]);
-  if (db.prepare('SELECT roots FROM source').get()?.roots !== roots) {
-    db.exec('BEGIN IMMEDIATE; DELETE FROM files; DELETE FROM claude; DELETE FROM pi; DELETE FROM refused; DELETE FROM source;');
-    db.prepare('INSERT INTO source VALUES(?)').run(roots); db.exec('COMMIT');
-  }
   const known = new Map(db.prepare('SELECT path,size FROM files').all().map(row => [String(row.path), Number(row.size)]));
   const save = db.prepare('INSERT OR REPLACE INTO files VALUES(?,?)');
   const current = new Set<string>();
   let files = 0, bytes = 0, failed = 0;
-  for (const [root, marks, reader] of [[logs, [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark], piLine], [children, [usageMark], piLine]] as const) {
+  for (const [root, marks, reader] of [[claudeLogs(), [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark], piLine], [children, [usageMark], piLine]] as const) {
     let names: string[];
     try { names = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.jsonl')); } catch { continue; }
     // Pi names start with the time: an original is read before its forks.
@@ -197,18 +194,16 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
     const pi = db.prepare('SELECT session,child,at,model,weight,context,read,input,logged FROM pi WHERE at<=? ORDER BY at').all(now) as { session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
     const refused = (kind: string) => db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
     const hits = refused('five_hour');
-    // Pi can also use Claude without Claude's own session files, and those can be gone.
-    const lastLogged = claude.at(-1)?.at ?? -Infinity, all = [...claude, ...pi.filter(use => !use.logged || use.at > lastLogged + MINUTE)].sort((a, b) => a.at - b.at);
+    // Claude's session files hold most of Pi's replies too, with the same token counts. They can be missing, though.
+    const tokens = (use: { weight: number; read: number; input: number }) => `${use.weight} ${use.read} ${use.input}`, logged = new Set(claude.map(tokens));
+    const all = [...claude, ...pi.filter(use => !use.logged || !logged.has(tokens(use)))].sort((a, b) => a.at - b.at);
     const five = limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [RECENT], hits);
     const seven = limit(reading('7d', WEEK, now), WEEK, now, all, [DAY, 2 * DAY], refused('seven_day'));
 
-    const { open, runs } = LocalStore.sessionTasks(paths.database, now - WEEK);
+    const { open, runs, assigned } = LocalStore.sessionTasks(paths.database, now - WEEK);
     const store = new Store(paths.database, { timeout: 0.1 });
-    let notes: Map<number, any>, assigned: Map<string, number>;
-    try {
-      notes = new Map(store.query('SELECT id,text,tag,agent_status FROM notes').map(row => [Number(row.id), row]));
-      assigned = new Map(store.query('SELECT note_id,pi_session_id FROM agent_dispatches WHERE pi_session_id IS NOT NULL').map(row => [String(row.pi_session_id), Number(row.note_id)]));
-    } finally { store.close(); }
+    let notes: Map<number, any>;
+    try { notes = new Map(store.query('SELECT id,text,tag,agent_status FROM notes').map(row => [Number(row.id), row])); } finally { store.close(); }
 
     const recent = new Map<string, number>(), last = new Map<string, typeof pi[number]>();
     for (const use of pi) {
