@@ -1,21 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { profileDatabase } from './notes-version.ts';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFileSync, watchFile, unwatchFile } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pull-requests.js';
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseAutostart, parseHandoffPrompt, parseKittyOneTaskPerTab, parseTaskAdditions, readConfigDocument, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
+import { addToTask } from './task-additions.ts';
+import { describeFailure } from './failure-cause.ts';
 import { launchDescription, taskImages } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
 
@@ -549,9 +551,36 @@ function truncateContextText(data: AgentTask, key: 'text' | 'requestChangesFeedb
   }
   return cut(shown);
 }
+function logAddition(line: string) {
+  const state = process.env.XDG_STATE_HOME;
+  const directory = join(state && isAbsolute(state) ? state : join(homedir(), '.local/state'), 'pinote');
+  try { mkdirSync(directory, { recursive: true, mode: 0o700 }); appendFileSync(join(directory, 'pi.log'), `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); }
+  catch { /* Logging must not hide the task. */ }
+}
+/** The selected task, first saving the additions its title calls for. If they cannot be saved, the agent still gets them. */
+async function selectedWithAdditions(state: State, signal: AbortSignal): Promise<Task | null> {
+  const { value } = readConfigDocument(), additions = parseTaskAdditions(value);
+  const { commandOnStart, commandPrefix } = parseAutostart(value);
+  const add = (text: string) => addToTask(text, additions, commandOnStart ? commandPrefix : undefined);
+  let task = await selected(state, signal);
+  // Twice: an edit made meanwhile is kept and gets the additions too.
+  for (let attempt = 1; task && attempt <= 2; attempt++) {
+    const text = add(task.text);
+    if (text === task.text) return task;
+    try {
+      await note(['edit', '--expected-updated-at', task.updated_at, '--', String(task.id), text], signal);
+      logAddition(`task additions saved: task ${task.id}`);
+    } catch (error) {
+      signal.throwIfAborted();
+      logAddition(`task additions not saved: task ${task.id}, attempt ${attempt}: ${describeFailure(error)}`);
+    }
+    task = await selected(state, signal);
+  }
+  return task && { ...task, text: add(task.text) };
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {
-  const task = await selected(state, signal);
+  const task = await selectedWithAdditions(state, signal);
   if (!task) {
     // Read storage anyway: unreadable storage must report unavailable context, not no task.
     await note(['agent', 'tags'], signal);

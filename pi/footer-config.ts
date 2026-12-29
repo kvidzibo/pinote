@@ -38,6 +38,28 @@ export function parseTaskContextUpdates(root: Record<string, unknown>): "append-
   if (value !== "append-only" && value !== "latest-only") throw new Error("taskContextUpdates in pi-note.json must be append-only or latest-only.");
   return value;
 }
+function parseEndings(value: unknown, key: string): string[] {
+  const endings = Array.isArray(value) ? value : [value];
+  if (!endings.length || endings.length > 100)
+    throw new Error(`${key} in pi-note.json must be a string or an array of 1 to 100 strings.`);
+  for (const ending of endings) {
+    if (typeof ending !== "string" || [...ending].length > 100 || !/^\S(.*\S)?$/.test(ending))
+      throw new Error(`Each ${key} in pi-note.json must be one line of 1 to 100 characters, without spaces around it.`);
+  }
+  return [...endings];
+}
+/** Text saved into a task whose title has one of the endings, before Pi gives it to the agent. */
+export type TaskAdditions = { endings: string[]; prepend: string; append: string };
+export function parseTaskAdditions(root: Record<string, unknown>): TaskAdditions {
+  const value = Object.hasOwn(root, "taskAdditions") ? root.taskAdditions : {};
+  if (!object(value)) throw new Error("taskAdditions in pi-note.json must be an object.");
+  const { endings = "?", prepend = "", append = "" } = value;
+  for (const text of [prepend, append])
+    if (typeof text !== "string" || [...text].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(text))
+      throw new Error("taskAdditions text in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
+  if ((prepend as string).trim().includes("\n")) throw new Error("taskAdditions.prepend in pi-note.json must be one line.");
+  return { endings: parseEndings(endings, "taskAdditions.endings"), prepend: (prepend as string).trim(), append: (append as string).trim() };
+}
 /** When a launch starts a turn instead of inserting a draft. */
 export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "any-line-ends-with", "never"] as const;
 export type AutostartMode = typeof autostartModes[number];
@@ -45,15 +67,7 @@ export function parseAutostart(root: Record<string, unknown>) {
   const autostart = Object.hasOwn(root, "autostart") ? root.autostart : "text-ends-with";
   if (!autostartModes.includes(autostart as AutostartMode)) throw new Error(`autostart in pi-note.json must be one of ${autostartModes.join(", ")}.`);
   const rawSuffix = Object.hasOwn(root, "autostartSuffix") ? root.autostartSuffix : "?";
-  const suffixes = Array.isArray(rawSuffix) ? rawSuffix : [rawSuffix];
-  if (!suffixes.length || suffixes.length > 100)
-    throw new Error("autostartSuffix in pi-note.json must be a string or an array of 1 to 100 strings.");
-  const autostartSuffix: string[] = [];
-  for (const suffix of suffixes) {
-    if (typeof suffix !== "string" || [...suffix].length > 100 || !/^\S(.*\S)?$/.test(suffix))
-      throw new Error("Each autostartSuffix in pi-note.json must be one line of 1 to 100 characters, without spaces around it.");
-    autostartSuffix.push(suffix);
-  }
+  const autostartSuffix = parseEndings(rawSuffix, "autostartSuffix");
   const autostartPrompt = Object.hasOwn(root, "autostartPrompt") ? root.autostartPrompt : "?";
   if (typeof autostartPrompt !== "string" || [...autostartPrompt].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(autostartPrompt))
     throw new Error("autostartPrompt in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
@@ -266,8 +280,9 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
   const priority = Object.hasOwn(settings, "startPriority") ? { startPriority: parseStartPriority(settings) } : {};
   const watcherPrompt = Object.hasOwn(settings, "watcherPrompt") ? parseWatcherPrompt(settings) : undefined;
+  const additions = Object.hasOwn(settings, "taskAdditions") ? { taskAdditions: parseTaskAdditions(settings) } : {};
   return replaceConfigDocument(expectedRaw, (root) => {
-    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority };
+    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority, ...additions };
     if (watcherPrompt === WATCHER_PROMPT) delete next.watcherPrompt; else if (watcherPrompt !== undefined) next.watcherPrompt = watcherPrompt;
     return next;
   });

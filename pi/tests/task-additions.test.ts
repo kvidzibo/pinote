@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { addToTask } from '../task-additions.ts';
+import { contextTexts, launchFixture } from './kitty-session.ts';
+
+test('Additions keep the title, a last-line command and previews in place, and are not repeated', () => {
+  const both = { endings: ['?', '!!'], prepend: 'READ ONLY:', append: '- Do not edit' };
+  const preview = `\n\n![a](pinote:sha256-${'a'.repeat(64)} "pinote:preview")`;
+  for (const [text, expected] of [
+    ['Why?', 'READ ONLY: Why?\n\n- Do not edit'],
+    ['## Now!!  \nDetails\n', '## READ ONLY: Now!!  \nDetails\n\n- Do not edit'],
+    ['Why?\n/review x', 'READ ONLY: Why?\n\n- Do not edit\n/review x'],
+    [`Why?${preview}`, `READ ONLY: Why?\n\n- Do not edit${preview}`],
+    ['Fix it\nWhy?', 'Fix it\nWhy?'],
+  ]) {
+    assert.equal(addToTask(text, both, '/'), expected);
+    assert.equal(addToTask(expected, both, '/'), expected);
+  }
+});
+
+test('Pi saves additions in the task before the agent gets it, and a restart still autostarts', async (t) => {
+  const { open, request, configure, cli } = launchFixture(t);
+  configure({ autostartPrompt: 'Go', taskAdditions: { append: '- READ ONLY' } });
+  const launch = request('Why?'), expected = 'Why?\n\n- READ ONLY';
+  const first = await open(launch);
+  assert.deepEqual(contextTexts(first), [expected]);
+  assert.deepEqual(first.sent, ['Go after pinote-startup-task']);
+  const saved = cli('agent', 'get', String(launch.task_id));
+  assert.equal(saved.text, expected);
+  const again = await open({ ...launch, updated_at: saved.updated_at });
+  assert.deepEqual(contextTexts(again), [expected]);
+  assert.deepEqual(again.sent, ['Go after pinote-startup-task']);
+  assert.equal(cli('agent', 'get', String(launch.task_id)).text, expected);
+});

@@ -7,11 +7,12 @@ import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
 import { commandUsage, CONTEXT, RULES, latestContext, registerTools } from './extension/tools.ts';
-import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT, type AgentInterface, type StartSource } from './footer-config.ts';
+import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskAdditions, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT, type AgentInterface, type StartSource, type TaskAdditions } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
+import { withoutAppended } from './task-additions.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
@@ -432,12 +433,12 @@ export default function pinote(pi: ExtensionAPI): void {
         if (!control) throw new Error('Launch task changed');
         // Only interactive handoffs supply a prompt (possibly empty) or a Start command. Match the exact
         // revision shown at Start, before selecting the task changes its timestamp.
-        let settings: Autostart & { startPriority: StartSource[] } | undefined, command: string | undefined, matched = false;
+        let settings: Autostart & { startPriority: StartSource[]; taskAdditions: TaskAdditions } | undefined, command: string | undefined, matched = false;
         const before = (a: StartSource, b: StartSource) => settings!.startPriority.indexOf(a) < settings!.startPriority.indexOf(b);
         if (!resumed && (prompt !== undefined || startCommand) && ctx.mode === 'tui') {
           try {
             const { value } = readConfigDocument();
-            settings = { ...parseAutostart(value), startPriority: parseStartPriority(value) };
+            settings = { ...parseAutostart(value), startPriority: parseStartPriority(value), taskAdditions: parseTaskAdditions(value) };
           } catch { /* Start command or draft. */ }
           if (settings?.commandOnStart && !(startCommand && before('start-command', 'last-line-command'))) {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
@@ -445,7 +446,7 @@ export default function pinote(pi: ExtensionAPI): void {
             const text = launchDescription(task.text);
             command = launchCommand(pi, text, settings.commandPrefix);
             // Selecting hides only a command that will run.
-            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, text);
+            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, withoutAppended(text, settings.taskAdditions));
             if (matched) command = undefined;
           }
         }
@@ -468,7 +469,7 @@ export default function pinote(pi: ExtensionAPI): void {
               if (settings && !(startCommand && before('start-command', 'autostart')) && canAutostart(settings)) {
                 // Read last: a failed read drops the view, and only the draft and the card depend on it.
                 const task = matched || settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
-                if (matched || autostarts(settings, typeof task?.text === 'string' ? launchDescription(task.text) : undefined))
+                if (matched || autostarts(settings, typeof task?.text === 'string' ? withoutAppended(launchDescription(task.text), settings.taskAdditions) : undefined))
                   autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
               }
               if (autostart === undefined && startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };

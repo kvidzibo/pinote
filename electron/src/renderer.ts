@@ -1194,6 +1194,8 @@ function configurePi(modal: Pane): void {
   // Pi: shared with Pi settings in pi-note.json.
   const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
+  const addEndings = el('textarea'), prepend = el('input'), append = el('textarea');
+  addEndings.spellcheck = prepend.spellcheck = append.spellcheck = false; addEndings.rows = append.rows = 2;
   const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
   const updates = segmented<TaskContextUpdates>('Context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
@@ -1214,8 +1216,8 @@ function configurePi(modal: Pane): void {
     focusHandle(priorities, focus);
   };
   const usesEndings = () => autostart.value.endsWith('ends-with');
-  const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
-  for (const input of [name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
+  const readEndings = (input = endings) => input.value.split('\n').map(line => line.trim()).filter(Boolean);
+  for (const input of [addEndings, prepend, append, name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
   for (const input of [enter, duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid endings out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
@@ -1268,6 +1270,9 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
+    settingRow('Titles to add to', addEndings, 'Adds the text below to tasks whose title ends with any of these, one per line. Pi saves it in the task just before giving it to the agent, unless it is already there. Requires pi-note 0.139.0+.'),
+    settingRow('Prepend', prepend, 'Goes at the start of the title, e.g. READ ONLY. Leave empty for none.'),
+    settingRow('Append', append, 'Goes at the end of the task, before a last-line command. Leave empty for none.'),
     settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.'),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
@@ -1284,10 +1289,13 @@ function configurePi(modal: Pane): void {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: readEndings(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value, watcherPrompt: alertPrompt.value.trim() ? alertPrompt.value : settings?.watcherPromptDefault ?? '',
-      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority };
+      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority,
+      taskAdditions: { endings: readEndings(addEndings), prepend: prepend.value.trim(), append: append.value.trim() } };
   };
   const sharedProblem = () => !validKittyStartPrompt(alertPrompt.value) ? 'Not saved: the alert prompt takes at most 4000 characters, without control characters.'
     : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
+    : !validKittyStartPrompt(prepend.value) || !validKittyStartPrompt(append.value) ? 'Not saved: text to add takes at most 4000 characters, without control characters.'
+    : settings && !validKittyEndings(readEndings(addEndings)) ? 'Not saved: enter 1 to 100 title endings, each up to 100 characters.'
     : settings && !validKittyEndings(readEndings()) ? 'Not saved: enter 1 to 100 endings, each up to 100 characters.'
     : settings && !validKittyCommandPrefix(commandPrefix.value) ? 'Not saved: the command prefix needs 1 to 10 punctuation symbols, without spaces.'
     : layoutProblem() ? `Not saved: ${layoutProblem()}` : '';
@@ -1295,7 +1303,7 @@ function configurePi(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix, addEndings, prepend, append]) input.disabled = toggle.disabled;
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
@@ -1323,6 +1331,7 @@ function configurePi(modal: Pane): void {
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
       autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt; alertPrompt.value = settings.watcherPrompt; alertPrompt.placeholder = settings.watcherPromptDefault;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
+      addEndings.value = settings.taskAdditions.endings.join('\n'); prepend.value = settings.taskAdditions.prepend; append.value = settings.taskAdditions.append;
     }
     if (footer) {
       const saved = footer.footer;

@@ -274,6 +274,23 @@ The saved prompt is ignored, even if blank. Invalid settings still draft.
 An empty draft does not
 disable autostart. A handoff that omits `prompt` only selects the task.
 
+### Text added to tasks
+
+`taskAdditions` in `pi-note.json` (Electron: **Settings → Pi → Agent tasks**)
+adds text to tasks whose title ends with any of the `endings` (default `"?"`):
+
+```json
+{ "taskAdditions": { "endings": ["?"], "prepend": "", "append": "- READ ONLY" } }
+```
+
+Pi adds it just before giving the selected task to the agent, and saves it in the
+task. Text already there is not repeated; if you remove it, the next prompt adds
+it again. `prepend` is one line, placed at the start of the title after a heading
+marker. `append` goes at the end, before a last-line command (when enabled) and
+CLI-appended previews. Autostart ignores the appended text when matching endings.
+If the text cannot be saved (backends before 0.105.0 cannot save it), only the agent
+gets it. Results are logged to `~/.local/state/pinote/pi.log`, without task text.
+
 ### Start with a Pi command
 
 Electron’s **Start command** picker (desktop 0.118.0+, pi-note 0.113.0+)
