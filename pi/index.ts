@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { validPromptName } from './config-path.js';
 import { PinoteFailure } from './extension/client.ts';
@@ -191,12 +191,6 @@ export default function pinote(pi: ExtensionAPI): void {
     // Keep trying for ten minutes: a run without its end would count as still working.
     try { LocalStore.recordRun(database(), record); }
     catch { if (retries) setTimeout(() => writeRun(record, retries - 1), 2000).unref(); }
-  };
-  /** Runs that died in this session end before anything it adds now, even if no task is selected. */
-  const endInterrupted = (file: string | undefined, opened = Date.now(), retries = 300) => {
-    if (!file || !existsSync(file)) return;
-    try { LocalStore.endInterrupted(database(), file, opened); }
-    catch { if (retries) setTimeout(() => endInterrupted(file, opened, retries - 1), 2000).unref(); }
   };
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;
@@ -444,10 +438,7 @@ export default function pinote(pi: ExtensionAPI): void {
       reason === 'reload' || reason === 'tree' ? session : undefined);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
-  pi.on('session_start', (event, ctx) => {
-    endInterrupted(ctx.sessionManager.getSessionFile());
-    return start(ctx, event.reason, event.previousSessionFile, true);
-  });
+  pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
   pi.on('session_tree', (_event, ctx) => start(ctx, 'tree'));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {

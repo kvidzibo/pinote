@@ -28,7 +28,7 @@ type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
 async function conversation(runs: Run[]): Promise<Message[]> {
   const found: { at: number; message: Message }[] = [];
   for (const file of new Set(runs.map(run => run.file))) {
-    const spans = runs.filter(run => run.file === file);
+    const spans = runs.filter(run => run.file === file), silent = new Set(spans.filter(run => run.interrupted));
     try {
       for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
         let entry: any;
@@ -40,8 +40,11 @@ async function conversation(runs: Run[]): Promise<Message[]> {
         if (message.role === 'assistant' && message.stopReason !== 'stop' && !run.interrupted) continue;
         const text = (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
           ? message.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join('\n') : '').trim();
+        if (text && message.role === 'assistant') silent.delete(run!);
         if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text, ...(run.interrupted ? { interrupted: true } : {}) } });
       }
+      // Without this, an earlier reply would pass for the outcome.
+      for (const run of silent) found.push({ at: run.finished, message: { from: 'agent', text: '(Cut off before the agent wrote anything.)', interrupted: true } });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       // Older work may be gone, but a summary must not claim to cover new work it never saw.

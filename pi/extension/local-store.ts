@@ -36,9 +36,10 @@ function dead(pid: number, identity: unknown) {
   return !!current && current !== identity;
 }
 
-/** The time of the last message in a Pi session file from `from` until `before`, or `from` without one. Read from the end: these files can be huge. */
+/** When a run whose process died ended: its last message in the session file, or `from` without one. Read from the end: these files can be huge. */
 function lastMessage(file: string, from: number, before: number) {
   const fd = openSync(file, 'r');
+  let end: number | undefined, promptAt: number | undefined;
   try {
     let rest = Buffer.alloc(0);
     for (let start = fstatSync(fd).size; start > 0;) {
@@ -51,33 +52,30 @@ function lastMessage(file: string, from: number, before: number) {
         let entry;
         try { entry = JSON.parse(line); } catch { continue; } // Blank, or cut off by the crash.
         const at = Date.parse(entry?.timestamp);
-        if (at < from) return from;
+        if (at < from) return end ?? from;
         // Reopening the session adds other entries, long after the run died.
-        if (at < before && entry.type === 'message') return at;
+        if (entry?.type !== 'message' || !(at < before)) continue;
+        // Pi adds a queued message to a run within milliseconds. A later one is from someone who reopened the session.
+        if (end === undefined || promptAt !== undefined && promptAt - at > 1000) end = at;
+        promptAt = entry.message?.role === 'user' ? at : undefined;
       }
     }
-    return from;
+    return end ?? from;
   } finally { closeSync(fd); }
 }
-// The pid of a run that ended when its process died. Older versions read it as a run without a price.
-const INTERRUPTED = 0;
-const interrupted = (row: Record<string, unknown>) => row.finished === null || row.pid === INTERRUPTED;
-/** The end of a run whose process died: a later run can continue the same file. */
-function interruptedEnd(db: DatabaseSync, row: Record<string, unknown>, before = Infinity) {
-  const file = String(row.file), started = Number(row.started);
-  const next = db.prepare('SELECT min(started) AS started FROM task_runs WHERE file=? AND started>?').get(file, started)?.started;
-  return lastMessage(file, started, Math.min(before, Number(next ?? Infinity)));
-}
-const cutOff = new Map<string, number>();
+const interruptedEnds = new Map<string, number>();
 /** When a run ended: null while it goes on, undefined if its process died and its session file has nothing from it. */
 function runEnd(db: DatabaseSync, row: Record<string, unknown>) {
-  const id = String(row.id);
-  let end = row.finished === null ? cutOff.get(id) : Number(row.finished);
+  if (row.finished !== null) return Number(row.finished);
+  if (!dead(Number(row.pid), row.identity)) return null;
+  const id = String(row.id), file = String(row.file), started = Number(row.started);
+  let end = interruptedEnds.get(id);
   if (end === undefined) {
-    if (!dead(Number(row.pid), row.identity)) return null;
-    try { cutOff.set(id, end = interruptedEnd(db, row)); } catch { return; } // Gone or unreadable.
+    // A later run can continue the same file.
+    const next = db.prepare('SELECT min(started) AS started FROM task_runs WHERE file=? AND started>?').get(file, started)?.started;
+    try { interruptedEnds.set(id, end = lastMessage(file, started, Number(next ?? Infinity))); } catch { return; } // Gone or unreadable.
   }
-  return interrupted(row) && end <= Number(row.started) ? undefined : end;
+  return end > started ? end : undefined;
 }
 
 // Shared with the dispatch reservation check. The listener only reads notes;
@@ -296,18 +294,6 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
-  // Pi opened a session file at `opened`: what it adds from now on belongs to none of the runs that died in it.
-  static endInterrupted(database: string, file: string, opened: number) {
-    const store = LocalStore.open(database);
-    try {
-      for (const row of store?.db.prepare('SELECT * FROM task_runs WHERE file=? AND finished IS NULL').all(file) ?? []) {
-        if (!dead(Number(row.pid), row.identity)) continue;
-        const end = interruptedEnd(store!.db, row, opened);
-        store!.write(() => store!.db.prepare('UPDATE task_runs SET finished=?,pid=? WHERE id=? AND finished IS NULL').run(end, INTERRUPTED, String(row.id)), true);
-      }
-    } finally { store?.close(); }
-  }
-
   // Every ordinary task with recorded runs. A run whose process died ends at its last message, without a price.
   static taskRuns(database: string): Record<string, TaskRun> {
     const runs: Record<string, TaskRun> = {}, incomplete = new Set<string>();
@@ -343,7 +329,7 @@ export class LocalStore {
       return { reports: [last?.report, last?.previous], runs: rows.flatMap(row => {
         const finished = runEnd(store!.db, row);
         return finished == null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
-          fresh: finished > Number(last?.finished ?? 0), interrupted: interrupted(row) }];
+          fresh: finished > Number(last?.finished ?? 0), interrupted: row.finished === null }];
       }) };
     } finally { store?.close(); }
   }
