@@ -443,7 +443,7 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
     }
     response = await respond(request, paths);
     checkCancelled();
-    if (!response.ok && op !== 'handshake' && !reportOnly) log('warning', `Electron bridge request failed (${response.error.code}).`);
+    if (!response.ok && op !== 'handshake' && !reportOnly) log('warning', `Electron bridge request failed: ${op} (${response.error.code}).`);
   } catch (error) {
     response = failure((error as Error).name === 'AbortError'
       ? new BridgeError('unknown', 'Backend interrupted. Check saved state before retrying.') : error);

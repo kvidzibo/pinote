@@ -6,13 +6,6 @@ import { parseFieldWatchers, watcherEntries, type FieldWatcherConfig } from "./f
 import { fieldTypes, formatPlaceholders, type FieldType } from "./field-values.ts";
 
 export const defaultHandoffPrompt = "Read the current Pinote task. Summarize your understanding, but don’t start work yet.";
-export const defaultNewSessionPrompt = defaultHandoffPrompt;
-export function parseNewSessionPrompt(value: unknown): string {
-  if (typeof value !== "string" || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(value)) {
-    throw new Error("newSessionPrompt in pi-note.json must be a string without control characters (except tabs/newlines).");
-  }
-  return value;
-}
 export function parseHandoffPrompt(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(value)) {
     throw new Error("handoffPrompt in pi-note.json must be a nonblank string without control characters (except tabs/newlines).");
@@ -80,7 +73,7 @@ export function parseStartPriority(root: Record<string, unknown>): StartSource[]
     throw new Error(`startPriority in pi-note.json must list ${startSources.join(", ")} once each.`);
   return [...value];
 }
-export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
+export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string };
 
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; instructions?: string; type?: FieldType;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -241,20 +234,17 @@ export function saveAgentInterface(value: unknown, expectedRaw: string | null) {
   const agentInterface = parseAgentInterface({ agentInterface: value });
   return replaceConfigDocument(expectedRaw, (root) => ({ ...root, agentInterface }));
 }
-export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
+export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
   if (kittyOneTaskPerTab !== undefined) parseKittyOneTaskPerTab({ kittyOneTaskPerTab });
   const checked = parseFooterConfig({ footer: config });
   if (checked.bar == null) delete checked.bar;
-  const prompts = {
-    ...(handoffPrompt === undefined ? {} : { handoffPrompt: parseHandoffPrompt(handoffPrompt) }),
-    ...(newSessionPrompt === undefined ? {} : { newSessionPrompt: parseNewSessionPrompt(newSessionPrompt) }),
-  };
+  const prompt = handoffPrompt === undefined ? {} : { handoffPrompt: parseHandoffPrompt(handoffPrompt) };
   const raw = replaceConfigDocument(expectedRaw, (root) => {
     if (fieldWatchers !== undefined) {
       root.fieldWatchers = parseFieldWatchers({ fieldWatchers });
       delete root.fieldHandler;
     }
-    return { ...root, ...prompts, ...(kittyOneTaskPerTab === undefined ? {} : { kittyOneTaskPerTab }), footer: checked };
+    return { ...root, ...prompt, ...(kittyOneTaskPerTab === undefined ? {} : { kittyOneTaskPerTab }), footer: checked };
   });
   return { config: checked, raw };
 }

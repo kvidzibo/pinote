@@ -109,8 +109,7 @@ when **Field icons** is off.
 
 Pinote stores shared settings in `pi-note.json` under `PI_CODING_AGENT_DIR`
 (default `~/.pi/agent`). A malformed file fails closed: fix it rather than
-replacing it with defaults. **New session prompt** is stored for compatibility
-only; `/new` does not insert it.
+replacing it with defaults.
 
 **Agent interface** (`agentInterface`, pi-note 0.112.0+) selects **CLI**
 (`"cli"`, default) or **Direct tools** (`"tools"`). Choosing a value saves it

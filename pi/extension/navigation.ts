@@ -1,4 +1,4 @@
-import { defaultFooterField, parseFooterConfig, parseHandoffPrompt, parseNewSessionPrompt } from '../footer-config.ts';
+import { defaultFooterField, parseFooterConfig, parseHandoffPrompt } from '../footer-config.ts';
 import { parseFieldWatchers } from '../field-watchers.ts';
 import { clean, editorText, type NativeControl, type NativeView } from './protocol.ts';
 
@@ -26,7 +26,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
       break;
     case 'prompts':
       title = 'Pinote / Settings / Prompts'; body = 'Shared prompts · each change requires review and confirmation.';
-      controls = take('handoffPrompt', 'newSessionPrompt');
+      controls = take('handoffPrompt');
       // Oversized editors are deliberately omitted. Keep its explanation visible.
       if (view.body?.includes('editor limit')) body = view.body;
       break;
@@ -70,7 +70,6 @@ export function inputValue(control: NativeControl, text: string, view: NativeVie
       if (!text.trim() || [...text].length > 4000) throw new Error('Enter task text, up to 4,000 characters.');
       break;
     case 'handoffPrompt': parseHandoffPrompt(text); break;
-    case 'newSessionPrompt': parseNewSessionPrompt(text); break;
     case 'instructions':
       parseFooterConfig({ footer: { fields: [{ name: 'Example', instructions: text }] } });
       break;

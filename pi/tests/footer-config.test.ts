@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultNewSessionPrompt, parseNewSessionPrompt, parseFooterConfig, readFooterDocument, saveFooterConfig } from "../footer-config.ts";
+import { parseFooterConfig, readFooterDocument, saveFooterConfig } from "../footer-config.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 test("footer config validates fields and bar order, and saves without losing unrelated settings", (t) => {
-  assert.equal(defaultNewSessionPrompt, "Read the current Pinote task. Summarize your understanding, but don’t start work yet.");
-  assert.throws(() => parseNewSessionPrompt("bad\x1bvalue"), /control characters/);
   for (const footer of [{ titleWidth: 2 }, { fieldWidth: true }, { maxFields: 65 },
     { fields: "Next" }, { fields: [{ label: "Next", width: 1 }] }, { fields: ["Bad\u001b"] },
     { fields: [{ name: "PR", link: "yes" }] }, { fields: [{ name: "PR", format: "<unknown>" }] },
@@ -40,10 +38,9 @@ test("footer config validates fields and bar order, and saves without losing unr
   const path = join(directory, "pi-note.json");
   writeFileSync(path, JSON.stringify({ handoffPrompt: "Keep this prompt", taskOfferPolicy: "never", other: 9 }));
   const document = readFooterDocument();
-  saveFooterConfig(linkedConfig, document.raw, undefined, "");
+  saveFooterConfig(linkedConfig, document.raw);
   const root = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(root.handoffPrompt, "Keep this prompt");
-  assert.equal(root.newSessionPrompt, "");
   assert.equal(root.other, 9);
   assert.equal(root.taskOfferPolicy, "never");
   assert.deepEqual(readFooterDocument().config, linkedConfig);

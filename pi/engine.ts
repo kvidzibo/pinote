@@ -12,7 +12,7 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
@@ -135,8 +135,7 @@ function settings() {
   const document = readFooterDocument();
   const root = document.raw === null ? {} : JSON.parse(document.raw);
   const handoffPrompt = 'handoffPrompt' in root ? parseHandoffPrompt(root.handoffPrompt) : defaultHandoffPrompt;
-  const newSessionPrompt = 'newSessionPrompt' in root ? parseNewSessionPrompt(root.newSessionPrompt) : defaultNewSessionPrompt;
-  return { ...document, handoffPrompt, newSessionPrompt, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
+  return { ...document, handoffPrompt, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
 }
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
   const cli = await prepareNote(signal);
@@ -295,9 +294,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
   action('screen:settings', 'Settings', { description: 'Prompts, agent interface, Kitty tabs and footer fields; affects every Pi session using this configuration' });
   if (state.screen === 'settings') {
     title = 'Pinote · Settings'; body = 'Shared pi-note.json · changes affect every Pi session using this configuration.';
-    for (const [id, label, value] of [['handoffPrompt', 'Task prompt', config.handoffPrompt], ['newSessionPrompt', 'New session prompt', config.newSessionPrompt]] as const) {
-      controls.push({ id, label, value, kind: 'text', multiline: true, description: id === 'newSessionPrompt' ? 'Stored for compatibility; /new does not insert this prompt. Tabs/newlines allowed; editor limit 20000 characters.' : 'Inserted into the composer only on request; never submitted. Must be nonblank; tabs/newlines allowed; editor limit 20000 characters.', confirm: 'Save this global prompt?' });
-    }
+    controls.push({ id: 'handoffPrompt', label: 'Task prompt', value: config.handoffPrompt, kind: 'text', multiline: true, description: 'Inserted into the composer only on request; never submitted. Must be nonblank; tabs/newlines allowed; editor limit 20000 characters.', confirm: 'Save this global prompt?' });
     controls.push({ id: 'agentInterface', label: 'Agent interface', kind: 'select', value: config.agentInterface,
       description: 'Saves immediately. Use /reload or start a new session to apply.',
       options: [{ label: 'CLI', value: 'cli' }, { label: 'Direct tools', value: 'tools' }] });
@@ -705,7 +702,7 @@ return {
     saveAgentInterface(value, before.config.raw);
   } else {
     const cfg = structuredClone(before.config.config);
-    let handoff = before.config.handoffPrompt, newSession = before.config.newSessionPrompt;
+    let handoff = before.config.handoffPrompt;
     let oneTaskPerTab: boolean | undefined;
     let watchers: FieldWatcherConfig[] | undefined, reset: string | undefined;
     if (action === 'add-watcher' || action.startsWith('watcher:') || action.startsWith('remove-watcher:')) {
@@ -727,7 +724,6 @@ return {
       }
       watchers = parseFieldWatchers({ fieldWatchers: watchers });
     } else if (action === 'handoffPrompt') handoff = z.string().parse(value);
-    else if (action === 'newSessionPrompt') newSession = z.string().parse(value);
     else if (action === 'kittyOneTaskPerTab') oneTaskPerTab = z.boolean().parse(value);
     else if (action === 'fieldIcons') cfg.fieldIcons = z.boolean().parse(value);
     else if (['titleWidth', 'fieldWidth', 'maxFields'].includes(action)) cfg[action as 'titleWidth'] = z.number().int().parse(value);
@@ -761,7 +757,7 @@ return {
       }
     }
     signal.throwIfAborted();
-    saveFooterConfig(cfg, before.config.raw, handoff, newSession, watchers, oneTaskPerTab);
+    saveFooterConfig(cfg, before.config.raw, handoff, watchers, oneTaskPerTab);
     // The desktop may be closed: forget a disabled watcher's results now, so re-enabling checks afresh.
     if (reset) options.fieldAutomation?.reset(reset);
   }
