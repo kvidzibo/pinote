@@ -102,6 +102,7 @@ The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **La
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
+[Command history](#command-history),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
@@ -141,11 +142,18 @@ last tabs. Settings reopens on the tab used last.
   **Discard** returns the tab to what is saved. Unsaved changes survive
   switching tabs; a dot marks their tab.
 - The footer shows whether the tab has unsaved changes and why a value cannot
-  be saved; a save that failed is reported.
+  be saved; a save that failed is reported. In a read-only window every footer
+  says so, and **Fields** and **Watchers** cannot be edited.
+- When `pi-note.json` changed elsewhere, such as in Pi, **Fields**, **Pi** and
+  **Watchers** refuse to save over it. **Reload and keep my edit** in the footer
+  reads the file again and puts your unsaved changes on top; everything you did
+  not change comes from the file. **Discard** shows the file as it is now.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
 - **Tags**, **Data** and **Phone** apply each change at once, as their footer
-  says. The **Phone** switch is not a saved setting: it is off whenever Pinote
+  says. Only a tag name being typed waits for **Rename** or **Enter**: the tab is
+  marked unsaved, and leaving Settings or that tag asks before dropping the name.
+  The **Phone** switch is not a saved setting: it is off whenever Pinote
   starts.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
   changes first, also when Pinote quits. If any Settings changes remain unsaved,
@@ -157,7 +165,8 @@ last tabs. Settings reopens on the tab used last.
   The icons in the folder field open, choose or reset it.
   **Back up now** creates a protected manual copy. The refresh icon updates the
   count, size and oldest/latest times. Auto backup and cleanup are independent
-  and both default to off. Changes save immediately. **Clean up…** previews
+  and both default to off. Changes save immediately. A daily or weekly count
+  outside 1 to 365 stays on screen, explained and unsaved. **Clean up…** previews
   the saved retention policy. You can edit the daily and weekly counts even
   when automatic cleanup is off. In that mode, only confirming a manual
   cleanup removes copies.
@@ -228,7 +237,7 @@ last tabs. Settings reopens on the tab used last.
   hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were. The reset button
-  beside the heading restores the default. The layout is saved on this device.
+  beside the heading restores the default, after a confirmation. The layout is saved on this device.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
@@ -326,7 +335,8 @@ last tabs. Settings reopens on the tab used last.
   (`pi-note.json`): name, [type](../pi/README.md#field-types), **Agent instructions**, **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
   Agents maintain every field with instructions; leave them empty for a field only
-  you set. **Add** turns on a preset (**PRs**, **Worktrees**).
+  you set. Presets not in use (**PRs**, **Worktrees**) are listed under
+  **Suggested, not added**; **Add** turns one on.
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
@@ -342,11 +352,11 @@ last tabs. Settings reopens on the tab used last.
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews and these settings; with none
   only the name shows.
-  **Footer layout** opens that tab of **Settings → Pi**. Task values are kept when a
+  **Footer layout** opens that tab of **Settings → Pi**. Removing a field asks
+  first, as its agent instructions are deleted. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
-  default. Saving is refused if the file changed meanwhile, also between two
-  autosaves.
+  default.
 - **Empty text** is never saved. The editor says so, and autosave continues once
   you type new text.
 - **Failed saves** pause autosave and offer an explicit retry; unknown outcomes
@@ -622,13 +632,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Settings → Actions → Multi-select** controls the selection toolbar across
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
-  and Cancel stay fixed. **Restore default actions for Multi-select** shows
+  and Cancel stay fixed. **Restore default actions for Multi-select…** shows
   **Link**, **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
 - A save applies all task states and the selection toolbar; without Autosave, leaving Settings
-  without saving discards changes. **Restore default actions** resets only
-  the selected state, **Restore default actions for all states…** every one.
+  without saving discards changes. **Restore default actions…** resets only
+  the selected state, **Restore default actions for all states…** every one. Both ask first.
   Editing settings never runs an action. These preferences affect Electron only.
 - **Later or reminder… → Move to Later** hides the task from the Electron checklist,
   including Find, tag counts and the in-progress section. **Menu → Later** opens as a
@@ -840,6 +850,24 @@ a summary; showing the details of a task with new work can. Electron keeps these
 `3 · ≈$0.030`. That cost is not part of the agent cost; `≥` means some had no complete price. It counts for the
 last task selected in that agent run; an assigned agent's run you take over by hand is not counted. This needs pi-note 0.136.0+ and, with an external backend, Pinote 0.101.0+.
 Earlier work is not counted.
+
+### Command history
+
+**Menu → Command history** shows when a slash command such as `/audit` ran, newest first: the task and its
+tag, what was typed after the command, when it started, how long it took and its estimated cost. Pick the
+**Command**, then a **Tag** to see when it last ran there. Click a run to open its task. **Settings → Editor**
+can add a toolbar button for it. An external backend needs Pinote 0.103.0+.
+
+Pi (pi-note 0.138.0+) records prompt templates and skills used on a task you select yourself, whether typed,
+on the task's last line or set as Start command:
+
+- **Took** runs from the command until Pi finished, including anything you sent meanwhile. Cost leaves out Pi Child tasks.
+- `~` marks a run that may not have happened: **Queued** ones were sent while Pi was working and may have been
+  withdrawn. **Estimated** ones are tasks that ended with a command when they were started, before recording began.
+- Moving a task to another tag later does not move its runs. Renaming a tag takes them along, and deleting it
+  leaves them without a tag.
+- Not listed: earlier Start command runs, commands of assigned agents, commands of extensions and commands run
+  without a selected task.
 
 ### Agent time, cost and summary
 

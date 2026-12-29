@@ -65,7 +65,7 @@ try {
   const held = () => until(() => app.evaluate(() => globalThis.__gate.held.length === 1), 'The held write was dispatched');
   const release = () => app.evaluate(() => { globalThis.__gate.hold.clear(); for (const resume of globalThis.__gate.held.splice(0)) resume(); });
   const writeSettings = async change => { const value = await saved(); change(value); await writeFile(settingsFile, `${JSON.stringify(value,null,2)}\n`); };
-  const stale = /changed while settings were open/;
+  const stale = /Not saved: pi-note.json changed elsewhere/;
   const load = () => page.evaluate(() => window.pinote.loadState());
   const settings = page.getByRole('dialog',{name:'Settings',exact:true}), discard = page.getByRole('dialog',{name:'Discard changes?',exact:true});
   const openTab = async id => {
@@ -129,23 +129,26 @@ try {
   await fieldList.getByRole('button',{name:/^Worktrees:/}).click();
   await fields.getByRole('button',{name:'Add field Worktrees',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The added preset autosaves');
-  await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
+  const removeField = async (name, confirm = 'Remove field') => {
+    await fields.getByRole('button',{name:`Remove field ${name}…`,exact:true}).click();
+    await page.getByRole('dialog',{name:`Remove field “${name}”?`,exact:true}).getByRole('button',{name:confirm,exact:true}).click();
+  };
+  await removeField('Worktrees','Cancel');
+  assert.ok(await fields.getByRole('button',{name:'Remove field Worktrees…',exact:true}).isVisible(),'Cancel keeps the field');
+  await removeField('Worktrees');
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
   await fieldList.getByRole('button',{name:'Worktrees: unique list, preset, not added',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
-  // A row that returns below the selected field joins the order: the field above it can move down.
+  // A preset removed again returns to the suggestions, which have no place in the order.
   await fieldList.getByRole('button',{name:/^PRs:/}).click();
   await fields.getByRole('button',{name:'Add field PRs',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The second preset autosaves');
-  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
+  await removeField('PRs');
   await fieldList.getByRole('button',{name:/^PRs: .*preset, not added$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
-    const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
-    return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Reorder ${chosen}"]`).disabled];
-  }), [['Worktrees','PRs'], 'Worktrees', false], 'A field above the returned preset can move down');
-  await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowDown');
-  assert.deepEqual(await fields.evaluate(pane => [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field).slice(-2)), ['PRs','Worktrees']);
-  await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowUp');
+    const names = (selector) => [...pane.querySelectorAll(selector)].map(row => row.dataset.field);
+    return [names('.action-setting [data-field]').at(-1), names('[aria-label="Suggested, not added"] [data-field]'), pane.querySelector('button[aria-label="Reorder PRs"]')];
+  }), ['Links', ['Worktrees','PRs'], null]);
   // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   await fieldList.getByRole('button',{name:/^Notes:/}).click();
   await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');
@@ -157,7 +160,11 @@ try {
   await fields.getByText(stale).waitFor({timeout:5000});
   assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field is kept');
   assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext');
-  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Discard changes',exact:true}).click();
+  await fields.getByRole('button',{name:'Reload and keep my edit',exact:true}).click();
+  await until(async () => (await saved()).footer.fields[0].label === 'Notes typed more ext again', 'The kept edit autosaves');
+  assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field survives the kept edit');
+  await page.waitForFunction(() => !document.querySelector('#settings-tab-fields').classList.contains('unsaved'));
+  await page.keyboard.press('Escape');
   await settings.waitFor({state:'detached'});
 
   // Templates, Autosave on.
@@ -273,6 +280,14 @@ try {
 
   // Task editor, Autosave off: a Save writes what was submitted and holds the editor until it has settled.
   await setAutosave(page,false);
+  // Leaving during a rename waits for it, then closes without asking.
+  const tags = page.locator('#settings-pane-tags'), newTag = page.getByRole('dialog',{name:'New tag',exact:true});
+  await openTab('tags'); await tags.getByRole('button',{name:'Create saved tag',exact:true}).click();
+  await newTag.getByRole('textbox',{name:'Name',exact:true}).fill('before-rename'); await page.keyboard.press('Enter');
+  await tags.getByRole('heading',{name:'before-rename',exact:true}).waitFor();
+  await tags.getByRole('textbox',{name:'Tag name',exact:true}).fill('after-rename'); await hold('rename_tag');
+  await page.keyboard.press('Enter'); await held(); await page.keyboard.press('Escape');
+  await release(); await settings.waitFor({state:'detached'});
   const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
   const openEditor = async () => {
     await selectTaskAction(page, task.id, 'Edit text…');

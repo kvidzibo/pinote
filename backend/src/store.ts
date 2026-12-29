@@ -215,13 +215,14 @@ export class Store {
   }
   rename_tag(old:string,newName:string):boolean {
     const a=validate_tag(old),b=validate_tag(newName); if(a===null||b===null) throw new NoteError('Tag name cannot be empty.');
-    return this.transaction(()=>{
+    const renamed=this.transaction(()=>{
       if(!this.row('SELECT 1 FROM tags WHERE name=?',a)) throw new NoteError(missingTag);
       if(a===b) return false;
       if(this.tags().some(n=>n!==a&&caseFold(n)===caseFold(b))) throw new NoteError('A tag with that name already exists. Choose another name.');
       this.run('INSERT INTO tags(name,default_folder) SELECT ?,default_folder FROM tags WHERE name=?',b,a);
       this.retagAll(a,b); this.run('DELETE FROM tags WHERE name=?',a); return true;
     });
+    if(renamed) this.tagChanged(a,b); return renamed;
   }
   /** Every task `delete_tag` clears the tag from, and the open ones its `archive` removes. */
   tag_usage(name:string):{tasks:number;open:number} {
@@ -232,12 +233,15 @@ export class Store {
   /** `archive` also removes the tag's open tasks: active, in progress and scheduled. */
   delete_tag(name:string,archive=false):boolean {
     const tag=validate_tag(name); if(tag===null) throw new NoteError('Tag name cannot be empty.');
-    return this.transaction(()=>{if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new NoteError(missingTag);
+    const deleted=this.transaction(()=>{if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new NoteError(missingTag);
       // Archived first, so each task's removal is recorded under the tag it had.
       if(archive) for(const r of this.query("SELECT id,state FROM notes WHERE tag=? AND state IN ('active','in_progress','scheduled') ORDER BY id",tag)) { checkCancelled(); this.changeState(r.id,'rm',r.state,'removed'); }
       this.retagAll(tag,null); this.run('DELETE FROM tags WHERE name=?',tag); return true;
     });
+    this.tagChanged(tag,null); return deleted;
   }
+  // Command history only. Without this record it shows a gone tag's runs under their task's current tag.
+  private tagChanged(old:string,value:string|null):void { try { LocalStore.recordTagChange(this.database,old,value); } catch { /* The local store is busy or unavailable. */ } }
   private retagAll(old:string,value:string|null):void {
     for(const r of this.query('SELECT * FROM notes WHERE tag=?',old)) {
       checkCancelled();

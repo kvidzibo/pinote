@@ -170,13 +170,47 @@ try {
   await resize(760);
   // Another program changed the file: a stale save is refused, not merged.
   await type.selectOption('text');
-  await writeFile(settingsFile,JSON.stringify({ ...(await saved()), handoffPrompt:'Changed elsewhere' }));
+  const elsewhere = await saved(); elsewhere.handoffPrompt = 'Changed elsewhere'; elsewhere.footer.maxFields = 7;
+  elsewhere.footer.fields[2].label = 'Owned by'; elsewhere.footer.fields.push({name:'External'});
+  await writeFile(settingsFile,JSON.stringify(elsewhere));
+  const reloadKeep = dialog.getByRole('button',{name:'Reload and keep my edit',exact:true});
+  assert.equal(await reloadKeep.count(),0,'Offered only for a stale tab');
   await save.click();
-  await status.getByText(/changed while settings were open/).waitFor();
+  await status.getByText('Not saved: pi-note.json changed elsewhere.',{exact:true}).waitFor();
   assert.equal((await saved()).footer.fields[2].type,'list','The stale change is not written');
   // The refused change is still unsaved: leaving asks first.
   assert.equal(await page.locator('#settings-tab-fields').getAttribute('aria-label'),'Fields, unsaved changes');
-  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click();
+  await capture('fields-stale-760');
+  // The edit goes on top of the file as it is now, down to the other properties of the same field.
+  await reloadKeep.click(); await status.getByText('Unsaved changes.',{exact:true}).waitFor();
+  assert.equal(await reloadKeep.count(),0); assert.equal(await type.inputValue(),'text');
+  assert.equal(await dialog.getByRole('textbox',{name:'Label',exact:true}).inputValue(),'Owned by');
+  await saveAll();
+  const kept = await saved();
+  assert.deepEqual([kept.handoffPrompt,kept.footer.maxFields,kept.footer.fields[2].type,kept.footer.fields[2].label,kept.footer.fields.at(-1).name],['Changed elsewhere',7,'text','Owned by','External']);
+  // The same in Pi, which writes two parts of the file.
+  await page.locator('#settings-tab-kitty').click(); await piSection(page,'Footer layout'); await maxFields.fill('9');
+  await writeFile(settingsFile,JSON.stringify({ ...kept, commandPrefix:'::', footer:{ ...kept.footer, titleWidth:44 } }));
+  await piSave.click(); await pi.getByText('Not saved: pi-note.json changed elsewhere.',{exact:true}).waitFor();
+  await pi.getByRole('button',{name:'Reload and keep my edit',exact:true}).click(); await pi.getByText('Unsaved changes.',{exact:true}).waitFor();
+  assert.equal(await maxFields.inputValue(),'9'); await savePi();
+  const merged = await saved(); assert.deepEqual([merged.commandPrefix,merged.footer.titleWidth,merged.footer.maxFields],['::',44,9]);
+  // The later checks need the list type back.
+  await writeFile(settingsFile,JSON.stringify({ ...merged, footer:{ ...merged.footer, maxFields:6, fields:merged.footer.fields.filter(item=>item.name!=='External').map(item=>item.name==='Owner'?{...item,type:'list',label:'Owner'}:item) } }));
+  // A wrong backup count stays on screen, is named, and does not reach the settings.
+  await page.locator('#settings-tab-data').click();
+  const data = page.locator('#settings-pane-data'), daily = data.getByRole('spinbutton',{name:'Daily copies',exact:true}), wrong = data.getByText('Not saved: Daily copies must be a whole number from 1 to 365.',{exact:true});
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Daily copies"]').value);
+  await daily.fill('400'); await daily.press('Tab'); await wrong.waitFor();
+  await data.getByRole('button',{name:'Refresh backup statistics',exact:true}).click(); await page.waitForTimeout(300);
+  assert.equal(await daily.inputValue(),'400'); assert.equal(await wrong.isVisible(),true);
+  await data.getByText('Unsaved changes.',{exact:true}).waitFor(); await page.screenshot({path:join(root,'backup-count.png')});
+  const weekly = data.getByRole('spinbutton',{name:'Weekly copies',exact:true}); await weekly.fill('5'); await weekly.press('Tab');
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Weekly copies"]').disabled);
+  assert.deepEqual([await daily.inputValue(),await weekly.inputValue()],['400','5'],'Another count saves without dropping the wrong one');
+  await daily.fill('9'); await daily.press('Tab'); await wrong.waitFor({state:'detached'}); await data.getByText('Changes here apply at once.',{exact:true}).waitFor();
+  await page.keyboard.press('Escape'); await dialog.waitFor({state:'detached'});
   await setAutosave(page,true);
 
   // Before any edit the value is still text; the preview already shows it as the list its type says.
@@ -475,9 +509,30 @@ try {
   await writeFile(settingsFile,JSON.stringify({footer:{maxFields:65}}));
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-kitty').click();
   const piPane = page.locator('#settings-pane-kitty'); await piPane.getByText(/^Could not load the footer layout: /).waitFor();
-  await piSection(page,'Sessions'); assert.equal(await piPane.getByRole('checkbox',{name:'One task per tab',exact:true}).isEnabled(),true);
+  const oneTask = piPane.getByRole('checkbox',{name:'One task per tab',exact:true});
+  await piSection(page,'Sessions'); const tabbed = await oneTask.isChecked(); assert.equal(await oneTask.isEnabled(),true);
+  // Also when that file changed elsewhere: the readable part is reloaded alone.
+  await writeFile(settingsFile,JSON.stringify({handoffPrompt:'Again',footer:{maxFields:65}})); await oneTask.setChecked(!tabbed);
+  await piPane.getByRole('button',{name:'Reload and keep my edit',exact:true}).click();
+  await until(async()=>(await saved()).kittyOneTaskPerTab===!tabbed,'The kept edit is saved beside an invalid footer');
+  assert.equal((await saved()).handoffPrompt,'Again');
   await piSection(page,'Footer layout');
   assert.equal(await piPane.getByRole('spinbutton',{name:'Max fields',exact:true}).isDisabled(),true);
+  // A read-only window: every footer says so, and Fields and Watchers cannot be edited.
+  await writeFile(settingsFile,JSON.stringify({ footer:{ fields:[{name:'Notes'}] } }));
+  assert.ok(await closeApp(app)); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'{');
+  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  const locked = await app.firstWindow(); locked.on('pageerror',e=>errors.push(String(e)));
+  await locked.getByRole('button',{name:'Settings',exact:true}).click();
+  for (const id of ['tags','templates','fields','actions','editor','window','data','kitty','watchers','phone']) {
+    await locked.locator(`#settings-tab-${id}`).click();
+    await locked.locator(`#settings-pane-${id} .settings-footer p`).getByText(/^Read-only: changes cannot be saved\./).waitFor();
+    if (id !== 'fields' && id !== 'watchers') continue;
+    const editor = locked.locator(`#settings-pane-${id} .watcher-editor`);
+    await editor.locator('input').first().waitFor();
+    assert.equal(await editor.locator(':is(input,select,textarea,button):enabled').count(),0,`${id} is locked`);
+    await locked.screenshot({path:join(root,`readonly-${id}.png`)});
+  }
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
 } catch (error) {

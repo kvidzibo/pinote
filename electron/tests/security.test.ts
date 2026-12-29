@@ -513,6 +513,10 @@ test('template uses are a read-only operation with a validated result', () => {
   for (const bad of [{}, ['yesterday'], [1]]) assert.ok(!validEnvelope('template_uses', { protocol: 1, ok: true, result: bad }));
 });
 test('tag usage is a read-only operation with a validated result', () => {
+  assert.ok(validParams('command_history', {}) && !mutating('command_history') && !validParams('command_history', { tag: 'Work' }));
+  const run = { id: 1, title: 'Audit', state: 'done', command: 'audit', args: '--cl', tag: null, started: 1, kind: 'run', finished: null, usd: null };
+  assert.ok(validEnvelope('command_history', { protocol: 1, ok: true, result: { since: 1, runs: [run, (({ finished, ...queued }) => ({ ...queued, kind: 'queued' }))(run)] } }));
+  for (const bad of [{ kind: 'other' }, { usd: -1 }, { args: 1 }, { extra: 1 }]) assert.ok(!validEnvelope('command_history', { protocol: 1, ok: true, result: { since: null, runs: [{ ...run, ...bad }] } }));
   assert.ok(validParams('tag_usage', { name: 'Work' }) && !mutating('tag_usage') && !validParams('tag_usage', { name: null }) && !validParams('tag_usage', {}));
   assert.ok(validEnvelope('tag_usage', { protocol: 1, ok: true, result: { tasks: 3, open: 2 } }));
   for (const bad of [{ tasks: 1, open: 2 }, { tasks: 1 }, { tasks: '1', open: 0 }, null]) assert.ok(!validEnvelope('tag_usage', { protocol: 1, ok: true, result: bad }));
@@ -655,10 +659,10 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
-  const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
-  const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'] as const, compact: [] };
+  const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
+  const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
   assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch']);
