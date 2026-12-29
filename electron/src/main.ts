@@ -24,7 +24,6 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
-import type { ChildWorkerOptions } from '../../backend/src/launch.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -249,14 +248,17 @@ async function boot() {
     const raw = await readFile(join(dataDir, 'state.json'), 'utf8');
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
     const value: unknown = JSON.parse(raw);
-    // Pi Child's separate Light worker was removed.
-    const old = value as { clearedLaunch?: object; duplicateDetection?: unknown; decisionModel?: unknown } | null;
-    for (const saved of [old, old?.clearedLaunch] as ({ lightModel?: unknown; lightThinking?: unknown } | null | undefined)[])
-      if (saved && typeof saved === 'object') { delete saved.lightModel; delete saved.lightThinking; }
-    if (old?.clearedLaunch && !Object.keys(old.clearedLaunch).length) delete old.clearedLaunch;
+    const old = value as { clearedLaunch?: object; taskLaunch?: Record<string, { options?: object } | null> | null; edits?: Record<string, { pendingLaunch?: object } | null> | null; duplicateDetection?: unknown; decisionModel?: unknown } | null;
+    // Pi Child's models are no longer chosen here. Its older Light worker was removed too.
+    for (const saved of [old, old?.clearedLaunch, ...Object.values(old?.taskLaunch ?? {}).map(own => own?.options), ...Object.values(old?.edits ?? {}).map(edit => edit?.pendingLaunch)] as (Record<string, unknown> | null | undefined)[])
+      if (saved && typeof saved === 'object') for (const key of ['childModel', 'childThinking', 'lightModel', 'lightThinking']) delete saved[key];
     // Automatic duplicate detection was removed. Summaries never used its model.
     if (old) { delete old.duplicateDetection; delete old.decisionModel; }
     if (!validState(value)) throw new Error('Invalid state');
+    // Entries that held only removed options.
+    for (const [id, own] of Object.entries(value.taskLaunch ?? {})) if (!Object.keys(own.options).length) delete value.taskLaunch![id];
+    if (value.taskLaunch && !Object.keys(value.taskLaunch).length) delete value.taskLaunch;
+    if (value.clearedLaunch && !Object.keys(value.clearedLaunch).length) delete value.clearedLaunch;
     delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
     delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
     state = durableState = value;
@@ -507,8 +509,8 @@ async function boot() {
   /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart.
    * An agent's task has no options of its own: `task` is undefined. */
   const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection => {
-    const { kittyStartCommand, launchModel, launchThinking, childModel, childThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
-    const merged = { kittyStartCommand, launchModel, launchThinking, childModel, childThinking, ...(own?.created === created && own.options) };
+    const { kittyStartCommand, launchModel, launchThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
+    const merged = { kittyStartCommand, launchModel, launchThinking, ...(own?.created === created && own.options) };
     return Object.fromEntries(Object.entries(merged).filter(([, value]) => value)) as LaunchSelection;
   };
   // Expansion stays in the backend, with the checked task revision.
@@ -526,11 +528,6 @@ async function boot() {
       ...(launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking }),
     };
   };
-  // Pi Child's workers travel in the tab's environment, so only Kitty launches take them.
-  const workerOptions = (action: CustomAction, { childModel, childThinking }: LaunchSelection): ChildWorkerOptions => {
-    if (action.id !== KITTY_ACTION.id) return {};
-    return { ...(childModel && { childModel }), ...(childThinking && { childThinking }) };
-  };
   // Remember the saved path even when it is unavailable and a native pick is needed.
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
@@ -545,7 +542,7 @@ async function boot() {
   // Saved settings only: a proposed change that fails to save must not start anything.
   const chainParams = (): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
-    const resolved = (launch: LaunchSelection) => ({ ...actionOptions({ ...action, mode: 'kitty' }, launch, saved), ...workerOptions(action, launch) });
+    const resolved = (launch: LaunchSelection) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
     const own = (saved.taskLaunch ? chainNotes.chainTasks() : []).flatMap(id => {
       const created = saved.taskLaunch![id]?.created;
       if (created === undefined) return [];
@@ -879,7 +876,7 @@ async function boot() {
       const own = settled.launchTask === undefined ? undefined : state.taskLaunch?.[settled.launchTask];
       if (own?.created === settled.created) log(`Task launch uses its own options: ${Object.keys(own.options).join(', ')}`);
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
-      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...workerOptions(action, launch), ...(tabTitle === undefined ? {} : { tabTitle }) });
+      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
       if (!expanded.ok) return expanded;

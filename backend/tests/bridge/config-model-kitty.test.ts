@@ -487,15 +487,6 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
     const params = { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, tabTitle };
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); assert.equal(tabName(), expected);
   }
-  // Pi Child's worker choices reach Pi through its environment; other launches carry none.
-  const workerLaunch = async (options: object) => {
-    const params = { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, ...options };
-    assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
-    const found = tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith(':PI_CHILD_LAUNCH='));
-    return found && JSON.parse(found.slice(':PI_CHILD_LAUNCH='.length));
-  };
-  assert.equal(await workerLaunch({}), undefined);
-  assert.deepEqual(await workerLaunch({ childModel: 'a/large', childThinking: 'high' }), { model: 'a/large', thinking: 'high' });
   // Electron's start prompt reaches Pi's launch handoff; without one, the default is drafted.
   const handoff = () => JSON.parse(tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt;
   for (const prompt of ['Check scope\n🌱', '', '🌱'.repeat(4000)]) {

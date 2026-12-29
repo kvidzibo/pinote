@@ -263,14 +263,9 @@ try {
   await commandPicker.getByRole('button',{name:'/review',exact:true}).waitFor();
   await page.keyboard.press('Enter');
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
-  for (const [picker,choice] of [['Child model','example/org/astra'],['Child thinking','high']]) {
-    await launchDialog.getByRole('button',{name:new RegExp(`^${picker}:`)}).click();
-    await page.getByRole('dialog',{name:picker,exact:true}).getByRole('button',{name:choice,exact:true}).click();
-  }
-  await until(async()=>(await saved()).childThinking==='high','Worker choices are saved');
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low · Child model: example/org/astra · Child thinking: high');
+  assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
   // Start in Kitty and its options look like one button.
   const splitColours = () => page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }));
   const splitIs = async (background,border,message) => assert.deepEqual(await splitColours(),[[background,border],[background,border]],message);
@@ -315,18 +310,17 @@ try {
     const picker = page.getByRole('dialog',{name:row,exact:true}); await picker.getByRole('button',{name:choice,exact:true}).click(); await picker.waitFor({state:'detached'});
   };
   await selectTaskAction(page,task.id,'Launch options…');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','Global: low','Global','Global']);
-  const ownKeys = ['Start command','Launch model','Launch thinking','Child model','Child thinking'];
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','Global: low']);
+  const ownKeys = ['Start command','Launch model','Launch thinking'];
   for (const row of ownKeys) await pickOwn(row,'None');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Default','Default','Default','Default']);
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Default','Default']);
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  await until(async()=>Object.values(await own()??{}).filter(value=>value===null).length===5,'The options are saved with the task');
+  await until(async()=>Object.values(await own()??{}).filter(value=>value===null).length===3,'The options are saved with the task');
   await writeFile(kittyLog,'');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.equal(shipped.at(-1),`:${join(bin,'pi')}`,'None on the task turns the global launch options off');
-  assert.ok(!shipped.some(arg=>arg.includes('PI_CHILD_LAUNCH')));
   assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
   const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.equal(shippedRequest.startCommand,undefined);
@@ -470,7 +464,7 @@ try {
   const taskEditor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
   for (const row of await ownDialog.locator('.launch-row').all()) await row.click({button:'right'});
   await pickOwn('Launch thinking','high');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','high','Global','Global']);
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','high']);
   await shot('task-launch-options');
   await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
   await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
@@ -516,12 +510,6 @@ try {
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
   const optionsLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   withOptions(optionsLaunch,task.id);
-  assert.deepEqual(JSON.parse(optionsLaunch.find(arg=>arg.startsWith(':PI_CHILD_LAUNCH=')).slice(':PI_CHILD_LAUNCH='.length)),
-    {model:'example/org/astra',thinking:'high'});
-  await launchOptions.click();
-  for (const picker of await launchDialog.getByRole('group',{name:'Pi Child',exact:true}).getByRole('button').all()) await picker.click({button:'right'});
-  await until(async()=>{ const state = await saved(); return !['childModel','childThinking'].some(key=>key in state); },'Worker choices are cleared');
-  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
 
   // The model and command can have different last-used thinking levels.
   await startCommand.click();

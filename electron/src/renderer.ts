@@ -566,13 +566,6 @@ const launchPickers = {
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
-// Pi Child's model, chosen only in Launch options.
-const workerHint = 'Overrides Pi Child for Start in Kitty. None uses the level saved in /pi-child. The model must support the level.';
-const workerModelHint = 'Overrides Pi Child for Start in Kitty. None uses the model saved in /pi-child.';
-const workerPickers = [
-  launchPicker('childModel', 'Child model', 'lucide-cpu', 'Pi models', workerModelHint, () => api.piModels()),
-  launchPicker('childThinking', 'Child thinking', 'lucide-brain', 'thinking levels', workerHint, async () => THINKING_LEVELS),
-];
 const launchIcon = { src: 'icons/launch-options.svg' };
 const launchControl = button(null, 'Launch options', () => launchMenu());
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
@@ -697,7 +690,7 @@ function placeToolbar(fit = true): void {
   if (fit) fitWindow();
 }
 function renderToolbar(): void {
-  const pickers = [...Object.values(launchPickers), ...workerPickers];
+  const pickers = Object.values(launchPickers);
   for (const picker of pickers) picker.render();
   launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
   launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
@@ -4469,7 +4462,7 @@ function placeLaunchCopies(): void {
     if (copy) { launchCopies.delete(id); setTaskLaunch(copy, options); }
   }
 }
-const launchSummary = (options: TaskLaunch) => [...Object.values(launchPickers), ...workerPickers].flatMap(picker => picker.ownSummary(options));
+const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
 function showOwnLaunch(b: HTMLButtonElement, options: TaskLaunch): void { b.classList.toggle('own-launch', !!Object.keys(options).length); }
 function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K]) {
   if (value) { state[key] = value; return; }
@@ -4508,11 +4501,11 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   }
   const summary = () => `${label}: ${display(state[key])}`;
   const ownSummary = (options: TaskLaunch) => options[key] === undefined ? [] : [`${label}: ${display(options[key] ?? undefined)}`];
-  /** Its line in Launch options; a compact one leaves the name to its group. */
-  function row(compact = false, own?: OwnLaunch) {
+  /** Its line in Launch options. */
+  function row(own?: OwnLaunch) {
     const line = button(icon, label, () => open(own)), value = el('span', undefined, 'launch-value');
     line.className = 'launch-row'; line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); pickOwn(own); } : toggle);
-    if (!compact) line.append(el('span', label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase())));
+    line.append(el('span', label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase())));
     line.append(value, el('span', '▾', 'tag-chevron'));
     const unset = key === 'kittyStartCommand' ? 'None' : 'Default';
     const drawOwn = (own: OwnLaunch) => {
@@ -4521,13 +4514,13 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
       line.classList.toggle('chosen', picked !== undefined);
       line.title = `${label}: ${picked === undefined ? `Use global (${display(global)})` : `${display(picked ?? undefined)} · Right-click to use global`}`;
       line.setAttribute('aria-label', line.title);
-      value.textContent = picked === undefined ? compact ? 'Global' : `Global: ${global ? short(global) : unset}` : picked ? (compact ? short : display)(picked) : unset;
+      value.textContent = picked === undefined ? `Global: ${global ? short(global) : unset}` : picked ? display(picked) : unset;
     };
     const draw = () => {
       if (own) { drawOwn(own); return; }
       line.disabled = node.disabled; line.title = node.title; line.setAttribute('aria-label', node.title);
       line.classList.toggle('chosen', !!state[key]);
-      value.textContent = state[key] ? (compact ? short : display)(state[key]!) : unset;
+      value.textContent = state[key] ? display(state[key]) : unset;
     };
     return { line, draw };
   }
@@ -4588,14 +4581,8 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
 }
 /** The global launch options, or with `own` one task's. */
 function launchMenu(own?: OwnLaunch): void {
-  const menu = layer(own ? 'Launch options for this task' : 'Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row(false, own));
-  const workers = el('div', undefined, 'launch-workers');
-  workers.setAttribute('role', 'group'); workers.setAttribute('aria-label', 'Pi Child');
-  const lines = rows.map(row => row.line);
-  const pair = workerPickers.map(picker => picker.row(true, own));
-  workers.append(el('span', 'Pi Child', 'launch-worker'), ...pair.map(row => row.line));
-  rows.push(...pair);
-  menu.panel.append(...lines, workers, el('p', own ? 'Used by every Start in Kitty of this task. Unset options use the global ones.' : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
+  const menu = layer(own ? 'Launch options for this task' : 'Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row(own));
+  menu.panel.append(...rows.map(row => row.line), el('p', own ? 'Used by every Start in Kitty of this task. Unset options use the global ones.' : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
 }

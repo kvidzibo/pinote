@@ -1,5 +1,5 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
-import type { LaunchOptions, ChildWorkerOptions } from '../../backend/src/launch.ts';
+import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -58,15 +58,15 @@ export type Operations = {
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & ChildWorkerOptions & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
   // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
-  chain_start: { params: LaunchOptions & ChildWorkerOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
+  chain_start: { params: LaunchOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
-    own?: (LaunchOptions & ChildWorkerOptions & { id: number; created: string; startCommand?: string; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
+    own?: (LaunchOptions & { id: number; created: string; startCommand?: string; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -342,7 +342,7 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
-export type LaunchSelection = LaunchOptions & ChildWorkerOptions & { kittyStartCommand?: string };
+export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
 export const TASK_LAUNCH_LIMIT = 5000;
