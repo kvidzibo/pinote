@@ -256,8 +256,8 @@ function saveSoon(): void {
   persistTimer = setTimeout(() => { void persist().catch(() => undefined); }, 180);
 }
 // Read the latest committed lists when a queued write runs, not when it was requested:
-// a pending change to Templates or Later may still fail.
-function persist(recovery = false, templates?: Template[], laterChange?: { tasks: Task[]; hide: boolean }): Promise<void> {
+// a pending change to Templates, Later or the one-transfer choice may still fail.
+function persist(recovery = false, templates?: Template[], laterChange?: { tasks: Task[]; hide: boolean }, phoneOnce?: boolean): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, creationTag, collapsed }));
@@ -270,7 +270,10 @@ function persist(recovery = false, templates?: Template[], laterChange?: { tasks
       else delete later[task.id];
     }
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
+    copy.phoneOnce = phoneOnce ?? state.phoneOnce;
+    if (copy.phoneOnce === undefined) delete copy.phoneOnce;
     await api.saveState(copy);
+    if (phoneOnce !== undefined) state.phoneOnce = phoneOnce;
     if (laterChange) state.later = copy.later;
     if (templates) state.templates = templates;
   });
@@ -1467,6 +1470,8 @@ function configurePhone(modal: Pane): void {
   const once = settingSwitch(); once.setAttribute('aria-label', 'Turn off after receiving');
   const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
   const address = el('span', undefined, 'data-path');
+  // The one-transfer choice being saved; `state` keeps the saved one until then.
+  let choice: boolean | undefined;
   let status: PhoneStatus | undefined, busy = false, problem = '';
   const apply = async (enabled: boolean, renew: boolean, sharing = false) => {
     if (busy || stopped()) return;
@@ -1481,7 +1486,7 @@ function configurePhone(modal: Pane): void {
   const update = () => {
     renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
     live.disabled = busy || !status?.listening || (readonly && !status.live);
-    once.disabled = readonly; once.checked = !!state.phoneOnce;
+    once.disabled = readonly; once.checked = choice ?? !!state.phoneOnce;
     if (!busy) { toggle.checked = !!status?.enabled; live.checked = !!status?.live; }
     modal.note(problem, true);
     shown.textContent = status?.live ? 'On · stays available until switched off or Pinote quits' : status?.enabled ? `On · switches off after ${state.phoneOnce ? 'receiving tasks or ' : ''}10 minutes without a request from the phone` : 'Off';
@@ -1499,15 +1504,13 @@ function configurePhone(modal: Pane): void {
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
   live.addEventListener('change', () => { void track(apply(live.checked, false, true)); });
-  // One save at a time, so that a failed one restores the saved choice.
-  let choosing = false;
+  // One save at a time; a failed one shows the saved choice again.
   once.addEventListener('change', () => { void track((async () => {
-    if (choosing) { update(); return; }
-    const previous = state.phoneOnce;
-    choosing = true; state.phoneOnce = once.checked; problem = ''; update();
-    try { await persist(); }
-    catch (error) { state.phoneOnce = previous; problem = ipcMessage(error); update(); }
-    finally { choosing = false; }
+    if (choice !== undefined) { update(); return; }
+    choice = once.checked; problem = ''; update();
+    try { await persist(false, undefined, undefined, choice); }
+    catch (error) { problem = ipcMessage(error); }
+    finally { choice = undefined; update(); }
   })()); });
   const how = el('ul', undefined, 'settings-list');
   const access = el('li', 'Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).');

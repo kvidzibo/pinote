@@ -257,6 +257,23 @@ if (operation !== 'kitty') {
   await single.pane.getByLabel('Turn off after receiving').click();
   await single.pane.getByText('On · switches off after receiving tasks or 10 minutes',{exact:false}).waitFor();
   await page.screenshot({path:join(root,'phone-once.png')});
+  // A failed change keeps the saved choice, even when another settings save is queued behind it.
+  await app.evaluate(({ipcMain}) => {
+    const original = ipcMain._invokeHandlers.get('save-state'); let held = false;
+    globalThis.__stateSaves = 0;
+    ipcMain.removeHandler('save-state'); ipcMain.handle('save-state', async (...args) => {
+      if (held) { await original(...args); globalThis.__stateSaves++; return; }
+      held = true; await new Promise(done => { globalThis.__failSave = done; }); throw new Error('Choice not saved');
+    });
+  });
+  await single.pane.getByLabel('Turn off after receiving').click();
+  for (let i=0; !await app.evaluate(() => !!globalThis.__failSave); i++) { assert.ok(i < 100, 'The choice was not saved'); await new Promise(r=>setTimeout(r,50)); }
+  await page.getByRole('tab',{name:'Phone',exact:true}).press('ArrowUp'); await page.getByRole('tab',{name:'Phone',exact:true}).click();
+  await new Promise(r=>setTimeout(r,400));
+  await app.evaluate(() => globalThis.__failSave());
+  for (let i=0; !await app.evaluate(() => globalThis.__stateSaves); i++) { assert.ok(i < 100, 'The queued save did not run'); await new Promise(r=>setTimeout(r,50)); }
+  assert.equal((await page.evaluate(() => window.pinote.loadState())).phoneOnce, true);
+  assert.equal(await single.pane.getByLabel('Turn off after receiving').isChecked(), true);
   assert.deepEqual(await poll(),{ok:true});
   await shows(true);
   const once = {op:'transfer',batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a11',tasks:[{id:71,text:'Sent once',tag:null,state:'open'}]};
