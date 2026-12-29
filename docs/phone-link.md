@@ -34,8 +34,9 @@ The phone side is [Pinote for Android](android.md).
 5. The link switches off when you turn it off, when Electron closes or
    after 10 minutes without a request unless **Live tasks** is on. To allow one
    transfer at a time, turn on **Turn off after receiving**: the link then
-   switches off once tasks from the phone are saved. It stays on while a
-   **Send to Phone** is waiting or **Live tasks** is on. The choice is
+   switches off a few seconds after tasks from the phone are saved, and
+   refuses other transfers until then. It stays on while a **Send to Phone**
+   is waiting or **Live tasks** is on. The choice is
    remembered; the phone stays paired. **New code** replaces the
    key and port. Forget the old entry on Android and scan the new code.
 

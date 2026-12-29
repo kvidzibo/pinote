@@ -262,7 +262,11 @@ if (operation !== 'kitty') {
   await page.screenshot({path:join(root,'phone-once.png')});
   assert.deepEqual(await poll(),{ok:true});
   await shows(true);
-  assert.deepEqual(await phone(pairing,{op:'transfer',batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a11',tasks:[{id:71,text:'Sent once',tag:null,state:'open'}]}),{ok:true});
+  const once = {op:'transfer',batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a11',tasks:[{id:71,text:'Sent once',tag:null,state:'open'}]};
+  assert.deepEqual(await phone(pairing,once),{ok:true});
+  // A lost reply can be asked for again, but no other batch is taken.
+  assert.deepEqual(await phone(pairing,once),{ok:true});
+  assert.match((await phone(pairing,{...once,batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a12'})).error,/one transfer at a time/);
   await shows(false);
   await assert.rejects(poll());
   // Close the arrival report, then Settings.
