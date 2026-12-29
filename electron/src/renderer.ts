@@ -238,6 +238,14 @@ function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
   else iconOnly(badge);
   return badge;
 }
+/** A task's tag. Clicking it opens the tag picker. */
+function taskTagButton(task: Task, name: string, style?: TaskRowStyle): HTMLButtonElement {
+  const badge = button(null, `Change tag: ${name}`, () => tagsMenu('task', task), actionBlocked(task, 'tag'));
+  const label = tagBadge(name, style);
+  badge.classList.add(...label.classList); badge.setAttribute('aria-haspopup', 'dialog');
+  badge.append(...label.childNodes);
+  return badge;
+}
 function textButton(text: string, action: () => unknown): HTMLButtonElement {
   const b = button('save', text, action); b.replaceChildren(document.createTextNode(text)); return b;
 }
@@ -1764,7 +1772,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
-      const label = taskRowLabel(task, id, preferences, !!sample);
+      const label = id === 'task-tag' && task.tag && !sample ? taskTagButton(task, task.tag, rowStyle(preferences, id)) : taskRowLabel(task, id, preferences, !!sample);
       if (!label) continue;
       node = label;
     }
@@ -2464,7 +2472,7 @@ function openReview(initial: Task, trigger: string): void {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
       header.querySelector('.badge')?.remove();
-      if (task.tag) tools.before(tagBadge(task.tag));
+      if (task.tag) tools.before(taskTagButton(task, task.tag));
       editText.disabled = task.agent_status === 'complete';
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink, openFile,
@@ -2634,10 +2642,12 @@ function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
 // A sibling can start or stop without changing this task. Keep its row, focus and open actions.
 function updateTagProgress(row: HTMLElement, name: string, progress: number): void {
   const badge = row.querySelector<HTMLElement>('.badge');
-  const title = progress ? `${name}: ${progress} in progress` : name;
-  if (!badge || badge.getAttribute('aria-label') === title) return;
+  if (!badge) return;
+  const control = badge instanceof HTMLButtonElement;
+  const title = (control ? 'Change tag: ' : '') + name + (progress ? `: ${progress} in progress` : '');
+  if (badge.getAttribute('aria-label') === title) return;
   badge.title = title;
-  badge.setAttribute('role', 'img');
+  if (!control) badge.setAttribute('role', 'img');
   badge.setAttribute('aria-label', title);
   badge.querySelector('.tag-progress')?.remove();
   if (progress) badge.append(el('span', String(progress), 'tag-progress'));
@@ -2850,8 +2860,8 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   marked.delete(task.id);
   return true;
 }
-/** Keeps focus in a task's row while its state changes: the returned function brings it back to the redrawn row. */
-function holdRowFocus(id: number, action: Transition): () => void {
+/** Keeps focus in a task's row while its state or tag changes: the returned function brings it back to the redrawn row. */
+function holdRowFocus(id: number, action?: Transition): () => void {
   const focused = document.activeElement, row = rowNodes.get(id);
   if (!row?.contains(focused)) return () => {};
   const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '';
@@ -4378,7 +4388,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       filterTags(shown.includes(name) ? shown.filter(t => t !== name) : [...shown, name]); draw();
     } else if (mode === 'creation') { creationTag = name || null; saveSoon(); renderToolbar(); menu.close(); composer.focus(); }
     else if (selectTag) { if (await selectTag(name || null)) { menu.close(); await refresh(); } }
-    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); await refresh(); } }
+    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); const restoreFocus = holdRowFocus(task.id); await refresh(); restoreFocus(); } }
   };
   let lastDraw = '';
   function draw(): void {
