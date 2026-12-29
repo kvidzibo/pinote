@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
-import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { access, chmod, constants, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -603,6 +603,7 @@ async function boot() {
   // Task chains: only the main process starts the next tasks, since a hidden page does not poll. The backend marks each one
   // started before it opens Kitty. Tasks that became ready while Pinote was closed or in recovery start here later.
   const chainNotes = notesVersion(database);
+  const localDatabase = database + '.local.db', localNotes = notesVersion(localDatabase);
   let chainWork = false, chainRetry = 0;
   // A read can meet another client's exclusive lock: the next tick tries again.
   const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
@@ -720,6 +721,12 @@ async function boot() {
     },
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request); },
+    // Changes after another process commits to either database; undefined means it cannot tell.
+    'data-version': () => {
+      const notes = chainNotes.read(), local = existsSync(localDatabase) ? localNotes.read() : 'none';
+      if (notes !== undefined && local !== undefined) return `${notes} ${local}`;
+      failures.log(`Cannot check ${notes === undefined ? 'the task database' : 'local agent data'} for changes; the list is refreshed without the check.`);
+    },
     'load-state': () => structuredClone(state),
     'acknowledge-warning': async () => {
       if (readonly) return false;

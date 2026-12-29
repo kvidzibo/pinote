@@ -486,6 +486,8 @@ export type PinoteApi = BackendApi & {
   /** Saved watcher display data matching the current PRs and legacy PR text. */
   reviewPRs(id: number, prs: string, legacy: string): Promise<ReviewPR[]>;
   popupMenu(request: MenuRequest): Promise<MenuAction | null>;
+  /** Differs after another process changed the databases; undefined when that cannot be told. */
+  dataVersion(): Promise<string | undefined>;
   loadState(): Promise<UIState>; saveState(state: UIState): Promise<void>; acknowledgeWarning(): Promise<boolean>;
   watcherSettings(): Promise<WatcherSettings>; chooseWatcher(): Promise<Watcher | null>;
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
