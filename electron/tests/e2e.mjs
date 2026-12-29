@@ -2564,13 +2564,14 @@ try {
   await page.locator(`[data-id="${hiddenBySearch.id}"]`).waitFor({state:'detached'});
   // Filter and search do what was typed.
   {
-    for (const name of ['infra','infra-later']) call('create_tag',{name});
+    for (const name of ['infra','infra-later']) call('create_tag',{name,folder:null});
     const infra = call('add',{text:'Rotate the certificates\nFirst line\nAsk before the zebra gateway restarts',tag:'infra'}).id;
     const later = call('add',{text:'Zebra cleanup',tag:'infra-later'}).id;
     const shown = () => page.locator('#checklist .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)).sort((a,b)=>a-b));
     const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await page.waitForTimeout(50); } assert.fail(text); };
     const row = id => page.locator(`#checklist [data-id="${id}"]`), bar = page.locator('.filter-bar > span');
     await row(infra).waitFor(); await row(later).waitFor();
+    if (await bar.isVisible()) await page.getByRole('button',{name:'Show all tasks',exact:true}).click();
     const all = await shown(), others = call('snapshot',{view:'active'}).notes.filter(note=>note.state==='in_progress').map(note=>note.id);
     await page.getByRole('button',{name:/^Filter by tag:/}).click();
     const box = page.getByRole('group',{name:'Tag filters',exact:true}).getByRole('checkbox',{name:/^infra:/});
