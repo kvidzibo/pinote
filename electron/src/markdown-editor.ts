@@ -341,6 +341,16 @@ export class MarkdownEditor {
     const current = new Set(imageHashes(this.value)), released = [...this.images].some(hash => !current.has(hash));
     this.images = current; return released;
   }
+  /** Whether a pointer event is beside or below the text and images, not on them. */
+  isBlankAt({ clientX: x, clientY: y }: MouseEvent): boolean {
+    if (!this.value) return true; // The placeholder is not text.
+    return ![...this.dom.querySelectorAll('.cm-line')].some(line => {
+      const range = document.createRange(); range.selectNodeContents(line);
+      // Text boxes are shorter than their line; count the space between lines as text.
+      return [...range.getClientRects()].some(box => x >= box.left && x <= box.right
+        && Math.abs(y - (box.top + box.bottom) / 2) <= Math.max(box.height, this.view.defaultLineHeight) / 2);
+    });
+  }
   private destroyed = false;
   setText(text: string): void {
     // Loading or clearing a saved draft is not user input and must not queue an

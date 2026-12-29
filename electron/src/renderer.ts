@@ -686,6 +686,13 @@ addStartControl.addEventListener('contextmenu', e => {
   if (addStartControl.disabled || closing) return;
   toggleEnterStarts();
 });
+// On text, a double click still selects the word.
+composer.addEventListener('dblclick', e => {
+  if (e.button !== 0 || addStartControl.disabled || closing || !composerEditor.isBlankAt(e)) return;
+  // Beside text the editor selected the nearest word; typing must not replace it.
+  composerEditor.view.dispatch({ selection: { anchor: composerEditor.view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+  toggleEnterStarts();
+});
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
 const phoneIcon = { src: customIconUrl('smartphone') };
@@ -815,7 +822,7 @@ function renderToolbar(): void {
   addStartControl.disabled = readonly || adding || !!blocked;
   addStartControl.setAttribute('aria-pressed', String(enterStarts()));
   addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
-    : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click to make Enter do this'}`;
+    : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click, or double-click blank space in the editor, to make Enter do this'}`;
   $('composer').classList.toggle('enter-starts', enterStarts());
   composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
   phoneControl.disabled = readonly && !phoneEnabled;
@@ -1272,7 +1279,7 @@ function configurePi(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty switches this too.'),
+    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty or double-clicking blank space in the editor switches this too.'),
     settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')),
   settingSection('Autostart',
     settingRow('When', autostart, endings, endingsHint),
