@@ -54,7 +54,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 | `docs/**`, `eval/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
-[`macos`](#macos) runs only on pushes to `main` that affect `electron`, in a
+[`macos`](#macos) is paused; when enabled, it runs only on pushes to `main` that affect `electron`, in a
 separate run of `tests.yml` so neither publisher waits for a Mac. The launch
 benchmark and comment are [opt-in](#launch-time) on PRs only.
 
@@ -77,7 +77,7 @@ When changing CI:
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Tests in two shards per Node version; type check and package dry-run once on Node 24 |
 | `electron` | 24 | E2E split between 1280×900 and 800×600 |
-| `macos` | 24 | [Backend unit tests and two smoke tests](#macos) on affected pushes to `main` only |
+| `macos` ([paused](#macos)) | 24 | [Backend unit tests and two smoke tests](#macos) on affected pushes to `main` only |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
