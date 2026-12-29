@@ -88,8 +88,10 @@ checks the working tree; `live` uses commits, so commit first. An interrupted ru
 resumes with the same command. Requests use your Pi settings. To keep them from
 changing during a run, set `PI_CODING_AGENT_DIR` to a copy.
 
-Models on your own computer or network are not supported: Pinote asks them
-without Pi, so no cost or thinking level is recorded.
+A model on your own computer or network must already be loaded in llama.cpp. Name
+it with `:off`, as Pinote turns its thinking off, and use `--parallel 1` if the
+server has one slot. It counts as free and cannot be the judge. Pinote asks at
+temperature 0, so repeats are nearly identical.
 
 | Option | Default |
 |---|---|
@@ -97,6 +99,7 @@ without Pi, so no cost or thinking level is recorded.
 | `--old`, `--new` | `origin/main`, `HEAD`: commits to take the prompt and code from |
 | `--variants` | `new`. Use `old,new` to compare two prompts on the same cases |
 | `--cases`, `--reps` | All, 3 |
+| `--parallel` | 2 cases at a time |
 | `--set` | `tuning`. Also `held-out` or `all` |
 | `--judge` | `openai-codex/gpt-6.1-terra:medium`. With `none`, judge by hand: put `{"badChecks": [], "wrongOutcome": null}` with any quotes in `judge.json` beside each `run.json`, then `score` |
 | `--local` | Off. Adds `summaries.local.json` |
