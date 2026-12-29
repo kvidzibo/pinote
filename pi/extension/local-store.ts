@@ -40,7 +40,7 @@ function dead(pid: number, identity: unknown) {
 function lastEntry(file: string, from: number, before: number) {
   const fd = openSync(file, 'r');
   // Pi adds queued messages to a run within milliseconds. Later ones are from someone who reopened the session.
-  let end: number | undefined, added: number | undefined;
+  let end: number | undefined, added: number | undefined, later: number | undefined;
   const reopened = (at: number) => added !== undefined && added - at > 1000;
   try {
     let rest = Buffer.alloc(0);
@@ -53,13 +53,14 @@ function lastEntry(file: string, from: number, before: number) {
       for (const line of text.toString('utf8', cut + 1).split('\n').reverse()) {
         let entry;
         try { entry = JSON.parse(line); }
-        catch { if (line.trim()) end = added = undefined; continue; } // Cut off by the crash: the rest came later.
+        catch { if (line.trim()) added = later; continue; } // Cut off by a crash, perhaps with a message added to it.
         const at = Date.parse(entry?.timestamp);
         if (at < from) return reopened(from) ? undefined : end;
         // Reopening also adds entries of other types. Pinote's own context can come at any time, as after compaction.
         if (entry?.type !== 'message' && entry?.type !== 'custom_message' || entry.customType === 'pinote-context' || !(at < before)) continue;
         if (end === undefined || reopened(at)) end = at;
         added = ['assistant', 'toolResult'].includes(entry.message?.role) ? undefined : at;
+        later = at;
       }
     }
     return reopened(from) ? undefined : end;

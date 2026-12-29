@@ -467,7 +467,7 @@ test('work cut off by a crash keeps its time, marks the cost partial and can be 
 
   // A request saved as the run started is work, even without a reply.
   const asking = join(root, 'asking.jsonl'), third = store.add('Third');
-  writeFileSync(asking, entry(1000, 'message', { role: 'user', content: 'Go on' }));
+  writeFileSync(asking, entry(500, 'message', says('Before', 'toolUse')) + '{"type":"mess\n' + entry(1000, 'message', { role: 'user', content: 'Go on' }));
   LocalStore.recordRun(paths.database, { ...run, id: 'asking', task: Number(third), file: asking, started: 1000 }); crash('asking');
   for (let read = 0; read < 2; read++)
     assert.deepEqual((await work())[String(third)], { worked: 0, running: [], finished: 1000, usd: null, partial: true, pending: true });
