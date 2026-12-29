@@ -949,6 +949,12 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .archive-row .badge { flex-shrink: 0; }
 .archive-row .aux-heading { flex-wrap: wrap; }
 .archive-row .task-title { flex: 1 1 14ch; min-width: min(14ch, 100%); }
+.aux-list .archive-row :is(.aux-heading, .task-title) { cursor: pointer; }
+@media (width < 380px) { .archive-time { display: none; } }
+.archive-older { display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: #bac4d3; font-size: 11px; }
+.archive-older[hidden] { display: none; }
+.archive-older button, button.archive-more { border: 1px solid #66758b; padding: 3px 9px; font-size: 11px; }
+.archive-more { display: block; margin: 8px auto; }
 .archive-row mark { background: #6a5524; color: inherit; border-radius: 2px; }
 .archive-state { width: 16px; height: 16px; flex: none; }
 .archive-time { color: #bac4d3; font-size: 11px; white-space: nowrap; flex: none; }
@@ -974,6 +980,7 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .clipped > mark { flex: 0 0 auto; max-width: 80%; }
 .clipped > :last-child { flex: 1 1 0; min-width: 0; }
 .archive-earlier { flex: none; color: #ffd18a; }
+.archive-from { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archive-field { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .archive-field .field-chips { margin: 0; }
 .archive-field li { padding: 0 6px; border-radius: 5px; }
