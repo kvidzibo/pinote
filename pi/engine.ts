@@ -562,8 +562,10 @@ async function selectedWithAdditions(state: State, signal: AbortSignal): Promise
   const { value } = readConfigDocument(), additions = parseTaskAdditions(value);
   // Not parseAutostart: invalid autostart settings must not hide the task.
   const { commandOnStart, commandPrefix = '/' } = value;
-  const add = (text: string) => addToTask(text, additions, commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined);
+  const add = (text: string, parts = additions) => addToTask(text, parts, commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined);
   let task = await selected(state, signal);
+  // A task that is only the command this session ran: additions would change the command.
+  if (task && state.launchCommandHash === launchCommandHash(task) && !launchDescription(task.text).includes('\n')) return task;
   // Twice: an edit made meanwhile is kept and gets the additions too.
   for (let attempt = 1; task && attempt <= 2; attempt++) {
     const text = add(task.text);
@@ -577,9 +579,12 @@ async function selectedWithAdditions(state: State, signal: AbortSignal): Promise
     }
     task = await selected(state, signal);
   }
-  if (!task || add(task.text) === task.text) return task;
+  if (!task) return null;
+  const { text } = task;
+  const missing = [{ ...additions, append: '' }, { ...additions, prepend: '' }].filter(part => add(text, part) !== text).map(part => part.prepend || part.append);
+  if (!missing.length) return task;
   // First, as truncation cuts the end and the saved task lacks them.
-  return { ...task, text: `${[additions.prepend, additions.append].filter(Boolean).join('\n\n')}\n\n${task.text}` };
+  return { ...task, text: [...missing, text].join('\n\n') };
 }
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {

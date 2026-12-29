@@ -12,7 +12,7 @@ import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } fro
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
-import { withoutAppended } from './task-additions.ts';
+import { endsWithAddition, withoutAppended } from './task-additions.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
@@ -444,11 +444,9 @@ export default function pinote(pi: ExtensionAPI): void {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
             if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
             const text = launchDescription(task.text);
-            const own = withoutAppended(text, settings.taskAdditions), lastLine = (value: string) => value.slice(value.lastIndexOf('\n') + 1);
-            // Text Pinote appended is never a command.
-            command = lastLine(own) === lastLine(text) ? launchCommand(pi, own, settings.commandPrefix) : undefined;
+            command = endsWithAddition(text, settings.taskAdditions) ? undefined : launchCommand(pi, text, settings.commandPrefix);
             // Selecting hides only a command that will run.
-            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, own);
+            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, withoutAppended(text, settings.taskAdditions, settings.commandPrefix));
             if (matched) command = undefined;
           }
         }
@@ -471,7 +469,7 @@ export default function pinote(pi: ExtensionAPI): void {
               if (settings && !(startCommand && before('start-command', 'autostart')) && canAutostart(settings)) {
                 // Read last: a failed read drops the view, and only the draft and the card depend on it.
                 const task = matched || settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
-                if (matched || autostarts(settings, typeof task?.text === 'string' ? withoutAppended(launchDescription(task.text), settings.taskAdditions) : undefined))
+                if (matched || autostarts(settings, typeof task?.text === 'string' ? withoutAppended(launchDescription(task.text), settings.taskAdditions, settings.commandOnStart ? settings.commandPrefix : undefined) : undefined))
                   autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
               }
               if (autostart === undefined && startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };
