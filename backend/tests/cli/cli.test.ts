@@ -125,21 +125,21 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.98.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.99.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
   assert.equal(removed.status, 2);
   assert.match(removed.stderr, /use pinote agent create/);
   f.ok('--help');
-  for (const args of [['show', '1'], ['agent', 'show', '1'], ['agent', 'show']]) {
+  for (const args of [['agent', 'show', '1'], ['agent', 'show']]) {
     const read = f.cli(...args);
     assert.equal(read.status, 2);
-    assert.match(read.stderr, /to read a task use agent get ID or show ID --json/);
+    assert.match(read.stderr, /to read a task use show ID or agent get ID/);
   }
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);
-  for(const args of [['done','0'],['show','1'],['show','--json'],['list','--agent-status','unknown'],['show','unexpected'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
+  for(const args of [['done','0'],['show','--json'],['list','--agent-status','unknown'],['show','unexpected'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','create','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
   const malformed=join(f.root,'malformed.md'); writeFileSync(malformed,'- [ ] \n');
   assert.equal(f.cli('--no-notify','import',malformed).status,1);
@@ -155,6 +155,24 @@ test('help/version/invalid input are side effect free',t=>{
     assert.equal(db.prepare('SELECT state FROM notes WHERE id=1').get()!.state,'scheduled');
     assert.equal(db.prepare('SELECT count(*) AS n FROM events').get()!.n,before);
   } finally {db.close();}
+});
+test('show ID reads one note without the reminder, and list filters by tag', t => {
+  const f = fixture(t);
+  f.ok('--no-notify', 'add', '--tag', 'Work', 'First');
+  f.ok('--no-notify', 'add', '--tag', 'Home', 'Second');
+  f.ok('--no-notify', 'add', '--tag', 'Work', 'Third');
+  f.ok('--no-notify', 'done', '3');
+  assert.equal(f.ok('show', '1'), f.ok('agent', 'get', '1'));
+  assert.equal(existsSync(f.capture), false);
+  const missing = f.cli('show', '9');
+  assert.equal(missing.status, 1);
+  assert.match(JSON.parse(missing.stdout).error, /No note with ID 9/);
+  const ids = (...args: string[]) => JSON.parse(f.ok('list', '--json', ...args)).map((note: { id: number }) => note.id);
+  assert.equal(f.ok('list', '--tag', 'work'), '1. First\n');
+  assert.deepEqual(ids('--tag=Work'), [1]);
+  assert.deepEqual(ids('--tag=Work', '--all').sort(), [1, 3]);
+  assert.deepEqual(ids('--tag=Unknown'), []);
+  assert.equal(f.cli('list', '--tag', ' ').status, 1);
 });
 test('Markdown import with or without a UTF-8 BOM imports tagged children and the final bullet once', t => {
   const markdown = '- Work\r\n  - [ ] first\r\n  - [~] next\r\n- [x] last\r\n';

@@ -89,7 +89,7 @@ export function arguments_(input: string[]): Arguments {
     if (['-h', '--help'].includes(argv[0])) { args.help = true; return args; }
     args.agent_action = argv.shift();
     if (args.agent_action === 'add') throw new ArgumentError('agent add was removed; use pinote agent create instead');
-    if (args.agent_action === 'show') throw new ArgumentError('agent show does not exist; to read a task use agent get ID or show ID --json');
+    if (args.agent_action === 'show') throw new ArgumentError('agent show does not exist; to read a task use show ID or agent get ID');
     if (!args.agent_action || !AGENT_MUTATIONS.has(args.agent_action) && !['get', 'selected', 'tags', 'open', 'image'].includes(args.agent_action)) throw new ArgumentError('the following arguments are required: agent_action');
   }
   if (args.command === 'chain' && !['-h', '--help'].includes(argv[0])) {
@@ -108,7 +108,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'add' || args.agent_action === 'create') { allowed.add('--checked'); allowValue('--after'); }
   if (args.command === 'add') allowValue('--tag', '--image', '--file');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
-  if (args.command === 'list') allowValue('--agent-status');
+  if (args.command === 'list') allowValue('--agent-status', '--tag');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
   if (args.command === 'message') {
     allowed.add('--clarify');
@@ -200,6 +200,8 @@ export function arguments_(input: string[]): Arguments {
     return args;
   }
   if (['done', 'start', 'rm', 'restore', 'history', 'schedule'].includes(args.command)) { count = args.command === 'schedule' ? 2 : 1; optional = args.command === 'history'; }
+  // An ID asks to read that note; without one, show reopens the reminder.
+  if (args.command === 'show' && positionals.length) args.json = true;
   if (args.command === 'import' || args.command === 'kitty' || args.command === 'show' && args.json) count = 1;
   if (args.command === 'response') count = 1;
   if (args.command === 'message') {
@@ -245,7 +247,6 @@ export function arguments_(input: string[]): Arguments {
     }
     if (action === 'tag' && (args.clear ? args.tag !== undefined : args.tag === undefined)) throw new ArgumentError('one of the arguments --tag --clear is required (and mutually exclusive)');
   }
-  if (args.command === 'show' && !args.json && positionals.length) throw new ArgumentError('show takes an ID only with --json; to read a task use agent get ID or show ID --json');
   if (positionals.length > count) throw new ArgumentError(`unrecognized arguments: ${positionals.slice(count).join(' ')}`);
   if (positionals.length < count && !optional) throw new ArgumentError(`the following arguments are required: ${args.command === 'import' ? 'path' : args.agent_action === 'image' ? 'hash' : positionals.length ? 'when' : 'id'}`);
   if (args.command === 'import') args.path = positionals[0];
@@ -304,7 +305,7 @@ function validateCommand(args: Arguments): void {
   if (args.command === 'message') validate_text(args.message!);
   if (args.command === 'schedule' && parse_reminder_time(args.when!) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   if (args.command === 'add' || args.agent_action === 'create') args.pi_session_id ??= checkedEnv('PI_SESSION_ID') || undefined;
-  if (args.command === 'add' && args.tag !== undefined) explicitTag(args.tag);
+  if (['add', 'list'].includes(args.command) && args.tag !== undefined) explicitTag(args.tag);
   if (args.command !== 'agent') return;
   validatePiSession(args.pi_session_id);
   if (args.cwd !== undefined) {
@@ -673,6 +674,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           break;
         case 'list': {
           let notes = store.notes({ all_states: args.all });
+          if (args.tag !== undefined) { const tag = store.saved_tag(explicitTag(args.tag)); notes = notes.filter(note => note.tag === tag); }
           if (args.agent_status) notes = notes.filter(note => (note.agent_status ?? 'none') === args.agent_status);
           if (args.json) print(jsonStringify(notes.map(({ id, text, state, tag, agent_status, agent_origin }) => ({
             id, text, state, tag, agent_status: agent_status ?? undefined, agent_origin: agent_origin ?? undefined,
@@ -724,7 +726,7 @@ function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
     add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --after  link the note into the chain step after these tasks; starts a chain if they have none\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --file  attach a Markdown (.md) file (UTF-8 text, max 1 MiB); repeat for up to 10\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
-    list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
+    list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --tag TAG  only notes with this tag\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
     rm: 'archive a note without erasing history\n  id  positive note ID',
     restore: 'return an archived/scheduled note to active, or clear progress\n  id  positive note ID',
@@ -735,7 +737,7 @@ function help(args: Arguments): string {
     response: 'read local Pi worker events (JSON)\n  ID --json',
     message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT [--reply-to WORKER_EVENT --expected-updated-at REVISION [--clarify | --pr-event EVENT]]\n  --clarify  withdraw a saved PR report and ask the idle worker for verification; resubmit after checking\n  --pr-event  address a current failure, conflict or actionable PR feedback',
     kitty: 'launch Pi in the task tag folder (JSON)\n  ID [--expected-updated-at REVISION] [--json]\n  ID --dispatch --expected-updated-at REVISION  claim an assigned task in Pi and start once\n  Exit 3: uncertain launch. Check Kitty before retrying.',
-    show: 'show or reopen the desktop reminder\n  show ID --json  read one task without refreshing the desktop', import: 'import a Markdown file once, without changing it\n  path  Markdown file',
+    show: 'show or reopen the desktop reminder\n  show ID  read one note as JSON, like agent get ID, without refreshing the desktop', import: 'import a Markdown file once, without changing it\n  path  Markdown file',
     export: 'write active notes as Markdown to stdout\n  --all  include active/in-progress/done notes',
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
