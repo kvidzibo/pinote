@@ -89,8 +89,9 @@ resumes with the same command. Requests use your Pi settings. To keep them from
 changing during a run, set `PI_CODING_AGENT_DIR` to a copy.
 
 A model on your own computer or network must already be loaded in llama.cpp. Name
-it with `:off`, as Pinote turns its thinking off, and use `--parallel 1` if the
-server has one slot. It counts as free and cannot be the judge. Pinote asks at
+it with `:off`, as Pinote turns its thinking off, and use `--parallel 1` with
+a single model and variant if the server has one slot, as all settings are asked
+about a case at once. The run stops after 10 requests that find it not loaded. It counts as free and cannot be the judge. Pinote asks at
 temperature 0, so repeats are nearly identical.
 
 | Option | Default |
