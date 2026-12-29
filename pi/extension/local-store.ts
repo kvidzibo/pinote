@@ -328,6 +328,15 @@ export class LocalStore {
     } finally { db.close(); }
   }
 
+  /** When each assigned agent was launched. */
+  static launches(database: string): { task: number; started: number }[] {
+    const path = LocalStore.path(database, false);
+    if (!path) return [];
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try { return db.prepare('SELECT task_id,started FROM executions').all().map(row => ({ task: Number(row.task_id), started: Number(row.started) })); }
+    finally { db.close(); }
+  }
+
   static commandRuns(database: string): RecordedCommand[] {
     const path = LocalStore.path(database, false);
     if (!path) return [];

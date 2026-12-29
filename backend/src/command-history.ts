@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getAgentDir } from '../../pi/config-path.js';
 import { LocalStore } from '../../pi/extension/local-store.ts';
-import { launchDescription } from '../../pi/extension/task-images.ts';
 import { Store } from './store.ts';
 
 export type CommandRun = { id: number; title: string; state: string; command: string; args: string; tag: string | null; started: number;
@@ -21,10 +20,12 @@ function commandPrefix() {
   } catch { /* No settings yet, or unreadable ones. */ }
   return '/';
 }
-/** The command on a task's last line, as the start of a task in Pi reads it. */
+/** Links the CLI adds after the text. Pi parses the Markdown for this; its parser is no backend dependency. */
+const previews = /(?:\n\n!\[[^\[\]\\\n]+\]\(pinote:sha256-[0-9a-f]{64} "pinote:preview"\))+$/;
+/** The command on a task's last line, as Pi's launchCommand reads it. */
 function lastLineCommand(text: string, prefix: string) {
-  const line = text.slice(text.lastIndexOf('\n') + 1);
-  if (!line.startsWith(prefix) || line.length > 4000) return;
+  const body = text.replace(previews, ''), line = body.slice(body.lastIndexOf('\n') + 1);
+  if (!line.startsWith(prefix) || line.length > 4000 || /[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) return;
   const [, command, args = ''] = /^((?:skill:)?[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127})(?:\s+(.*))?$/u.exec(line.slice(prefix.length)) ?? [];
   return command === undefined ? undefined : { command, args: args.trim() };
 }
@@ -50,14 +51,21 @@ export function commandHistory(store: Store, database: string): CommandHistory {
   for (const { task, command, args, started, queued, finished, usd } of recorded)
     add(task, tagAt(task, started)?.tag, { command, args, started, kind: queued ? 'queued' : 'run', ...(finished === undefined ? {} : { finished }), usd });
 
-  const prefix = commandPrefix(), workers = LocalStore.provenance(database)?.workers;
+  const prefix = commandPrefix(), launches = LocalStore.launches(database), estimates = [];
+  // Work an agent resumes after feedback starts from in_progress.
   for (const event of store.query(`SELECT e.note_id,e.occurred_at,e.tag,t.value AS text FROM events e JOIN text_versions t ON t.id=e.text_id
-    WHERE e.action='start'`)) {
-    const task = Number(event.note_id), started = Date.parse(event.occurred_at), found = lastLineCommand(launchDescription(event.text), prefix);
-    if (!found || Number.isNaN(started) || since !== null && started >= since || notes.get(task)?.agent_status || workers?.has(task)) continue;
-    // The first recorded command starts a moment after its task does.
-    if (recorded.some(run => run.task === task && run.command === found.command && run.started - started < 300_000)) continue;
-    add(task, event.tag, { ...found, started, kind: 'estimated', usd: null });
+    WHERE e.action='start' AND e.previous_state IS NOT 'in_progress' ORDER BY e.id`)) {
+    const task = Number(event.note_id), started = Date.parse(event.occurred_at), found = lastLineCommand(event.text, prefix);
+    if (!found || Number.isNaN(started) || since !== null && started >= since) continue;
+    // A launched agent starts its task within two minutes, and no command is sent.
+    if (launches.some(launch => launch.task === task && Math.abs(launch.started - started) < 120_000)) continue;
+    estimates.push({ task, tag: event.tag as string | null, started, ...found });
   }
+  // The first recorded command starts a moment after its task does: that start is not another run.
+  for (const run of recorded) {
+    const own = estimates.findLastIndex(start => start.task === run.task && start.started <= run.started);
+    if (own >= 0 && run.started - estimates[own].started < 300_000 && estimates[own].command === run.command && estimates[own].args === run.args) estimates.splice(own, 1);
+  }
+  for (const { task, tag, ...start } of estimates) add(task, tag, { ...start, kind: 'estimated', usd: null });
   return { since, runs: runs.sort((a, b) => b.started - a.started) };
 }

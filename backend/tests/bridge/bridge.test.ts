@@ -930,6 +930,11 @@ test('command history keeps the tag at the start, follows renamed tags and estim
   const old = s.add('Audit all\n/audit --cl src', { tag: 'web' }), plain = s.add('No command', { tag: 'web' }), idle = s.add('Not started\n/audit', { tag: 'web' });
   s.transition(old, 'start'); s.transition(plain, 'start');
   const history = async () => (await call('command_history', {})) as { since: number | null; runs: any[] };
+  for (const [text, commands] of [['Unsafe\n/audit \u202eargument', 0], [`Preview\n/audit\n\n![Draft](pinote:sha256-${'a'.repeat(64)} "pinote:preview")`, 1]] as const) {
+    const id = s.add(text); s.transition(id, 'start');
+    assert.equal((await history()).runs.filter(run => run.id === Number(id)).length, commands, text);
+    s.connection.prepare("DELETE FROM events WHERE note_id=? AND action='start'").run(id);
+  }
   s.transition(plain, 'reset'); s.edit(plain, 'No command\n/review', { expected_updated_at: s.get(plain).updated_at }); s.transition(plain, 'start');
   assert.deepEqual((await history()).runs.map(run => [run.id, run.command]), [[Number(plain), 'review'], [Number(old), 'audit']], 'Every start counts');
   s.connection.prepare("DELETE FROM events WHERE note_id=? AND action='start'").run(plain);
