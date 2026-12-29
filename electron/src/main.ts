@@ -744,6 +744,9 @@ async function boot() {
     'load-state': () => structuredClone(state),
     'acknowledge-warning': async () => {
       if (readonly) return false;
+      // A write still in flight keeps its journal, and its outcome may need its own check.
+      const seen = state.warning; await tasks;
+      if (state.warning !== seen) return false;
       uncertain = false; state.warning = ''; await persist();
       log('Uncertain operation acknowledged by the user; writes enabled.'); return true;
     },

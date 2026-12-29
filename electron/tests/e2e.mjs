@@ -3221,6 +3221,7 @@ try {
   const openBounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
   await setBounds({...openBounds,width:300,height:180});
   assert.ok(await reopened.locator('#notice').evaluate(n=>n.scrollHeight<=n.clientHeight),'A short window must not cut off the warning');
+  assert.ok(await reopened.locator('#checklist').evaluate(n=>n.offsetHeight>=100),'Tasks to check must stay reachable in a short window');
   await reopened.screenshot({path:join(root,'recovery-short.png')});
   await setBounds(openBounds);
   // Recovery keeps copy, export and private editing available, but disables all write actions.

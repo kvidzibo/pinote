@@ -24,6 +24,7 @@ textarea { resize: none; line-height: 1.5; }
 /* The lock warning is never cut off: a window too short for it scrolls. Over a dialog it keeps its limit. */
 body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 #app:has(#notice.locked:not([hidden])) { overflow-y: auto; }
+#app:has(#notice.locked:not([hidden])) #checklist { min-height: 100px; }
 #checklist { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; gap: 4px; }
 .task-list { min-height: 0; overflow: auto; scrollbar-gutter: stable; flex: 1 1 0; padding-right: 3px; }
 .pinned { border-top: 1px solid #4b5563; flex: 0 1 auto; max-height: 100%; }
