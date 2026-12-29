@@ -464,6 +464,14 @@ test('work cut off by a crash keeps its time, marks the cost partial and can be 
     { from: 'agent', text: '(Cut off before the agent wrote anything.)', interrupted: true }]);
 
 
+  // The run died before its first message, and the session went on without a task.
+  const unsaved = join(root, 'unsaved.jsonl');
+  writeFileSync(unsaved, entry(1000, 'message', says('', 'toolUse')) + entry(70_000, 'message', { role: 'user', content: 'Private' }) + entry(71_000, 'message', says('Private', 'stop')));
+  LocalStore.recordRun(paths.database, { ...run, id: 'unsaved', file: unsaved, started: 2000 }); crash('unsaved');
+  assert.equal((await work())[String(id)].worked, 7000);
+  rmSync(again); rmSync(unsaved);
+  assert.equal((await work())[String(id)].worked, 7000, 'The files are read once');
+
   // Without its session file the end is unknown, but the rest is still not the whole cost.
   LocalStore.recordRun(paths.database, { ...run, id: 'lost', task: Number(other), file: join(root, 'missing.jsonl'), started: 1000 }); crash('lost');
   assert.deepEqual((await work())[String(other)], { worked: 5000, running: [], finished: 95_000, usd: 1, partial: true, pending: true });
