@@ -2660,7 +2660,10 @@ function renderTasks(): void {
       while (cursor instanceof HTMLElement && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
       if (row === cursor) cursor = cursor.nextSibling;
       // Unlike insertBefore, moveBefore keeps focus; TypeScript's DOM types lack it.
-      else if (row.isConnected) (parent as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(row, cursor);
+      else if (row.isConnected) {
+        (parent as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(row, cursor);
+        if (row.dataset.id && row.contains(document.activeElement)) scrollToId ??= Number(row.dataset.id);
+      }
       else parent.insertBefore(row, cursor);
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
@@ -2763,12 +2766,12 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   return true;
 }
 /** Keeps focus in a task's row while its state changes: the returned function brings it back to the redrawn row. */
-function holdRowFocus(id: number): () => void {
+function holdRowFocus(id: number, action: Transition): () => void {
   const focused = document.activeElement, row = rowNodes.get(id);
   if (!row?.contains(focused)) return () => {};
   const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '';
   // Start becomes Complete. The started row's own "start" element is Reset progress.
-  const same = focused?.matches('[role="checkbox"]') ? '[role="checkbox"]' : `[data-row-element="${CSS.escape(element)}"]`;
+  const same = action === 'start' && element === 'start' ? '[role="checkbox"]' : `[data-row-element="${CSS.escape(element)}"]`;
   return () => {
     if (closing || document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
     const row = rowNodes.get(id);
@@ -2781,7 +2784,7 @@ function holdRowFocus(id: number): () => void {
 }
 async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
-  const restoreFocus = holdRowFocus(task.id);
+  const restoreFocus = holdRowFocus(task.id, action);
   busyTasks.add(task.id); renderTasks();
   try {
     if (!await changeState(task, action)) return;
