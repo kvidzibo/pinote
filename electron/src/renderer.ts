@@ -85,7 +85,7 @@ let scrollReady = false;
 let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
-let editEpoch = 0;
+let editEpoch = 0, readEpoch = 0; // readEpoch: the edit epoch of the last snapshot shown.
 // Top: editor and toolbar, in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
 function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
@@ -159,8 +159,15 @@ function report(message: string, kind: NoticeKind = 'warning'): void {
       }), 'I checked, unlock Pinote');
       unlock.classList.add('unlock'); notice.append(unlock);
     }
-  } else notice.append(button('close', 'Dismiss notice', () => { notice.hidden = true; fitWindow(); }));
+  } else notice.append(button('close', 'Dismiss notice', dismissNotice));
   fitWindow();
+}
+/** Hides an open notice, except the recovery warning, which waits for its own button. */
+function dismissNotice(): boolean {
+  if (notice.hidden || readonly && state.warning) return false;
+  dismissLaterNotice?.();
+  notice.hidden = true; fitWindow();
+  return true;
 }
 // Notices about a failed or missing refresh, which the next successful one makes obsolete.
 let refreshNotice: ChildNode | null = null;
@@ -2685,7 +2692,13 @@ function renderTasks(): void {
     let cursor: ChildNode | null = parent.firstChild;
     for (const row of rows) {
       while (cursor instanceof HTMLElement && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
-      if (row === cursor) cursor = cursor.nextSibling; else parent.insertBefore(row, cursor);
+      if (row === cursor) cursor = cursor.nextSibling;
+      // Unlike insertBefore, moveBefore keeps focus; TypeScript's DOM types lack it.
+      else if (row.isConnected) {
+        (parent as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(row, cursor);
+        if (row.dataset.id && row.contains(document.activeElement)) scrollToId ??= Number(row.dataset.id);
+      }
+      else parent.insertBefore(row, cursor);
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
@@ -2786,14 +2799,32 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   marked.delete(task.id);
   return true;
 }
+/** Keeps focus in a task's row while its state changes: the returned function brings it back to the redrawn row. */
+function holdRowFocus(id: number, action: Transition): () => void {
+  const focused = document.activeElement, row = rowNodes.get(id);
+  if (!row?.contains(focused)) return () => {};
+  const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '';
+  // Start becomes Complete. The started row's own "start" element is Reset progress.
+  const same = action === 'start' && element === 'start' ? '[role="checkbox"]' : `[data-row-element="${CSS.escape(element)}"]`;
+  return () => {
+    if (closing || document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
+    const row = rowNodes.get(id);
+    // A finished row has only Undo.
+    for (const selector of exiting.has(id) ? ['button'] : [same, '.task-title']) {
+      row?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      if (row?.contains(document.activeElement)) { row.scrollIntoView({ block: 'nearest' }); return; }
+    }
+  };
+}
 async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
+  const restoreFocus = holdRowFocus(task.id, action);
   busyTasks.add(task.id); renderTasks();
   try {
     if (!await changeState(task, action)) return;
-    await refresh();
+    await refreshAfterWrite();
     if (action === 'restore') showSaved(task.id);
-  } finally { busyTasks.delete(task.id); renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
+  } finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
 }
 function closeTaskActions(restoreFocus = true): void {
   const opened = taskActions;
@@ -5850,7 +5881,12 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
 // Filter recovery and Undo need a snapshot taken after the committed write,
 // not a still-running poll from before it.
 async function refreshAfterWrite(): Promise<void> {
-  if (polling) { editEpoch++; await polling; }
+  if (polling) {
+    const written = ++editEpoch;
+    await polling;
+    // That poll has already read again.
+    if (readEpoch >= written) return;
+  }
   await refresh();
 }
 function refresh(): Promise<void> {
@@ -5879,12 +5915,17 @@ async function tick(): Promise<void> {
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
-  const epoch = editEpoch;
   try {
-    refreshedAt = performance.now(); shownVersion = undefined;
-    // Read before the snapshot: a change made meanwhile is then seen at the next tick.
-    const version = await dataVersion();
-    const [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next || epoch !== editEpoch) return;
+    let epoch: number, version: string | undefined, next: Snapshot | null;
+    // A write during the read makes it stale: read again, as others may be waiting for this poll.
+    do {
+      epoch = editEpoch;
+      refreshedAt = performance.now(); shownVersion = undefined;
+      // Read before the snapshot: a change made meanwhile is then seen at the next tick.
+      version = await dataVersion();
+      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next) return;
+    } while (epoch !== editEpoch);
+    readEpoch = epoch;
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);
@@ -5912,14 +5953,18 @@ async function poll(): Promise<void> {
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
-    // A restored row must cancel a still-running exit animation.
-    for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
+    // A restored row must cancel a still-running exit animation. A task finished since the read is not restored.
+    if (epoch === editEpoch) for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
     renderTasks(); renderToolbar();
     if (!scrollReady) { restoreScroll(); scrollReady = true; }
     for (const modal of [...layers]) modal.update?.();
   } finally { polling = undefined; }
 }
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
+// Focus stays in the row after an action, so a held Enter would go on to complete or open the task.
+document.addEventListener('keydown', e => {
+  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
   if (!nativeMenuOpen && !layers.length && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); void openFind(); return; }
@@ -5936,8 +5981,8 @@ document.addEventListener('keydown', e => {
   if (taskActions) { closeTaskActions(); return; }
   if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
-  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
-  window.close();
+  if (dismissNotice()) return;
+  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
 });
 function dismissOutsideActions(event: Event): void {
   if (taskActions && !rowNodes.get(taskActions.task.id)?.contains(event.target as Node)) closeTaskActions(false);
