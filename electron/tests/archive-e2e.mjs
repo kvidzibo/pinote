@@ -51,7 +51,9 @@ const trip = archived('Plan I\u0307stanbul gezisi','home','removed',day(1,9));
 const icons = archived('Clean up icons','app','done',day(1,10),'Removed 23 icons.');
 const login = archived('Fix the login redirect\n\nKeep the open page.','app','done',new Date(),'The login returns to the open page.\n\nVerification: checked with Firefox.',{PRs:['https://github.com/org/repo/pull/12'],Area:'gateway'});
 const run = (id, task, started, finished) => LocalStore.recordRun(database,{id,task,file:join(root,id+'.jsonl'),started,finished,usd:0.25});
+const children = (task, run, ...prices) => LocalStore.recordChildren(database,task,run,prices.map((usd,child)=>({child,usd,partial:false})));
 // The icons' summary was written by a model, and work followed it; the login's report is the agent's own.
+children(login,'one',0.01,0.01); children(login,'two',0.01);
 const at = Date.now()-60_000; run('icons',icons,at-61_000,at); run('login',login,at-754_000,at); LocalStore.summarizing(database,icons,'Removed 23 icons.',null);
 await writeFile(join(root,'login.jsonl'),JSON.stringify({type:'message',timestamp:new Date(at-1000).toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
 
@@ -114,10 +116,10 @@ try {
   assert.equal(await settings.getByText('Always',{exact:true}).count(),3);
   assert.equal(await settings.locator('.archive-layout').getByText(/restore/i).count(),0);
   assert.equal(await settings.locator('.archive-preview').getByRole('button',{name:/restore/i,includeHidden:true}).count(),0);
-  for (const label of ['Agent time','Agent cost','Task ID','Body character count','PRs']) assert.equal(await shown(label).isChecked(),false,label + ' starts hidden');
-  for (const label of ['Agent time','Agent cost','Task ID','PRs']) await shown(label).check();
+  for (const label of ['Agent time','Agent cost','Pi Child tasks','Task ID','Body character count','PRs']) assert.equal(await shown(label).isChecked(),false,label + ' starts hidden');
+  for (const label of ['Agent time','Agent cost','Pi Child tasks','Task ID','PRs']) await shown(label).check();
   await shown('Tag').uncheck();
-  assert.deepEqual(await settings.locator('.archive-preview .archive-below > [data-item]').evaluateAll(nodes=>nodes.map(node=>node.dataset.item)),['summary','work-time','cost','field:PRs'],'The preview follows');
+  assert.deepEqual(await settings.locator('.archive-preview .archive-below > [data-item]').evaluateAll(nodes=>nodes.map(node=>node.dataset.item)),['summary','work-time','cost','children','field:PRs'],'The preview follows');
   await settings.getByRole('button',{name:'Reorder Agent cost',exact:true}).focus(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
   await settingsSaved(page,'Actions');
   await shot('settings');
@@ -126,9 +128,10 @@ try {
   assert.deepEqual((await layout()).below.slice(0,3),['cost','summary','work-time']);
   await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
   const check = async () => {
-    await until(async()=>(await items(login,'.archive-below')).join()==='cost,summary,work-time,field:PRs','The rows follow the layout');
+    await until(async()=>(await items(login,'.archive-below')).join()==='cost,summary,work-time,children,field:PRs','The rows follow the layout');
     assert.deepEqual(await items(login,'.aux-heading'),['archive-state','task-id','task-text','archived-at','details','duplicate']);
-    assert.deepEqual(await row(login).locator('.archive-metric').allTextContents(),['≈$0.250','00:12:34']);
+    assert.deepEqual(await row(login).locator('.archive-metric').allTextContents(),['≈$0.250','00:12:34','3 · ≈$0.030']);
+    assert.equal(await row(icons).locator('[data-item="children"]').count(),0,'A task without Pi Child shows none');
     assert.equal(await row(login).locator('.archive-field').textContent(),'#12');
     await search().fill('pull/12'); await until(async()=>(await listed()).join()===String(login),'A shown field is searched');
     await search().fill('');
@@ -147,6 +150,7 @@ try {
   // Showing details lets the summary check run: the agent's own report stays, and so does its age.
   await open(); await row(login).getByRole('button',{name:'Show details',exact:true}).click();
   await until(()=>call('snapshot',{view:'archive'}).taskRuns[login].pending===false,'The latest work is covered');
+  await row(login).getByText('Pi Child tasks: 3 · ≈$0.030, not in the agent cost',{exact:true}).waitFor();
   await row(login).getByText('The agent summary may be from before the latest work.').waitFor();
   await row(login).getByRole('button',{name:'Hide details',exact:true}).click();
   assert.equal(await row(login).locator('.archive-earlier').textContent(),'Maybe earlier:');

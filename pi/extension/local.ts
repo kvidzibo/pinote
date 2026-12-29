@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, SessionEntry, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExecutionEndEvent } from '@earendil-works/pi-coding-agent';
 import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { LocalStore, workerReview, type Binding, type Outcome } from './local-store.ts';
+import { LocalStore, workerReview, type Binding, type ChildReport, type Outcome } from './local-store.ts';
 import { readFooterDocument } from '../footer-config.ts';
 import type { KittyPane } from './kitty.ts';
 import type { PinoteSession } from './session.ts';
@@ -64,7 +64,18 @@ export function sessionCost(entries: SessionEntry[]): number | null {
   return recorded && Number.isFinite(total) ? total : null;
 }
 
-export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
+/** The Pi Child tasks reported since `from`. Their price is not in the session's own usage. */
+export function childReports(entries: SessionEntry[], from: number): ChildReport[] {
+  return entries.slice(from).flatMap(entry => {
+    const tasks = entry.type === 'custom' && entry.customType === 'pi-child-stats' && (entry.data as { tasks?: unknown } | undefined)?.tasks;
+    return (Array.isArray(tasks) ? tasks : []).filter(task => Number.isSafeInteger(task?.taskId)).map(({ taskId, cost, partial }) => {
+      const usd = Number.isFinite(cost) && cost >= 0 ? cost : null;
+      return { child: taskId, usd, partial: usd === null || partial === true };
+    });
+  });
+}
+
+export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
   type Usage = Pick<Link, 'key' | 'database'> & { ctx: ExtensionContext; metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
@@ -335,13 +346,13 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   pi.on('input', event => {
     if (!worker || event.source !== 'extension' || event.text !== worker.expected) {
       review = undefined;
-      if (worker) stop();
+      if (worker) { stop(); onTakeover?.(); }
       else busy();
     }
   });
   function startShell() {
     review = undefined;
-    if (worker) stop();
+    if (worker) { stop(); onTakeover?.(); }
     busy();
     const d = detached;
     if (!d || d.exitOnly) return;
@@ -684,6 +695,8 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   }
 
   return { bind, restore, listen, check, busy, observeSubmit,
+    /** Whether this session is still the assigned worker of a task, not taken over by hand. */
+    works: (task: number) => worker?.task === task,
     // The later agent_settled handler may reserve another turn before Pi
     // runs it. Such a reservation invalidates this candidate settlement.
     afterWatchers() {

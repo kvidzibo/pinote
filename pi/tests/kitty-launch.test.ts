@@ -243,6 +243,30 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   });
 });
 
+test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Delegated', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
+  const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
+  const report = (id: string, ...costs: (number | undefined)[]) => client.entries.push({ type: 'custom', customType: 'pi-child-stats', id, data: { tasks: costs.map((cost, at) => ({ taskId: at + 1, cost })) } });
+  report('before', 9);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await fire('agent_start'); await fire('agent_settled');
+  report('late', 0.25, 0.5); t.mock.timers.tick(250); // Pi Child settles after Pinote.
+  await fire('agent_start'); await fire('agent_settled'); t.mock.timers.tick(250);
+  assert.deepEqual(LocalStore.taskChildren(database), { [task.id]: { count: 2, usd: 0.75, partial: false } });
+  await fire('agent_start'); await fire('agent_settled'); report('unpriced', undefined);
+  await client.choose('Clear'); await client.choose('Other');
+  await fire('agent_start'); report('other', 1); report('repeated', 1); await fire('agent_settled');
+  assert.deepEqual(LocalStore.taskChildren(database), { [task.id]: { count: 3, usd: 0.75, partial: true }, [other.id]: { count: 1, usd: 1, partial: false } });
+  await fire('agent_start'); await fire('agent_settled');
+  await client.handlers.get('session_shutdown')!({ reason: 'reload' }, client.ctx);
+  await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
+  report('after reload', 2); t.mock.timers.tick(250);
+  assert.deepEqual(LocalStore.taskChildren(database)[other.id], { count: 2, usd: 3, partial: false });
+});
+
 test('the desktop learns which started tasks lost every Pi session, until one is resumed', async t => {
   const { cli, temp, open } = kittySession(t);
   const { Store } = await import('../../backend/src/store.ts');
@@ -549,6 +573,17 @@ test('replacement workers get only the claimed Request changes feedback in their
   assert.equal(update.fields.Next, 'Check the handoff');
   assert.equal(update.requestChangesFeedback, undefined, 'A changed truncation notice is not new feedback');
   assert.equal(update.text, undefined);
+
+  const turn = async (child: string, takeover?: [string, object]) => {
+    await replacement.handlers.get('agent_start')!({}, replacement.ctx);
+    if (takeover) await replacement.handlers.get(takeover[0])!(takeover[1], replacement.ctx);
+    replacement.entries.push({ type: 'custom', customType: 'pi-child-stats', id: child, data: { tasks: [{ taskId: 1, cost: 0.5 }] } });
+    await replacement.handlers.get('agent_settled')!({ aborted: false }, replacement.ctx);
+  };
+  await turn('assigned');
+  await turn('taken over', ['user_bash', { command: 'ls' }]);
+  await turn('private');
+  assert.deepEqual(LocalStore.taskChildren(join(temp, 'data/pinote/notes.db')), { [id]: { count: 1, usd: 0.5, partial: false } }, 'Private turns after a takeover are not counted');
 
   const fork = await open(undefined, structuredClone(replacement.entries), 'fork');
   await prepareRun(fork);

@@ -1,7 +1,7 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
-import type { TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
+import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 export type { FieldType, FieldValue };
@@ -17,12 +17,12 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type { TaskRun };
+export type { ChildUsage, TaskRun };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 /** `ready` tasks are about to start; `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -163,12 +163,12 @@ export type TaskRowLabelId = LayoutFieldId | 'task-tag';
 export type TaskRowStyle = 'text' | 'both' | 'icon';
 /** What an Archive row can show: on its title line, and below it where the task has it. Saved fields go below. */
 export const ARCHIVE_TITLE_ITEMS = ['archive-state', 'task-id', 'task-text', 'more-lines', 'task-tag', 'archived-at', 'details', 'duplicate'] as const;
-export const ARCHIVE_DETAIL_ITEMS = ['summary', 'work-time', 'cost'] as const;
+export const ARCHIVE_DETAIL_ITEMS = ['summary', 'work-time', 'cost', 'children'] as const;
 export type ArchiveItemId = typeof ARCHIVE_TITLE_ITEMS[number] | typeof ARCHIVE_DETAIL_ITEMS[number] | LayoutFieldId;
 /** Without these a row could not be read, opened or used again. */
 export const ARCHIVE_REQUIRED: readonly ArchiveItemId[] = ['task-text', 'details', 'duplicate'];
 export type ArchiveLayout = { title: ArchiveItemId[]; below: ArchiveItemId[]; hidden: ArchiveItemId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
-export const defaultArchiveLayout = (): ArchiveLayout => ({ title: [...ARCHIVE_TITLE_ITEMS], below: [...ARCHIVE_DETAIL_ITEMS], hidden: ['task-id', 'more-lines', 'work-time', 'cost'] });
+export const defaultArchiveLayout = (): ArchiveLayout => ({ title: [...ARCHIVE_TITLE_ITEMS], below: [...ARCHIVE_DETAIL_ITEMS], hidden: ['task-id', 'more-lines', 'work-time', 'cost', 'children'] });
 /** Items added since the layout was saved join it hidden, as do new fields. Fields without a definition keep their place. */
 export function normalizeArchiveLayout(value: ArchiveLayout = defaultArchiveLayout(), fields: LayoutFieldId[] = []): ArchiveLayout {
   const { title, hidden, styles, ...saved } = structuredClone(value);

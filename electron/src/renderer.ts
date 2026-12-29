@@ -5,7 +5,7 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -131,7 +131,7 @@ function fitWindow(): void {
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
-  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file') ? 560
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
@@ -445,7 +445,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent?.kind === 'review') parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -2144,7 +2144,7 @@ function taskTotal(panel: HTMLElement) {
     return amount;
   }
   const manager = line('Manager'), earlier = line('Earlier workers'), latest = line('Latest worker');
-  const child = line('Pi Child (included)'), total = line('Task total');
+  const child = line('Pi Child (not included)'), total = line('Task total');
   card.append(heading, lines); tip.append(card); box.append(chip, tip);
   const reveal = () => box.classList.remove('dismissed');
   box.addEventListener('pointerenter', reveal);
@@ -3127,7 +3127,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       if (isLayoutField(id)) return { icon: 'list', label: id.slice(6) };
       return ({ 'archive-state': { icon: 'archived_done', label: 'Status' }, 'task-id': { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' }, 'task-text': { icon: 'edit', label: 'Task text' },
         'more-lines': { icon: 'list', label: 'Body character count' }, 'task-tag': { icon: 'tag', label: 'Tag' }, 'archived-at': { icon: { src: customIconUrl('clock') }, label: 'Archive time' }, details: { icon: 'show_details', label: 'Show details' },
-        duplicate: { icon: 'duplicate', label: 'Duplicate task' }, summary: { icon: 'summary', label: 'Agent summary' }, 'work-time': { icon: { src: customIconUrl('timer') }, label: 'Agent time' }, cost: { icon: { src: 'icons/cost.svg' }, label: 'Agent cost' } } as Record<string, { icon: IconSource; label: string }>)[id];
+        duplicate: { icon: 'duplicate', label: 'Duplicate task' }, summary: { icon: 'summary', label: 'Agent summary' }, 'work-time': { icon: { src: customIconUrl('timer') }, label: 'Agent time' }, cost: { icon: { src: 'icons/cost.svg' }, label: 'Agent cost' }, children: { icon: { src: 'icons/pi-child.svg' }, label: 'Pi Child tasks' } } as Record<string, { icon: IconSource; label: string }>)[id];
     };
     const caption = (id: ArchiveItemId) => {
       const field = isLayoutField(id) ? fields.get(id) : undefined, node = el('span', undefined, 'action-name');
@@ -3136,7 +3136,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     };
     const sample = { id: 1234, text: 'Fix the login redirect\n\nKeep the page that was open.', tag: 'Tag', state: 'done', archived_at: new Date().toISOString(), agent_notes: {}, agent_report: 'The login now returns to the page that was open.' } as unknown as Task;
     const preview = el('div', undefined, 'layout-preview archive-preview'); preview.inert = true;
-    preview.append(archiveRow(sample, archive, { sample: true, generated: true, run: { worked: 754000, running: [], finished: Date.now(), usd: 0.184, partial: false, pending: false } }));
+    preview.append(archiveRow(sample, archive, { sample: true, generated: true, children: { count: 2, usd: 0.012, partial: false }, run: { worked: 754000, running: [], finished: Date.now(), usd: 0.184, partial: false, pending: false } }));
     const sticky = el('div', undefined, 'archive-sample'); sticky.append(el('p', 'Archive row · preview', 'settings-heading'), preview); archiveBox.replaceChildren(sticky);
     const lists = (['title', 'below'] as const).map(zone => {
       const heading = el('div', undefined, 'action-setting headings');
@@ -5368,10 +5368,12 @@ function archiveSearchText(task: Task, layout: ArchiveLayout): string {
 const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
 const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
-type ArchiveRowData = { query?: string; run?: TaskRun; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
+const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
+type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
-  const { query = '', run, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
+  const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
   const done = task.state === 'done', status = `${done ? 'Completed' : 'Deleted'}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
     if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
@@ -5406,6 +5408,11 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const node = el('span', undefined, 'archive-metric'), image = el('img'); image.src = customIconUrl('timer'); image.alt = ''; node.append(image, el('span', archiveTime(run, workerTime)));
       node.title = archiveTimeTitle(run, workerTime); return node;
     }
+    if (id === 'children') {
+      if (!children) return;
+      const node = el('span', undefined, 'archive-metric'), image = el('img'); image.src = 'icons/pi-child.svg'; image.alt = 'Pi Child tasks'; node.append(image, el('span', childrenText(children)));
+      node.title = childrenLabel(children); return node;
+    }
     // A worker's price is its last session only, or unknown, so any sum with one is a lower bound.
     if (run?.usd == null && workerCost == null) return;
     const partial = !!run && (run.partial || run.running.length > 0) || workerCost !== undefined || workerTime !== undefined || worker;
@@ -5438,6 +5445,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     existing.panel.focus(); return;
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
+  if (kind === 'archive') modal.overlay.classList.add('archive-page');
   let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, signature = '';
   const expanded = new Set<number>();
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
@@ -5447,8 +5455,9 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     search.addEventListener('input', () => draw());
     range.inputs[0].checked = true; range.box.addEventListener('change', () => { days = Number(range.chosen()); draw(); });
     bar.append(search, range.box); modal.panel.append(bar);
-    modal.panel.querySelector('header button')!.before(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
-    modal.panel.querySelector('header')!.classList.add('archive-header');
+    modal.panel.querySelector('header')!.replaceChildren(button('back', 'Back to tasks', () => modal.close()), el('h2', 'Archive'),
+      button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
+    fitWindow();
     const close = modal.close; modal.close = () => { readReports.clear(); close(); };
   } else {
     list.classList.add('later-list');
@@ -5472,7 +5481,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -5494,7 +5503,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
         const day = task.archived_at ? archiveDay(new Date(task.archived_at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -5516,6 +5525,8 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
         if (age && !status) body.append(el('p', age === 'Earlier' ? 'The agent summary is from before the latest work.' : 'The agent summary may be from before the latest work.', 'summary-status'));
         const workerTime = view === 'archive' ? snapshot?.workerTimes?.[task.id] : undefined;
         if (workerTime !== undefined) body.append(el('p', workerTimeLabel(workerTime), 'worker-cost'));
+        const children = view === 'archive' ? snapshot?.taskChildren?.[task.id] : undefined;
+        if (children) body.append(el('p', childrenLabel(children), 'worker-cost'));
         if (status) body.append(status);
         row.append(body); }
       list.append(row);
@@ -5525,7 +5536,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     if (held) {
       const now = controls(heldTask), same = (node: HTMLElement) => held.dataset.item ? node.dataset.item === held.dataset.item : node.title === held.title && node.textContent === held.textContent;
       const next = now[heldAt] && same(now[heldAt]) ? now[heldAt] : now.find(same);
-      // A row that left the list leaves the focus in the dialog.
+      // A row that left the list leaves the focus on the page.
       (next ?? modal.panel).focus({ preventScroll: true });
       // Rows above may have grown, by a summary for example.
       if (next && seen && !inView(next)) next.scrollIntoView({ block: 'nearest' });
