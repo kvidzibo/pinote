@@ -908,13 +908,16 @@ test('two executions: only settled text wakes the owning idle manager, once acro
 });
 
 test('a watcher reserves the idle worker until its follow-up response settles', async t => {
-  const { worker } = setup(t);
+  const { worker, database } = setup(t);
+  const working = () => LocalStore.workingTasks(database, [1]).has(1);
   const w = worker(1);
   w.assistant('Initial report');
   await w.settle();
+  assert.equal(working(), false);
   assert.equal(w.local.beginWatcher(1), true);
   assert.equal(w.local.beginWatcher(1), false);
   assert.equal(w.read().status, 'running');
+  assert.equal(working(), true);
   w.emit('agent_start');
   w.assistant('Checked failure');
   await w.settle();

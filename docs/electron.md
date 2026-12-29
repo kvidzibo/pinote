@@ -513,7 +513,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   three managed statuses together, preserving task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
-  something for the agent; hover for details. Select it to wake the agent. An open
+  something for the agent; hover for details. It appears only once the agent has
+  finished its turn. Select it to wake the agent. An open
   Pi gets the alert once idle, and the icon spins until then. A closed Pi session
   is resumed in Kitty first, so the icon replaces the plug. The icon leaves when
   the agent gets the alert or the problem is gone, and returns for a new alert.
