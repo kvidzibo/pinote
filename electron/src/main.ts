@@ -244,6 +244,24 @@ async function boot() {
   app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   logFile = join(profile, 'app.log');
+  const chainNotes = notesVersion(database);
+  const localData = notesVersion(database + '.local.db');
+  const localVersion = () => { try { return LocalStore.path(database, false) ? localData.read() : 'none'; } catch { return undefined; } };
+  // Changes after another process commits to either database; an undefined part means it cannot tell.
+  const dataVersions = () => ({ notes: chainNotes.read(), local: localVersion() });
+  // The page's first list, read while the window loads. The versions come first, so a change during the read shows.
+  let firstList: { versions: ReturnType<typeof dataVersions>; response: Promise<Result<unknown> | undefined> } | undefined =
+    { versions: dataVersions(), response: backend.call('snapshot', { view: 'active' }).catch(() => undefined) };
+  /** Used at most once, and only if nothing was written since it was requested. */
+  const takeFirstList = async () => {
+    const first = firstList; firstList = undefined;
+    if (!first) return;
+    const response = await first.response, { notes, local } = dataVersions();
+    const reason = !response?.ok ? 'it could not be read' : notes === undefined || local === undefined ? 'changes cannot be checked'
+      : notes !== first.versions.notes || local !== first.versions.local ? 'data changed' : '';
+    log(reason ? `Startup task list discarded: ${reason}` : 'Startup task list used');
+    return reason ? undefined : response;
+  };
   // Window saves interrupted by a kill leave their temporary files. The lock is held, so no save is running.
   for (const name of await readdir(dataDir).catch(() => [])) if (/^window\.json\.[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/.test(name)) await rm(join(dataDir, name), { force: true }).catch(error => logFailure('Cannot remove an old window save.', error));
   try {
@@ -295,7 +313,9 @@ async function boot() {
     return { ...result, settings: { path, bytes }, home: homedir() };
   };
   // Field watchers run exactly as long as this desktop; Pi sessions read their saved results.
-  watchers = (async () => {
+  let watching: Awaited<typeof watchers>;
+  const startWatchers = async () => {
+    if (watchersStop) return;
     try {
       const { startFieldWatchers } = await watcherHost() as WatcherHost;
       const started = await startFieldWatchers({
@@ -307,9 +327,9 @@ async function boot() {
         },
       });
       log('Pinote field watchers started');
-      return { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
+      return watching = { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
     } catch (error) { logFailure('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.', error); }
-  })();
+  };
   const styleNonce = randomUUID();
   const assets = new Set(['index.html','renderer.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
   // Stored images never change under their hash: keep recent ones in memory and drop pruned ones.
@@ -591,7 +611,8 @@ async function boot() {
           throw new Error('Live tasks unavailable.');
         }
         // Settings and the Later list can change while a chained start waits its turn.
-        const response = await backend.call(op,op === 'chain_start' ? chainParams : params);
+        const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
+        const response = early ?? await backend.call(op,op === 'chain_start' ? chainParams : params);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
           forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
@@ -615,9 +636,6 @@ async function boot() {
   };
   // Task chains: only the main process starts the next tasks, since a hidden page does not poll. The backend marks each one
   // started before it opens Kitty. Tasks that became ready while Pinote was closed or in recovery start here later.
-  const chainNotes = notesVersion(database);
-  const localData = notesVersion(database + '.local.db');
-  const localVersion = () => { try { return LocalStore.path(database, false) ? localData.read() : 'none'; } catch { return undefined; } };
   let chainWork = false, chainRetry = 0;
   // A read can meet another client's exclusive lock: the next tick tries again.
   const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
@@ -735,9 +753,8 @@ async function boot() {
     },
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request); },
-    // Changes after another process commits to either database; undefined means it cannot tell.
     'data-version': () => {
-      const notes = chainNotes.read(), local = localVersion();
+      const { notes, local } = dataVersions();
       if (notes !== undefined && local !== undefined) return `${notes} ${local}`;
       failures.log(`Cannot check ${notes === undefined ? 'the task database' : 'local agent data'} for changes; the list is refreshed without the check.`);
     },
@@ -948,10 +965,10 @@ async function boot() {
       try { return host.reviewPRs(id, prs); }
       catch { throw new Error('Cannot read PR watcher results.'); }
     },
-    'watcher-alerts': async () => {
-      const host = await watchers;
-      if (watchersStop || !host) return [];
-      try { return host.alerts(); }
+    // Never waits for the watchers to start, as the task list waits for this: a later tick shows their alerts.
+    'watcher-alerts': () => {
+      if (watchersStop || !watching) return [];
+      try { return watching.alerts(); }
       catch { throw new Error('Cannot read watcher alerts.'); }
     },
     'wake-agent': async (_event, id: unknown, alerts: unknown) => {
@@ -1108,7 +1125,10 @@ async function boot() {
     },
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
-  await window.loadURL(`${origin}/index.html`);
+  const loaded = window.loadURL(`${origin}/index.html`);
+  // Starting them earlier would delay the first list.
+  watchers = loaded.then(startWatchers, () => undefined);
+  await loaded;
   setInterval(() => void startChained(), 1000).unref();
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
