@@ -165,10 +165,6 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     assert.ok(!validState({ ...initialState(), launchModel }));
   for (const launchThinking of [null, false, '', 'highest', 'high\n'])
     assert.ok(!validState({ ...initialState(), launchThinking }));
-  const workers = { childModel: 'a/large', childThinking: 'high' };
-  assert.ok(validState({ ...initialState(), ...workers, clearedLaunch: workers }));
-  for (const bad of [{ childModel: 'x' }, { childModel: null }, { childThinking: 'highest' }, { childThinking: '' }])
-    assert.ok(!validState({ ...initialState(), ...bad }));
   assert.ok(validState({ ...initialState(), kittyStartCommand: 'test.私' }));
   const recent = { kittyStartCommand: 'go', launchModel: 'example/org/model', launchThinking: 'off' };
   assert.ok(validState({ ...initialState(), launchHistory: [recent, { kittyStartCommand: 'test' }, { launchModel: 'other/x' }] }));
@@ -179,7 +175,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const clearedLaunch of [null, [], { launchThinking: 'bad' }, { kittyStartCommand: '/go' }, { ...recent, extra: true }])
     assert.ok(!validState({ ...initialState(), clearedLaunch }));
   const own = (options: object) => ({ ...initialState(), taskLaunch: { 7: { created: 'now', options } }, edits: { 7: { text: 'x', revision: 'r', pendingLaunch: options } } });
-  for (const options of [{}, recent, { ...workers, launchThinking: null, kittyStartCommand: null }]) assert.ok(validState(own(options)));
+  for (const options of [{}, recent, { launchModel: 'a/large', launchThinking: null, kittyStartCommand: null }]) assert.ok(validState(own(options)));
   for (const options of [{ launchThinking: 'bad' }, { launchModel: '' }, { extra: null }]) assert.ok(!validState(own(options)));
   for (const taskLaunch of [null, [], { x: { created: '', options: {} } }, { 7: {} }]) assert.ok(!validState({ ...initialState(), taskLaunch }));
   for (const kittyStartCommand of [null, false, '', '/go', 'go arg', 'x'.repeat(129)])

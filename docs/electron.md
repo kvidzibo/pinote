@@ -236,7 +236,7 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and the Pi Child pickers, and is highlighted while one is set. Every Start in Kitty
+  below and is highlighted while one is set. Every Start in Kitty
   uses them, except for options [set on the task](#launch-options-for-one-task). Adding a task does not copy them to it.
   Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
@@ -255,11 +255,6 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
-- **Pi Child** in **Launch options** chooses the model and thinking level of
-  Pi Child's children for that launch. **Default** uses the settings saved in
-  `/pi-child`, which never change. This needs Pi Child 0.49.0+; older versions
-  ignore the choice. Unlike Pi's own level, the level must be one the model
-  supports.
 - **Add and start in Kitty** (cat icon) adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. The button is off
@@ -898,12 +893,11 @@ For wrappers and other custom actions, use `{launch:model}` and
 #### Launch options for one task
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
-start command, model, thinking level, and Pi Child model and thinking level for that
-task alone. Each option you set wins over the global one behind **▾**; the button is
+start command, model and thinking level for that task alone. Each option you set wins over the global one behind **▾**; the button is
 highlighted while there is one.
 
 - **Use global**, the initial choice, follows the global option and shows its current value.
-- **None** ignores the global option for this task, leaving the choice to Pi or Pi Child.
+- **None** ignores the global option for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use global**.
 
 They apply to every later Start in Kitty of the task, including when a

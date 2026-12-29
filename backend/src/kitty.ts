@@ -229,7 +229,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
 export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean,
-  { live, startCommand, resume, children }: { live?: string; startCommand?: string; resume?: string; children?: string } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
+  { live, startCommand, resume }: { live?: string; startCommand?: string; resume?: string } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -242,9 +242,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : handoff && resume ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, resume, draft: prompt || undefined })
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
-  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`]
-    // The shell keeps env from reading a program path that contains "=" as another variable.
-    : children ? ['/usr/bin/env', `PI_CHILD_LAUNCH=${children}`, '/bin/sh', '-c', 'exec "$@"', 'sh'] : [];
+  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
   const run = custom_command([...profile, program, ...command.slice(1)], handoff, cli?.dispatch ? cli.launch_id : undefined);
   await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager' });
 }
