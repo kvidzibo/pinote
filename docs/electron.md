@@ -141,7 +141,12 @@ last tabs. Settings reopens on the tab used last.
   **Discard** returns the tab to what is saved. Unsaved changes survive
   switching tabs; a dot marks their tab.
 - The footer shows whether the tab has unsaved changes and why a value cannot
-  be saved; a save that failed is reported.
+  be saved; a save that failed is reported. In a read-only window every footer
+  says so, and **Fields** and **Watchers** cannot be edited.
+- When `pi-note.json` changed elsewhere, such as in Pi, **Fields**, **Pi** and
+  **Watchers** refuse to save over it. **Reload and keep my edit** in the footer
+  reads the file again and puts your unsaved changes on top; everything you did
+  not change comes from the file. **Discard** shows the file as it is now.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
 - **Tags**, **Data** and **Phone** apply each change at once, as their footer
@@ -157,7 +162,8 @@ last tabs. Settings reopens on the tab used last.
   The icons in the folder field open, choose or reset it.
   **Back up now** creates a protected manual copy. The refresh icon updates the
   count, size and oldest/latest times. Auto backup and cleanup are independent
-  and both default to off. Changes save immediately. **Clean up…** previews
+  and both default to off. Changes save immediately. A daily or weekly count
+  outside 1 to 365 stays on screen, explained and unsaved. **Clean up…** previews
   the saved retention policy. You can edit the daily and weekly counts even
   when automatic cleanup is off. In that mode, only confirming a manual
   cleanup removes copies.
@@ -326,7 +332,8 @@ last tabs. Settings reopens on the tab used last.
   (`pi-note.json`): name, [type](../pi/README.md#field-types), **Agent instructions**, **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
   Agents maintain every field with instructions; leave them empty for a field only
-  you set. **Add** turns on a preset (**PRs**, **Worktrees**).
+  you set. Presets not in use (**PRs**, **Worktrees**) are listed under
+  **Suggested, not added**; **Add** turns one on.
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
@@ -345,8 +352,7 @@ last tabs. Settings reopens on the tab used last.
   **Footer layout** opens that tab of **Settings → Pi**. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
-  default. Saving is refused if the file changed meanwhile, also between two
-  autosaves.
+  default.
 - **Empty text** is never saved. The editor says so, and autosave continues once
   you type new text.
 - **Failed saves** pause autosave and offer an explicit retry; unknown outcomes
