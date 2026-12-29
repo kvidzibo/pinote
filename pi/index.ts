@@ -444,9 +444,11 @@ export default function pinote(pi: ExtensionAPI): void {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
             if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
             const text = launchDescription(task.text);
-            command = launchCommand(pi, text, settings.commandPrefix);
+            const own = withoutAppended(text, settings.taskAdditions), lastLine = (value: string) => value.slice(value.lastIndexOf('\n') + 1);
+            // Text Pinote appended is never a command.
+            command = lastLine(own) === lastLine(text) ? launchCommand(pi, own, settings.commandPrefix) : undefined;
             // Selecting hides only a command that will run.
-            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, withoutAppended(text, settings.taskAdditions));
+            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, own);
             if (matched) command = undefined;
           }
         }

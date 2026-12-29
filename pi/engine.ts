@@ -12,7 +12,7 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseAutostart, parseHandoffPrompt, parseKittyOneTaskPerTab, parseTaskAdditions, readConfigDocument, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseTaskAdditions, readConfigDocument, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
@@ -560,8 +560,9 @@ function logAddition(line: string) {
 /** The selected task, first saving the additions its title calls for. If they cannot be saved, the agent still gets them. */
 async function selectedWithAdditions(state: State, signal: AbortSignal): Promise<Task | null> {
   const { value } = readConfigDocument(), additions = parseTaskAdditions(value);
-  const { commandOnStart, commandPrefix } = parseAutostart(value);
-  const add = (text: string) => addToTask(text, additions, commandOnStart ? commandPrefix : undefined);
+  // Not parseAutostart: invalid autostart settings must not hide the task.
+  const { commandOnStart, commandPrefix = '/' } = value;
+  const add = (text: string) => addToTask(text, additions, commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined);
   let task = await selected(state, signal);
   // Twice: an edit made meanwhile is kept and gets the additions too.
   for (let attempt = 1; task && attempt <= 2; attempt++) {
@@ -576,7 +577,9 @@ async function selectedWithAdditions(state: State, signal: AbortSignal): Promise
     }
     task = await selected(state, signal);
   }
-  return task && { ...task, text: add(task.text) };
+  if (!task || add(task.text) === task.text) return task;
+  // First, as truncation cuts the end and the saved task lacks them.
+  return { ...task, text: `${[additions.prepend, additions.append].filter(Boolean).join('\n\n')}\n\n${task.text}` };
 }
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {
