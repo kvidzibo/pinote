@@ -633,6 +633,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
     **Actions**.
+  - Actions with an active state also offer **Always**, **If active** or
+    **If not active** while **Row** is checked. **Launch options** is active when
+    the task has its own options, **Preview** when it has an unread agent
+    update, **Later or reminder** when it has a reminder, **Link tasks** when
+    it is linked, and a background custom action while its command runs.
+    The preview always shows these icons, and the menu is not affected.
   - **Apply to all states…** copies the selected state to
     the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and

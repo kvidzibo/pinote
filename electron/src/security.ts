@@ -130,9 +130,10 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
   if (!record(value)) return false;
-  const optional = legacy ? [] : ['styles', 'hideAgentOrigin', 'hideSlashCommand'].filter(key => Object.hasOwn(value, key));
+  const optional = legacy ? [] : ['styles', 'when', 'hideAgentOrigin', 'hideSlashCommand'].filter(key => Object.hasOwn(value, key));
   if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
   for (const key of ['hideAgentOrigin', 'hideSlashCommand']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
+  if (Object.hasOwn(value, 'when') && !(record(value.when) && Object.entries(value.when).every(([id, when]) => action(id) && (when === 'active' || when === 'inactive')))) return false;
   // Older orders can predate Duplicate, Export, Delegate, Resume, Link tasks and Launch options.
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;

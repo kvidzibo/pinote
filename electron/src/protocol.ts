@@ -189,7 +189,9 @@ export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-id' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+/** Shows a row icon only while its action is active, or only while it is not. */
+export type TaskRowCondition = 'active' | 'inactive';
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -238,7 +240,10 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
-    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(source.hideSlashCommand && { hideSlashCommand: true }) };
+    // Conditions of actions the Assigned tab cannot show stay as they were.
+    const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
+    const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
+    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
         row: copyAssigned(source.row, target.row), ...appearance, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
@@ -286,7 +291,8 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     if (builtin.filter(id => id !== 'unmark').join() === UNGROUPED_ORDER.join() && (!marked || builtin.at(-2) === 'unmark') && order.slice(0, builtin.length).join() === builtin.join())
       order.splice(0, order.length, ...taskActionIds(marked ? 'marked' : 'active').slice(0, -1), ...order.slice(builtin.length), 'archive');
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
-    return { order, hidden: known(preferences.hidden), row,
+    const conditions = preferences.when ?? {}, when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
+    return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
       ...(Object.keys(styles).length && { styles }) };
   };

@@ -351,6 +351,23 @@ test('agent origin visibility follows row settings without removing the status s
   assert.equal(settings.in_progress.hideAgentOrigin, undefined);
 });
 
+test('row icon conditions are validated, kept and copied to other states', () => {
+  const settings = defaultTaskActions();
+  settings.active.when = { launch: 'active', preview: 'inactive' };
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  for (const when of [{ launch: 'yes' }, { 'task-tag': 'active' }, { 'custom:gone': 'active' }, 'active'])
+    assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active: { ...settings.active, when } } }));
+  const deleted = { ...settings, active: { ...settings.active, when: { 'custom:gone': 'active' as const } } };
+  assert.equal(normalizeTaskActions(deleted).active.when, undefined);
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress.when, settings.active.when);
+  // Assigned rows never show Launch options, so its condition elsewhere stays.
+  settings.assigned.when = { link: 'active' };
+  applyTaskActions(settings, 'assigned');
+  assert.deepEqual(settings.active.when, { link: 'active', launch: 'active' });
+});
+
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
