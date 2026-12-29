@@ -935,13 +935,13 @@ async function boot() {
       if (!expanded.ok) throw new Error(expanded.error.message);
       return { command: (expanded.result as Operations['action_command']['result']).command, directory };
     },
-    'review-prs': async (_event, id: unknown, prs: unknown, legacy: unknown): Promise<ReviewPR[]> => {
-      // Saved agent fields together fit in 32 KiB. Pass only their joined text, not a renderer-supplied task.
+    'review-prs': async (_event, id: unknown, prs: unknown): Promise<ReviewPR[]> => {
+      // Saved agent fields together fit in 32 KiB. Pass only the PR text, not a renderer-supplied task.
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 ||
-        typeof prs !== 'string' || typeof legacy !== 'string' || prs.length + legacy.length > 32768) throw new Error('Invalid PR review request');
+        typeof prs !== 'string' || prs.length > 32768) throw new Error('Invalid PR review request');
       const host = await watchers;
       if (watchersStop || !host) return [];
-      try { return host.reviewPRs(id, prs, legacy); }
+      try { return host.reviewPRs(id, prs); }
       catch { throw new Error('Cannot read PR watcher results.'); }
     },
     'watcher-alerts': async () => {

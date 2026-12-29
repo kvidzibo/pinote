@@ -44,11 +44,11 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
       return alerts.map((alert) => ({ ...alert, open: open.has(alert.taskId) }));
     },
     wake: (id: number, ids: string[]) => automation.wake(id, ids),
-    reviewPRs(id: number, prs: string, legacy: string) {
-      const urls = new Set([prs, legacy].flatMap((value) => parsePullRequests(value).map(({ url }) => url)));
+    reviewPRs(id: number, prs: string) {
+      const urls = new Set(parsePullRequests(prs).map(({ url }) => url));
       if (!urls.size) return [];
       // Keep field text exact for matching the stored jobs, even though display URLs are canonicalized.
-      const statuses = automation.statuses({ id, agent_notes: { PRs: prs, PR: legacy } });
+      const statuses = automation.statuses({ id, agent_notes: { PRs: prs } });
       return [...urls].map((url) => ({ url, ...prDisplay(statuses, url) }));
     },
   };

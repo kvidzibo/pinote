@@ -179,7 +179,7 @@ export function fieldChips(key: string, items: string[], display: FieldDisplay |
   for (const item of items) {
     const link = /^\[([^\]\n]*)\]\((https?:\/\/[^\s()]+)\)$/.exec(item);
     const url = link?.[2] ?? (/^https?:\/\/\S+$/.test(item) ? item : undefined), value = link?.[1] || item;
-    const pr = options.review && (key === 'PRs' || key === 'PR') ? parsePullRequests(item)[0] : undefined;
+    const pr = options.review && key === 'PRs' ? parsePullRequests(item)[0] : undefined;
     const number = pr?.number ?? parsePR(item)?.number ?? (/^\d+$/.test(value) ? value : undefined);
     const text = previewChipText(format, item, { value, url, number });
     const chip = el('li'); chip.title = item;
@@ -241,18 +241,17 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
     if (!Object.keys(task.agent_notes).length) agent.append(el('p', 'Agent fields were removed.'));
     for (const [key, value] of Object.entries(task.agent_notes)) {
       // The definition's type decides, whatever shape is stored: a value changes shape only when next edited.
-      const name = options.review && key === 'PR' ? 'PRs' : key;
-      const display = options.fields?.find(field => field.name === name), list = display ? isListType(display.type) : Array.isArray(value);
+      const display = options.fields?.find(field => field.name === key), list = display ? isListType(display.type) : Array.isArray(value);
       const heading = withFieldIcon(el('h4', key), display);
       if (options.review && !heading.querySelector('img')) {
-        if (name === 'PRs') heading.classList.add('pulls');
-        if (name === 'Worktrees') heading.classList.add('worktrees');
+        if (key === 'PRs') heading.classList.add('pulls');
+        if (key === 'Worktrees') heading.classList.add('worktrees');
       }
       agent.append(heading);
       if (list) { agent.append(fieldChips(key, fieldItems(value), display, options)); continue; }
       // Match the watcher's saved lines before adding Markdown bullets to old list values.
       let remaining = value;
-      if (options.review && name === 'PRs') {
+      if (options.review && key === 'PRs') {
         const prs: string[] = [], notes: string[] = [];
         for (const line of fieldText(value).split(/\r?\n/)) {
           if (parsePullRequests(line).length) prs.push(line.trim().replace(/^-\s+/, ''));

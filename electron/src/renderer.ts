@@ -2332,10 +2332,10 @@ function openReview(initial: Task, trigger: string): void {
       if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) back.focus();
     }
     const token = ++request;
-    const prs = fieldText(task.agent_notes.PRs ?? ''), legacy = fieldText(task.agent_notes.PR ?? '');
-    if (!prs && !legacy) return;
+    const prs = fieldText(task.agent_notes.PRs ?? '');
+    if (!prs) return;
     // Watchers publish independently of task revisions. Ignore replies for a superseded view.
-    void api.reviewPRs(id, prs, legacy).catch(() => []).then(checks => {
+    void api.reviewPRs(id, prs).catch(() => []).then(checks => {
       if (token !== request || !page.panel.isConnected) return;
       const revision = JSON.stringify(checks);
       if (revision !== painted) { updateReviewPRs(content, checks); painted = revision; }
