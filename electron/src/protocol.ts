@@ -1,6 +1,7 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
+import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
@@ -55,6 +56,8 @@ export type Operations = {
   delete_tag: { params: { name: string; archive?: boolean }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
+  /** Every slash command run, newest first. */
+  command_history: { params: Record<string, never>; result: CommandHistory };
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
@@ -304,7 +307,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -317,8 +320,8 @@ export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; c
 type SavedToolbar = ToolbarSettings<ToolbarItemId | LayoutFieldId | 'fields'>;
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
 // The default before Launch options, with it hidden beside Add and start.
-const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'],
-  hidden: ['launch', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] };
+const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
+  hidden: ['launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
   const current = (id: string): id is ToolbarItemId => (TOOLBAR_ITEMS as readonly string[]).includes(id);
   const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current)), compact = value.compact.filter(current);
@@ -399,7 +402,7 @@ export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stat
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
-export type MenuAction = 'select' | 'find' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'later' | 'scheduled' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'later' | 'scheduled' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;

@@ -125,6 +125,10 @@ type Subtotal = ReturnType<typeof subtotal>;
 export type TaskRun = { worked: number; running: number[]; finished: number | null; usd: number | null; partial: boolean; pending: boolean };
 export type ChildUsage = { count: number; usd: number | null; partial: boolean };
 export type ChildReport = { child: number; usd: number | null; partial: boolean };
+/** A slash command used on an ordinary task. One sent while Pi was idle shares its ID, and so its time and cost, with the agent run it started. */
+export type CommandUse = { id: string; task: number; command: string; args: string; started: number; queued: boolean };
+/** `finished`: null while it goes on, undefined when unknown. */
+export type RecordedCommand = CommandUse & { finished?: number | null; usd: number | null };
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
@@ -204,6 +208,9 @@ export class LocalStore {
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
       CREATE INDEX IF NOT EXISTS task_run ON task_runs(task_id);
+      CREATE TABLE IF NOT EXISTS command_runs (
+        id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, command TEXT NOT NULL, arguments TEXT NOT NULL,
+        started INTEGER NOT NULL, queued INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_children (
         run TEXT NOT NULL, child INTEGER NOT NULL, task_id INTEGER NOT NULL, usd REAL, partial INTEGER NOT NULL,
         PRIMARY KEY(run,child));
@@ -292,6 +299,30 @@ export class LocalStore {
         ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,usd=excluded.usd`)
         .run(run.id, run.task, run.file, process.pid, processIdentity(process.pid) ?? null, run.started, run.finished, run.usd), true);
     } finally { store.close(); }
+  }
+
+  static recordCommand(database: string, use: CommandUse) {
+    const store = LocalStore.open(database, true)!;
+    try {
+      store.write(() => store.db.prepare('INSERT OR IGNORE INTO command_runs VALUES(?,?,?,?,?,?)')
+        .run(use.id, use.task, use.command, use.args, use.started, Number(use.queued)), true);
+    } finally { store.close(); }
+  }
+
+  static commandRuns(database: string): RecordedCommand[] {
+    const path = LocalStore.path(database, false);
+    if (!path) return [];
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try {
+      // Created by the first newer writer.
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='command_runs'").get()) return [];
+      const run = db.prepare('SELECT * FROM task_runs WHERE id=?');
+      return db.prepare('SELECT * FROM command_runs').all().map(row => {
+        const work = run.get(row.id);
+        return { id: String(row.id), task: Number(row.task_id), command: String(row.command), args: String(row.arguments), started: Number(row.started), queued: !!row.queued,
+          finished: work && LocalStore.runEnd(database, db, work), usd: work && work.usd !== null ? Number(work.usd) : null };
+      });
+    } finally { db.close(); }
   }
 
   /** When a run ended: null while it goes on, undefined if its process died and its session file has nothing from it. */

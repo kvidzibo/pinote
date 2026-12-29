@@ -67,7 +67,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
-  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
+  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
@@ -116,7 +116,7 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 }
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','image','stats','action_command'].includes(op);
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -272,6 +272,9 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   const result = value.result;
   if (operation === 'completions') return Array.isArray(result) && result.every(id);
   if (operation === 'tag_usage') return exact(result, ['tasks','open']) && count(result.tasks) && count(result.open) && (result.open as number) <= (result.tasks as number);
+  if (operation === 'command_history') return exact(result, ['since','runs']) && (result.since === null || count(result.since)) && Array.isArray(result.runs) && result.runs.every(run => record(run) &&
+    exact(run, ['id','title','state','command','args','tag','started','kind','usd', ...(run.finished === undefined ? [] : ['finished'])]) && id(run.id) && str(run.title) && ['active','in_progress','scheduled','done','removed'].includes(String(run.state)) &&
+    str(run.command) && str(run.args) && nullable(run.tag) && count(run.started) && ['run','queued','estimated'].includes(String(run.kind)) && (run.finished === undefined || run.finished === null || count(run.finished)) && workerCost(run.usd));
   if (operation === 'template_uses') return Array.isArray(result) && [...result].every(v => v === null || str(v, 128) && !Number.isNaN(Date.parse(v as string)));
   if (!record(result)) return false;
   if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && (imageMime(result.mime) || result.mime === 'text/markdown') && base64(result.data);

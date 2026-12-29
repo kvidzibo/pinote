@@ -5,6 +5,7 @@ import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startSources } from '../footer-config.ts';
+import { LocalStore } from '../extension/local-store.ts';
 import { imageDirectory } from './host.ts';
 import { contextTexts, launchFixture } from './kitty-session.ts';
 
@@ -20,6 +21,37 @@ test('the personal Start command overrides task commands and autostart once, wit
   assert.deepEqual(resumed.userMessages, []);
   configure({ commandOnStart: false, autostart: 'never' });
   assert.deepEqual((await open(request('Next', 'audit'))).sent, ['/audit after pinote-startup-task']);
+});
+
+test('commands on an ordinary task are recorded with their arguments, not literal messages or later prompts', async t => {
+  const { open, request, temp } = launchFixture(t);
+  const launch = request('Check the login'), client = await open(launch), database = join(temp, 'data/pinote/notes.db');
+  const fire = (name: string, event: object = {}) => client.handlers.get(name)!(event, client.ctx);
+  const send = async (text: string, prompt?: string, source = 'interactive') => {
+    await fire('input', { text, source });
+    if (prompt === undefined) return;
+    await fire('before_agent_start', { prompt, systemPromptOptions: {} }); await fire('agent_start');
+  };
+  await send('/audit rejected'); // Without a login, for example.
+  await send('/audit --cl  src/login\nand its tests', 'Audit this.');
+  client.setIdle(false);
+  await send('/review --deep'); await send('Also the docs'); await send('/unknown'); await send('/audit', undefined, 'extension');
+  client.entries.push({ type: 'message', message: { role: 'assistant', usage: { totalTokens: 10, cost: { total: 0.5 } } } });
+  client.setIdle(true); await fire('agent_settled');
+  await send('/audit', '/audit'); await fire('agent_settled'); // Not expanded.
+  await send('Thanks', 'Thanks'); await fire('agent_settled');
+  const runs = LocalStore.commandRuns(database).sort((a, b) => Number(a.queued) - Number(b.queued));
+  assert.deepEqual(runs.map(({ task, command, args, queued, usd }) => ({ task, command, args, queued, usd })), [
+    { task: launch.task_id, command: 'audit', args: '--cl  src/login\nand its tests', queued: false, usd: 0.5 },
+    { task: launch.task_id, command: 'review', args: '--deep', queued: true, usd: null },
+  ]);
+  assert.ok(runs[0].finished! >= runs[0].started); assert.equal(runs[1].finished, undefined);
+
+  const started = await open(request('Another task', 'review'));
+  await started.handlers.get('input')!({ text: '/review', source: 'extension' }, started.ctx);
+  await started.handlers.get('before_agent_start')!({ prompt: 'Review this.', systemPromptOptions: {} }, started.ctx);
+  await started.handlers.get('agent_start')!({}, started.ctx);
+  assert.deepEqual(LocalStore.commandRuns(database).filter(run => run.finished === null).map(run => run.command), ['review'], 'A Start command counts');
 });
 
 test('Start priority decides between the Start command, last-line command and autostart', async t => {

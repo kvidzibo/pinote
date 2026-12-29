@@ -16,6 +16,7 @@ import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 const api = window.pinote;
@@ -268,7 +269,7 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
@@ -445,7 +446,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent?.kind === 'review') parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -630,7 +631,7 @@ const moveControl = button('move', 'Drag to move window', () => undefined); move
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
 const resumeAllControl = button({ src: 'icons/lucide-unplug.svg' }, 'Resume closed Pi sessions in Kitty', () => resumeAll()); resumeAllControl.className = 'resume-all'; resumeAllControl.hidden = true;
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
-const laterIcon = { src: 'icons/lucide-bookmark.svg' };
+const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
@@ -647,6 +648,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   scheduled: { icon: 'schedule', label: 'Scheduled reminders', node: button('schedule', 'Scheduled reminders', () => auxiliary('scheduled')) },
   archive: { icon: 'remove', label: 'Archive', node: button('remove', 'Archive', () => auxiliary('archive')) },
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
+  commands: { icon: historyIcon, label: 'Command history', node: button(historyIcon, 'Command history', () => commandHistory()) },
   find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
 };
 // Find tasks: a search field takes the place of the new-task items, and the list shows the tasks holding its text.
@@ -768,6 +770,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
     case 'phoneOn': case 'phoneOff': await switchPhone(action === 'phoneOn'); break;
     case 'later': case 'scheduled': auxiliary(action); break;
     case 'archive': auxiliary('archive'); break;
+    case 'commands': commandHistory(); break;
     case 'drafts': recoverDrafts(); break;
     case 'close': window.close(); break;
   }
@@ -1031,7 +1034,7 @@ function configureComposer(modal: Pane): void {
   }
   const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(defaultToolbar()); }, readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -5439,7 +5442,118 @@ function hiddenCharacters(text: string): HTMLElement | undefined {
   const node = el('span', `+${characters < 1000 ? characters : `${Math.round(characters / 100) / 10}k`}`, 'character-count');
   node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`; return node;
 }
-function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
+/** The command shown last, until the window closes. */
+let historyCommand: string | undefined;
+/** When each slash command ran, on which tag, how long it took and what it cost. */
+function commandHistory(): void {
+  const open = layers.find(l => l.kind === 'commands'); if (open) { open.panel.focus(); return; }
+  const modal = layer('Command history', 'commands'); modal.overlay.classList.add('aux-page');
+  const header = modal.panel.querySelector('header')!;
+  header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
+  const bar = el('div', undefined, 'aux-tools'), list = el('div', undefined, 'aux-list scroll');
+  let history: CommandHistory | null = null, prompts: string[] = [], tag: string | null | undefined, loading = false, stale = true, failed = false, signature = '';
+  const age = (run: CommandRun) => (run.kind === 'run' ? '' : '~') + shortAge(new Date(), new Date(run.started));
+  const runsOf = (command?: string) => history?.runs.filter(run => run.command === command) ?? [];
+  const current = () => historyCommand ?? history?.runs[0]?.command ?? prompts[0];
+  const choose = <T,>(title: string, search: string, choices: { value: T; label: string; last?: CommandRun }[], pick: (value: T) => void) => {
+    const menu = layer(title, 'templates'), field = el('input'), rows = el('div', undefined, 'tag-list scroll');
+    field.type = 'search'; field.placeholder = search; field.setAttribute('aria-label', search);
+    rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', title);
+    menu.panel.append(field, rows);
+    searchableList(field, rows, () => {
+      const query = field.value.trim().toLocaleLowerCase();
+      rows.replaceChildren(...choices.filter(choice => choice.label.toLocaleLowerCase().includes(query)).map(({ value, label, last }) => {
+        const b = button(null, label, () => { menu.close(); pick(value); draw(); }); b.className = 'tag-choice';
+        const used = el('span', last ? age(last) : 'None recorded', 'template-used'); used.classList.toggle('never', !last);
+        b.title = label + '\n' + (last ? 'Last started ' + new Date(last.started).toLocaleString() : 'Older or unlisted runs are possible');
+        b.append(el('span', label), used); return b;
+      }));
+      if (!rows.childElementCount) rows.append(el('p', 'No matches.', 'empty'));
+    });
+  };
+  const picker = (icon: IconSource, label: string, open: () => void) => {
+    const control = button(icon, label, open), caption = el('span', undefined, 'history-choice'); control.setAttribute('aria-haspopup', 'dialog');
+    control.append(caption, el('span', '▾', 'tag-chevron')); bar.append(control);
+    return { control, show: (text: string) => { caption.textContent = text; control.setAttribute('aria-label', label + ': ' + text); } };
+  };
+  const commands = picker({ src: 'icons/slash-command.svg' }, 'Command', () => {
+    const names = [...new Set([...history?.runs.map(run => run.command) ?? [], ...prompts])];
+    choose('Command', 'Search commands…', names.map(name => ({ value: name, label: '/' + name, last: runsOf(name)[0] })), name => { historyCommand = name; tag = undefined; });
+  });
+  const tagName = (name?: string | null) => name === undefined ? 'All tags' : name ?? 'No tag';
+  const tags = picker('tag', 'Tag', () => {
+    const runs = runsOf(current());
+    choose('Tag', 'Search tags…', [undefined, ...new Set(runs.map(run => run.tag))].map(name => ({ value: name, label: tagName(name), last: runs.find(run => name === undefined || run.tag === name) })), name => { tag = name; });
+  });
+  modal.panel.append(bar, list);
+  const openRun = (run: CommandRun) => {
+    const task = active?.notes.find(t => t.id === run.id);
+    if (task) return edit(task);
+    auxiliary(run.state === 'scheduled' ? 'scheduled' : 'archive', run.id);
+  };
+  const took = (ms: number) => { const minutes = Math.floor(ms / 60000); return minutes < 1 ? Math.floor(ms / 1000) + 's' : minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm'; };
+  function describe(run: CommandRun) {
+    const working = run.finished === null, started = new Date(run.started).toLocaleString();
+    const time = run.kind === 'queued' ? 'Queued' : run.kind === 'estimated' ? 'Estimated' : run.finished === undefined ? '—' : (working ? 'Working · ' : '') + took(Math.max(0, (run.finished ?? Date.now()) - run.started));
+    const queued = 'Sent while Pi was working. Its time and cost are not known, and it may have been withdrawn.';
+    return { working, age: age(run), time, cost: costAmount(run.usd),
+      ageTitle: started + (run.kind === 'queued' ? '\n' + queued : run.kind === 'estimated' ? `\nEstimated: the task ended with /${run.command} when it was started.` : ''),
+      timeTitle: run.kind === 'queued' ? queued : run.kind === 'estimated' || run.finished === undefined ? 'Its time was not recorded.' : 'From the command until Pi finished, including anything you sent meanwhile.',
+      costTitle: run.usd !== null ? 'Estimated agent cost, without Pi Child tasks' : working ? 'Known when Pi finishes' : 'Its cost was not recorded.' };
+  }
+  function draw(): void {
+    const command = current(); commands.control.hidden = !command;
+    const all = runsOf(command);
+    if (tag !== undefined && !all.some(run => run.tag === tag)) tag = undefined;
+    commands.show('/' + command); tags.show(tagName(tag)); tags.control.hidden = !all.length;
+    const shown = all.filter(run => tag === undefined || run.tag === tag).map(run => ({ run, ...describe(run) }));
+    const next = JSON.stringify([command, tag, shown, history?.since, failed]);
+    if (next === signature) return;
+    signature = next;
+    const focused = Array.from(list.querySelectorAll('button')).indexOf(document.activeElement as HTMLButtonElement), top = list.scrollTop;
+    list.replaceChildren();
+    if (!history) {
+      if (failed) { const retry = button('refresh', 'Retry', () => { failed = false; void track(update()); }); retry.append(el('span', 'Retry')); list.append(el('p', 'Command history could not be loaded.', 'empty'), retry); }
+      return;
+    }
+    if (shown.length) {
+      const head = el('div', undefined, 'history-row history-head'); head.setAttribute('aria-hidden', 'true');
+      head.append(...['Tag', 'Task', 'Started', 'Took', 'Cost'].map(name => el('span', name))); list.append(head);
+    } else list.append(el('p', command ? `No runs recorded for /${command}.` : 'No commands recorded yet.', 'empty'));
+    for (const { run, working, age, time, cost, ageTitle, timeTitle, costTitle } of shown) {
+      const title = compactTitle(run.title), row = button(null, [title, run.args, 'tag ' + tagName(run.tag), age.replace('~', 'uncertain '), time, cost === '—' ? '' : cost].filter(Boolean).join(', '), () => openRun(run));
+      row.className = 'history-row'; row.title = '';
+      const text = el('span', undefined, 'history-text'); text.append(el('span', title)); text.title = [title, run.args].filter(Boolean).join('\n');
+      if (run.args) text.append(el('span', run.args, 'history-args'));
+      const cell = (value: string, description: string) => { const node = el('span', value, 'history-cell'); node.title = description; return node; };
+      const worked = cell(time, timeTitle); worked.classList.toggle('running', working);
+      row.append(run.tag === null ? el('span', 'No tag', 'history-untagged') : tagBadge(run.tag), text, cell(age, ageTitle), worked, cell(cost, costTitle)); list.append(row);
+    }
+    const before = history.since === null ? 'before recording started' : 'before ' + new Date(history.since).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+    for (const note of [shown.some(({ run }) => run.kind !== 'run') && `~ May not have run: estimated from the text of a task started ${before}, or queued while Pi was working.`,
+      `Not listed: Start command runs ${before}, commands of assigned agents and commands run without a selected task.`,
+      shown.some(({ run }) => run.usd !== null) && 'Cost leaves out Pi Child tasks.']) if (note) list.append(el('p', note, 'tag-hint history-note'));
+    list.scrollTop = top;
+    if (focused >= 0) (list.querySelectorAll('button')[focused] ?? modal.panel).focus({ preventScroll: true });
+  }
+  const update = async (unchanged = false) => {
+    if (!unchanged) stale = true;
+    // Without anything to show, only Retry reads again.
+    if (!stale || failed) { draw(); return; }
+    if (loading || !layers.includes(modal)) return; loading = true; stale = false;
+    try {
+      const [result, names] = await Promise.all([call('command_history', {}, false, true), api.piPromptNames().catch(() => [])]);
+      if (!layers.includes(modal)) return;
+      prompts = names;
+      if (result) history = result; else { stale = true; failed = !history; }
+      draw();
+    } finally { loading = false; }
+  };
+  modal.update = unchanged => { void track(update(unchanged)); };
+  fitWindow(); void track(update());
+}
+/** `show` is a task to open and scroll to. */
+function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void {
   dismissLaterNotice?.();
   const kind = view === 'archive' ? 'archive' : 'later';
   const existing = layers.find(l => l.kind === kind);
@@ -5452,7 +5566,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   const header = modal.panel.querySelector('header')!;
   header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
   let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, signature = '';
-  const expanded = new Set<number>();
+  const expanded = new Set<number>(show === undefined ? [] : [show]);
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
   if (view === 'archive') {
     const bar = el('div', undefined, 'aux-tools'), range = segmented('Archived within', 'archive-range', [['0', 'All'], ['1', '1d'], ['7', '7d']]);
@@ -5554,7 +5668,10 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     try {
       const result = await call('snapshot', { view }, false, true);
       if (!result) stale = true;
-      else if (layers.includes(modal)) { snapshot = result; draw(); }
+      else if (layers.includes(modal)) {
+        snapshot = result; draw();
+        if (show !== undefined) { list.querySelector(`[data-task="${show}"]`)?.scrollIntoView(); show = undefined; }
+      }
     } finally { loading = false; }
   };
   // Called from the single refresh loop, so auxiliary reads never overlap themselves.
