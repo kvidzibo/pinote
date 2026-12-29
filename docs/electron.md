@@ -789,6 +789,7 @@ Electron only.
 - In the checklist, an amber number beside a tag shows how many tasks with
   that tag are in progress. It excludes tasks in Later, ignores search and
   filters, and disappears when the count is zero.
+- Click a task's tag, in its row or on its page, to change it.
 - Tag selectors and filters are searchable. Tags with the newest tasks come
   first, then unused tags. Each shows its number of tasks and how many are in
   progress. The final **No tag** option (`#`) selects tasks without a tag

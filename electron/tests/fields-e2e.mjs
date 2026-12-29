@@ -435,7 +435,7 @@ try {
   assert.match(await iconOf(fieldIcon),/icons\/lucide-brain-circuit\.svg$/);
   assert.equal(await fieldIcon.getAttribute('title'),'Engine: opus:high','An icon keeps a tooltip');
   assert.equal(await styled.locator('.badge').textContent(),'');
-  assert.equal(await styled.getByRole('img',{name:'Pinote',exact:true}).getAttribute('title'),'Pinote');
+  assert.equal(await styled.getByRole('button',{name:'Change tag: Pinote',exact:true}).getAttribute('title'),'Change tag: Pinote');
   assert.equal(await row.locator('.task-field').count(),0,'An unset field shows no icon');
   await page.screenshot({path:join(root,'icon-only-row.png')});
   const first = note('agent','get',String(firstId));
