@@ -491,7 +491,7 @@ export type PinoteApi = BackendApi & {
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
-  /** Saved watcher display data matching the current PRs and legacy PR text. */
+  /** Saved watcher display data matching the current PRs text. */
   reviewPRs(id: number, prs: string): Promise<ReviewPR[]>;
   /** Watcher alerts of started tasks that no agent has received. */
   watcherAlerts(): Promise<WatcherAlert[]>;
