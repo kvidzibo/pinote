@@ -833,7 +833,7 @@ try {
   assert.ok(await page.locator('img[src]').evaluateAll(images=>images.every(i=>i.complete&&i.naturalWidth>0)),'Bundled icons must load');
   await page.screenshot({path:join(root,'checklist.png')});
   assert.equal(await page.locator('#ordinary .badge').count(),0);
-  assert.equal(await page.locator('#pinned .badge').getAttribute('aria-label'),'Work: 1 in progress');
+  assert.equal(await page.locator('#pinned .badge').getAttribute('aria-label'),'Change tag: Work: 1 in progress');
   assert.equal(await page.locator('#pinned .tag-progress').textContent(),'1');
   assert.equal(await page.locator('#toolbar .filter-active').textContent(),'3/103');
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
@@ -948,10 +948,10 @@ try {
     await peer.locator('[data-row-element="actions"]').click();
     transition(progress,'reset');
     await peer.locator('.tag-progress').waitFor({state:'detached'});
-    assert.equal(await peer.locator('.badge').getAttribute('title'),'Work');
+    assert.equal(await peer.locator('.badge').getAttribute('title'),'Change tag: Work');
     assert.ok(await peer.getByRole('toolbar').isVisible());
     transition(progress,'start');
-    await peer.getByRole('img',{name:'Work: 1 in progress'}).waitFor();
+    await peer.getByRole('button',{name:'Change tag: Work: 1 in progress',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.locator('#pinned .tag-progress').waitFor();
@@ -2732,9 +2732,23 @@ try {
     await row.waitFor({state:'detached'});
   }
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
-  await selectTaskAction(page, tagged.id, 'Change tag…');
-  await page.getByRole('dialog').getByRole('button',{name:/^No tag:/}).click();
-  await page.getByRole('dialog').waitFor({state:'detached'});
+  {
+    // Clicking a task's tag, in its row or on its page, opens the tag picker.
+    const picker = page.getByRole('dialog',{name:'Task tag',exact:true}), row = page.locator(`[data-id="${tagged.id}"]`);
+    const details = page.getByRole('dialog',{name:'Task preview',exact:true});
+    await row.getByRole('button',{name:'Change tag: Side project',exact:true}).click();
+    const focused = tag => untilInPage(page, ([id,tag]) => document.activeElement?.matches(`[data-id="${id}"] [aria-label^="Change tag: ${tag}"]`), [tagged.id,tag], `${tag} has focus`);
+    await picker.locator('[data-tag="Work"]').click(); await picker.waitFor({state:'detached'}); await focused('Work');
+    await row.locator('.badge').click(); await picker.getByRole('searchbox').fill('Clicked');
+    await picker.getByRole('button',{name:'Create tag “Clicked”…',exact:true}).click();
+    await page.getByRole('button',{name:'Create tag',exact:true}).click(); await picker.waitFor({state:'detached'}); await focused('Clicked');
+    assert.equal(await details.count(),0,'The tag does not open the task');
+    await selectTaskAction(page, tagged.id, 'Preview');
+    await details.getByRole('button',{name:'Change tag: Clicked',exact:true}).click();
+    await picker.getByRole('button',{name:/^No tag:/}).click(); await picker.waitFor({state:'detached'});
+    await details.locator('.badge').waitFor({state:'detached'});
+    await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+  }
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,null);
   // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
   {

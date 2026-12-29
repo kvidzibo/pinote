@@ -34,6 +34,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     },
   });
   logPath = join(dirname(automation.path), 'watchers.log'); changes = automation.changes;
+  if (automation.journal !== 'wal') { const line = `watcher state is in use; still journal=${automation.journal}, so writes are slower`; options.log?.(line); record(line); }
   automation.start();
   return {
     logPath,
