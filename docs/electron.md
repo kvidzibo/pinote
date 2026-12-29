@@ -145,7 +145,9 @@ last tabs. Settings reopens on the tab used last.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
 - **Tags**, **Data** and **Phone** apply each change at once, as their footer
-  says. The **Phone** switch is not a saved setting: it is off whenever Pinote
+  says. Only a tag name being typed waits for **Rename** or **Enter**: the tab is
+  marked unsaved, and leaving Settings or that tag asks before dropping the name.
+  The **Phone** switch is not a saved setting: it is off whenever Pinote
   starts.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
   changes first, also when Pinote quits. If any Settings changes remain unsaved,
@@ -228,7 +230,7 @@ last tabs. Settings reopens on the tab used last.
   hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were. The reset button
-  beside the heading restores the default. The layout is saved on this device.
+  beside the heading restores the default, after a confirmation. The layout is saved on this device.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
@@ -342,7 +344,8 @@ last tabs. Settings reopens on the tab used last.
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews and these settings; with none
   only the name shows.
-  **Footer layout** opens that tab of **Settings → Pi**. Task values are kept when a
+  **Footer layout** opens that tab of **Settings → Pi**. Removing a field asks
+  first, as its agent instructions are deleted. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two
@@ -622,13 +625,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Settings → Actions → Multi-select** controls the selection toolbar across
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
-  and Cancel stay fixed. **Restore default actions for Multi-select** shows
+  and Cancel stay fixed. **Restore default actions for Multi-select…** shows
   **Link**, **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
 - A save applies all task states and the selection toolbar; without Autosave, leaving Settings
-  without saving discards changes. **Restore default actions** resets only
-  the selected state, **Restore default actions for all states…** every one.
+  without saving discards changes. **Restore default actions…** resets only
+  the selected state, **Restore default actions for all states…** every one. Both ask first.
   Editing settings never runs an action. These preferences affect Electron only.
 - **Later or reminder… → Move to Later** hides the task from the Electron checklist,
   including Find, tag counts and the in-progress section. **Menu → Later** opens as a

@@ -129,7 +129,13 @@ try {
   await fieldList.getByRole('button',{name:/^Worktrees:/}).click();
   await fields.getByRole('button',{name:'Add field Worktrees',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The added preset autosaves');
-  await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
+  const removeField = async (name, confirm = 'Remove field') => {
+    await fields.getByRole('button',{name:`Remove field ${name}…`,exact:true}).click();
+    await page.getByRole('dialog',{name:`Remove field “${name}”?`,exact:true}).getByRole('button',{name:confirm,exact:true}).click();
+  };
+  await removeField('Worktrees','Cancel');
+  assert.ok(await fields.getByRole('button',{name:'Remove field Worktrees…',exact:true}).isVisible(),'Cancel keeps the field');
+  await removeField('Worktrees');
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
   await fieldList.getByRole('button',{name:'Worktrees: unique list, preset, not added',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
@@ -137,7 +143,7 @@ try {
   await fieldList.getByRole('button',{name:/^PRs:/}).click();
   await fields.getByRole('button',{name:'Add field PRs',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The second preset autosaves');
-  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
+  await removeField('PRs');
   await fieldList.getByRole('button',{name:/^PRs: .*preset, not added$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
     const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
