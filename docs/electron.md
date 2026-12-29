@@ -466,8 +466,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   task for verification, not automatic acceptance or redispatch.
 - In the task preview, **Task total** estimates USD across runs. Hover or Tab to
   it for Manager, earlier workers and the latest worker. Escape dismisses
-  the breakdown. Pi Child is already included in its worker's session,
-  not an extra charge. **—** means no estimate, **$0.000** a recorded zero
+  the breakdown. Pi Child is a separate charge, not included in its worker's session
+  or the total. **—** means no estimate, **$0.000** a recorded zero
   and **≥** a partial sum. The total updates as turns settle.
 - With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
   triggered by notices for a single task are attributable. Shared turns,
@@ -477,7 +477,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   total, including follow-ups, not the Manager's work or earlier workers.
   The estimate is unavailable during a turn, when usage is missing, or
   after a manual takeover of the active task. Private turns aren't tracked.
-  Don't add Pi Child usage to this total. With pi-note 0.103.0+ and backend
+  Pi Child usage is not in this total. With pi-note 0.103.0+ and backend
   0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.
 

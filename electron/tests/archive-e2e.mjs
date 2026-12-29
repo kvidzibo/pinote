@@ -51,9 +51,9 @@ const trip = archived('Plan I\u0307stanbul gezisi','home','removed',day(1,9));
 const icons = archived('Clean up icons','app','done',day(1,10),'Removed 23 icons.');
 const login = archived('Fix the login redirect\n\nKeep the open page.','app','done',new Date(),'The login returns to the open page.\n\nVerification: checked with Firefox.',{PRs:['https://github.com/org/repo/pull/12'],Area:'gateway'});
 const run = (id, task, started, finished) => LocalStore.recordRun(database,{id,task,file:join(root,id+'.jsonl'),started,finished,usd:0.25});
-const children = (task, entry, count, usd) => LocalStore.recordChildren(database,task,'session',{entry,count,usd,partial:usd===null});
+const children = (task, run, ...prices) => LocalStore.recordChildren(database,task,run,prices.map((usd,child)=>({child,usd,partial:false})));
 // The icons' summary was written by a model, and work followed it; the login's report is the agent's own.
-children(login,"one",2,0.02); children(login,"two",1,0.01);
+children(login,'one',0.01,0.01); children(login,'two',0.01);
 const at = Date.now()-60_000; run('icons',icons,at-61_000,at); run('login',login,at-754_000,at); LocalStore.summarizing(database,icons,'Removed 23 icons.',null);
 await writeFile(join(root,'login.jsonl'),JSON.stringify({type:'message',timestamp:new Date(at-1000).toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
 

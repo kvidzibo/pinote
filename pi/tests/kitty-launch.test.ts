@@ -258,8 +258,13 @@ test('Pi Child tasks count for the task of the agent run that used them, once ea
   assert.deepEqual(LocalStore.taskChildren(database), { [task.id]: { count: 2, usd: 0.75, partial: false } });
   await fire('agent_start'); await fire('agent_settled'); report('unpriced', undefined);
   await client.choose('Clear'); await client.choose('Other');
-  await fire('agent_start'); report('other', 1); await fire('agent_settled');
+  await fire('agent_start'); report('other', 1); report('repeated', 1); await fire('agent_settled');
   assert.deepEqual(LocalStore.taskChildren(database), { [task.id]: { count: 3, usd: 0.75, partial: true }, [other.id]: { count: 1, usd: 1, partial: false } });
+  await fire('agent_start'); await fire('agent_settled');
+  await client.handlers.get('session_shutdown')!({ reason: 'reload' }, client.ctx);
+  await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
+  report('after reload', 2); t.mock.timers.tick(250);
+  assert.deepEqual(LocalStore.taskChildren(database)[other.id], { count: 2, usd: 3, partial: false });
 });
 
 test('the desktop learns which started tasks lost every Pi session, until one is resumed', async t => {
@@ -568,6 +573,16 @@ test('replacement workers get only the claimed Request changes feedback in their
   assert.equal(update.fields.Next, 'Check the handoff');
   assert.equal(update.requestChangesFeedback, undefined, 'A changed truncation notice is not new feedback');
   assert.equal(update.text, undefined);
+
+  const turn = async (child: string) => {
+    await replacement.handlers.get('agent_start')!({}, replacement.ctx);
+    replacement.entries.push({ type: 'custom', customType: 'pi-child-stats', id: child, data: { tasks: [{ taskId: 1, cost: 0.5 }] } });
+    await replacement.handlers.get('agent_settled')!({ aborted: false }, replacement.ctx);
+  };
+  await turn('assigned');
+  await replacement.handlers.get('input')!({ source: 'interactive', text: 'Private question' }, replacement.ctx);
+  await turn('private');
+  assert.deepEqual(LocalStore.taskChildren(join(temp, 'data/pinote/notes.db')), { [id]: { count: 1, usd: 0.5, partial: false } }, 'Private turns after a takeover are not counted');
 
   const fork = await open(undefined, structuredClone(replacement.entries), 'fork');
   await prepareRun(fork);

@@ -722,7 +722,7 @@ try {
           await resize(Math.min(997,await page.evaluate(()=>screen.width)));
           await chip.hover();
           await tip.waitFor();
-          assert.deepEqual(await tip.locator('dt').allTextContents(), ['Manager','Earlier workers','Latest worker','Pi Child (included)','Task total']);
+          assert.deepEqual(await tip.locator('dt').allTextContents(), ['Manager','Earlier workers','Latest worker','Pi Child (not included)','Task total']);
           assert.deepEqual(await amounts.allTextContents(), ['$0.375','$0.750','$0.500','$0.000','≈$1.625']);
           await page.screenshot({path:join(root,'task-cost-all-runs.png')});
           await resize(420);

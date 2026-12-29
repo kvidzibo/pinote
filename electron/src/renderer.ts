@@ -2134,7 +2134,7 @@ function taskTotal(panel: HTMLElement) {
     return amount;
   }
   const manager = line('Manager'), earlier = line('Earlier workers'), latest = line('Latest worker');
-  const child = line('Pi Child (included)'), total = line('Task total');
+  const child = line('Pi Child (not included)'), total = line('Task total');
   card.append(heading, lines); tip.append(card); box.append(chip, tip);
   const reveal = () => box.classList.remove('dismissed');
   box.addEventListener('pointerenter', reveal);
