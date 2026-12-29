@@ -527,7 +527,8 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .agent-status.needs_input { --agent-icon: url(icons/lucide-message-square.svg); background: #50402d; color: #ffd399; }
 .agent-status.complete { --agent-icon: url(icons/lucide-eye.svg); background: #234740; color: #a0efda; }
 .agent-status:is(.needs_input, .complete)::before { width: 14px; height: 14px; }
-.lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; background: #50402d; }
+.lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; }
+.lost-session, .resume-all { background: #50402d; }
 .task-title[role=button] { cursor: pointer; }
 .agent-review { margin-top: 5px; padding-top: 2px; border-top: 1px solid #4b5563; }
 .agent-review > h3 { color: #a0efda; }
