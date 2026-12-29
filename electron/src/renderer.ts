@@ -130,8 +130,9 @@ function fitWindow(): void {
   // A row waiting with Undo keeps its place after its task has left the list.
   const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
+  const matchLines = Array.from(checklist.querySelectorAll<HTMLElement>('.task-match'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
-  const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
+  const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, Math.min(rows(visible) + matchLines, Math.max(2, active.config.maxVisibleNotes) * 34) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
@@ -349,14 +350,33 @@ function indexWaiting(snapshot: Snapshot): void {
 }
 function chainWaiting(task: Task): boolean { return !isProgress(task) && waitingIds.has(task.id); }
 /** Find also shows waiting tasks. */
-let selectingFromFind = false;
-function tucked(task: Task): boolean { return !findQuery && !selectingFromFind && chainWaiting(task); }
+function tucked(task: Task): boolean { return !findQuery && chainWaiting(task); }
+const everyTag = () => ['', ...(active?.tags.map(t => t.name) ?? [])];
+const allTags = (tags: string[] | null) => !tags || everyTag().every(tag => tags.includes(tag));
+/** The tags left out, when fewer than the ones shown. */
+function exceptTags(): string[] {
+  const shown = state.filters, out = shown ? everyTag().filter(tag => !shown.includes(tag)) : [];
+  return shown && out.length < shown.length ? out : [];
+}
 function filterName(): string {
-  const tags = state.filters === null ? '' : state.filters.map(tag => tag || 'No tag').join(', ') || 'In progress only';
+  const names = (tags: string[]) => tags.map(tag => tag || 'No tag').join(', '), except = exceptTags();
+  const tags = state.filters === null ? '' : except.length ? names(except) : names(state.filters) || 'In progress only';
   return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
 }
+/** Draws a changed filter or search in the usual order, even while the pointer holds the rows in place. */
+function refilter(): void {
+  const held = pointerInside;
+  pointerInside = false;
+  try { renderTasks(); } finally { pointerInside = held; }
+  renderToolbar();
+}
+/** Shows the tasks with these tags; null shows all. */
+function filterTags(tags: string[] | null): void {
+  state.filters = allTags(tags) ? null : tags;
+  saveSoon(); refilter();
+}
 function clearFilters(): void { agentFilter = 'all'; selectAll(); }
-function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
+function selectAll(): void { filterTags(null); }
 function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   scrollToId = id;
   // A refresh already in flight may not yet include a newly created task.
@@ -657,7 +677,7 @@ const findField = el('div', undefined, 'find-field'), findInput = el('input'), f
 findField.setAttribute('role', 'search'); findInput.type = 'text'; findInput.placeholder = 'Find in tasks…'; findInput.setAttribute('aria-label', 'Find in tasks');
 findCount.setAttribute('role', 'status');
 { const image = el('img'); image.src = iconUrl('find'); image.alt = ''; findField.append(image, findInput, findCount, button('close', 'Close search', () => closeFind())); }
-findInput.addEventListener('input', () => { findQuery = findInput.value.trim().toLocaleLowerCase(); renderTasks(); renderToolbar(); });
+findInput.addEventListener('input', () => { findQuery = findInput.value.trim().toLocaleLowerCase(); refilter(); });
 findInput.addEventListener('keydown', event => {
   if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
   event.preventDefault(); checklist.querySelector<HTMLElement>('.task-title')?.focus();
@@ -670,7 +690,7 @@ async function openFind(): Promise<void> {
 }
 function closeFind(focus = true): void {
   if (!finding) return;
-  finding = false; findQuery = findInput.value = ''; placeToolbar(); renderTasks(); renderToolbar();
+  finding = false; findQuery = findInput.value = ''; placeToolbar(); refilter();
   if (focus) composer.focus();
 }
 /** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
@@ -731,7 +751,8 @@ function renderToolbar(): void {
   filterCount.textContent = hidden ? `${count}/${current.length}` : String(count);
   filterBar.hidden = !hidden;
   if (hidden) {
-    filterText.replaceChildren('Showing ', el('strong', filterName()), ' · ', el('b', `${hidden} task${hidden === 1 ? '' : 's'} hidden`));
+    const except = exceptTags().length > 0;
+    filterText.replaceChildren(except ? 'All except ' : 'Showing ', el('strong', filterName()), ' · ', el('b', except ? `${hidden} hidden` : `${hidden} task${hidden === 1 ? '' : 's'} hidden`));
     filterText.title = filterText.textContent!;
   }
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} of ${current.length} tasks shown, including in-progress)`;
@@ -1623,12 +1644,17 @@ function appendSlashCommand(content: HTMLElement, task: Task, preferences: TaskA
   content.append(chip);
 }
 
+/** The title with the search marked. When only the text below it matches, the matching line is shown under it. */
+function foundTitle(task: Task, search = true): HTMLElement {
+  const text = compactTitle(task.text), query = search ? folded(findQuery) : '', title = matched(text, query, 'task-title');
+  if (!query || findFolded(text, query) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery)) return title;
+  const line = task.text.split('\n').slice(1).find(line => line.toLocaleLowerCase().includes(findQuery));
+  if (line) title.append(matched(line.trim(), query, 'task-match', true));
+  return title;
+}
 function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
-  // A lower-cased title of another length has other offsets: such a title is listed without the mark.
-  const text = compactTitle(task.text), lower = text.toLocaleLowerCase(), at = findQuery && !sample && lower.length === text.length ? lower.indexOf(findQuery) : -1;
-  const title = el('span', at < 0 ? text : undefined, 'task-title');
-  if (at >= 0) title.append(text.slice(0, at), el('mark', text.slice(at, at + findQuery.length)), text.slice(at + findQuery.length));
+  const title = foundTitle(task, !sample);
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   // A click or Enter opens the task: its agent review, or the editor.
   const openTask = () => { if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else edit(task); };
@@ -1981,8 +2007,8 @@ selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks
 countSelected.setAttribute('role', 'status');
 bulkBar.hidden = true; checklist.before(bulkBar);
 function selectionMode(on: boolean, id?: number, linking = false): void {
-  selectingFromFind = on && !!findQuery;
-  closeTaskActions(false); if (on) closeFind(false);
+  // The search stays while its results are selected. A chain needs other tasks too.
+  closeTaskActions(false); if (!on || linking) closeFind(false);
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
@@ -1998,7 +2024,9 @@ function syncSelection(): void {
   const n = selectedTasks.size;
   selectVisible.checked = n > 0 && n === boxes.length;
   selectVisible.indeterminate = n > 0 && n < boxes.length;
-  countSelected.textContent = n + ' selected';
+  const search = findInput.value.trim();
+  countSelected.replaceChildren(el('span', n + ' selected'), ...(search ? [el('span', `· “${search}”`, 'bulk-search')] : []));
+  countSelected.title = search ? `Selecting from tasks matching “${search}”` : '';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
   if (n < 2) bulkButtons.link.disabled = true;
   const selected = active?.notes.filter(t => selectedTasks.has(t.id)) ?? [];
@@ -2029,7 +2057,7 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   label.append(box);
   for (const id of preferences.row) {
     if (id === 'task-text') {
-      label.append(el('span', compactTitle(task.text), 'task-title'));
+      label.append(foundTitle(task));
       appendSlashCommand(label, task, preferences);
     } else if (id === 'task-id') label.append(el('span', `#${task.id}`, 'task-id'));
     else if (id === 'agent-status' && showAgentBadge(task, preferences)) label.append(agentBadge(task, false));
@@ -4258,8 +4286,8 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   menu.panel.append(search, list);
   const choose = async (name: string) => {
     if (mode === 'filter') {
-      if (state.filters === null) state.filters = ['', ...(active?.tags.map(t => t.name) ?? [])];
-      state.filters = state.filters.includes(name) ? state.filters.filter(t => t !== name) : [...state.filters, name]; saveSoon(); renderTasks(); renderToolbar(); draw();
+      const shown = state.filters ?? everyTag();
+      filterTags(shown.includes(name) ? shown.filter(t => t !== name) : [...shown, name]); draw();
     } else if (mode === 'creation') { creationTag = name || null; saveSoon(); renderToolbar(); menu.close(); composer.focus(); }
     else if (selectTag) { if (await selectTag(name || null)) { menu.close(); await refresh(); } }
     else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); await refresh(); } }
@@ -4311,13 +4339,23 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     status.addEventListener('change', () => {
       agentFilter = status.value;
       if (!readonly && notice.querySelector('[data-hidden-task]')) notice.hidden = true;
-      renderTasks(); renderToolbar();
+      refilter();
     });
     const field = el('label', 'Agent status', 'agent-filter'); field.append(status);
     menu.panel.insertBefore(field, search);
     const bar = controls(menu.panel); bar.classList.add('filter-footer');
     bar.append(labelled(button('all', 'Select all tags', () => { selectAll(); draw(); }), 'All'),
-      labelled(button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
+      labelled(button('clear', 'Clear selection (in-progress only)', () => { filterTags([]); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
+    // While all tags are shown, Enter on a typed tag shows only that one. Otherwise it toggles, as a click does.
+    for (const node of [search, list]) node.addEventListener('keydown', event => {
+      const typed = search.value.trim().toLocaleLowerCase();
+      if (event.key !== 'Enter' || !typed) return;
+      const rows = [...list.querySelectorAll<HTMLElement>('[data-tag]')];
+      const row = node === list ? rows.find(row => row === event.target) : rows.find(row => row.dataset.tag!.toLocaleLowerCase() === typed) ?? rows[0];
+      if (!row) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (allTags(state.filters)) { filterTags([row.dataset.tag!]); draw(); } else row.click();
+    });
   }
   searchableList(search, list, draw);
 }
@@ -5849,8 +5887,8 @@ document.addEventListener('keydown', e => {
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
-  if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
+  if (finding) { closeFind(); return; }
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
   window.close();
 });

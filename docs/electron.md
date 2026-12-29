@@ -108,7 +108,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
   tag holds the typed text, within the tag filter, and marks the match in each
-  title; the field counts them. **↓** or **Enter** moves to the first task;
+  title. When only the text below the title matches, the matching line is shown
+  under it. The field counts the tasks. **↓** or **Enter** moves to the first task;
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
 - **Undo:** a task completed or archived from its row stays about five seconds
@@ -120,7 +121,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   or page opened from the toolbar makes room for itself. The toolbar then always has the
   button to expand it again.
 - While a filter hides tasks, a bar above the list names it, counts the hidden
-  tasks and offers **Show all**.
+  tasks and offers **Show all**. With most tags on, it names the others:
+  **All except infra · 2 hidden**.
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
@@ -314,6 +316,8 @@ last tabs. Settings reopens on the tab used last.
 - **Menu → Select tasks…** or **Ctrl/Cmd+click** a task title to select tasks.
   Click rows to toggle, **Shift+click** for a range, or use the top checkbox
   for all tasks in the filtered list (including in-progress tasks).
+  A search stays until the selection ends, and the bar shows it beside the count.
+  **Link tasks…** closes it, as a chain needs other tasks too.
   **Move to Later** puts the selection in **Later → No date** without opening
   the reminder picker. **Undo** brings the whole batch back.
   **Link** joins two or more tasks in a [chain](#task-chains).
@@ -588,7 +592,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
   after a state change. Completed, archived and filtered-out tasks still
-  disappear, the first two after their [Undo](#controls) row.
+  disappear, the first two after their [Undo](#controls) row. Changing the filter
+  or search restores the usual order.
 - **Settings → Actions** configures the row and the action menu separately
   for **Not started**, **Assigned to manager**, **In progress** and
   **Marked for deletion** tasks. The **Assigned to manager** layout starts
@@ -783,7 +788,9 @@ Electron only.
   first, then unused tags. Each shows its number of tasks and how many are in
   progress. The final **No tag** option (`#`) selects tasks without a tag
   or clears the tag in a picker. These tasks have no badge in the list.
-  In the filter, **All** and **None** check or clear every tag.
+  In the filter, **All** and **None** check or clear every tag. While all are
+  shown, typing a tag and pressing **Enter** shows only that tag; a click
+  switches one tag on or off.
   A highlighted funnel means a filter is active. While it hides tasks, it shows
   the visible and total number, such as `6/12`. In-progress tasks bypass the tag
   filter and always count as visible. New profiles start with every tag shown.

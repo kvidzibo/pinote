@@ -2562,6 +2562,50 @@ try {
   const hiddenBySearch = call('snapshot',{view:'active'}).notes.find(n=>n.text==='Hidden by the search');
   call('transition',{id:hiddenBySearch.id,revision:hiddenBySearch.updated_at,state:hiddenBySearch.state,action:'rm'});
   await page.locator(`[data-id="${hiddenBySearch.id}"]`).waitFor({state:'detached'});
+  // Filter and search do what was typed.
+  {
+    for (const name of ['infra','infra-later']) call('create_tag',{name});
+    const infra = call('add',{text:'Rotate the certificates\nFirst line\nAsk before the zebra gateway restarts',tag:'infra'}).id;
+    const later = call('add',{text:'Zebra cleanup',tag:'infra-later'}).id;
+    const shown = () => page.locator('#checklist .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)).sort((a,b)=>a-b));
+    const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await page.waitForTimeout(50); } assert.fail(text); };
+    const row = id => page.locator(`#checklist [data-id="${id}"]`), bar = page.locator('.filter-bar > span');
+    await row(infra).waitFor(); await row(later).waitFor();
+    const all = await shown(), others = call('snapshot',{view:'active'}).notes.filter(note=>note.state==='in_progress').map(note=>note.id);
+    await page.getByRole('button',{name:/^Filter by tag:/}).click();
+    const box = page.getByRole('group',{name:'Tag filters',exact:true}).getByRole('checkbox',{name:/^infra:/});
+    await box.click();
+    assert.equal(await bar.textContent(),'All except infra · 1 hidden');
+    await box.click(); assert.ok(await page.locator('.filter-bar').isHidden());
+    // The newer tag "infra-later" is listed first, yet the typed one counts.
+    await page.keyboard.type('infra'); await page.keyboard.press('Enter');
+    assert.deepEqual(await shown(),[...others,infra].sort((a,b)=>a-b));
+    assert.match(await bar.textContent(),/^Showing infra · /);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Show all tasks',exact:true}).click();
+    // A match below the title shows its line; the search stays while its results are selected.
+    await page.keyboard.press('Control+f'); await find.fill('zebra');
+    assert.deepEqual(await shown(),[infra,later].sort((a,b)=>a-b));
+    assert.equal(await row(infra).locator('.task-match').textContent(),'Ask before the zebra gateway restarts');
+    assert.equal(await row(later).locator('.task-match').count(),0);
+    await page.screenshot({path:join(root,'find-body.png')});
+    await row(infra).locator('.task-title').click({modifiers:['Control'],position:{x:5,y:8}});
+    await page.getByRole('checkbox',{name:'Select all visible tasks'}).click();
+    assert.match(await page.locator('.bulk-bar [role="status"]').innerText(),/^2 selected\s*· “zebra”$/);
+    await page.screenshot({path:join(root,'find-selection.png')});
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await shown(),all); assert.equal(await find.count(),0);
+    // The pointer holds a started task in place until the search changes.
+    await page.mouse.move(100,100); await row(infra).hover();
+    const task = call('snapshot',{view:'active'}).notes.find(note=>note.id===infra);
+    call('transition',{id:infra,revision:task.updated_at,state:task.state,action:'start'});
+    await page.locator(`#ordinary .task-row.progress[data-id="${infra}"]`).waitFor();
+    await page.keyboard.press('Control+f'); await find.fill('zebra');
+    await until(()=>page.locator(`#pinned [data-id="${infra}"]`).count(),'A search restores the usual order');
+    await page.keyboard.press('Escape');
+    for (const id of [infra,later]) { const { updated_at: revision, state } = call('snapshot',{view:'active'}).notes.find(note=>note.id===id); call('transition',{id,revision,state,action:'rm'}); await row(id).waitFor({state:'detached'}); }
+    for (const name of ['infra','infra-later']) call('delete_tag',{name});
+  }
   // Ctrl+Z outside a text field takes back a completion, and a task that was in progress starts again.
   await selectTaskAction(page, added.id, 'Start');
   await page.locator(`[data-id="${added.id}"].progress`).waitFor();
