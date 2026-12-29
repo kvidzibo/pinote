@@ -5535,8 +5535,8 @@ async function tick(): Promise<void> {
   if (polling) return;
   if (shownVersion === undefined || performance.now() - refreshedAt >= RECHECK_AFTER || await dataVersion() !== shownVersion) return refresh();
   if (polling || closing) return;
-  // Running clocks still advance.
-  renderTasks();
+  // Running clocks and expiring marks still advance.
+  renderTasks(); renderToolbar();
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
