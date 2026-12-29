@@ -17,6 +17,7 @@ import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-mer
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
@@ -514,7 +515,8 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent) parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (kind === 'usage') usage.sync();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -684,6 +686,19 @@ phoneControl.id = 'phone-connection';
 function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enabled; phoneProblem = status.problem ?? ''; renderToolbar(); }
 api.onPhoneStatus(showPhoneStatus);
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
+const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
+const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => stateLoaded && !closing,
+  page: () => {
+    const open = layers.find(l => l.kind === 'usage'); if (open) { open.panel.focus(); return null; }
+    const modal = layer('Claude usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
+    header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
+    fitWindow();
+    return { panel: modal.panel, close: modal.close, isOpen: () => layers.includes(modal) };
+  },
+  openTask: id => {
+    const task = active?.notes.find(note => note.id === id); if (!task) { report('This task is no longer open.'); return; }
+    if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else void edit(task);
+  } });
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
 { const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); ordinary.before(filterBar); }
@@ -707,6 +722,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   addStart: { icon: addStartIcon, label: 'Add and start in Kitty', node: addStartControl },
   launch: { icon: launchIcon, label: 'Launch options', node: launchControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
+  usage: { icon: usageIcon, label: 'Claude usage', node: usage.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
@@ -763,7 +779,7 @@ function placeToolbar(fit = true): void {
   if (!resumeAllControl.hidden) nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
-  toolbar.replaceChildren(...nodes); manager.sync();
+  toolbar.replaceChildren(...nodes); manager.sync(); usage.sync();
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
   if (fit) fitWindow();
 }
@@ -840,6 +856,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
     case 'later': case 'scheduled': auxiliary(action); break;
     case 'archive': auxiliary('archive'); break;
     case 'commands': commandHistory(); break;
+    case 'usage': usage.open(); break;
     case 'drafts': recoverDrafts(); break;
     case 'close': window.close(); break;
   }
@@ -1113,7 +1130,7 @@ function configureComposer(modal: Pane): void {
     'The toolbar’s items, their order and styles return to their defaults.', 'Reset toolbar',
     async () => { if (readonly || holding) return; changed(defaultToolbar()); }, { danger: true }), readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Claude usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -2061,7 +2078,7 @@ function selectionMode(on: boolean, id?: number, linking = false): void {
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on; $('composer').hidden = on;
   if (on) manager.close();
-  manager.sync();
+  manager.sync(); usage.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
 }
@@ -6050,7 +6067,7 @@ function updateEditors(): void {
 function setClosing(value: boolean): void {
   closing = value;
   if (value) manager.close();
-  manager.sync();
+  manager.sync(); usage.sync();
   document.body.inert = value;
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();

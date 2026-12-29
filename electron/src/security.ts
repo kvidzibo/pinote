@@ -67,7 +67,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
-  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
+  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, claude_usage: {}, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
@@ -116,7 +116,7 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 }
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','image','stats','action_command'].includes(op);
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','claude_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -275,6 +275,18 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'command_history') return exact(result, ['since','runs']) && (result.since === null || count(result.since)) && Array.isArray(result.runs) && result.runs.every(run => record(run) &&
     exact(run, ['id','title','state','command','args','tag','started','kind','usd', ...(run.finished === undefined ? [] : ['finished'])]) && id(run.id) && str(run.title) && ['active','in_progress','scheduled','done','removed'].includes(String(run.state)) &&
     str(run.command) && str(run.args) && nullable(run.tag) && count(run.started) && ['run','queued','estimated'].includes(String(run.kind)) && (run.finished === undefined || run.finished === null || count(run.finished)) && workerCost(run.usd));
+  if (operation === 'claude_usage') {
+    const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0, share = (v: unknown) => exact(v, ['name','share']) && nullable(v.name) && number(v.share);
+    const limit = (v: unknown) => v === null || exact(v, ['used','reset','seen','start','full','stale','forecast','points']) && [v.used, v.reset, v.seen, v.start].every(number) && typeof v.full === 'boolean' && typeof v.stale === 'boolean' &&
+      (v.forecast === null || exact(v.forecast, ['likely','low','high','pace','safe','runsOut']) && Object.entries(v.forecast).every(([key, value]) => number(value) || key === 'runsOut' && value === null)) &&
+      Array.isArray(v.points) && v.points.length > 0 && v.points.every(point => Array.isArray(point) && point.length === 2 && point.every(number));
+    return exact(result, ['now','five','seven','agents','week']) && number(result.now) && limit(result.five) && limit(result.seven) &&
+      Array.isArray(result.agents) && result.agents.every(agent => exact(agent, ['task','title','state','model','context','share']) && (agent.task === null || id(agent.task)) && nullable(agent.title) &&
+        ['working','needs_input','idle'].includes(String(agent.state)) && str(agent.model) && number(agent.context) && number(agent.share)) &&
+      (result.week === null || exact(result.week, ['hits','windowsLeft','cached','models','tags','untagged','untracked','hours']) && count(result.week.hits) && (result.week.windowsLeft === null || number(result.week.windowsLeft)) &&
+        [result.week.cached, result.week.untagged, result.week.untracked].every(number) && [result.week.models, result.week.tags].every(list => Array.isArray(list) && list.every(share)) &&
+        Array.isArray(result.week.hours) && result.week.hours.length === 24 && result.week.hours.every(number));
+  }
   if (operation === 'template_uses') return Array.isArray(result) && [...result].every(v => v === null || str(v, 128) && !Number.isNaN(Date.parse(v as string)));
   if (!record(result)) return false;
   if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && (imageMime(result.mime) || result.mime === 'text/markdown') && base64(result.data);

@@ -102,7 +102,7 @@ The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **La
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
-[Command history](#command-history),
+[Command history](#command-history), [Claude usage](#claude-usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
@@ -239,7 +239,7 @@ last tabs. Settings reopens on the tab used last.
   sit at the right edge. **Show** hides or shows just that item; **Settings** always
   stays. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers and the filter. By default, new-task
-  controls are on the left and **Queue manager**, **Filter**, **Menu** and
+  controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
   **Settings** on the right. The separate launch pickers and **Move window** are
   hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
@@ -880,6 +880,30 @@ on the task's last line or set as Start command:
   leaves them without a tag.
 - Not listed: earlier Start command runs, commands of assigned agents, commands of extensions and commands run
   without a selected task.
+
+### Claude usage
+
+The two tanks in the toolbar show the 5-hour limit (left) and the weekly limit (right). Solid is used, faint is
+the forecast at the reset. Yellow means close to the limit, red with `!` that it runs out before its reset, red
+with a bar that it is reached. A dashed outline means there is no current reading, or that Claude was used after
+the last one. Click it, or **Menu → Claude usage**, for the details:
+
+- **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
+  The forecast continues the pace of the last 30 minutes (5h) or 24 hours (7d). Its range also covers slower and
+  faster paces in the same window.
+- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the last
+  30 minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
+- **This week**, **Models**, **Tags** and **Busiest hours** cover the current week or the last seven days.
+
+Limits come from the readings pi-review saves in `review-usage-5h.json` and `review-usage-7d.json` in Pi's agent
+directory; without them only agents and shares are shown. Use on other devices counts in them but cannot be split up.
+Shares and the shape of the curve are estimates from the token counts in Claude's and Pi's session files, weighted by
+relative API prices (output 5, cache read 0.1, cache write 1.25), the same for every model. Anthropic does not publish
+the real formula.
+
+It updates once a minute while visible. The first time reads a week of session files, which can take a minute. Pinote
+keeps only token counts, times and models from them, in `claude-usage.db` in its state directory; deleting that file is
+safe. An external backend needs Pinote 0.104.0+.
 
 ### Agent time, cost and summary
 
