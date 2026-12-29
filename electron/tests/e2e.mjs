@@ -3023,9 +3023,9 @@ try {
   await writeFile(join(kittyBin,'kitty'),`#!/bin/sh\nprintf attempted > '${kittyMarker}'\nexit 1\n`,{mode:0o700});
   await writeFile(join(kittyBin,'pi'),'#!/bin/sh\nexit 0\n',{mode:0o700});
   const originalPath=await app.evaluate(()=>process.env.PATH);
-  await app.evaluate(({dialog},{directory,path})=>{process.env.PATH=path;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});},{directory:root,path:`${kittyBin}:${originalPath}`});
+  await app.evaluate(({dialog},{directory,path})=>{process.env.PATH=path;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});},{directory:root,path:`${kittyBin}:${originalPath}`});
   await selectTaskAction(page, added.id, 'Start in Kitty…');
-  await page.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await page.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   assert.equal(await readFile(kittyMarker,'utf8'),'attempted','The failure must follow an actual external launch');
   await app.evaluate((_,path)=>{process.env.PATH=path;},originalPath);
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).state,'in_progress','A real failed Kitty launch retains the saved start');
@@ -3233,14 +3233,42 @@ try {
   await writeFile(faultFile,'busy-snapshot-once');
   for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<750,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
   assert.equal(await reopened.getByText('busy: Injected brief contention').count(),0,'One busy poll must not leave a notice');
+  // A lasting refresh error is shown once, and goes away with the next successful refresh.
+  const refreshError=reopened.getByText('busy: Injected rapid failure',{exact:true});
+  const polls=async(count=8)=>{for(let i=0;i<count;i++) {await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));await reopened.waitForTimeout(250);}};
+  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+  await polls(); assert.equal(await reopened.locator('#notice').isHidden(),true,'A dismissed refresh error must not return');
+  await writeFile(faultFile,''); await polls(4);
+  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await writeFile(faultFile,''); await polls(1); await refreshError.waitFor({state:'hidden'});
+  // Before the first load, adding keeps the text and says to try again.
+  await close(); await writeFile(faultFile,'snapshot'); reopened=await reopen(true);
+  await reopened.getByText('Loading tasks…',{exact:true}).waitFor();
+  const early=reopened.getByRole('textbox',{name:'Add a task…',exact:true});
+  await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
+  await early.fill('Typed before loading'); await early.press('Enter');
+  const stillLoading=reopened.getByText('Tasks are still loading, so nothing was saved. Try again in a moment.',{exact:true}); await stillLoading.waitFor();
+  assert.equal(await sourceValue(early),'Typed before loading');
+  await reopened.screenshot({path:join(root,'loading.png')});
+  await writeFile(faultFile,''); await reopened.locator('.task-row').first().waitFor(); await stillLoading.waitFor({state:'hidden'});
+  assert.equal(await reopened.getByText('Loading tasks…',{exact:true}).count(),0);
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).waitFor();
   await writeFile(faultFile,'snapshot');
   await reopened.getByText('busy: Injected rapid failure',{exact:true}).waitFor();
-  assert.equal(await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).count(),1);
+  assert.equal(await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).count(),1);
   assert.equal(await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).count(),0);
   await reopened.screenshot({path:join(root,'recovery.png')});
+  // The new-task field says why it is locked, and a short window shows the whole warning.
+  await reopened.getByText('Locked: check the warning above, then unlock',{exact:true}).waitFor();
+  const openBounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
+  await setBounds({...openBounds,width:300,height:180});
+  assert.ok(await reopened.locator('#notice').evaluate(n=>n.scrollHeight<=n.clientHeight),'A short window must not cut off the warning');
+  assert.ok(await reopened.locator('#checklist').evaluate(n=>n.offsetHeight>=100),'Tasks to check must stay reachable in a short window');
+  await reopened.screenshot({path:join(root,'recovery-short.png')});
+  await setBounds(openBounds);
   // Recovery keeps copy, export and private editing available, but disables all write actions.
   const readonlyActions=reopened.getByRole('button',{name:`Actions for task ${added.id}`,exact:true});
   await readonlyActions.click();
@@ -3261,14 +3289,13 @@ try {
   await writeFile(faultFile,''); await close();
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).draft,'Rapid uncertain add draft');
   reopened=await reopen();
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   // Enabling writes re-renders the rows, which would close an action bar opened before it applies.
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   await selectTaskAction(reopened, added.id, 'Edit text…');
   await writeFile(faultFile,'edit');
   await reopened.evaluate(()=>{const input=document.querySelector('.cm-content[aria-label="Task text"]');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain edit draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,ctrlKey:true,bubbles:true}));});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).waitFor();
   await close();
   const submitted=JSON.parse(await readFile(join(stateDir,'state.json'),'utf8'));
   assert.equal(submitted.edits[String(added.id)].text,'Rapid uncertain edit draft');
@@ -3283,8 +3310,7 @@ try {
   assert.equal(recovered.draft,'Rapid uncertain add draft'); assert.equal(recovered.edits[String(added.id)].text,'Rapid uncertain edit draft'); assert.match(recovered.warning,/previous operation may have succeeded/);
   // Hold only finish-close, after the renderer's final persistence, to expose late input deterministically.
   reopened=await reopen();
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   // Enabling writes re-renders the rows, which would close an action bar opened before it applies.
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   await selectTaskAction(reopened, added.id, 'Edit text…');
@@ -3360,8 +3386,7 @@ try {
 
   // A rejected recovery save must not let close discard newer text in read-only mode.
   reopened=await reopen();
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   const tinyDraft='x', newerDraft='Newer unsaved draft: '+'z'.repeat(4096);
   const newerCapacity=structuredClone(capacityState);
@@ -3398,7 +3423,7 @@ try {
   assert.equal(await reopened.evaluate(()=>document.body.inert),false,'Failed recovery close must restore interaction');
   assert.equal(await sourceValue(capacityComposer),newerDraft,'Failed recovery close must preserve newer text');
   assert.equal(await capacityComposer.evaluate(input=>input.getAttribute('aria-readonly')==='true'),true,'Unknown outcome must still require explicit acknowledgement');
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   assert.equal(await recoveryEditor.evaluate(input=>input.getAttribute('aria-readonly')==='true'),false,'Acknowledgement must immediately restore eligible editors');
   await reopened.keyboard.press('Escape');
