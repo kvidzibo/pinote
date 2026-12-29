@@ -109,6 +109,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'add') allowValue('--tag', '--image', '--file');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status', '--tag');
+  if (args.command === 'edit') allowValue('--expected-updated-at');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
   if (args.command === 'message') {
     allowed.add('--clarify');
@@ -541,7 +542,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
         case 'edit': {
           const note = store.get(args.id!);
           if (!['active', 'in_progress'].includes(note.state)) throw new NoteError(`Note ${args.id} is ${note.state}; restore it first.`);
-          const changed = store.edit(args.id!, args.text!.join(' '), { expected_updated_at: note.updated_at });
+          const changed = store.edit(args.id!, args.text!.join(' '), { expected_updated_at: args.expected_updated_at ?? note.updated_at });
           print(changed ? `Note ${args.id} edited.` : `Note ${args.id} is unchanged.`); break;
         }
         case 'schedule': { const changed = store.schedule(args.id!, scheduled!); print(`Note ${args.id} ${changed ? 'scheduled' : 'already scheduled'} for ${scheduledLabel}.`); break; }
@@ -723,7 +724,7 @@ const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
     add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --after  link the note into the chain step after these tasks; starts a chain if they have none\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --file  attach a Markdown (.md) file (UTF-8 text, max 1 MiB); repeat for up to 10\n  --checked  from an agent shell, do not list the notes already open\n  --json  return the saved task without refreshing the desktop',
-    edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
+    edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters\n  --expected-updated-at REVISION  only if the note has not changed since',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --tag TAG  only notes with this tag\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
     rm: 'archive a note without erasing history\n  id  positive note ID',

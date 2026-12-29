@@ -35,7 +35,7 @@ export class Backend {
         child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
       };
       // Queuing an assignment can also reconnect the manager in Kitty.
-      const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'duplicate_open' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
+      const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'duplicate_open' || operation === 'focus_kitty' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
         operation === 'add' && (params as { assign?: boolean }).assign ||
         operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
       const timer = setTimeout(() => stop('Backend response timed out.'), operation === 'summarize' || operation === 'claude_usage' ? 75000 : kitty ? 30000 : 10000);

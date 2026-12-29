@@ -1,6 +1,6 @@
 {
   "name": "pi-note",
-  "version": "0.138.2",
+  "version": "0.139.0",
   "description": "Persistent pinote tasks, Markdown handoffs, and task status for Pi",
   "license": "MIT",
   "type": "module",
@@ -43,6 +43,7 @@
     "forgejo-instances.js",
     "footer-config.ts",
     "config-path.js",
+    "task-additions.ts",
     "task-title.ts",
     "icons",
     "fonts/icons.json",

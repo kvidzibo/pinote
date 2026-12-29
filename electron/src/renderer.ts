@@ -322,7 +322,7 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history' && name !== 'focus_kitty', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit))) { report('Nothing was saved: Pinote is locked or closing. Copy your text to keep it.'); return null; }
@@ -1210,6 +1210,8 @@ function configurePi(modal: Pane): void {
   // Pi: shared with Pi settings in pi-note.json.
   const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
+  const addEndings = el('textarea'), prepend = el('input'), append = el('textarea');
+  addEndings.spellcheck = prepend.spellcheck = append.spellcheck = false; addEndings.rows = append.rows = 2;
   const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
   const updates = segmented<TaskContextUpdates>('Context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
@@ -1230,8 +1232,8 @@ function configurePi(modal: Pane): void {
     focusHandle(priorities, focus);
   };
   const usesEndings = () => autostart.value.endsWith('ends-with');
-  const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
-  for (const input of [name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
+  const readEndings = (input = endings) => input.value.split('\n').map(line => line.trim()).filter(Boolean);
+  for (const input of [addEndings, prepend, append, name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
   for (const input of [enter, duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid endings out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
@@ -1284,6 +1286,9 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
+    settingRow('When title ends with', addEndings, 'Adds the text below to the task. One ending per line, any of them matches. Pi saves it in the task just before giving it to the agent, unless it is already there. Requires pi-note 0.139.0+.'),
+    settingRow('Prepend', prepend, 'Goes at the start of the title, e.g. READ ONLY. Leave empty for none.'),
+    settingRow('Append', append, 'Goes at the end of the task, before a last-line command. Leave empty for none.'),
     settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
@@ -1300,7 +1305,8 @@ function configurePi(modal: Pane): void {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: readEndings(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value, watcherPrompt: alertPrompt.value.trim() ? alertPrompt.value : settings?.watcherPromptDefault ?? '',
-      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority };
+      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority,
+      taskAdditions: { endings: readEndings(addEndings), prepend: prepend.value.trim(), append: append.value.trim() } };
   };
   /** Each wrong value: its control and why it is not saved. */
   const problems = (): [HTMLElement, string][] => {
@@ -1310,18 +1316,21 @@ function configurePi(modal: Pane): void {
       [prompt, !validKittyStartPrompt(prompt.value) && 'the start prompt takes at most 4000 characters, without control characters.'],
       [alertPrompt, !validKittyStartPrompt(alertPrompt.value) && 'the alert prompt takes at most 4000 characters, without control characters.'],
       [autoPrompt, !validKittyStartPrompt(autoPrompt.value) && 'the autostart prompt takes at most 4000 characters, without control characters.'],
+      ...[prepend, append].map((input): [HTMLElement, string | false] => [input, !validKittyStartPrompt(input.value) && 'text to add takes at most 4000 characters, without control characters.']),
+      ...[prepend, append].map((input): [HTMLElement, string | false | undefined] => [input, settings && commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.']),
+      [addEndings, settings && !validKittyEndings(readEndings(addEndings)) && 'enter 1 to 100 title endings, each up to 100 characters.'],
       [endings, settings && !validKittyEndings(readEndings()) && 'enter 1 to 100 endings, each up to 100 characters.'],
       [commandPrefix, settings && !validKittyCommandPrefix(commandPrefix.value) && 'the command prefix needs 1 to 10 punctuation symbols, without spaces.'],
       [titleWidth, layout?.titleWidth], [fieldWidth, layout?.fieldWidth], [maxFields, layout?.maxFields], [barRows, layout?.bar]];
-    return checks.flatMap(([control, text]): [HTMLElement, string][] => {
-      control.setAttribute('aria-invalid', String(!!text)); return text ? [[control, `Not saved: ${text}`]] : [];
-    });
+    const wrong = checks.flatMap(([control, text]): [HTMLElement, string][] => text ? [[control, `Not saved: ${text}`]] : []);
+    for (const [control] of checks) control.setAttribute('aria-invalid', String(wrong.some(([other]) => other === control)));
+    return wrong;
   };
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix, addEndings, prepend, append]) input.disabled = toggle.disabled;
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
@@ -1350,6 +1359,7 @@ function configurePi(modal: Pane): void {
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
       autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt; alertPrompt.value = settings.watcherPrompt; alertPrompt.placeholder = settings.watcherPromptDefault;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
+      addEndings.value = settings.taskAdditions.endings.join('\n'); prepend.value = settings.taskAdditions.prepend; append.value = settings.taskAdditions.append;
     }
     if (footer) {
       const saved = footer.footer;
@@ -1803,7 +1813,15 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
-    else if (id === 'task-id') node = el('span', `#${sample ? 1234 : task.id}`, 'task-id');
+    else if (id === 'task-id') {
+      node = el('span', `#${sample ? 1234 : task.id}`, 'task-id');
+      if (!sample && !unavailable(task, 'focus')) {
+        node.title = 'Go to Kitty tab'; node.tabIndex = 0;
+        node.setAttribute('role', 'button'); node.setAttribute('aria-label', `Task ${task.id}: Go to Kitty tab`);
+        node.addEventListener('click', () => void focusKitty(task));
+        node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void focusKitty(task); } });
+      }
+    }
     else if (id === 'agent-status') {
       if (!sample && !showAgentBadge(task, preferences)) continue;
       node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
@@ -3034,6 +3052,7 @@ function actionsVersion(): number {
 const customAction = (id: string) => findCustomAction(id, state.customActions);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
+  focus: { icon: { src: customIconUrl('square-terminal') }, label: 'Go to Kitty tab' },
   launch: { icon: launchIcon, label: 'Launch options…' }, link: { icon: linkIcon, label: 'Link tasks…' },
   delegate: { icon: bot, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
@@ -3062,6 +3081,7 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
+  if (id === 'focus') return !isProgress(task);
   return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
 }
 /** What makes a row icon active, or undefined for an action that is never active. */
@@ -3083,7 +3103,7 @@ function rowConditionMet(task: Task, id: TaskActionId, { when }: TaskActionPrefe
   return !when?.[id] || !activeMeaning(id) || actionActive(task, id) === (when[id] === 'active');
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
-  return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
+  return id !== 'copy' && id !== 'focus' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
 // Settings lists share one keyboard and pointer interaction: drag a handle, or press the arrow keys on it. `moved` runs
 // once an item has changed place. The result wires one item: where it takes a drop, and what is dragged. `across` orders
@@ -3288,6 +3308,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   const visible = (id: TaskRowElementId) => {
     if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
+    if (id === 'focus' && selected === 'active') return false; // Only in-progress tasks have a tab to go to.
     return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
   };
   // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
@@ -3744,6 +3765,11 @@ async function duplicate(task: Task): Promise<boolean> {
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
+async function focusKitty(task: Task): Promise<void> {
+  if (closing) return;
+  const result = await call('focus_kitty', { id: task.id });
+  if (result && !result.found) report(`Task #${task.id} is not open in a running Pi in Kitty.`);
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();
@@ -3753,6 +3779,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'copy': await api.copy(task.text); break;
     case 'duplicate': if (!actionBlocked(task, action)) await duplicate(task); break;
     case 'resume': await resumeSession(task); break;
+    case 'focus': await focusKitty(task); break;
     // A closed editor may still be saving the options picked there.
     case 'launch': await closedEdits.get(task.id); launchMenu({ values: () => taskLaunch(task), set: options => setTaskLaunch(task, options) }); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }

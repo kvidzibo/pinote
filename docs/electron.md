@@ -587,12 +587,16 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
-  **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
+  **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and **Remove to archive** in red. The
   hovered or focused action is named below. **Start** and **Preview** are left out
   while the row shows them. A menu order you changed stays as it was. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with the Actions button, **Escape**, **Tab** or a click outside.
+- **Go to Kitty tab** (in-progress tasks) brings the Kitty tab of the running Pi
+  that has the task selected to the front. It needs Kitty remote control, and
+  Pinote 0.106.0+ if you use an external backend. On macOS, it can go to a task
+  with the same ID from another Pinote database.
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields, pictures and launch options. It has
   its own history and no reminders or Pi sessions. Older action menus get
@@ -620,7 +624,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     title and its indicators. Move each one independently.
   - Check **Task ID** under the preview to show each task's number, such as
     `#1706`, before its tag. It is off by default and movable like the rest.
-    On rows too narrow for it, the number is hidden.
+    On rows too narrow for it, the number is hidden. On an in-progress task,
+    clicking the number runs **Go to Kitty tab**.
   - **Slash command** shows the command name after the title when the last
     line starts with a command such as `/review src/main.ts`. Hover for the
     full line. Narrow windows show only the icon. Uncheck it to hide the
@@ -1093,6 +1098,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Last-line command | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.96.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
 | Start priority | Drag to choose what runs when several apply: the **Start command** picker, the last-line command or autostart. Default: in that order. A last-line command that doesn’t win stays in the agent’s task text. With autostart set to **Always**, anything below it never runs. Requires pi-note 0.114.0+; older versions use the default order. |
+| When title ends with, Prepend, Append | Off while both texts are empty. When a task’s title ends with any ending (default `?`, one per line), Pi adds the text just before giving the task to the agent and saves it in the task, unless it is already there. **Prepend** goes at the start of the title, after a heading marker; **Append** goes at the end, before a last-line command and CLI-appended previews. The text cannot be a Pi command. If you remove it, the next prompt adds it again. Requires pi-note 0.139.0+. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
