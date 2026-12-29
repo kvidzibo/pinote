@@ -64,6 +64,14 @@ export function parseAutostart(root: Record<string, unknown>) {
     throw new Error("commandPrefix in pi-note.json must be 1 to 10 punctuation marks or symbols.");
   return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt, autostartWithoutPrompt, commandOnStart, commandPrefix };
 }
+/** Instructions sent with a watcher alert when the user wakes the agent. */
+export const WATCHER_PROMPT = "Act only if the latest Pinote context message still shows this task and the reported condition is still current. Investigate and fix a failure; after a merge, do only the remaining follow-up work, if any. Stay within the existing task scope and permissions. Do not select or complete tasks, merge PRs, or bypass required approvals.";
+export function parseWatcherPrompt(root: Record<string, unknown>): string {
+  const value = Object.hasOwn(root, "watcherPrompt") ? root.watcherPrompt : WATCHER_PROMPT;
+  if (typeof value !== "string" || !value.trim() || [...value].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(value))
+    throw new Error("watcherPrompt in pi-note.json takes 1 to 4000 characters without control characters (except tabs/newlines).");
+  return value;
+}
 /** What may start Pi on Start in Kitty, highest priority first: the first that applies wins. */
 export const startSources = ["start-command", "last-line-command", "autostart"] as const;
 export type StartSource = typeof startSources[number];
@@ -257,7 +265,12 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   // Older desktop versions don't send these keys; preserve any saved preference.
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
   const priority = Object.hasOwn(settings, "startPriority") ? { startPriority: parseStartPriority(settings) } : {};
-  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority }));
+  const watcherPrompt = Object.hasOwn(settings, "watcherPrompt") ? parseWatcherPrompt(settings) : undefined;
+  return replaceConfigDocument(expectedRaw, (root) => {
+    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority };
+    if (watcherPrompt === WATCHER_PROMPT) delete next.watcherPrompt; else if (watcherPrompt !== undefined) next.watcherPrompt = watcherPrompt;
+    return next;
+  });
 }
 /** The desktop's Fields settings: replaces only the footer definitions and layout. */
 export function saveFooterSettings(footer: unknown, expectedRaw: string | null): string {

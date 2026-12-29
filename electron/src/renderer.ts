@@ -13,7 +13,7 @@ import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, update
 import { findFolded, folded } from './search-text';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
@@ -63,6 +63,7 @@ window.addEventListener('focus', () => void api.agentFields().then(read => {
 }, () => undefined));
 let readonly = false, closing = false, collapsed = false, baseline = false, stateLoaded = false;
 let polling: Promise<void> | undefined;
+let watcherAlerts = new Map<number, WatcherAlert>();
 // While closing, finish requested Settings saves and pending autosaves before checking for unsaved tabs.
 let settingsForClose: { drain: () => Promise<void>; unsaved: Set<SettingsTab> } | undefined;
 let drainingSettings = false;
@@ -1064,8 +1065,8 @@ function configureComposer(modal: Pane): void {
 let piSection = 'Start in Kitty';
 function configurePi(modal: Pane): void {
   // Start in Kitty: Electron-only working state.
-  const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
-  name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
+  const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea'), alertPrompt = el('textarea');
+  name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = alertPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2; alertPrompt.rows = 6;
   // Agent tasks: Electron-only state too, which the CLI reads.
   let summary: string | undefined;
   const summaries = settingSwitch(), summaryName = el('span', undefined, 'launch-value');
@@ -1097,7 +1098,7 @@ function configurePi(modal: Pane): void {
   };
   const usesEndings = () => autostart.value.endsWith('ends-with');
   const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
-  for (const input of [name, prompt, autoPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
   for (const input of [enter, duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid endings out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
@@ -1150,6 +1151,7 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
+    settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.'),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
   settingSection('Footer layout',
@@ -1164,10 +1166,11 @@ function configurePi(modal: Pane): void {
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
-      autostartSuffix: readEndings(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value,
+      autostartSuffix: readEndings(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value, watcherPrompt: alertPrompt.value.trim() ? alertPrompt.value : settings?.watcherPromptDefault ?? '',
       commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority };
   };
-  const sharedProblem = () => !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
+  const sharedProblem = () => !validKittyStartPrompt(alertPrompt.value) ? 'Not saved: the alert prompt takes at most 4000 characters, without control characters.'
+    : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
     : settings && !validKittyEndings(readEndings()) ? 'Not saved: enter 1 to 100 endings, each up to 100 characters.'
     : settings && !validKittyCommandPrefix(commandPrefix.value) ? 'Not saved: the command prefix needs 1 to 10 punctuation symbols, without spaces.'
     : layoutProblem() ? `Not saved: ${layoutProblem()}` : '';
@@ -1175,7 +1178,7 @@ function configurePi(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
@@ -1200,7 +1203,7 @@ function configurePi(modal: Pane): void {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
-      autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt;
+      autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt; alertPrompt.value = settings.watcherPrompt; alertPrompt.placeholder = settings.watcherPromptDefault;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
     }
     if (footer) {
@@ -1243,7 +1246,7 @@ function configurePi(modal: Pane): void {
         // What was sent is saved, with the revision of that write: a change made elsewhere since then makes the next save
         // stale instead of being overwritten. A choice changed during the save stays and is saved next.
         const from = settings.raw, to = await api.saveKittySettings(sent, from);
-        modal.saved(from, to); settings = { raw: to, ...sent }; if (footer?.raw === from) footer.raw = to;
+        modal.saved(from, to); settings = { ...settings, raw: to, ...sent }; if (footer?.raw === from) footer.raw = to;
       }
       if (footer && footerChanged() && !layoutProblem()) {
         const written = footerDraft(footer), from = footer.raw, to = await api.saveFieldSettings(footerInput(written), from);
@@ -1652,7 +1655,14 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     if (id === 'task-text') appendSlashCommand(content, task, preferences);
   }
   const lost = !sample && active?.lostSessions?.[task.id];
-  if (lost) {
+  const alert = sample ? undefined : watcherAlerts.get(task.id);
+  if (alert) {
+    const text = alert.messages.join('\n');
+    const wake = button({ src: 'icons/bot-alert.svg' }, alert.waiting && !lost ? `${text} — waiting for the agent on task ${task.id}`
+      : `${text} — ${lost ? 'resume Pi session in Kitty and wake agent' : 'wake agent'} on task ${task.id}`, () => wakeAgent(task, lost || undefined), alert.waiting && !lost || actionBlocked(task, 'resume'));
+    wake.classList.add('lost-session', 'watcher-alert'); if (alert.waiting && !lost) wake.classList.add('running');
+    content.insertBefore(wake, content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
+  } else if (lost) {
     const plug = button({ src: 'icons/lucide-unplug.svg' }, active?.liveSessions?.includes(lost) ? `Pi session still open without task ${task.id} — resume in Kitty…` : `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
     plug.classList.add('lost-session');
     content.insertBefore(plug, content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
@@ -2528,7 +2538,7 @@ function renderTasks(): void {
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? '')]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -3562,9 +3572,9 @@ async function resumeAll(): Promise<void> {
   if (failures.length) report(`Not resumed: ${failures.join('\n')}`);
 }
 /** Resumes `lost`, or asks which of several sessions to resume. One a running Pi moved to other work needs confirmation. */
-async function resumeSession(task: Task, lost?: string): Promise<void> {
+async function resumeSession(task: Task, lost?: string, before?: () => Promise<void>): Promise<void> {
   if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
-  const start = async (session: string) => { await launchSession(task, session); };
+  const start = async (session: string) => { await before?.(); await launchSession(task, session); };
   const run = async (session: string) => {
     if (!active?.liveSessions?.includes(session)) return start(session);
     confirmAction('Session still open', `A running Pi still has this session open. Continue there, selecting task ${task.id} if needed. A second copy would write to the same conversation, and reopening it later shows only the last writer's messages; the rest are under /tree.`,
@@ -3580,6 +3590,17 @@ async function resumeSession(task: Task, lost?: string): Promise<void> {
     list.append(choose);
   }
   list.querySelector('button')?.focus();
+}
+/** Hands the task's watcher alerts to its agent: the running Pi, or the resumed session when Pi was closed. */
+async function wakeAgent(task: Task, lost?: string): Promise<void> {
+  const release = async () => {
+    try { await api.wakeAgent(task.id); } catch (error) { throw new Error(ipcMessage(error)); }
+    const alert = watcherAlerts.get(task.id);
+    if (alert) { watcherAlerts.set(task.id, { ...alert, waiting: true }); renderTasks(); }
+  };
+  if (lost || !watcherAlerts.get(task.id)?.open && task.pi_sessions.length) return resumeSession(task, lost, release);
+  if (!watcherAlerts.get(task.id)?.open) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
+  await release();
 }
 /** Saves the task as a Markdown file the user picks; `text` and `tag` replace the saved ones for an edit in progress. */
 async function exportNote(task: Task, text = task.text, tag = task.tag): Promise<void> {
@@ -5521,7 +5542,10 @@ function refresh(): Promise<void> {
 async function poll(): Promise<void> {
   const epoch = editEpoch;
   try {
-    const next = await call('snapshot', { view: 'active' }, false, true); if (!next || epoch !== editEpoch) return;
+    const [next, alerts] = await Promise.all([call('snapshot', { view: 'active' }, false, true), api.watcherAlerts().catch(() => undefined)]);
+    if (!next || epoch !== editEpoch) return;
+    // A failed read keeps the last known alerts.
+    if (alerts) watcherAlerts = new Map(alerts.map(alert => [alert.taskId, alert]));
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);

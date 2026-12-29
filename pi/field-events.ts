@@ -122,9 +122,6 @@ const allMerged = (links: readonly string[], observations: readonly { items: Non
   const states = new Map(observations.flatMap(({ items }) => items.map((item) => [item.url, item.state] as const)));
   return links.every((url) => states.get(url) === 'merged');
 };
-const prRepository = (url: string) => url.replace(/\/pulls?\/\d+$/, '');
-/** How long an alerted conflict may stay unresolved before another PR of the repository is alerted instead. */
-const CONFLICT_TURN_MS = 60 * 60_000;
 const prMessage = (url: string, message: string) => `PR #${url.split('/').at(-1)} ${url}: ${message}`;
 /** Saved results depend on these settings: changing them checks the watcher's fields afresh. */
 const settings = (watcher: FieldWatcher) => JSON.stringify([watcher.fieldEvents, watcher.fields, watcher.params]);
@@ -252,7 +249,7 @@ export class FieldAutomation {
       CREATE TABLE IF NOT EXISTS owners (task_id INTEGER PRIMARY KEY, context_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS fw_notices (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, field TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,field));
       CREATE TABLE IF NOT EXISTS fw_pr_notices (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, url TEXT NOT NULL, notification_key TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,url));
-      CREATE TABLE IF NOT EXISTS fw_conflict_turns (watcher_id TEXT NOT NULL, repository TEXT NOT NULL, task_id INTEGER NOT NULL, url TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(watcher_id,repository));
+      CREATE TABLE IF NOT EXISTS fw_releases (task_id INTEGER NOT NULL, id TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,id));
       INSERT OR IGNORE INTO fw_scheduler(id) VALUES (1);`);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('fw_watchers') WHERE name='config'").get()) db.exec("ALTER TABLE fw_watchers ADD COLUMN config TEXT NOT NULL DEFAULT ''");
       if (migrate) {
@@ -272,6 +269,7 @@ export class FieldAutomation {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+  get database(): string { return this.notes.database; }
   static async open(options: { publishReview?: PublishReview; watchers?: () => FieldWatcher[]; path?: string; noteCommand?: string; changed?: () => void; log?: (failure: WatcherFailureLog | SchedulerFailureLog) => void } = {}): Promise<FieldAutomation> {
     const notes = notesVersion();
     const namespace = createHash('sha256').update(notes.database).digest('hex').slice(0, 16);
@@ -515,42 +513,51 @@ export class FieldAutomation {
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
-  /** Every merge can conflict all other open PRs of a repository. Alert one at a time, so the
-   * rest update once after it merges instead of after each merge. */
-  private takeConflictTurn(watcher: FieldWatcher, taskId: number, url: string): boolean {
-    const repository = prRepository(url);
-    const turn = this.db.prepare('SELECT task_id,url,since FROM fw_conflict_turns WHERE watcher_id=? AND repository=?')
-      .get(watcher.id, repository) as { task_id: number; url: string; since: number } | undefined;
-    if (turn && (turn.task_id !== taskId || turn.url !== url)) {
-      // An edited field has no result yet and a failed lookup reports an error: neither shows that the PR is done.
-      const items = (this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, turn.task_id) as Row[])
-        .map(({ job }) => JSON.parse(job) as Job)
-        .filter(({ event }) => watcherPullRequests(event.value ?? undefined).some((item) => item.url === turn.url))
-        .map(({ event, result, stale, checkedAt }) => ({ stale, checkedAt,
-          state: prResults(watcher, event.field, event.value ?? '', result ?? {})?.find((item) => item.url === turn.url)?.state ?? 'error' }));
-      // An updated PR keeps its turn until it merges; an abandoned conflict or failure does not.
-      // A stale result says nothing about now: it renews the time limit only as of its check.
-      const now = Date.now();
-      const since = Math.max(turn.since, ...items.filter(({ state }) => state === 'passing' || state === 'pending')
-        .map(({ stale, checkedAt }) => stale ? Date.parse(checkedAt ?? '') || 0 : now));
-      if (items.some(({ state }) => state !== 'merged' && state !== 'closed') && now - since < CONFLICT_TURN_MS) {
-        if (since > turn.since) this.db.prepare('UPDATE fw_conflict_turns SET since=? WHERE watcher_id=? AND repository=? AND task_id=? AND url=?')
-          .run(since, watcher.id, repository, turn.task_id, turn.url);
-        return false;
-      }
-    }
-    // Sessions read concurrently: only the one that replaces the turn it saw gets it. Reading its own
-    // undelivered alert again renews the turn, so the time limit counts from delivery.
-    return this.db.prepare(`INSERT INTO fw_conflict_turns(watcher_id,repository,task_id,url,since) VALUES (?,?,?,?,?)
-      ON CONFLICT(watcher_id,repository) DO UPDATE SET task_id=excluded.task_id,url=excluded.url,since=excluded.since
-      WHERE task_id=? AND url=? AND since=?`)
-      .run(watcher.id, repository, taskId, url, Date.now(), turn?.task_id ?? null, turn?.url ?? null, turn?.since ?? null).changes > 0;
-  }
+  /** Alerts the user released to the agent, for the conversation that owns the task. */
   notices(task: Task, contextId: string, receipts: readonly string[] = [], grouped = false): FieldNotice[] {
     this.claim(task.id, contextId);
     const owner = this.db.prepare('SELECT context_id FROM owners WHERE task_id=?').get(task.id);
     if (owner?.context_id !== contextId) return [];
-    const received = new Set(receipts);
+    const released = this.releases(task.id), received = new Set(receipts);
+    // A receipt also counts for alerts delivered before releases existed: they are not shown as new.
+    if (receipts.length) for (const { id } of this.openNotices(task, () => true)) {
+      if (!received.has(id) || released.get(id)) continue;
+      this.db.prepare('INSERT INTO fw_releases(task_id,id,delivered) VALUES (?,?,1) ON CONFLICT(task_id,id) DO UPDATE SET delivered=1').run(task.id, id);
+      released.set(id, true);
+    }
+    return this.openNotices(task, (id) => released.get(id) === false && !received.has(id), grouped).slice(0, 64);
+  }
+  private releases(taskId: number): Map<string, boolean> {
+    return new Map((this.db.prepare('SELECT id,delivered FROM fw_releases WHERE task_id=?').all(taskId) as { id: string; delivered: number }[])
+      .map(({ id, delivered }) => [id, !!delivered]));
+  }
+  /** Started tasks with a current alert that no agent has received. 'waiting' means the user released all of them. */
+  alerts(): { taskId: number; messages: string[]; waiting: boolean }[] {
+    this.reconcile();
+    if (this.notes.read() === undefined) return [];
+    const checked = new Set((this.db.prepare('SELECT DISTINCT task_id FROM fw_jobs').all() as { task_id: number }[]).map((row) => row.task_id));
+    return this.notes.startedTasks().filter((task) => checked.has(task.id)).flatMap((task) => {
+      const released = this.releases(task.id);
+      const open = this.openNotices(task, (id) => released.get(id) !== true);
+      if (!open.length) return [];
+      const fresh = open.filter(({ id }) => !released.has(id));
+      return [{ taskId: task.id, waiting: !fresh.length,
+        messages: [...new Set((fresh.length ? fresh : open).map(({ message }) => message.replace(/^(PR #\d+) \S+: (?:PR )?/, '$1 ')))] }];
+    });
+  }
+  /** The user asked the agent to act on the task's current alerts. Returns how many were newly released. */
+  wake(taskId: number): number {
+    this.reconcile();
+    if (this.notes.read() === undefined) return 0;
+    const task = this.notes.startedTasks().find(({ id }) => id === taskId);
+    if (!task) return 0;
+    const add = this.db.prepare('INSERT OR IGNORE INTO fw_releases(task_id,id) VALUES (?,?)');
+    const count = this.openNotices(task, () => true).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
+    if (count) this.changed();
+    return count;
+  }
+  /** Current alerts whose ID passes the filter. */
+  private openNotices(task: Task, keep: (id: string) => boolean, grouped = false): FieldNotice[] {
     let statuses = this.statuses(task);
     // A selected worker tab (including a resumed tab) is not the owner of a
     // managed PR alert. This also fences notices cached by older schedulers.
@@ -574,8 +581,7 @@ export class FieldAutomation {
       const active = (this.db.prepare('SELECT url,notification_key,id,message FROM fw_pr_notices WHERE watcher_id=? AND task_id=? ORDER BY rowid')
         .all(watcher.id, task.id) as PRNoticeRow[]).flatMap((row) => {
         const observation = observations.get(row.url);
-        if (received.has(row.id) || !observation?.item.notification || prKey(watcher, observation.item.notification.key) !== row.notification_key) return [];
-        if (observation.item.state === 'conflict' && !this.takeConflictTurn(watcher, task.id, row.url)) return [];
+        if (!keep(row.id) || !observation?.item.notification || prKey(watcher, observation.item.notification.key) !== row.notification_key) return [];
         return [{ ...row, field: observation.field }];
       }).slice(0, 64);
       let group: typeof active = [], length = 0;
@@ -601,11 +607,11 @@ export class FieldAutomation {
       .all(task.id) as { watcher_id: string; id: string; field: string; message: string }[];
     for (const row of rows) {
       const field = row.watcher_id + ':' + row.field;
-      if (!managed.has(field) && fields.has(field) && !received.has(row.id)) result.push({ id: row.id, taskId: task.id, field: row.field, message: row.message });
+      if (!managed.has(field) && fields.has(field) && keep(row.id)) result.push({ id: row.id, taskId: task.id, field: row.field, message: row.message });
     }
     const merged = this.mergeNotice(task, statuses);
-    if (merged && !received.has(merged.id)) result.push(merged);
-    return result.slice(0, 64);
+    if (merged && keep(merged.id)) result.push(merged);
+    return result;
   }
   start(): void {
     // Eligibility is fixed when the desktop starts, whenever this process first holds the lease.

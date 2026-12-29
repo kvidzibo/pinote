@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { releasedNotices } from './released-notices.ts';
 import test, { type TestContext } from 'node:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -87,13 +88,13 @@ test('incoming removals clear results and notices without running the script', a
   const f = fixture(t, { cooldownSeconds: 0 }), automation = await f.open();
   f.change(url);
   await automation.tick(); await automation.tick();
-  assert.equal(automation.notices(f.task, 'owner').length, 1);
+  assert.equal(releasedNotices(automation, f.task, 'owner').length, 1);
   assert.equal(f.rows('fw_pr_notices'), 1);
   f.change(null);
   for (let taskId = 1; taskId <= 40; taskId++) f.change(null, taskId);
   for (let i = 0; i < 4; i++) await automation.tick();
   assert.deepEqual(f.calls(), [[live, 'added']]);
-  assert.deepEqual(automation.notices(f.task, 'owner'), []);
+  assert.deepEqual(releasedNotices(automation, f.task, 'owner'), []);
   for (const table of ['fw_jobs', 'fw_notices', 'fw_pr_notices']) assert.equal(f.rows(table), 0, table);
 });
 
@@ -107,7 +108,7 @@ test('a removed and re-added PR is checked afresh, whether the changes arrive to
   assert.deepEqual(automation.statuses(f.task), [], 'The result from before the removal is gone');
   await automation.tick();
   assert.deepEqual(f.calls(), [[live, 'added'], [live, 'added']]);
-  assert.equal(automation.notices(f.task, 'owner').length, 1);
+  assert.equal(releasedNotices(automation, f.task, 'owner').length, 1);
 });
 
 for (const file of ['deploy.mjs', 'forgejo-pr.mjs']) {

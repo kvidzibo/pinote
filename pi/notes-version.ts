@@ -92,6 +92,16 @@ export function notesVersion(path?: string) {
         AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
         { id: number; updated_at: string; agent_notes: string }[];
     },
+    /** Started tasks whose agent can act on a watcher alert. */
+    startedTasks() {
+      if (!db || !supported()) return [];
+      return db.prepare(`SELECT id,state,updated_at,agent_notes,
+        (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
+        EXISTS (SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting
+        FROM notes WHERE state='in_progress' AND agent_status IS NOT 'complete'`).all().map(row => ({ id: Number(row.id), state: String(row.state), updated_at: String(row.updated_at),
+        agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]>, waiting_for_prs: !!row.waiting,
+        ...(row.worker_launch_id ? { worker_launch_id: String(row.worker_launch_id) } : {}) }));
+    },
     /** Tasks a chain has yet to start. */
     chainTasks() {
       return !db || db.prepare('PRAGMA user_version').get()!.user_version !== 17 ? []

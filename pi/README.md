@@ -541,7 +541,7 @@ closed or unavailable.
 Open **Settings → Fields → Watchers** to enable bundled watchers or add a trusted
 executable. Pi never runs watchers itself: the
 [Pinote desktop](../docs/electron.md#field-watchers) runs them while it is open,
-and Pi shows their results and delivers their alerts.
+shows their alerts on tasks, and Pi shows their results.
 
 - **GitHub PR** needs authenticated `gh` and Node on the desktop's `PATH`.
 - **Forgejo PR** uses configured HTTPS instances and API tokens from the

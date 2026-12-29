@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { releasedNotices } from './released-notices.ts';
 import test from 'node:test';
 import { execFile } from 'node:child_process';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -77,11 +78,11 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     await setMode({ state: 'failed', display: { color: 'error' }, notification: { key: 'head:failed', message: 'CI failed' }, recheckAfterSeconds: 10 });
     forceDue(); await automation.tick();
     assert.equal((await callLog()).at(-1).event, 'check');
-    const notices = automation.notices(task, 'session-a');
+    const notices = releasedNotices(automation, task, 'session-a');
     assert.equal(notices.length, 1);
-    assert.deepEqual(automation.notices(task, 'session-b'), []);
+    assert.deepEqual(releasedNotices(automation, task, 'session-b'), []);
     forceDue(); await automation.tick();
-    assert.deepEqual(automation.notices(task, 'session-a'), notices, 'identical failure has a stable receipt ID');
+    assert.deepEqual(releasedNotices(automation, task, 'session-a'), notices, 'identical failure has a stable receipt ID');
 
     // A draft is visible through `agent get` but Undo before checkpoint emits no field event.
     const beforeUndo = await callLog();
@@ -90,7 +91,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       const id = BigInt(task.id), { cursor } = store.field_events();
       const draft = store.update_agent(id, { PR: `${pr}0` }, [], { expected_updated_at: task.updated_at, autosave: true });
       forceDue(); await automation.tick();
-      assert.deepEqual(automation.notices({ ...task, agent_notes: draft.agent_notes }, 'session-a'), []);
+      assert.deepEqual(releasedNotices(automation, { ...task, agent_notes: draft.agent_notes }, 'session-a'), []);
       const restored = store.update_agent(id, { PR: pr }, [], { expected_updated_at: draft.updated_at, autosave: true });
       assert.equal(store.checkpoint(id, restored.updated_at), false);
       assert.deepEqual(store.field_events(cursor).events, []);
@@ -98,7 +99,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     task = await note('agent', 'get', String(task.id));
     await automation.close(); automation = await open();
     assert.deepEqual(await callLog(), beforeUndo);
-    assert.deepEqual(automation.notices(task, 'session-a'), notices, 'Undo retains the receipt across restart');
+    assert.deepEqual(releasedNotices(automation, task, 'session-a'), notices, 'Undo retains the receipt across restart');
     const state = new DatabaseSync(path, { readOnly: true });
     try {
       const jobs = state.prepare("SELECT json_extract(job, '$.due') AS due FROM fw_jobs").all();
@@ -108,7 +109,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     forceDue(); await automation.tick(); await automation.tick();
     assert.deepEqual((await callLog()).slice(beforeUndo.length).map(({ event, eventId, value }) => [event, eventId, value]),
       [['check', beforeUndo[0].eventId, pr]], 'only the original scheduled check resumes');
-    assert.deepEqual(automation.notices(task, 'session-a'), notices);
+    assert.deepEqual(releasedNotices(automation, task, 'session-a'), notices);
 
     const configPath = join(dir, 'pi-note.json'), originalConfig = await readFile(configPath, 'utf8');
     // Views and agent context use the same durable status, without changing the URL/task revision.
@@ -167,7 +168,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.equal(failureView.watcherDiagnostics?.logPath, join(dir, 'app.log'));
     assert.deepEqual(failureView.watcherDiagnostics?.failures, [], 'A single failed check is only logged');
     assert.doesNotMatch(await agentContext(), /"checks"|Invalid watcher|app\.log/);
-    assert.deepEqual(automation.notices(task, 'session-a'), []);
+    assert.deepEqual(releasedNotices(automation, task, 'session-a'), []);
     await setMode({ state: 'error' }); forceDue(); await automation.tick();
     assert.equal(automation.statuses(task)[0].stale, true);
     assert.deepEqual((await view()).watcherDiagnostics?.failures[0].fields, ['PR']);
@@ -259,7 +260,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     const urls = Array.from({ length: 6 }, (_, index) => `https://github.com/example/repo/pull/${42 + index}`);
     urls[3] = 'https://forgejo.example/git/example/repo/pulls/45';
     await update({ PRs: urls.map((url) => `[Review](${url})`).join('\n'), Next: 'Review all' });
-    assert.ok(automation.notices(task, 'session-a').some((notice) => notice.field === 'PR'), 'Fresh bundled legacy alerts are not hidden before the plural job finishes');
+    assert.ok(releasedNotices(automation, task, 'session-a').some((notice) => notice.field === 'PR'), 'Fresh bundled legacy alerts are not hidden before the plural job finishes');
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { maxFields: 2, fields: ['PR', 'Next'] } }));
     const batchResult = { state: 'multiple', items: urls.map((url, index) => ({ url,
       state: ['passing', 'failed', 'pending', 'merged', 'closed', 'error'][index],
@@ -333,43 +334,44 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     await automation.tick(); forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
     forceDue('PRs'); await automation.tick();
-    const currentNotices = automation.notices(task, 'session-a').filter((notice) => ['PR', 'PRs'].includes(notice.field));
+    const currentNotices = releasedNotices(automation, task, 'session-a').filter((notice) => ['PR', 'PRs'].includes(notice.field));
     assert.equal(currentNotices.length, 1, 'Overlapping legacy/new fields deliver only the plural alert');
     assert.equal(currentNotices[0].field, 'PRs');
     const outage = { ...batchResult, items: batchResult.items.map((item) => item.notification ? { ...item, state: 'error' } : item) };
     await setMode(outage); forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
-    const fallback = automation.notices(task, 'session-a').filter((notice) => ['PR', 'PRs'].includes(notice.field));
+    const fallback = releasedNotices(automation, task, 'session-a').filter((notice) => ['PR', 'PRs'].includes(notice.field));
     assert.equal(fallback.length, 1, 'Fresh legacy failures remain visible while the plural check is unavailable');
     assert.equal((await view()).footer!.find((item) => item.url === urls[1])?.style?.color, 'error', 'Fresh legacy observations also supply the fallback colour');
     assert.equal(fallback[0].id, currentNotices[0].id, 'Fallback never retriggers an acknowledged failure');
-    assert.deepEqual(automation.notices(task, 'session-a', [currentNotices[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), []);
+    assert.deepEqual(releasedNotices(automation, task, 'session-a', [currentNotices[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), []);
     await setMode({ state: 'error' }); forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
-    assert.ok(!automation.notices(task, 'session-a').some((notice) => ['PR', 'PRs'].includes(notice.field)), 'Unavailable failures never trigger workers');
+    assert.ok(!releasedNotices(automation, task, 'session-a').some((notice) => ['PR', 'PRs'].includes(notice.field)), 'Unavailable failures never trigger workers');
     await setMode({ ...batchResult, notification: { ...batchResult.notification, message: 'PR #43 checks still failing' } });
     forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
-    const recoveredNotices = automation.notices(task, 'session-a').filter((notice) => ['PR', 'PRs'].includes(notice.field));
+    const recoveredNotices = releasedNotices(automation, task, 'session-a').filter((notice) => ['PR', 'PRs'].includes(notice.field));
     assert.equal(recoveredNotices.length, 1);
     assert.equal(recoveredNotices[0].id, currentNotices[0].id, 'Recovery and message changes preserve the failure receipt');
-    assert.deepEqual(automation.notices(task, 'session-a', [currentNotices[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), []);
+    assert.deepEqual(releasedNotices(automation, task, 'session-a', [currentNotices[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), []);
     await setMode({ ...batchResult, items: batchResult.items.map((item) => item.notification ? { ...item, state: 'passing', notification: undefined } : item), notification: undefined });
     forceDue('PRs'); await automation.tick();
     assert.equal((await view()).footer!.find((item) => item.url === urls[1])?.style?.color, 'success');
     assert.equal((await view()).prStatus, 'pending', 'Closed and unavailable PRs rank below every other tab status');
     await setMode({ state: 'failed', notification: { key: 'new-legacy-head', message: 'Fresh legacy CI failure' }, recheckAfterSeconds: 10 });
     forceDue('PR'); await automation.tick();
-    assert.ok(automation.notices(task, 'session-a').some((notice) => notice.field === 'PR' && notice.message === 'Fresh legacy CI failure'), 'An older plural passing result never suppresses a newer legacy failure');
+    assert.ok(releasedNotices(automation, task, 'session-a').some((notice) => notice.field === 'PR' && notice.message === 'Fresh legacy CI failure'), 'An older plural passing result never suppresses a newer legacy failure');
     assert.equal((await view()).footer!.find((item) => item.url === urls[1])?.style?.color, 'error', 'Footer colours use the latest available observation');
     await setMode(batchResult); forceDue('PRs'); await automation.tick();
     await setMode({ state: 'passing', recheckAfterSeconds: 10 }); forceDue('PR'); await automation.tick();
-    assert.ok(!automation.notices(task, 'session-a').some((notice) => ['PR', 'PRs'].includes(notice.field)), 'An older plural failure never alerts after a newer legacy recovery');
+    assert.ok(!releasedNotices(automation, task, 'session-a').some((notice) => ['PR', 'PRs'].includes(notice.field)), 'An older plural failure never alerts after a newer legacy recovery');
     assert.equal((await view()).footer!.find((item) => item.url === urls[1])?.style?.color, 'success');
     const twoFailures = { ...batchResult, items: batchResult.items.map((item, index) => index === 0
       ? { ...item, state: 'failed', notification: { key: 'other-pr', message: 'Other PR CI failed' } } : item),
       notification: { key: 'two-failures', message: `${urls[0]} failed\n${urls[1]} failed` } };
     await setMode(twoFailures); forceDue('PRs'); await automation.tick();
+    releasedNotices(automation, task, 'session-a');
     const oldClientNotices = (await view()).fieldNotifications!.filter((notice) => notice.field === 'PRs');
     assert.equal(oldClientNotices.length, 2);
     assert.ok(oldClientNotices.every((notice) => !notice.receiptIds), 'Older clients receive individual compatible notices');
@@ -378,7 +380,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.equal(groupedNotices.length, 1);
     assert.deepEqual(new Set(groupedNotices[0].receiptIds), new Set(oldClientNotices.map((notice) => notice.id)), 'Opted-in clients get one group with every independent receipt');
     await setMode({ state: 'passing', recheckAfterSeconds: 10 }); forceDue('PR'); await automation.tick();
-    const remaining = automation.notices(task, 'session-a').filter((notice) => notice.field === 'PRs');
+    const remaining = releasedNotices(automation, task, 'session-a').filter((notice) => notice.field === 'PRs');
     assert.equal(remaining.length, 1);
     assert.equal((await view()).footer!.find((item) => item.url === urls[1])?.style?.color, 'success', 'The newer legacy recovery remains the displayed observation');
     assert.ok(remaining[0].message.includes(urls[0]) && !remaining[0].message.includes(urls[1]), 'A remaining plural alert excludes the newer legacy recovery');
@@ -386,22 +388,22 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       : index === 1 ? { ...item, state: 'passing', notification: undefined } : item),
       notification: { key: 'remaining-failure', message: `${urls[0]} failed` } };
     await setMode(partialOutage); forceDue('PRs'); await automation.tick();
-    assert.ok(!automation.notices(task, 'session-a').some((notice) => notice.field === 'PRs'));
+    assert.ok(!releasedNotices(automation, task, 'session-a').some((notice) => notice.field === 'PRs'));
     await setMode({ ...partialOutage, items: partialOutage.items.map((item, index) => index === 0 ? { ...item, state: 'failed' } : item) });
     forceDue('PRs'); await automation.tick();
-    assert.deepEqual(automation.notices(task, 'session-a', [remaining[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), [], 'A shrinking known failure set preserves its acknowledged receipt through partial outage and recovery');
+    assert.deepEqual(releasedNotices(automation, task, 'session-a', [remaining[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), [], 'A shrinking known failure set preserves its acknowledged receipt through partial outage and recovery');
     const latestFailure = { key: 'multi', message: 'Latest legacy CI failed' };
     await setMode({ state: 'failed', notification: latestFailure, recheckAfterSeconds: 10 }); forceDue('PR'); await automation.tick();
-    const latestLegacy = automation.notices(task, 'session-a').find((notice) => notice.field === 'PR')!;
+    const latestLegacy = releasedNotices(automation, task, 'session-a').find((notice) => notice.field === 'PR')!;
     assert.ok(latestLegacy);
     const caughtUp = { ...twoFailures, items: twoFailures.items.map((item, index) => index === 1 ? { ...item, notification: latestFailure } : item),
       notification: { key: 'caught-up', message: 'Both PRs failed' } };
     await setMode(caughtUp); forceDue('PRs'); await automation.tick();
     const receipts = [remaining[0].id, latestLegacy.id];
-    assert.deepEqual(automation.notices(task, 'session-a', receipts).filter((notice) => ['PR', 'PRs'].includes(notice.field)), [], 'Plural catch-up inherits the receipt of a failure already reported by the legacy alias');
+    assert.deepEqual(releasedNotices(automation, task, 'session-a', receipts).filter((notice) => ['PR', 'PRs'].includes(notice.field)), [], 'Plural catch-up inherits the receipt of a failure already reported by the legacy alias');
     const newOther = { ...caughtUp, items: caughtUp.items.map((item, index) => index === 0 ? { ...item, notification: { key: 'new-other-head', message: 'New other PR failure' } } : item), notification: { key: 'new-other', message: 'New other PR failure' } };
     await setMode(newOther); forceDue('PRs'); await automation.tick();
-    const newNotice = automation.notices(task, 'session-a', receipts).find((notice) => notice.field === 'PRs');
+    const newNotice = releasedNotices(automation, task, 'session-a', receipts).find((notice) => notice.field === 'PRs');
     assert.ok(newNotice, 'A genuinely new failure still gets a new receipt');
     receipts.push(newNotice.id);
     const added = { url: 'https://github.com/example/repo/pull/99', state: 'passing' };
@@ -409,11 +411,11 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(!automation.statuses(task).some((status) => status.field === 'PRs' && !status.stale), 'Edited fields still require a fresh observation');
     await setMode({ ...newOther, items: [...newOther.items.slice(0, 2), added], notification: { key: 'edited-list', message: 'Same failures after list edit' } });
     forceDue('PRs'); await automation.tick();
-    assert.deepEqual(automation.notices(task, 'session-a', receipts).filter((notice) => ['PR', 'PRs'].includes(notice.field)), [], 'Adding a passing PR and removing other URLs preserves acknowledged failures for unchanged links');
+    assert.deepEqual(releasedNotices(automation, task, 'session-a', receipts).filter((notice) => ['PR', 'PRs'].includes(notice.field)), [], 'Adding a passing PR and removing other URLs preserves acknowledged failures for unchanged links');
     await setMode({ state: 'failed', notification: { key: 'custom-legacy', message: 'Custom PR alert' }, recheckAfterSeconds: 10 });
     forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
-    assert.ok(automation.notices(task, 'session-a').some((notice) => notice.field === 'PR'), 'Custom non-batch watchers keep their independent legacy alerts');
+    assert.ok(releasedNotices(automation, task, 'session-a').some((notice) => notice.field === 'PR'), 'Custom non-batch watchers keep their independent legacy alerts');
     await update({ PR: pr, PRs: urls[1] });
     const edited = await view();
     assert.deepEqual(edited.footer!.filter((item) => item.url).map((item) => item.url), [urls[1], pr]);
@@ -538,8 +540,8 @@ test('a reset PR watcher checks the PRs of open tasks without replaying history'
   }
 });
 
-test('merge conflicts alert one PR per repository until it merges, closes or is abandoned', { timeout: 60_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'pinote-conflicts-'));
+test('alerts wait for the user, reach one conversation once, and return only for a new failure', { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-wake-'));
   const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
   const previous = names.map((n) => process.env[n]);
   Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir });
@@ -556,75 +558,36 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
   const note = async (...args: string[]) => JSON.parse((await exec(command, ['--no-notify', ...args])).stdout);
   const automation = await FieldAutomation.open({ path, noteCommand: command,
     watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map((watcher) => ({ ...watcher, bundled: true, name: 'GitHub PR' })) });
-  const sql = (statement: string) => { const db = new DatabaseSync(path); try { db.exec(statement); } finally { db.close(); } };
   try {
-    const urls = ['repo/pull/1', 'repo/pull/2', 'repo/pull/3', 'other/pull/4'].map((name) => `https://github.com/example/${name}`);
-    const tasks: any[] = [];
-    for (const url of urls) {
-      const task = await note('add', '--json', '--', url);
-      tasks.push(await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: url })));
+    const url = 'https://github.com/example/repo/pull/', tasks: any[] = [];
+    for (const number of [1, 2]) {
+      let task = await note('add', '--json', '--', 'PR ' + number);
+      task = await note('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
+      tasks.push(await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: url + number })));
     }
-    const added = `${urls[3]}0`, current: Record<string, string> = { [added]: 'passing' }, receipts: string[] = [];
-    const check = async (...values: string[]) => {
-      urls.forEach((url, index) => { current[url] = values[index] ?? current[url]; });
-      await writeFile(states, JSON.stringify(current));
+    const [task] = tasks;
+    const check = async (first: string) => {
+      await writeFile(states, JSON.stringify({ [url + 1]: first, [url + 2]: 'conflict a' }));
       await automation.tick();
-      sql("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)");
-      for (let index = 0; index < 8; index++) await automation.tick();
+      const db = new DatabaseSync(path); db.exec("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)"); db.close();
+      for (let index = 0; index < 4; index++) await automation.tick();
     };
-    /** PR numbers whose sessions are alerted now, each delivered once. */
-    const alerted = () => tasks.flatMap((task, index) => automation.notices(task, `session-${index}`, receipts).map((notice) => { receipts.push(notice.id); return index + 1; }));
-
-    await check('conflict a', 'conflict a', 'conflict a', 'conflict a');
-    assert.deepEqual(alerted(), [1, 4], 'One alert per repository');
-    assert.equal(automation.statuses(tasks[1])[0].result.items![0].state, 'conflict', 'A waiting PR still shows its conflict');
-    await check('pending');
-    assert.deepEqual(alerted(), [], 'The updated PR keeps its turn until it merges');
-    sql('UPDATE fw_conflict_turns SET since=0');
-    await check('passing', 'conflict a', 'failed a');
-    assert.deepEqual(alerted(), [3], 'Failed checks never wait, and a PR ready to merge does not time out');
-    await check('error');
-    assert.deepEqual(alerted(), [], 'A failed lookup does not release the turn');
-    tasks[0] = await note('agent', 'update', String(tasks[0].id), '--expected-updated-at', (await note('agent', 'get', String(tasks[0].id))).updated_at,
-      '--set-json', JSON.stringify({ PRs: `${urls[0]}\n${added}` }));
-    await automation.tick(); // Intake only: the edited list has no result yet.
-    assert.deepEqual(automation.statuses(tasks[0]), []);
-    assert.deepEqual(alerted(), [], 'Neither does editing the field');
-    await check('merged', 'conflict a', 'conflict a');
-    assert.deepEqual(alerted(), [2], 'The merge passes the turn on');
-    sql('UPDATE fw_conflict_turns SET since=0');
-    assert.deepEqual(alerted(), [3], 'An unresolved conflict does not hold the others forever');
-    await check('merged', 'conflict a', 'passing');
-    sql('UPDATE fw_conflict_turns SET since=0');
-    await check('merged', 'conflict a', 'conflict b');
-    assert.deepEqual(alerted(), [3], 'A new conflict of the PR holding the turn alerts again');
-    await check('merged', 'conflict b', 'conflict b');
-    assert.deepEqual(alerted(), [], 'and renews its time limit');
-    await exec(command, ['--no-notify', 'done', String(tasks[2].id)]);
-    for (let index = 0; index < 3; index++) await automation.tick();
-    assert.deepEqual(alerted(), [2], 'Completing the task releases its turn');
-
-    for (const [index, state] of ['passing', 'pending'].entries()) {
-      // PR 2 holds the turn, was last seen ready to merge, and then its whole check fails.
-      const waiting = await note('add', '--json', '--', `waiting ${state}`), url = `https://github.com/example/repo/pull/${5 + index}`;
-      current[url] = 'conflict a';
-      await check('merged', state);
-      tasks.push(await note('agent', 'update', String(waiting.id), '--expected-updated-at', waiting.updated_at, '--set-json', JSON.stringify({ PRs: url })));
-      sql('UPDATE fw_conflict_turns SET since=0');
-      await check('merged', 'crash');
-      const [held] = automation.statuses(tasks[1]);
-      assert.deepEqual([held.stale, held.result.items![0].state], [true, state]);
-      assert.deepEqual(alerted(), [], 'A check that has just started failing keeps the turn, however old the alert');
-      const age = (ms: number) => sql(`UPDATE fw_conflict_turns SET since=0; UPDATE fw_jobs SET job=json_set(job,'$.checkedAt','${new Date(Date.now() - ms).toISOString()}') WHERE task_id=${tasks[1].id}`);
-      age(59 * 60_000);
-      assert.deepEqual(alerted(), [], 'Unavailable checks keep the turn within the hour');
-      age(61 * 60_000);
-      assert.deepEqual(alerted(), [5 + index], 'and release it afterwards');
-      // Return the turn to PR 2 for the next state.
-      await exec(command, ['--no-notify', 'done', String(waiting.id)]);
-      await check('merged', `conflict ${state}`);
-      assert.deepEqual(alerted(), [2]);
-    }
+    await check('conflict a');
+    assert.deepEqual(automation.alerts(), [1, 2].map((number, index) => ({ taskId: tasks[index].id, messages: ['PR #' + number + ' conflict'], waiting: false })), 'Every conflict is shown');
+    assert.deepEqual(automation.notices(task, 'a'), [], 'Nothing reaches Pi before the user asks');
+    assert.equal(automation.wake(task.id), 1);
+    assert.deepEqual(automation.alerts().map(({ waiting }) => waiting), [true, false], 'Only this task is released');
+    const [notice] = automation.notices(task, 'a');
+    assert.match(notice.message, /conflict/);
+    assert.deepEqual(automation.notices(task, 'a', [notice.id]), []);
+    assert.deepEqual(automation.alerts().map(({ taskId }) => taskId), [tasks[1].id], 'A received alert leaves the list');
+    automation.claim(task.id, 'b', true);
+    assert.deepEqual(automation.notices(task, 'b'), [], 'Another conversation does not start on it again');
+    await check('conflict b');
+    assert.deepEqual(automation.alerts().map(({ waiting }) => waiting), [false, false], 'A new conflict is shown again');
+    assert.deepEqual(automation.notices(task, 'b'), []);
+    await check('passing');
+    assert.deepEqual(automation.alerts().map(({ taskId }) => taskId), [tasks[1].id], 'A resolved alert disappears');
   } finally {
     await automation.close();
     names.forEach((n, i) => { if (previous[i] === undefined) delete process.env[n]; else process.env[n] = previous[i]; });
