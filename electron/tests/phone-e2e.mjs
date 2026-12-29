@@ -275,6 +275,23 @@ if (operation !== 'kitty') {
   await page.locator('.task-row',{hasText:'Sent once'}).waitFor();
   await shortcut.click(); await shows(true);
   assert.deepEqual(await poll(),{ok:true});
+  // Of two overlapping batches one is saved. The link waits for a pending delivery, takes nothing else, and ends once that is cancelled.
+  await page.locator('.task-row',{hasText:'On the computer'}).locator('.task-title').click({modifiers:['Control']});
+  await page.getByRole('button',{name:'Send to Phone'}).click();
+  for (let i=0;i<100 && !(await poll()).delivery;i++) await new Promise(r=>setTimeout(r,50));
+  const batches = ['7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a21','7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a22'], at = Date.now();
+  const answers = await Promise.all(batches.map((batch,i) => phone(pairing,{...once,batch,ts:at+i})));
+  assert.equal(answers.filter(reply => reply.ok).length, 1);
+  assert.match(answers.find(reply => !reply.ok).error,/one transfer at a time|older than one/);
+  await new Promise(r=>setTimeout(r,2500));
+  assert.ok((await poll()).delivery);
+  assert.match((await phone(pairing,{...once,batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a23'})).error,/one transfer at a time/);
+  await page.getByRole('dialog',{name:'Received from phone'}).waitFor();
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await page.getByText('Delivery not confirmed.',{exact:false}).last().waitFor();
+  await shows(false);
+  await page.keyboard.press('Escape');
+  await shortcut.click(); await shows(true);
   // Unused tags precede Garden in the snapshot. Sort names before applying the cap.
   const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote','notes.db'), {timeout:2000});
   try {

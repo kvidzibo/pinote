@@ -1373,11 +1373,15 @@ function configurePhone(modal: Pane): void {
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
   live.addEventListener('change', () => { void track(apply(live.checked, false, true)); });
+  // One save at a time, so that a failed one restores the saved choice.
+  let choosing = false;
   once.addEventListener('change', () => { void track((async () => {
+    if (choosing) { update(); return; }
     const previous = state.phoneOnce;
-    state.phoneOnce = once.checked; problem = ''; update();
+    choosing = true; state.phoneOnce = once.checked; problem = ''; update();
     try { await persist(); }
     catch (error) { state.phoneOnce = previous; problem = ipcMessage(error); update(); }
+    finally { choosing = false; }
   })()); });
   const how = el('ul', undefined, 'settings-list');
   const access = el('li', 'Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).');

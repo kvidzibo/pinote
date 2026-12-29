@@ -441,7 +441,9 @@ async function boot() {
   };
   // "Turn off after receiving": the batch being saved and the one saved on this connection. No other batch is taken.
   let importing: unknown, saves = 0, received: unknown, transfers = 0, ending: ReturnType<typeof setInterval> | undefined;
-  const oneTransfer = () => !!state.phoneOnce && !liveTasks;
+  // Follows the saved choice, not one still being written.
+  let phoneOnce = !!state.phoneOnce;
+  const oneTransfer = () => phoneOnce && !liveTasks;
   const resetTransfer = () => { transfers++; clearInterval(ending); importing = received = undefined; saves = 0; };
   // The delay lets the reply out. Tasks waiting for the phone are delivered or cancelled first.
   const endAfter = (batch: unknown) => {
@@ -817,7 +819,7 @@ async function boot() {
       if (state.promptHistory) next.promptHistory = state.promptHistory;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
-      try { await persist({ templates, later }); } catch (error) {
+      try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
         if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout', 'phoneOnce'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
