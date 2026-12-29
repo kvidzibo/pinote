@@ -496,7 +496,9 @@ try {
   assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
   const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
   assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
-  assign('unassign'); await page.locator(`.task-row[data-id="${other.id}"] [data-row-element="start"]`).waitFor();
+  // Seen assigned first: otherwise the row from before `assign` passes for the unassigned one.
+  const startOther = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="start"]`);
+  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
   // A duplicate gets a copy.
   const known = new Set(tasks().map(note=>note.id));
   await selectTaskAction(page,other.id,'Duplicate task');
