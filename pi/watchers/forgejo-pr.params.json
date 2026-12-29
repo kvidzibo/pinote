@@ -11,9 +11,9 @@
     },
     {
       "key": "wakeOnMerge",
-      "label": "Wake agent when all PRs merge",
+      "label": "Flag task when all PRs merge",
       "type": "boolean",
-      "help": "Starts one agent turn for follow-up work once every linked PR is merged. Managed tasks alert their Manager instead."
+      "help": "Shows the wake-agent icon on the task once every linked PR is merged. Managed tasks alert their Manager instead."
     },
     {
       "key": "instances",

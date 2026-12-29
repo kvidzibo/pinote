@@ -912,8 +912,8 @@ test('a watcher reserves the idle worker until its follow-up response settles', 
   const w = worker(1);
   w.assistant('Initial report');
   await w.settle();
-  assert.equal(w.local.beginWatcher(1, true), true);
-  assert.equal(w.local.beginWatcher(1, true), false);
+  assert.equal(w.local.beginWatcher(1), true);
+  assert.equal(w.local.beginWatcher(1), false);
   assert.equal(w.read().status, 'running');
   w.emit('agent_start');
   w.assistant('Checked failure');
@@ -933,7 +933,7 @@ test('a worker waiting for a background job settles only after its wake-up turn,
     await tab.emit('agent_settled', { aborted: false });
     await tick();
   };
-  assert.ok(w.local.beginWatcher(1, true));
+  assert.ok(w.local.beginWatcher(1));
   w.emit('agent_start');
   jobs.busy = true;
   await turn('Waiting for the build');
@@ -1037,17 +1037,17 @@ test('standalone dispatch protects watcher turns without creating a manager repl
   assert.equal(publish(), undefined);
   w.assistant('Private standalone work');
   await w.settle();
-  assert.equal(w.local.beginWatcher(1, true), true);
+  assert.equal(w.local.beginWatcher(1), true);
   w.emit('agent_start');
   assert.equal(publish(), undefined);
   w.assistant('Private follow-up');
   await w.settle();
   assert.equal(publish(), 'published');
   assert.deepEqual(store.response(1, '')!.events, []);
-  assert.equal(w.local.beginWatcher(1, true), false);
+  assert.equal(w.local.beginWatcher(1), false);
   w.local.stop();
-  assert.equal(w.local.beginWatcher(1, true), 'notify');
-  assert.equal(w.local.beginWatcher(2, false), true);
+  assert.equal(w.local.beginWatcher(1), true);
+  assert.equal(w.local.beginWatcher(2), true);
 });
 
 test('standalone takeover invalidates PR publication without creating a manager inbox', async t => {
@@ -1077,7 +1077,7 @@ test('standalone launches from older CLIs start without activity reservations', 
   const client = open('legacy-worker');
   client.local.bind(database, {} as PinoteSession, client.ctx, 1, 'assigned', 'legacy-launch');
   assert.equal(client.local.begin(), true);
-  assert.equal(client.local.beginWatcher(1, true), 'notify');
+  assert.equal(client.local.beginWatcher(1), true);
   assert.equal(store.inspect('legacy-launch', ''), undefined);
 });
 
@@ -1182,7 +1182,7 @@ test('Escape pauses nested work through reloads; only an explicit continuation u
   assert.equal(paused.status, 'paused');
   assert.deepEqual(paused.events.map(e => e.outcome), ['response', 'interrupted']);
   assert.equal(store.inspect(launch, manager)?.worker_state, 'paused');
-  assert.equal(w.local.beginWatcher(1, true), false);
+  assert.equal(w.local.beginWatcher(1), false);
   child(22);
   let tab = w as ReturnType<typeof open>;
   function reload() {
@@ -1250,7 +1250,7 @@ test('a parked worker reloads through review and queued changes, then verifies f
   assert.ok(store.bind(child, task + 1, 'assigned'));
   store.finish(child, 'response', 'Child result', 'settled');
   reload(); await tick();
-  assert.equal(tab.local.beginWatcher(task, true), false);
+  assert.equal(tab.local.beginWatcher(task), false);
   assert.deepEqual(tab.branch.filter(e => e.customType === 'pinote-response'), []);
 
   const feedback = 'Check Linux again.\n\nKeep the exact preview steps.';
@@ -1259,7 +1259,7 @@ test('a parked worker reloads through review and queued changes, then verifies f
   assert.equal(notes.get(w.id).worker_launch_id, launch);
   await tick(); // The original review row is gone, before any feedback turn starts.
   reload(); await tick();
-  assert.equal(tab.local.beginWatcher(task, true), false);
+  assert.equal(tab.local.beginWatcher(task), false);
   assert.deepEqual(tab.sent, []);
   assert.deepEqual(verified, []);
   assert.deepEqual(tab.branch.filter(e => e.customType === 'pinote-response'), []);
@@ -1282,7 +1282,7 @@ test('a parked worker reloads through review and queued changes, then verifies f
   assert.equal(paused.status, 'paused');
   reload(); await tick();
   assert.deepEqual(tab.sent, []);
-  assert.equal(tab.local.beginWatcher(task, true), false);
+  assert.equal(tab.local.beginWatcher(task), false);
   assert.equal(w.read().status, 'paused');
   const continuation = 'Continue the correction';
   assert.ok(store.queue(task, manager, w.rev(), continuation, { launch, event: paused.events.at(-1)!.event_id }));
@@ -1345,7 +1345,7 @@ test('a temporary view outage retains settlement, then reconnects the same launc
   const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
   const w = await dispatch();
   w.read();
-  assert.ok(w.local.beginWatcher(1, true));
+  assert.ok(w.local.beginWatcher(1));
   w.emit('agent_start');
   w.state.disconnected = true;
   w.local.check();
@@ -1934,7 +1934,7 @@ test('worker review progress, verdicts and retries survive reload without replay
   const { database, dispatch, open, tick } = reviews(t);
   const w = await dispatch();
   const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: w.id }]).get(w.id);
-  assert.equal(w.local.beginWatcher(Number(w.id), true), true);
+  assert.equal(w.local.beginWatcher(Number(w.id)), true);
   w.emit('agent_start');
   const details = { status: 'completed', outcome: 'changes_required', round: 7 };
   const review = (client: typeof w | ReturnType<typeof open>, toolCallId: string) => ({
@@ -1975,7 +1975,7 @@ test('worker review progress, verdicts and retries survive reload without replay
   await tick();
   const priced = { ...firstUsage, cost: 0, partial: false };
   assert.deepEqual(usage(), priced);
-  assert.equal(tab.local.beginWatcher(Number(w.id), true), true);
+  assert.equal(tab.local.beginWatcher(Number(w.id)), true);
   tab.emit('agent_start');
   const retry = review(tab, 'retry');
   retry.start(); retry.update(8);

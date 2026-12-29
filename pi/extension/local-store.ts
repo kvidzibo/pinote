@@ -384,6 +384,19 @@ export class LocalStore {
   // one Pi can reopen: it saves no file before the first reply. Tasks never opened in a
   // tracked session are unknown, not lost. `liveSessions` names those a running Pi still has
   // open without the task: resuming one makes a second writer.
+  /** Tasks held by a running Pi now. */
+  static openTasks(database: string, tasks: number[]): Set<number> {
+    if (!tasks.length) return new Set();
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return new Set();
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        const read = db.prepare('SELECT pid,identity FROM task_sessions WHERE task_id=? AND open=1');
+        return new Set(tasks.filter(id => read.all(id).some(row => !dead(Number(row.pid), row.identity))));
+      } finally { db.close(); }
+    } catch { return new Set(); /* As for lostSessions. */ }
+  }
   static lostSessions(database: string, tasks: bigint[]): { lostSessions?: Record<string, string>; liveSessions?: string[] } {
     if (!tasks.length) return {};
     try {

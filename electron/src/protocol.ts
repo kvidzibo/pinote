@@ -427,13 +427,15 @@ export type AutostartMode = typeof AUTOSTART_MODES[number];
 export const START_SOURCES = ['start-command', 'last-line-command', 'autostart'] as const;
 export type StartSource = typeof START_SOURCES[number];
 export const validStartPriority = (value: unknown): value is StartSource[] => Array.isArray(value) && value.length === START_SOURCES.length && START_SOURCES.every(source => value.includes(source));
+/** 'waiting': all released, not yet received. 'released': at least one is. 'open': a running Pi holds the task. */
+export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean; open: boolean };
 /** Kitty settings shared with Pi in pi-note.json. */
 export type KittyShared = {
   oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
   autostart: AutostartMode; autostartSuffix: string[]; autostartWithoutPrompt: boolean; autostartPrompt: string;
-  commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[];
+  commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[]; watcherPrompt: string;
 };
-export type KittySettings = KittyShared & { raw: string | null };
+export type KittySettings = KittyShared & { raw: string | null; watcherPromptDefault: string };
 export function validKittyEndings(value: unknown): value is string[] {
   if (!Array.isArray(value) || !value.length || value.length > 100) return false;
   for (const ending of value) {
@@ -491,6 +493,10 @@ export type PinoteApi = BackendApi & {
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
   /** Saved watcher display data matching the current PRs and legacy PR text. */
   reviewPRs(id: number, prs: string, legacy: string): Promise<ReviewPR[]>;
+  /** Watcher alerts of started tasks that no agent has received. */
+  watcherAlerts(): Promise<WatcherAlert[]>;
+  /** Releases the alerts shown on the task to its agent. */
+  wakeAgent(id: number, alerts: string[]): Promise<void>;
   popupMenu(request: MenuRequest): Promise<MenuAction | null>;
   /** Differs after another process changed the databases; undefined when that cannot be told. */
   dataVersion(): Promise<string | undefined>;
@@ -523,7 +529,8 @@ export type PinoteApi = BackendApi & {
   duplicateOpen(target: Target): Promise<Result<Operations['duplicate_open']['result']>>;
   /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.
    * A Kitty launch answers like `kitty`; a background run resolves when the command ends. */
-  runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
+  /** 'wake' also releases these watcher alerts to the resumed session. */
+  runAction(action: string | { session: string; wake?: string[] }, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
   previewAction(command: string[], target: Target, startInKitty?: boolean): Promise<{ command: string[] | null; directory: string | null }>;

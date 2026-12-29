@@ -178,6 +178,10 @@ export class PinoteSession {
       catch (error) { if (current()) this.failed(error, false); throw new PinoteFailure(); }
     });
   }
+  /** Whether this conversation may send the alert; another may have taken it meanwhile. */
+  acceptAlert(notice: { taskId: number; id: string; receiptIds?: string[] }, undo = false): boolean {
+    return this.peer?.acceptAlerts?.(notice.taskId, notice.receiptIds ?? [notice.id], undo) ?? true;
+  }
   /** Best effort: the regular interval still applies when the request cannot be saved. */
   recheckPRs(): void {
     const id = this.view?.state.selectedId;

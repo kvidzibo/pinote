@@ -873,6 +873,27 @@ try {
   assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
+  // A watcher alert waits on the row. Its icon hands it to the running Pi, or resumes a closed one without a draft.
+  {
+    const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), settings = await readFile(settingsFile,'utf8'), script = join(root,'build-status.mjs');
+    await writeFile(script,`#!${process.execPath}\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build',message:'Build failed'}}));\n`,{mode:0o700});
+    await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:script,enabled:true,fields:['Build']}]}));
+    const flagged = note('agent','get',String(lostTask.id));
+    note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
+    const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} on task ${lostTask.id}`,exact:true});
+    await alertIcon('wake agent').waitFor({timeout:45_000}); await shot('watcher-alert');
+    await writeFile(kittyLog,'');
+    await alertIcon('wake agent').click();
+    await alertIcon('waiting for the agent').and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');
+    assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
+    openTask(2147483647);
+    await alertIcon('resume Pi session in Kitty and wake agent').click();
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
+    const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+    assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
+    await writeFile(settingsFile,settings); openTask(process.pid);
+    await plug.waitFor({state:'detached'});
+  }
   // One button resumes every closed session. One that cannot start does not stop the others and is named.
   {
     call('create_tag',{name:'unplaced',folder:null});

@@ -47,7 +47,8 @@ checked against a Kitty stand-in, not real Kitty.
 
 Electron runs [field watchers](../pi/FIELD_EVENTS.md) for exactly as long as the
 desktop is open. Tasks changed while it is closed are picked up on the next start.
-Pi sessions read watcher results and alerts from the shared watcher state.
+Pi sessions read watcher results from the shared watcher state. An alert, such as a
+PR conflict, marks the task instead of waking its agent (needs pi-note 0.135.0+).
 
 - **Environment:** watchers use the desktop's, including any tokens they need and
   `PINOTE_NOTE_COMMAND` (default: the `note` alias on `PATH`; it must use the desktop's database).
@@ -485,7 +486,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Working**, amber **Reply** means **Needs input**, and green **Review**
   means **Agent complete**. In Progress shows manual tasks first, then these
   three managed statuses together, preserving task order within each group.
-  A robot alone marks an agent-created task with no current assignment.
+  A grey robot alone marks an agent-created task with no current assignment.
+- An amber robot with an exclamation mark means a [watcher](#field-watchers) found
+  something for the agent; hover for details. Select it to wake the agent. An open
+  Pi gets the alert once idle, and the icon spins until then. A closed Pi session
+  is resumed in Kitty first, so the icon replaces the plug. The icon leaves when
+  the agent gets the alert or the problem is gone, and returns for a new alert.
   Hover for the full status. The **Agent status** filter applies to both lists
   and resets on restart.
 - Select the status or title to open the task's [preview](#preview), which adds
@@ -845,8 +851,8 @@ recorded Pi sessions. One session opens directly. With several, pick a session
 by ID, most recently linked first. The action runs `pi --session <id>` and
 selects the task there, marking it in progress, if the session no longer has it selected (for example,
 after completing it or switching tasks). This needs pi-note 0.116.2+. An agent task stays with
-its own worker. Resume never sends a prompt and applies no launch pickers. As with any
-selected task, a pending alert from an enabled field watcher can start a turn.
+its own worker. Resume never sends a prompt and applies no launch pickers. A
+watcher alert starts a turn only when you select its icon.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
@@ -996,6 +1002,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
+| Alert prompt | Instructions sent with a watcher alert when you wake the agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
@@ -1004,7 +1011,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Fields on a new line | Off by default. Shows the fields below the task title. |
 | Custom bar order | Off by default: all fields in definition order. On, drag the fields or press **↑** / **↓** on a handle to order them; **Visible in Pi** in **Settings → Fields** adds one. |
 
-**Start in Kitty** and **Agent tasks** are saved with Electron's working state; the
+**Start in Kitty** and the summary settings are saved with Electron's working state; the
 rest are shared with Pi through `pi-note.json`.
 
 On macOS, Pinote also looks for `kitty` in `/Applications/kitty.app` and
