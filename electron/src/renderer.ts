@@ -5445,7 +5445,9 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     existing.panel.focus(); return;
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
-  if (kind === 'archive') modal.overlay.classList.add('archive-page');
+  modal.overlay.classList.add('aux-page');
+  const header = modal.panel.querySelector('header')!;
+  header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
   let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, signature = '';
   const expanded = new Set<number>();
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
@@ -5455,12 +5457,10 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     search.addEventListener('input', () => draw());
     range.inputs[0].checked = true; range.box.addEventListener('change', () => { days = Number(range.chosen()); draw(); });
     bar.append(search, range.box); modal.panel.append(bar);
-    modal.panel.querySelector('header')!.replaceChildren(button('back', 'Back to tasks', () => modal.close()), el('h2', 'Archive'),
-      button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
+    header.append(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
     fitWindow();
     const close = modal.close; modal.close = () => { readReports.clear(); close(); };
   } else {
-    list.classList.add('later-list');
     const tabs = segmented('Later views', 'later-view', [['later', 'No date'], ['scheduled', 'Scheduled']]);
     tabs.inputs[view === 'later' ? 0 : 1].checked = true;
     tabs.box.addEventListener('change', () => { view = tabs.chosen()!; snapshot = null; list.scrollTop = 0; draw(); void track(update()); });

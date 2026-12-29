@@ -564,7 +564,6 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .agent h3, .agent h4 { margin: 2px 0; }
 .agent p { margin: 2px 0; }
 .aux-list { max-height: 70vh; }
-.later-list { min-height: 56px; }
 .aux-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .aux-tools > input { flex: 1; min-width: 0; }
 .aux-tools .segmented { flex-wrap: nowrap; flex-shrink: 0; }
@@ -918,12 +917,13 @@ input.switch:focus-visible { outline-offset: 2px; }
 .panel .backup-keep input { width: 5em; padding: 4px; }
 .backup-keep:has(:disabled) { opacity: .5; }
 .backup-list { overflow: auto; white-space: pre-wrap; user-select: text; }
+/* Archive and Later cover the task list. */
+body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
+.overlay.aux-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
+.aux-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
+.aux-page h2 { margin-right: auto; font-size: 14px; }
+.aux-page .aux-list { flex: 1; max-height: none; min-height: 0; }
 /* Archive rows: a title line, and below it what the task has. */
-body:has(.archive-page) :is(#checklist, #composer) { visibility: hidden; }
-.overlay.archive-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
-.archive-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
-.archive-page h2 { margin-right: auto; font-size: 14px; }
-.archive-page .aux-list { flex: 1; max-height: none; min-height: 0; }
 .archive-day { position: sticky; top: 0; z-index: 1; margin: 0; padding: 7px 4px 3px; background: #232832; border-bottom: 1px solid #4b5563; color: #bac4d3; font-size: 11px; font-weight: bold; }
 .aux-list:has(> .archive-day) { scroll-padding-top: 30px; }
 @media (max-height: 300px) { .archive-day { position: static; } .aux-list:has(> .archive-day) { scroll-padding-top: 0; } }
