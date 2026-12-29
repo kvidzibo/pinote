@@ -84,7 +84,7 @@ let scrollReady = false;
 let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
-let editEpoch = 0;
+let editEpoch = 0, readEpoch = 0; // readEpoch: the edit epoch of the last snapshot shown.
 // Top: editor and toolbar, in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
 function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
@@ -5847,7 +5847,12 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
 // Filter recovery and Undo need a snapshot taken after the committed write,
 // not a still-running poll from before it.
 async function refreshAfterWrite(): Promise<void> {
-  if (polling) { editEpoch++; await polling; }
+  if (polling) {
+    const written = ++editEpoch;
+    await polling;
+    // That poll has already read again.
+    if (readEpoch >= written) return;
+  }
   await refresh();
 }
 function refresh(): Promise<void> {
@@ -5886,6 +5891,7 @@ async function poll(): Promise<void> {
       version = await dataVersion();
       [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next) return;
     } while (epoch !== editEpoch);
+    readEpoch = epoch;
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);
