@@ -36,7 +36,7 @@ function dead(pid: number, identity: unknown) {
   return !!current && current !== identity;
 }
 
-/** When a run whose process died ended: its last entry in the session file, or `from` without one. Read from the end: these files can be huge. */
+/** When a run whose process died ended: its last entry in the session file, or undefined without one. Read from the end: these files can be huge. */
 function lastEntry(file: string, from: number, before: number) {
   const fd = openSync(file, 'r');
   // Pi adds queued messages to a run within milliseconds. Later ones are from someone who reopened the session.
@@ -54,17 +54,17 @@ function lastEntry(file: string, from: number, before: number) {
         let entry;
         try { entry = JSON.parse(line); } catch { continue; } // Blank, or cut off by the crash.
         const at = Date.parse(entry?.timestamp);
-        if (at < from) return reopened(from) ? from : end ?? from;
+        if (at < from) return reopened(from) ? undefined : end;
         // Reopening also adds entries of other types.
         if (entry?.type !== 'message' && entry?.type !== 'custom_message' || !(at < before)) continue;
         if (end === undefined || reopened(at)) end = at;
         added = ['assistant', 'toolResult'].includes(entry.message?.role) ? undefined : at;
       }
     }
-    return reopened(from) ? from : end ?? from;
+    return reopened(from) ? undefined : end;
   } finally { closeSync(fd); }
 }
-// The pid of a run that ended because its process died. Older versions read it as a run without a price.
+// The pid of a run that ended because its process died, before its start if it saved nothing. Older versions read it as a run without a price.
 const INTERRUPTED = 0;
 
 // Shared with the dispatch reservation check. The listener only reads notes;
@@ -292,7 +292,7 @@ export class LocalStore {
       const id = String(row.id), file = String(row.file);
       // A later run can continue the same file.
       const next = db.prepare('SELECT min(started) AS started FROM task_runs WHERE file=? AND started>?').get(file, started)?.started;
-      try { end = lastEntry(file, started, Number(next ?? Infinity)); } catch { return; } // Gone or unreadable.
+      try { end = lastEntry(file, started, Number(next ?? Infinity)) ?? started - 1; } catch { return; } // Gone or unreadable.
       // Each refresh is a new process: keep the end, so the file is read once.
       let store: LocalStore | undefined;
       try {
@@ -300,7 +300,7 @@ export class LocalStore {
         store?.write(() => store!.db.prepare('UPDATE task_runs SET finished=?,pid=? WHERE id=? AND finished IS NULL').run(end, INTERRUPTED, id), true);
       } catch { /* Busy: the next refresh tries again. */ } finally { store?.close(); }
     } else if (row.pid !== INTERRUPTED) return end;
-    return end > started ? end : undefined;
+    return end >= started ? end : undefined;
   }
 
   // Every ordinary task with recorded runs. A run whose process died ends at its last entry, without a price.
