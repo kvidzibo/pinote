@@ -468,6 +468,8 @@ try {
     assert.equal(task(plain),undefined);
     await row(plain).getByRole('button',{name:`Undo: restore task ${plain}`,exact:true}).click();
     await row(plain).waitFor({state:'detached'});
+    // Undo restores the task, then starts it again. A refresh between the two writes already hides the row.
+    for(let i=0;i<200 && task(plain).state!=='in_progress';i++) await page.waitForTimeout(10);
     assert.equal(task(plain).state,'in_progress');
     // Only a task that is gone closes its page by itself.
     await filter('unassigned');
