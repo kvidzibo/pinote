@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -181,7 +181,7 @@ const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> =
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -199,6 +199,8 @@ export function validState(value: unknown): value is UIState {
   const history = value.launchHistory;
   if (Object.hasOwn(value, 'launchHistory') && (!Array.isArray(history) || history.length > LAUNCH_HISTORY_LIMIT ||
     ![...history].every(item => onlyLaunchSelection(item) && (item.kittyStartCommand || item.launchModel)))) return false;
+  const prompts = value.promptHistory;
+  if (Object.hasOwn(value, 'promptHistory') && (!Array.isArray(prompts) || prompts.length > PROMPT_HISTORY_LIMIT || ![...prompts].every(validPromptName))) return false;
   if (Object.hasOwn(value, 'clearedLaunch') && !onlyLaunchSelection(value.clearedLaunch)) return false;
   if (Object.hasOwn(value, 'taskLaunch') && (!record(value.taskLaunch) || Object.keys(value.taskLaunch).length > TASK_LAUNCH_LIMIT || !Object.entries(value.taskLaunch).every(([key, entry]) =>
     /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(entry, ['created','options']) && str(entry.created, 128) && validTaskLaunch(entry.options)))) return false;
