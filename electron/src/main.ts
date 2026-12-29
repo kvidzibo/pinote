@@ -10,6 +10,7 @@ import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
 import { piModels } from './pi-models.ts';
 import { piPromptNames } from './pi-prompts.ts';
+import { validPromptName } from '../../pi/config-path.js';
 import { countRepeats, describeFailure } from '../../pi/failure-cause.ts';
 import { notesVersion } from '../../pi/notes-version.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
@@ -733,7 +734,8 @@ async function boot() {
     'remember-prompts': async (_event, names: unknown) => {
       if (!Array.isArray(names) || !names.every(name => typeof name === 'string')) throw new Error('Invalid command names');
       if (readonly || state.warning) return;
-      const known = new Set(await piPromptNames()), used = names.filter(name => known.has(name)).reverse();
+      // Change history before any wait, so saves keep their order and closing the window waits for this write.
+      const used = names.filter(validPromptName).reverse();
       if (!used.length) return;
       state.promptHistory = [...new Set([...used, ...(state.promptHistory ?? [])])].slice(0, PROMPT_HISTORY_LIMIT);
       await persist().catch(error => logFailure('Could not save slash command history.', error));
