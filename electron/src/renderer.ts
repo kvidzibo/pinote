@@ -5464,30 +5464,38 @@ function summaryState(id: number, run: TaskRun | undefined): 'running' | 'failed
 }
 /** Whether a saved report is from before the latest work: known for a generated one, not for an agent's own or from an older backend. */
 const reportAge = (run: TaskRun | undefined, generated: boolean, outdated: boolean): 'Earlier' | 'Maybe earlier' | undefined => !outdated && !run?.pending && !run?.running.length ? undefined : generated ? 'Earlier' : 'Maybe earlier';
-/** Text with its first match of the search marked. `clip` keeps the match in sight on a long line: it starts near it, and shortens around it. */
-function matched(text: string, query: string, className: string, clip = false): HTMLElement {
+/** Text with its first match of the search marked and in sight: a long line starts near it, and shortens around it. */
+function matched(text: string, query: string, className: string): HTMLElement {
   const found = query ? findFolded(text, query) : undefined, node = el('span', found ? undefined : text, className);
   if (!found) return node;
   const [at, end] = found;
   let before = text.slice(0, at);
-  if (clip && at > 36) { const space = before.lastIndexOf(' ', at - 20) + 1; before = '…' + before.slice(space > at - 40 ? space : at - 20); }
+  if (at > 36) { const space = before.lastIndexOf(' ', at - 20) + 1; before = '…' + before.slice(space > at - 40 ? space : at - 20); }
   const mark = el('mark', text.slice(at, end)), after = text.slice(end);
-  if (clip) { node.classList.add('clipped'); node.append(el('span', before), mark, el('span', after)); } else node.append(before, mark, after);
+  node.classList.add('clipped'); node.append(el('span', before), mark, el('span', after));
   return node;
 }
 /** A list field's values as in the details: short and linked, such as #12 for a PR. */
-const archiveChips = (field: FieldDefinition, value: FieldValue) => fieldChips(field.name, fieldItems(value), fieldDisplays().find(shown => shown.name === field.name),
+const archiveChips = (name: string, value: FieldValue) => fieldChips(name, fieldItems(value), fieldDisplays().find(shown => shown.name === name),
   { markdown: true, openLink });
-/** What a search reads: the text and tag, and what the rows show below the title. */
-function archiveSearchText(task: Task, layout: ArchiveLayout): string {
-  const below = layout.below.filter(id => !layout.hidden.includes(id));
-  const shown = (id: LayoutFieldId): string[] => {
-    const field = archiveFields().get(id), value = field && Object.hasOwn(task.agent_notes, field.name) ? task.agent_notes[field.name] : undefined;
-    if (!field || value === undefined) return [];
-    return [fieldText(value), ...(isListType(field.type) ? Array.from(archiveChips(field, value).children, chip => chip.textContent ?? '') : [])];
-  };
-  return [task.text, task.tag ?? '', layout.hidden.includes('task-id') ? '' : '#' + task.id, ...below.includes('summary') && task.agent_report ? summaryLines(task.agent_report).map(line => line.search) : [],
-    ...below.filter(isLayoutField).flatMap(shown)].map(text => folded(text.replace(/\s+/g, ' '))).join('\n');
+/** A saved field as the search reads it: its value, and the short texts a list shows for it. */
+function fieldSearchTexts(name: string, value: FieldValue): string[] {
+  const type = fieldDefinitions.find(field => field.name === name)?.type;
+  return [fieldText(value), ...(type ? isListType(type) : Array.isArray(value)) ? Array.from(archiveChips(name, value).children, chip => chip.textContent ?? '') : []];
+}
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** What a search reads: the text, tag, whole summary and every saved field, shown in the rows or not. */
+const archiveSearchText = (task: Task) => [...[task.text, task.tag ?? '', ...Object.entries(task.agent_notes).flatMap(([name, value]) => fieldSearchTexts(name, value))].map(text => folded(oneLine(text))),
+  ...task.agent_report ? summaryLines(task.agent_report).map(line => line.search) : []].join('\n');
+/** The line holding the search, and where it is from. */
+function archiveMatch(task: Task, query: string): { from: string; text: string; report?: true } | undefined {
+  const holds = (text: string) => folded(text).includes(query);
+  // A search can run over a line's end: then all of the text is its line.
+  const line = (text: string) => { const all = oneLine(text); return holds(all) ? text.split('\n').map(oneLine).find(holds) ?? all : undefined; };
+  const text = line(task.text); if (text) return { from: 'Task text', text };
+  if (task.tag && holds(task.tag)) return { from: 'Tag', text: task.tag };
+  if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query), report: true };
+  for (const [name, value] of Object.entries(task.agent_notes)) for (const part of fieldSearchTexts(name, value)) { const text = line(part); if (text) return { from: name, text }; }
 }
 const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
@@ -5504,7 +5512,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (isLayoutField(id)) {
       const label = taskRowLabel(task, id, layout, sample, fields), field = fields.get(id)!, style = rowStyle(layout, id, fields);
       if (!label || sample || style === 'icon' || !isListType(field.type)) return label;
-      const chips = archiveChips(field, task.agent_notes[field.name]);
+      const chips = archiveChips(field.name, task.agent_notes[field.name]);
       const node = el('span', undefined, 'archive-field'); node.title = `${field.name}: ${fieldText(task.agent_notes[field.name])}`; node.append(chips);
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
@@ -5525,7 +5533,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const from = note ? '' : age ? age + ', from the agent: ' : 'From the agent: ';
       line.title = from + text; line.append(image, el('span', from, 'sr-only'));
       if (!note && age) { const label = el('span', age + ':', 'archive-earlier'); label.setAttribute('aria-hidden', 'true'); line.append(label); }
-      line.append(matched(text, query, 'archive-summary-text', true)); return line;
+      line.append(matched(text, query, 'archive-summary-text')); return line;
     }
     if (id === 'work-time') {
       if (!run && workerTime === undefined) return;
@@ -5545,8 +5553,21 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
   };
   const shown = (ids: ArchiveItemId[]) => ids.filter(id => !layout.hidden.includes(id)).flatMap(id => { const node = item(id); if (node) node.dataset.item = id; return node ?? []; });
   const row = el('article', undefined, 'aux-row archive-row'), heading = el('div', undefined, 'aux-heading'); heading.append(...shown(layout.title)); row.append(heading);
+  if (data.toggle) heading.addEventListener('click', event => {
+    // Dragging selects text. A double click opens the details once. Text selected in the search field does not count.
+    const selection = window.getSelection();
+    if (event.detail > 1 || (event.target as HTMLElement).closest('button, a') || selection && !selection.isCollapsed && heading.contains(selection.anchorNode)) return;
+    data.toggle!();
+  });
   // The details repeat all of it in full.
   const below = data.expanded ? [] : shown(layout.below);
+  // A tag or field may be cut off before the match, so only a mark in the title or summary counts as shown.
+  const match = query && !data.expanded && ![heading, ...below].some(node => node.querySelector('mark')) ? archiveMatch(task, query) : undefined;
+  if (match) {
+    const line = el('span', undefined, 'archive-summary archive-match'), image = el('img'); image.src = iconUrl('find'); image.alt = '';
+    const age = match.report ? reportAge(run, generated, outdated) : undefined, from = age ? age + ' agent summary' : match.from;
+    line.title = `${from}: ${match.text}`; line.append(image, el('span', from + ':', age ? 'archive-earlier' : 'archive-from'), matched(match.text, query, 'archive-summary-text')); below.push(line);
+  }
   if (below.length) { const line = el('div', undefined, 'archive-below'); line.append(...below); row.append(line); }
   return row;
 }
@@ -5677,24 +5698,31 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
   const existing = layers.find(l => l.kind === kind);
   if (existing) {
     existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
-    existing.panel.focus(); return;
+    (existing.panel.querySelector<HTMLElement>('input[type="search"]') ?? existing.panel).focus(); return;
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
   modal.overlay.classList.add('aux-page');
   const header = modal.panel.querySelector('header')!;
   header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
-  let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, signature = '';
-  const expanded = new Set<number>(show === undefined ? [] : [show]);
+  let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, failed = false, signature = '';
+  // Drawing every row of a long archive takes most of a second. Later and Scheduled stay short.
+  const page = view === 'archive' ? 100 : Infinity;
+  let limit = page, typed = '', typing: number | undefined, searchTexts = new WeakMap<Task, string>(), searchedFields = fieldRevision;
+  const expanded = new Set<number>(show === undefined ? [] : [show]), older = el('div', undefined, 'archive-older');
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
   if (view === 'archive') {
     const bar = el('div', undefined, 'aux-tools'), range = segmented('Archived within', 'archive-range', [['0', 'All'], ['1', '1d'], ['7', '7d']]);
     search.type = 'search'; search.placeholder = 'Find in archive…'; search.setAttribute('aria-label', 'Find in archive');
-    search.addEventListener('input', () => draw());
-    range.inputs[0].checked = true; range.box.addEventListener('change', () => { days = Number(range.chosen()); draw(); });
-    bar.append(search, range.box); modal.panel.append(bar);
+    // Another search or range starts at the top of its own list.
+    const find = () => { clearTimeout(typing); typed = search.value.trim(); days = Number(range.chosen()); limit = page; list.scrollTop = 0; draw(); };
+    search.addEventListener('input', () => { clearTimeout(typing); typing = window.setTimeout(find, 150); });
+    range.inputs[0].checked = true; range.box.addEventListener('change', find);
+    older.setAttribute('role', 'status'); older.hidden = true;
+    older.append(el('span'), textButton('Search all', () => { range.inputs[0].checked = true; find(); search.focus(); }));
+    bar.append(search, range.box); modal.panel.append(bar, older); search.focus();
     header.append(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
     fitWindow();
-    const close = modal.close; modal.close = () => { readReports.clear(); close(); };
+    const close = modal.close; modal.close = () => { clearTimeout(typing); readReports.clear(); close(); };
   } else {
     const tabs = segmented('Later views', 'later-view', [['later', 'No date'], ['scheduled', 'Scheduled']]);
     tabs.inputs[view === 'later' ? 0 : 1].checked = true;
@@ -5705,17 +5733,26 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
   modal.panel.append(list);
   function draw(): void {
     const source = view === 'later' ? active?.notes.filter(inLater) : snapshot?.notes;
-    if (!source) { list.replaceChildren(); signature = ''; return; }
-    const typed = search.value.trim(), query = view === 'archive' ? folded(typed.replace(/\s+/g, ' ')) : typed.toLocaleLowerCase(), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout();
-    const notes = source.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
-      && (!query || (view === 'archive' ? archiveSearchText(t, layout).includes(query) : t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query))));
+    if (!source) {
+      list.replaceChildren(); signature = '';
+      if (view === 'archive') { const status = el('p', failed ? 'The archive could not be read. Trying again…' : 'Loading archive…', 'empty'); status.setAttribute('role', 'status'); list.append(status); }
+      return;
+    }
+    const query = folded(typed.replace(/\s+/g, ' ')), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout();
+    if (searchedFields !== fieldRevision) { searchedFields = fieldRevision; searchTexts = new WeakMap(); }
+    const searchText = (task: Task) => { let text = searchTexts.get(task); if (text === undefined) searchTexts.set(task, text = archiveSearchText(task)); return text; };
+    const found = !query ? source : source.filter(t => searchText(t).includes(query) || !layout.hidden.includes('task-id') && ('#' + t.id).includes(query));
+    const inRange = !days ? found : found.filter(t => t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000);
+    const notes = inRange.slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
+    older.hidden = !hidden;
+    if (hidden) { const text = hidden === 1 ? '1 older task matches.' : `${hidden} older tasks match.`; if (older.firstElementChild!.textContent !== text) older.firstElementChild!.textContent = text; }
     const markdown = active?.config.markdownPreview !== false;
     const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
     const runs = (view === 'later' ? active : snapshot)?.taskRuns;
     // Only what is listed may start a summary, not a row opened before a search, or before its task left.
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
-    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
+    const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
       view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
@@ -5766,6 +5803,13 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
         row.append(body); }
       list.append(row);
     }
+    if (more) {
+      const next = textButton(`Show ${Math.min(page, more)} more`, () => {
+        const first = notes.length; limit += page; draw();
+        list.querySelectorAll('[data-task]')[first]?.querySelector<HTMLElement>('[data-item="details"]')?.focus({ preventScroll: true });
+      });
+      next.classList.add('archive-more'); list.append(next);
+    }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
     list.scrollTop = top;
     if (held) {
@@ -5785,15 +5829,19 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     if (loading || !layers.includes(modal)) return; loading = true; stale = false;
     try {
       const result = await call('snapshot', { view }, false, true);
-      if (!result) stale = true;
+      if (!result) { stale = failed = true; if (!snapshot && layers.includes(modal)) draw(); }
       else if (layers.includes(modal)) {
-        snapshot = result; draw();
+        snapshot = result;
+        // The task to show may be past the first rows.
+        if (show !== undefined) limit = Math.max(page, result.notes.findIndex(t => t.id === show) + 1);
+        draw();
         if (show !== undefined) { list.querySelector(`[data-task="${show}"]`)?.scrollIntoView(); show = undefined; }
       }
     } finally { loading = false; }
   };
   // Called from the single refresh loop, so auxiliary reads never overlap themselves.
   modal.update = unchanged => { void track(update(unchanged)); };
+  if (view === 'archive') draw();
   void track(update());
 }
 // Filter recovery and Undo need a snapshot taken after the committed write,
@@ -5883,6 +5931,9 @@ document.addEventListener('keydown', e => {
   // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
   if (!nativeMenuOpen && !layers.length && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
+  if (!nativeMenuOpen && layers.at(-1)?.kind === 'archive' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault(); const search = layers.at(-1)!.panel.querySelector<HTMLInputElement>('input[type="search"]'); search?.focus(); search?.select(); return;
+  }
   if (nativeMenuOpen || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
