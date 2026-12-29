@@ -129,6 +129,11 @@ Run `node eval/summaries.ts fixtures` after changing `backend/src/task-summary.t
 
 ### macOS
 
+The `macos` job is paused (`if: false` in `tests.yml`) because `Backend tests`
+sometimes [hung until the job limit](https://github.com/kvidzibo/pinote/actions/runs/52381407339).
+Nothing tests macOS until it resumes; the rest of this section describes the job
+when enabled.
+
 On 2026-12-24, [three isolated macos-26 runners](https://github.com/kvidzibo/pinote/actions/runs/51473655665)
 passed both smoke tests but failed the same backend backup test. With a symlink
 in `TMPDIR`, the fixture and CLI derived different backup names from the same
