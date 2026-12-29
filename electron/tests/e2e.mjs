@@ -1526,6 +1526,16 @@ try {
     await complete.evaluate(n=>n.blur()); assert.equal(await ring(),true);
     await complete.hover(); assert.equal(await ring(),false);
     await complete.click(); await completeRow.waitFor({state:'detached'});
+    // A task completed elsewhere leaves with a checkmark, not the ring.
+    const elsewhere=call('add',{text:'Complete elsewhere',tag:null}).id, revision=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===elsewhere).updated_at;
+    call('transition',{id:elsewhere,revision:revision(),state:'active',action:'start'});
+    await page.locator(`[data-id="${elsewhere}"] .in-progress-check`).first().waitFor(); await page.mouse.move(0,0);
+    const leaving=page.waitForFunction(id=>{
+      const button=document.querySelector(`[data-id="${id}"] [data-row-element="done"][aria-checked="true"]`);
+      return button && getComputedStyle(button.querySelector('img')).content;
+    },elsewhere);
+    call('transition',{id:elsewhere,revision:revision(),state:'in_progress',action:'done'});
+    assert.doesNotMatch(await (await leaving).jsonValue(),/task-started-symbolic/);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===completeId).state,'done');
     await action('start').click({button:'right'});
     assert.ok(await row.evaluate(n=>n.classList.contains('marked')));
