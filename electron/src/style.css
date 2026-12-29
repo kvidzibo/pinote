@@ -38,7 +38,8 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .task-row:hover:not(.completed) { background-image: linear-gradient(rgb(255 255 255 / 4%), rgb(255 255 255 / 4%)); }
 .task-row.selected { border-color: #94a3b8; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #677b98; border-radius: 4px; background: #333e50; }
-.bulk-bar > span { flex: 1; }
+.bulk-bar > span { display: flex; flex: 1; gap: 4px; white-space: nowrap; }
+.bulk-search { flex: 1; width: 0; min-width: 60px; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 380px) { .bulk-bar button.labelled span { display: none; } }
 .bulk-preview .action-setting { grid-template-columns: 28px minmax(0, 1fr) 50px; }
 .bulk-preview .bulk-task { cursor: default; gap: 6px; padding: 0 6px; }
@@ -371,6 +372,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .find-field button { min-width: 26px; min-height: 26px; }
 .find-count { color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .task-title mark { background: #6a5524; color: inherit; border-radius: 2px; }
+/* The line of the text a search found, under a title without the match. */
+.task-match { margin-bottom: 3px; color: #b6bfce; font-size: 11px; line-height: 1.4; }
 .creation-tag.no-tag > span:first-of-type { color: #b6bfce; }
 .creation-tag { min-width: 28px; max-width: 50%; flex-shrink: 1; justify-content: flex-start; }
 .composer-field { min-width: 28px; flex-shrink: 1; }
