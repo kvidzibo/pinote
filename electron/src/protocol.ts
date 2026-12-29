@@ -242,7 +242,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
     // Conditions of actions the Assigned tab cannot show stay as they were.
     const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
-    const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
+    const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
     const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),

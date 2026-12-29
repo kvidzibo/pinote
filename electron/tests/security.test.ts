@@ -366,6 +366,10 @@ test('row icon conditions are validated, kept and copied to other states', () =>
   settings.assigned.when = { link: 'active' };
   applyTaskActions(settings, 'assigned');
   assert.deepEqual(settings.active.when, { link: 'active', launch: 'active' });
+  // Only Marked has Cancel deletion mark, so its condition is not copied.
+  settings.marked.when = { unmark: 'active' };
+  applyTaskActions(settings, 'marked');
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
 });
 
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
