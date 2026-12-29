@@ -509,7 +509,13 @@ try {
   await writeFile(settingsFile,JSON.stringify({footer:{maxFields:65}}));
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-kitty').click();
   const piPane = page.locator('#settings-pane-kitty'); await piPane.getByText(/^Could not load the footer layout: /).waitFor();
-  await piSection(page,'Sessions'); assert.equal(await piPane.getByRole('checkbox',{name:'One task per tab',exact:true}).isEnabled(),true);
+  const oneTask = piPane.getByRole('checkbox',{name:'One task per tab',exact:true});
+  await piSection(page,'Sessions'); const tabbed = await oneTask.isChecked(); assert.equal(await oneTask.isEnabled(),true);
+  // Also when that file changed elsewhere: the readable part is reloaded alone.
+  await writeFile(settingsFile,JSON.stringify({handoffPrompt:'Again',footer:{maxFields:65}})); await oneTask.setChecked(!tabbed);
+  await piPane.getByRole('button',{name:'Reload and keep my edit',exact:true}).click();
+  await until(async()=>(await saved()).kittyOneTaskPerTab===!tabbed,'The kept edit is saved beside an invalid footer');
+  assert.equal((await saved()).handoffPrompt,'Again');
   await piSection(page,'Footer layout');
   assert.equal(await piPane.getByRole('spinbutton',{name:'Max fields',exact:true}).isDisabled(),true);
   // A read-only window: every footer says so, and Fields and Watchers cannot be edited.

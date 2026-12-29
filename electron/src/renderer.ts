@@ -13,6 +13,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { openImagesOnClick } from './image-open';
+import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
@@ -1199,7 +1200,7 @@ function configurePi(modal: Pane): void {
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
-    const failed = failure || (stale ? STALE : '') || loadFailure;
+    const failed = failure || [stale ? STALE : '', loadFailure].filter(Boolean).join(' ');
     modal.stale(stale);
     modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
@@ -1229,11 +1230,28 @@ function configurePi(modal: Pane): void {
     update(); drawPriority(); drawBar();
   };
   const load = async () => {
-    // Read apart: an invalid value in one part of the file leaves the other editable.
-    const [shared, layout] = await Promise.allSettled([api.kittySettings(), api.fieldSettings()]); stale = false; loadFailure = '';
-    if (shared.status === 'fulfilled') settings = shared.value; else loadFailure = `Could not load Pi settings: ${ipcMessage(shared.reason)}`;
-    if (layout.status === 'fulfilled') footer = layout.value; else loadFailure ||= `Could not load the footer layout: ${ipcMessage(layout.reason)}`;
-    fill(false);
+    [settings, footer] = await read(); fill(false);
+  };
+  // Read apart: an invalid value in one part of the file leaves the other editable.
+  const read = async () => {
+    const [shared, layout] = await Promise.allSettled([api.kittySettings(), api.fieldSettings()]);
+    loadFailure = shared.status === 'rejected' ? `Could not load Pi settings: ${ipcMessage(shared.reason)}`
+      : layout.status === 'rejected' ? `Could not load the footer layout: ${ipcMessage(layout.reason)}` : '';
+    return [shared.status === 'fulfilled' ? shared.value : undefined, layout.status === 'fulfilled' ? layout.value : undefined] as const;
+  };
+  const reload = async () => {
+    if (saving || readonly) return;
+    saving = true; failure = ''; update();
+    const [shared, layout] = await read(), mine = draft(), edited = changed(), layoutEdited = footerChanged();
+    // A part that cannot be read stays as it was while it has unsaved changes, and is locked otherwise.
+    const nowSettings = shared ?? (edited ? settings : undefined), nowFooter = layout ?? (layoutEdited ? footer : undefined);
+    const kept = settings && mine && { ...settings, ...mine }, keptFooter = footer && footerDraft(footer);
+    // The controls take the merged values; what counts as saved is the file as just read.
+    if (shared) settings = settings && kept ? mergeEdits(settings, kept, shared) : shared; else settings = nowSettings && kept;
+    if (layout) footer = { raw: layout.raw, footer: footer && keptFooter ? mergeFooter(footer.footer, keptFooter, structuredClone(layout.footer)) : layout.footer };
+    else footer = nowFooter && keptFooter && { raw: nowFooter.raw, footer: keptFooter };
+    fill(false); settings = nowSettings; footer = nowFooter; stale = !shared && edited || !layout && layoutEdited;
+    saving = false; update(); drawPriority(); drawBar(); modal.edited(true);
   };
   modal.rebase = (from, to, written) => {
     if (settings?.raw === from) settings.raw = to;
@@ -1274,18 +1292,7 @@ function configurePi(modal: Pane): void {
     }
     finally { saving = false; update(); }
   }, true);
-  modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return load(); }), async () => {
-    if (saving || readonly) return;
-    saving = true; failure = ''; update();
-    try {
-      const [shared, layout] = await Promise.all([api.kittySettings(), api.fieldSettings()]), mine = draft();
-      // The controls take the merged values; what is saved is the file as just read.
-      settings = settings && mine ? mergeEdits(settings, { ...settings, ...mine }, shared) : shared;
-      footer = { raw: layout.raw, footer: footer ? mergeFooter(footer.footer, footerDraft(footer), structuredClone(layout.footer)) : layout.footer };
-      stale = false; loadFailure = ''; fill(false); settings = shared; footer = layout; modal.edited(true);
-    } catch (error) { failure = `Could not reload: ${ipcMessage(error)}`; }
-    finally { saving = false; update(); drawPriority(); drawBar(); }
-  });
+  modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return reload(); }), reload);
   fill(); void load();
 }
 function configureWindow(modal: Pane): void {
@@ -4889,50 +4896,10 @@ const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: sour
   ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
     ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
       ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
-/** A tab's bar once the other tab wrote its own: the fields either showed or hid since `from`, in the draft's order if it
- * reordered them, otherwise in the written one. */
-function mergeBar(from: FooterSettings, draft: FooterSettings, written: FooterSettings): string[] | null {
-  // Removing a definition also takes it out of the bar, which is no choice about the bar.
-  const saved = (footer: FooterSettings) => footer.fields.filter(field => field.saved).map(field => field.name);
-  const kept = saved(draft), removed = saved(from).filter(name => !kept.includes(name));
-  const unchanged = JSON.stringify(draft.bar) === JSON.stringify(from.bar && from.bar.filter(name => !removed.includes(name)));
-  if (!draft.bar && !unchanged || !written.bar && unchanged) return null;
-  // Without a custom bar, Pi shows every saved field.
-  const shown = (footer: FooterSettings) => footer.bar ?? saved(footer);
-  const before = shown(from), mine = shown(draft), theirs = shown(written);
-  const reordered = !!draft.bar && mine.filter(name => before.includes(name)).join('\n') !== before.filter(name => mine.includes(name)).join('\n');
-  const [first, second] = reordered ? [mine, theirs] : [theirs, mine];
-  return [...first.filter(name => second.includes(name) || !before.includes(name)), ...second.filter(name => !before.includes(name) && !first.includes(name))];
-}
 const reloadButton = (reload: () => Promise<void>) => labelled(button('refresh', 'Reload and keep my edit', reload), 'Reload and keep my edit');
 const STALE = 'Not saved: pi-note.json changed elsewhere.';
 /** Whether pi-note.json, as just `read`, is no longer the revision a tab holds. */
 const changedElsewhere = (read: Promise<{ raw: string | null }>, raw: string | null) => read.then(now => now.raw !== raw, () => false);
-/** `written` with the properties `draft` changed since `from`. */
-function mergeEdits<T extends object>(from: T, draft: T, written: T): T {
-  const merged = { ...written };
-  for (const key of new Set([...Object.keys(from), ...Object.keys(draft)]) as Set<keyof T>) {
-    if (JSON.stringify(draft[key]) === JSON.stringify(from[key])) continue;
-    if (draft[key] === undefined) delete merged[key]; else merged[key] = draft[key];
-  }
-  return merged;
-}
-/** The same for a list: items the draft added, changed or removed stay so, in its order if it reordered them. */
-function mergeList<T extends object>(from: T[], draft: T[], written: T[], id: (item: T) => string, merge: (from: T, draft: T, written: T) => T = mergeEdits): T[] {
-  const byId = (list: T[]) => new Map(list.map(item => [id(item), item])), before = byId(from), mine = byId(draft), theirs = byId(written);
-  const kept = (ids: Iterable<string>, other: Map<string, T>) => [...ids].filter(name => other.has(name)).join('\n');
-  const reordered = kept(mine.keys(), before) !== kept(before.keys(), mine);
-  return [...new Set(reordered ? [...mine.keys(), ...theirs.keys()] : [...theirs.keys(), ...mine.keys()])].flatMap(name => {
-    const old = before.get(name), own = mine.get(name), other = theirs.get(name);
-    if (own && other) return [merge(old ?? other, own, other)];
-    if (own) return !old || JSON.stringify(own) !== JSON.stringify(old) ? [own] : [];
-    return old ? [] : [other!];
-  });
-}
-function mergeFooter(from: FooterSettings, draft: FooterSettings, written: FooterSettings): FooterSettings {
-  const fields = mergeList(from.fields, draft.fields, written.fields, field => field.name);
-  return { ...mergeEdits(from, draft, written), bar: mergeBar(from, draft, written), fields: [...fields.filter(field => field.saved), ...fields.filter(field => !field.saved)] };
-}
 /** Why Pi would reject the footer layout, or nothing. Pi validates again when saving. */
 function footerLayoutProblem(footer: FooterSettings): string | undefined {
   if (!whole(footer.titleWidth, 3, 1000)) return 'Title width must be a whole number from 3 to 1000.';
@@ -4971,7 +4938,7 @@ function configureFields(modal: Pane): void {
   const dirty = () => !!settings && !!draft && JSON.stringify(footerInput(draft)) !== JSON.stringify(footerInput(settings.footer));
   const load = async () => {
     try {
-      settings = await api.fieldSettings(); draft = structuredClone(settings.footer); edited = JSON.stringify(footerInput(draft)); stale = false;
+      settings = await api.fieldSettings(); draft = structuredClone(settings.footer); edited = JSON.stringify(footerInput(draft));
       if (!draft.fields.some(field => field.name === selected)) selected = draft.fields[0]?.name;
     } catch (reason) { settings = undefined; draft = undefined; note = `Could not load fields: ${ipcMessage(reason)}`; }
     draw();
@@ -5005,7 +4972,7 @@ function configureFields(modal: Pane): void {
     named.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); } });
     named.input.focus();
   });
-  const revert = button('undo', 'Discard unsaved field changes', () => { if (!settings || busy) return; note = ''; if (stale) return load(); draft = structuredClone(settings.footer); draw(); });
+  const revert = button('undo', 'Discard unsaved field changes', () => { if (!settings || busy) return; draft = structuredClone(settings.footer); note = ''; draw(); if (stale) return reload(); });
   const save = button('save', 'Save field settings', async () => {
     if (!settings || !draft || busy || readonly || !dirty() || footerProblem(draft)) return;
     busy = true; error = ''; update();
@@ -5219,7 +5186,7 @@ function configureWatchers(modal: Pane): void {
   };
   const load = async () => {
     try {
-      settings = await api.watcherSettings(); draft = structuredClone(settings.watchers); stale = false;
+      settings = await api.watcherSettings(); draft = structuredClone(settings.watchers);
       if (!draft.some(w => w.id === selected)) selected = draft[0]?.id;
     } catch (error) { settings = undefined; draft = []; note = `Could not load watchers: ${ipcMessage(error)}`; }
     draw();
@@ -5239,11 +5206,11 @@ function configureWatchers(modal: Pane): void {
       selected = (known ?? chosen).id; note = ''; search.value = ''; draw();
     } catch (reason) { error = ipcMessage(reason); update(); }
   });
-  const revert = button('undo', 'Discard unsaved watcher changes', () => { if (!settings || busy) return; note = ''; if (stale) return load(); draft = structuredClone(settings.watchers); draw(); });
+  const revert = button('undo', 'Discard unsaved watcher changes', () => { if (!settings || busy) return; draft = structuredClone(settings.watchers); note = ''; draw(); if (stale) return reload(); });
   const save = button('save', 'Save watcher settings…', async () => {
     if (!settings || busy || readonly || !dirty()) return;
     busy = true; error = ''; update();
-    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = ''; await load(); } }
+    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = ''; stale = false; await load(); } }
     catch (reason) { error = ipcMessage(reason); if (await changedElsewhere(api.watcherSettings(), settings.raw)) { stale = true; error = ''; } }
     finally { busy = false; update(); }
   });
@@ -5252,8 +5219,7 @@ function configureWatchers(modal: Pane): void {
     busy = true; error = ''; update();
     try {
       const fresh = await api.watcherSettings();
-      draft = mergeList(settings.watchers, draft, structuredClone(fresh.watchers), w => w.id,
-        (from, own, written) => ({ ...mergeEdits(from, own, written), params: mergeEdits(from.params, own.params, written.params) }));
+      draft = mergeWatchers(settings.watchers, draft, structuredClone(fresh.watchers), { app: APP_EVENTS, task: TASK_EVENTS, field: FIELD_EVENTS });
       settings = fresh; stale = false; note = '';
       if (!draft.some(w => w.id === selected)) selected = draft[0]?.id;
       busy = false; draw();

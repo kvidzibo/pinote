@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mergeBar, mergeFooter, mergeWatchers } from '../src/settings-merge.ts';
+import type { FieldDefinition, FooterSettings, Watcher } from '../src/protocol.ts';
+
+const field = (name: string, more: Partial<FieldDefinition> = {}): FieldDefinition => ({ name, label: name, type: 'text', link: true, format: '<value>', instructions: '', saved: true, ...more });
+const footer = (fields: FieldDefinition[], more: Partial<FooterSettings> = {}): FooterSettings => ({ titleWidth: 60, fieldWidth: 60, maxFields: 4, bar: null, fieldsDefined: true, fields, ...more });
+const names = (value: FooterSettings) => value.fields.map(item => item.name);
+
+test('an edit goes on top of the file, one property at a time', () => {
+  const merged = mergeFooter(footer([field('A'), field('B')]), footer([field('A', { type: 'list' })]), footer([field('A', { label: 'New' }), field('B'), field('C')], { maxFields: 7 }));
+  assert.deepEqual(merged, footer([field('A', { type: 'list', label: 'New' }), field('C')], { maxFields: 7 }));
+});
+test('a new field keeps the place it was given', () => {
+  const from = footer([field('A'), field('B')]), draft = footer([field('A'), field('X'), field('B')]);
+  assert.deepEqual(names(mergeFooter(from, draft, from)), ['A', 'X', 'B']);
+  assert.deepEqual(names(mergeFooter(from, footer([field('B'), field('A')]), footer([field('A'), field('C'), field('B')]))), ['B', 'A', 'C']);
+  assert.deepEqual(mergeBar({ ...from, bar: ['A', 'B'] }, { ...draft, bar: ['A', 'X', 'B'] }, { ...from, bar: ['A', 'B'] }), ['A', 'X', 'B']);
+});
+test('an edited preset removed elsewhere stays added; an untouched one does not', () => {
+  const from = footer([field('PRs')]), written = footer([field('PRs', { saved: false })]);
+  assert.deepEqual(mergeFooter(from, footer([field('PRs', { label: 'Mine' })]), written).fields, [field('PRs', { label: 'Mine' })]);
+  assert.deepEqual(mergeFooter(from, from, written).fields, written.fields);
+});
+test('watcher events are separate choices', () => {
+  const watcher = (fieldEvents: string[], params = {}) => ({ id: 'a', path: '/a', appEvents: [], taskEvents: [], fieldEvents, fields: [], params }) as unknown as Watcher;
+  const [merged] = mergeWatchers([watcher(['added', 'changed', 'removed'])], [watcher(['added', 'changed'], { mine: 1 })], [watcher(['changed', 'removed'], { theirs: 2 })],
+    { app: [], task: [], field: ['added', 'changed', 'removed'] });
+  assert.deepEqual([merged.fieldEvents, merged.params], [['changed'], { theirs: 2, mine: 1 }]);
+});
