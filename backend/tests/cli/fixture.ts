@@ -28,7 +28,10 @@ export function fixture(t: {after(fn:()=>void):void}) {
     // Stand in for the Pi manager, whose lease would otherwise expire during slow CLI subprocesses.
     // Stopped, disconnected and superseded leases stay invalid.
     if (env.PINOTE_MANAGER_LEASE && env.PI_SESSION_ID) inbox?.heartbeat(env.PINOTE_MANAGER_LEASE, env.PI_SESSION_ID);
-    return spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8'});
+    // Without a limit, one stuck command blocks this file until CI cancels the job and drops its log.
+    const result = spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8',timeout:60_000,killSignal:'SIGKILL'});
+    if (result.error) throw new Error(`pinote ${args.join(' ')}: ${result.error.message}\n${result.stdout}${result.stderr}`);
+    return result;
   };
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
   // The user's own command, outside the agent shell whose session ID env may carry.
