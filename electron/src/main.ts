@@ -25,7 +25,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -265,7 +265,7 @@ async function boot() {
     delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
     state = durableState = value;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.'; }
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
   }
   // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
   if (!readonly) {
@@ -744,9 +744,8 @@ async function boot() {
     'load-state': () => structuredClone(state),
     'acknowledge-warning': async () => {
       if (readonly) return false;
-      const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Have you checked saved tasks and any new Kitty tab?', detail: 'Continue only after reconciling the uncertain operation. No task or launch will be retried.', buttons: ['Cancel', 'I checked; enable writes'], defaultId: 0, cancelId: 0 });
-      if (result.response !== 1) return false;
-      uncertain = false; state.warning = ''; await persist(); return true;
+      uncertain = false; state.warning = ''; await persist();
+      log('Uncertain operation acknowledged by the user; writes enabled.'); return true;
     },
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),

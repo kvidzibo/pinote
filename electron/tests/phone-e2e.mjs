@@ -185,7 +185,7 @@ if (operation !== 'kitty') {
   await composer.fill('Keep this new draft');
   const id = open.result.notes[0].id;
   await selectTaskAction(page, id, 'Edit text…');
-  const acknowledge = page.getByRole('button',{name:'I checked saved tasks; enable writes'});
+  const acknowledge = page.getByRole('button',{name:'I checked, unlock Pinote'});
   for (const [run, text] of [[action.run, 'Unknown import'], ['cb2461d2-8c17-46ae-832d-b81c1cbe7503', 'Unknown Kitty']]) {
     const edit = 'Unsaved edit during ' + text;
     await editor.fill(edit);
@@ -196,10 +196,7 @@ if (operation !== 'kitty') {
     await acknowledge.waitFor({timeout:5000});
     assert.equal(await composer.getAttribute('aria-readonly'),'true');
     assert.equal(await editor.getAttribute('aria-readonly'),'true');
-    await answer(app, 0); await acknowledge.click();
-    assert.match((await page.evaluate(() => window.pinote.loadState())).warning, /may have succeeded/);
-    assert.equal(await editor.getAttribute('aria-readonly'),'true');
-    await answer(app, 1); await acknowledge.click();
+    await acknowledge.click();
     await page.locator('#draft[aria-readonly="false"]').waitFor();
     assert.equal(await editor.getAttribute('aria-readonly'),'false');
     const state = JSON.parse(await readFile(join(dataDir,'state.json'),'utf8'));

@@ -397,6 +397,8 @@ export function templateProblem(templates: readonly Template[]): string | undefi
 }
 /** The model that writes summaries, once they are turned on. */
 export const summaryModel = (state: UIState): string | undefined => state.taskSummaries ? state.summaryModel : undefined;
+/** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
+export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
 export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
