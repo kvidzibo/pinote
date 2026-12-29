@@ -525,7 +525,7 @@ export class FieldAutomation {
       .map(({ id, delivered }) => [id, !!delivered]));
   }
   /** Started tasks with a current alert that no agent has received. 'waiting': the user released all of them; 'released': at least one. */
-  alerts(): { taskId: number; messages: string[]; waiting: boolean; released: boolean }[] {
+  alerts(): { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean }[] {
     this.reconcile();
     if (this.notes.read() === undefined) return [];
     const checked = new Set((this.db.prepare('SELECT DISTINCT task_id FROM fw_jobs').all() as { task_id: number }[]).map((row) => row.task_id));
@@ -534,19 +534,20 @@ export class FieldAutomation {
       const open = this.openNotices(task, (id) => released.get(id) !== true);
       if (!open.length) return [];
       const fresh = open.filter(({ id }) => !released.has(id));
-      return [{ taskId: task.id, waiting: !fresh.length, released: fresh.length < open.length,
+      return [{ taskId: task.id, ids: open.map(({ id }) => id), waiting: !fresh.length, released: fresh.length < open.length,
         messages: [...new Set((fresh.length ? fresh : open).map(({ message }) => message.replace(/^(PR #\d+) \S+: (?:PR )?/, '$1 ')))] }];
     });
   }
-  /** The user asked the agent to act on the task's current alerts. Returns how many were newly released. */
-  wake(taskId: number): number {
+  /** The user asked the agent to act on these alerts. Any that are gone, or arrived since they were shown, are left out.
+   * Returns how many were newly released. */
+  wake(taskId: number, ids: readonly string[]): number {
     this.reconcile();
     if (this.notes.read() === undefined) return 0;
     const task = this.notes.startedTasks().find(({ id }) => id === taskId);
     if (!task) return 0;
     const add = this.db.prepare('INSERT OR IGNORE INTO fw_releases(task_id,id) VALUES (?,?)');
     const released = this.releases(taskId);
-    const count = this.openNotices(task, (id) => !released.has(id)).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
+    const count = this.openNotices(task, (id) => ids.includes(id) && !released.has(id)).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
     if (count) this.changed();
     return count;
   }

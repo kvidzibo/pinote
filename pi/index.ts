@@ -271,7 +271,9 @@ export default function pinote(pi: ExtensionAPI): void {
         const owner = session!;
         try { if (!owner.acceptAlert(notice)) { void owner.refresh().catch(() => {}); return false; } } // Another conversation took some of them.
         catch { return false; } // Tried again at the next view.
-        const delivery = notice.triggerWorker ? local.beginWatcher(notice.taskId) : 'notify';
+        let delivery: boolean | 'notify';
+        try { delivery = notice.triggerWorker ? local.beginWatcher(notice.taskId) : 'notify'; }
+        catch (error) { owner.acceptAlert(notice, true); throw error; }
         if (!delivery) { owner.acceptAlert(notice, true); return false; }
         if (delivery !== 'notify') {
           // During agent_settled Pi remains idle until deferred turns start. Reserve

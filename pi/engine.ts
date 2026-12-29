@@ -137,7 +137,7 @@ function settings() {
   const handoffPrompt = 'handoffPrompt' in root ? parseHandoffPrompt(root.handoffPrompt) : defaultHandoffPrompt;
   return { ...document, handoffPrompt, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
 }
-async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
+async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, receipts: readonly string[] = [], groupReceipts = false) {
   const cli = await prepareNote(signal);
   const launchTask: Task | null = state.launch ? JSON.parse(await cli.run(['agent', 'get', String(state.launch.task_id)])) : null;
   const tasks: Task[] = state.launch
@@ -152,7 +152,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
   const fieldStatuses = task ? automation?.statuses(task) ?? [] : [];
-  const fieldNotifications = task && !awaitingWork(task) && contextId ? automation?.notices(task, receipts, groupReceipts) ?? [] : [];
+  const fieldNotifications = task && !awaitingWork(task) ? automation?.notices(task, receipts, groupReceipts) ?? [] : [];
   const watcherFailures = automation?.failures() ?? [];
   const revision = createHash('sha256').update(JSON.stringify({ state, tasks, task, raw: config.raw, fieldStatuses, fieldNotifications, watcherFailures })).digest('hex');
   return { state, tasks, task, managedFooter, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
@@ -638,7 +638,7 @@ const features = (meta: Record<string, unknown> | undefined) => [scopedActions(m
 return {
   view: (meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
     const caller = context(meta);
-    const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.contextId ?? caller.conversationId, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups);
+    const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups);
     return view(data, ...features(meta), options.watcherLogPath);
   }),
   context: (meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(() => agentContext(context(meta).state, signal, options.fieldAutomation)),
@@ -646,9 +646,8 @@ return {
   const params = Action.parse(input);
   const caller = context(params._meta);
   const state = caller.state;
-  const owner = caller.contextId ?? caller.conversationId;
   const sessionArgs = caller.piSessionId ? ['--pi-session-id', caller.piSessionId] : [];
-  const before = await snapshot(state, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups);
+  const before = await snapshot(state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups);
   const scoped = scopedActions(params._meta);
   const { action, value } = params;
   const control = view(before, scoped, footerFeatures(params._meta)).controls.find((item) => item.id === action);
@@ -761,7 +760,7 @@ return {
     // The desktop may be closed: forget a disabled watcher's results now, so re-enabling checks afresh.
     if (reset) options.fieldAutomation?.reset(reset);
   }
-  const result = { view: view(await snapshot(next, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups), scoped, footerFeatures(params._meta), options.watcherLogPath), ...(draft ? { draft } : {}), ...(preview ? { preview } : {}) };
+  const result = { view: view(await snapshot(next, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups), scoped, footerFeatures(params._meta), options.watcherLogPath), ...(draft ? { draft } : {}), ...(preview ? { preview } : {}) };
   changed();
   return result;
   }),

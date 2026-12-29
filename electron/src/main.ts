@@ -539,10 +539,11 @@ async function boot() {
       // A conversation carried over by /new holds the task without being recorded on it.
       sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
   };
-  const releaseAlerts = async (id: number) => {
+  const validAlerts = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 4096 && ids.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id));
+  const releaseAlerts = async (id: number, alerts: string[]) => {
     const host = await watchers;
     if (watchersStop || !host) throw new Error('Field watchers are not running.');
-    try { log(`Watcher alerts released to the agent of task ${id}: ${host.wake(id)}`); }
+    try { log(`Watcher alerts released to the agent of task ${id}: ${host.wake(id, alerts)}`); }
     catch (error) { logFailure(`Watcher alerts of task ${id} were not released`, error); throw new Error('Could not wake the agent. Try again.'); }
   };
   const waitingAlert = async (id: number) => {
@@ -875,13 +876,14 @@ async function boot() {
       const resume = id && typeof id === 'object' && 'session' in id ? id.session : undefined;
       if (typeof resume === 'string') {
         if (!settled.sessions.includes(resume) || resume.endsWith('.jsonl')) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid Pi session for this task.'} };
-        const wake = 'wake' in (id as object) && (id as { wake?: unknown }).wake === true;
+        const wake = (id as { wake?: unknown }).wake;
+        if (wake !== undefined && !validAlerts(wake)) throw new Error('Invalid watcher alerts');
         const resumed = await callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
           // Work stopped when this Pi closed: offer to go on, unless a released watcher alert starts a turn.
           ...(resume === settled.lost && !wake && !await waitingAlert(task) && { prompt: 'continue' }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
         // Only after the tab opened: a cancelled or failed resume must not leave a turn waiting.
-        if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task);
+        if (wake && (resumed as Result<unknown>).ok) await releaseAlerts(task, wake);
         return resumed;
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
@@ -927,9 +929,9 @@ async function boot() {
       try { return host.alerts(); }
       catch { throw new Error('Cannot read watcher alerts.'); }
     },
-    'wake-agent': async (_event, id: unknown) => {
-      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid task');
-      await releaseAlerts(id);
+    'wake-agent': async (_event, id: unknown, alerts: unknown) => {
+      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
+      await releaseAlerts(id, alerts);
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {

@@ -43,7 +43,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
       const alerts = automation.alerts(), open = LocalStore.openTasks(automation.database, alerts.map(({ taskId }) => taskId));
       return alerts.map((alert) => ({ ...alert, open: open.has(alert.taskId) }));
     },
-    wake: (id: number) => automation.wake(id),
+    wake: (id: number, ids: string[]) => automation.wake(id, ids),
     reviewPRs(id: number, prs: string, legacy: string) {
       const urls = new Set([prs, legacy].flatMap((value) => parsePullRequests(value).map(({ url }) => url)));
       if (!urls.size) return [];

@@ -1934,7 +1934,7 @@ test('worker review progress, verdicts and retries survive reload without replay
   const { database, dispatch, open, tick } = reviews(t);
   const w = await dispatch();
   const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: w.id }]).get(w.id);
-  assert.equal(w.local.beginWatcher(Number(w.id), true), true);
+  assert.equal(w.local.beginWatcher(Number(w.id)), true);
   w.emit('agent_start');
   const details = { status: 'completed', outcome: 'changes_required', round: 7 };
   const review = (client: typeof w | ReturnType<typeof open>, toolCallId: string) => ({
@@ -1975,7 +1975,7 @@ test('worker review progress, verdicts and retries survive reload without replay
   await tick();
   const priced = { ...firstUsage, cost: 0, partial: false };
   assert.deepEqual(usage(), priced);
-  assert.equal(tab.local.beginWatcher(Number(w.id), true), true);
+  assert.equal(tab.local.beginWatcher(Number(w.id)), true);
   tab.emit('agent_start');
   const retry = review(tab, 'retry');
   retry.start(); retry.update(8);

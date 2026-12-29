@@ -12,7 +12,7 @@ const api: PinoteApi = {
   agentFields: () => ipcRenderer.invoke('agent-fields'),
   fieldSettings: () => ipcRenderer.invoke('field-settings'),
   saveFieldSettings: (footer, raw) => ipcRenderer.invoke('save-field-settings', footer, raw),
-  watcherAlerts: () => ipcRenderer.invoke('watcher-alerts'), wakeAgent: id => ipcRenderer.invoke('wake-agent', id),
+  watcherAlerts: () => ipcRenderer.invoke('watcher-alerts'), wakeAgent: (id, alerts) => ipcRenderer.invoke('wake-agent', id, alerts),
   reviewPRs: (id, prs, legacy) => ipcRenderer.invoke('review-prs', id, prs, legacy),
   popupMenu: request => ipcRenderer.invoke('popup-menu', request),
   loadState: () => ipcRenderer.invoke('load-state'),

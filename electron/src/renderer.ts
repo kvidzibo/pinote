@@ -3523,7 +3523,7 @@ function closedSessions(): { task: Task; session: string }[] {
   return [...closed].map(([session, task]) => ({ task, session }));
 }
 /** Opens `session` in Kitty for the task. Returns why it did not start, if so. */
-async function launchSession(task: Task, session: string, wake = false): Promise<string | undefined> {
+async function launchSession(task: Task, session: string, wake?: string[]): Promise<string | undefined> {
   // Tasks can share a session: a second launch meanwhile would open two copies.
   if (resuming.has(session)) return 'its session is already being resumed';
   if (readonly) return 'writes are paused';
@@ -3572,7 +3572,7 @@ async function resumeAll(): Promise<void> {
   if (failures.length) report(`Not resumed: ${failures.join('\n')}`);
 }
 /** Resumes `lost`, or asks which of several sessions to resume. One a running Pi moved to other work needs confirmation. */
-async function resumeSession(task: Task, lost?: string, wake = false): Promise<void> {
+async function resumeSession(task: Task, lost?: string, wake?: string[]): Promise<void> {
   if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
   const start = async (session: string) => { await launchSession(task, session, wake); };
   const run = async (session: string) => {
@@ -3593,10 +3593,17 @@ async function resumeSession(task: Task, lost?: string, wake = false): Promise<v
 }
 /** Hands the task's watcher alerts to its agent: the running Pi, or the resumed session when Pi was closed. */
 async function wakeAgent(task: Task, lost?: string): Promise<void> {
-  const open = watcherAlerts.get(task.id)?.open;
-  if (lost || !open && task.pi_sessions.length) return resumeSession(task, lost, true);
-  if (!open) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
-  try { await api.wakeAgent(task.id); } catch (error) { throw new Error(ipcMessage(error)); }
+  const alert = watcherAlerts.get(task.id);
+  if (!alert) return;
+  if (lost) return resumeSession(task, lost, alert.ids);
+  // Pi sessions older than the tracking, or a failed read, look closed here.
+  if (!alert.open && task.pi_sessions.length) {
+    confirmAction('Resume Pi session?', `Pinote found no open Pi for task ${task.id}, but cannot be sure its session is closed. A second copy would write to the same conversation.`,
+      'Resume in Kitty', () => resumeSession(task, undefined, alert.ids));
+    return;
+  }
+  if (!alert.open) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
+  try { await api.wakeAgent(task.id, alert.ids); } catch (error) { throw new Error(ipcMessage(error)); }
   await refreshAfterWrite();
 }
 /** Saves the task as a Markdown file the user picks; `text` and `tag` replace the saved ones for an edit in progress. */
