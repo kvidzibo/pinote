@@ -20,6 +20,11 @@ textarea { resize: none; line-height: 1.5; }
 #notice > span { grid-column: 2; padding: 5px 0; }
 #notice > span:first-of-type { grid-row: 1; }
 #notice > button { grid-row: 1; position: sticky; top: 0; margin-left: -4px; }
+#notice > .unlock { grid-area: auto / 2; position: static; justify-self: start; margin: 2px 0 4px; background: #34445c; border-color: #7096c9; }
+/* The lock warning is never cut off: a window too short for it scrolls. Over a dialog it keeps its limit. */
+body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
+#app:has(#notice.locked:not([hidden])) { overflow-y: auto; }
+#app:has(#notice.locked:not([hidden])) #checklist { min-height: 100px; }
 #checklist { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; gap: 4px; }
 .task-list { min-height: 0; overflow: auto; scrollbar-gutter: stable; flex: 1 1 0; padding-right: 3px; }
 .pinned { border-top: 1px solid #4b5563; flex: 0 1 auto; max-height: 100%; }
@@ -266,6 +271,10 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #composer { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; gap: 3px; }
 #draft-host .cm-editor { width: 100%; min-height: 46px; max-height: min(144px, 35vh); overflow-y: auto; }
 #draft-host .cm-content { padding: 12px 0; }
+.composer-lock { padding: 2px 2px 0 21px; color: #e8bc78; background: url(icons/lucide-lock.svg) 2px 4px / 14px no-repeat; }
+#composer.locked .cm-editor { background: #282d36; border-style: dashed; }
+#composer.locked .cm-content { color: #a1a8b5; cursor: not-allowed; }
+#composer.locked :is(.cm-placeholder, .composer-hint) { visibility: hidden; }
 /* The keys of the empty, focused composer. */
 #draft-host { position: relative; }
 .composer-hint { display: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: #8f9bb0; font-size: 11px; pointer-events: none; }

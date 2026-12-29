@@ -6,7 +6,7 @@ import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -32,6 +32,7 @@ const composer = composerEditor.dom; composer.id = 'draft';
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
 $('draft-host').addEventListener('load', () => fitWindow(), true);
 const composerHint = el('span', undefined, 'composer-hint'); composerHint.setAttribute('aria-hidden', 'true'); $('draft-host').append(composerHint);
+const composerLock = el('div', undefined, 'composer-lock'); composerLock.hidden = true; $('draft-host').before(composerLock);
 // Says what the filter hides; the tag filter never hides tasks in progress.
 const filterBar = el('div', undefined, 'filter-bar'), filterText = el('span'); filterBar.hidden = true;
 const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
@@ -142,25 +143,57 @@ const noticeIcon = el('img', undefined, 'notice-icon');
 function setNoticeKind(kind: NoticeKind): void {
   notice.dataset.kind = kind; noticeIcon.src = `icons/${icons[kind]}-symbolic.svg`; noticeIcon.alt = kind === 'warning' ? 'Warning' : 'Information';
 }
-/** Adds a button before the last one, which dismisses the notice or enables writes. */
+/** Adds a button before the last one, which dismisses the notice or unlocks Pinote. */
 function addNoticeAction(action: HTMLButtonElement): void { notice.lastElementChild!.before(action); }
 function report(message: string, kind: NoticeKind = 'warning'): void {
   setNoticeKind(readonly && state.warning ? 'warning' : kind);
   notice.replaceChildren(noticeIcon, el('span', message));
   notice.hidden = false;
-  if (readonly && state.warning) {
+  const locked = readonly && !!state.warning;
+  notice.classList.toggle('locked', locked);
+  if (locked) {
     if (message !== state.warning) notice.append(el('span', state.warning));
-    notice.append(button('done', 'I checked saved tasks; enable writes', async () => {
-      if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
-    }));
+    if (state.warning !== UNREADABLE_STATE) {
+      const unlock = labelled(button('done', 'I checked, unlock Pinote', async () => {
+        if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; showLock(); notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
+      }), 'I checked, unlock Pinote');
+      unlock.classList.add('unlock'); notice.append(unlock);
+    }
   } else notice.append(button('close', 'Dismiss notice', () => { notice.hidden = true; fitWindow(); }));
   fitWindow();
+}
+// Notices about a failed or missing refresh, which the next successful one makes obsolete.
+let refreshNotice: ChildNode | null = null;
+const shownRefreshErrors = new Set<string>();
+function reportUntilRefreshed(message: string): void { report(message); refreshNotice = notice.querySelector('span')!.firstChild; }
+/** Polling repeats a lasting error, so each one is shown once until a refresh succeeds. */
+function reportRefreshError(message: string): void {
+  if (shownRefreshErrors.has(message)) return;
+  shownRefreshErrors.add(message); reportUntilRefreshed(message);
+}
+function clearRefreshNotice(): void {
+  shownRefreshErrors.clear();
+  const text = refreshNotice?.parentElement;
+  if (!text?.isConnected) { refreshNotice = null; return; }
+  // Undo is on this notice for a few seconds: a later refresh clears it.
+  if (notice.querySelectorAll('button').length > 1) return;
+  refreshNotice!.remove(); refreshNotice = null;
+  // Other messages may have joined it.
+  if (text.textContent) return;
+  if (readonly && state.warning) report(state.warning); else notice.hidden = true;
+}
+/** Marks the new-task field as locked and says why. */
+function showLock(): void {
+  const reason = !readonly ? '' : state.warning && state.warning !== UNREADABLE_STATE ? 'Locked: check the warning above, then unlock' : 'Locked: saved drafts could not be read';
+  composerLock.textContent = reason; composerLock.hidden = !reason; $('composer').classList.toggle('locked', readonly);
+  composer.title = reason;
+  if (reason) composer.setAttribute('aria-description', reason); else composer.removeAttribute('aria-description');
 }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 /** A main-process error without Electron's IPC prefix. */
 function ipcMessage(error: unknown): string { return message(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
 function recoveryWarning(text: string, preserveDrafts = false): void {
-  readonly = true; manager.draw(); state.warning = text; composerEditor.readOnly = true; updateEditors(); report(text); renderTasks(); renderToolbar();
+  readonly = true; manager.draw(); state.warning = text; composerEditor.readOnly = true; showLock(); updateEditors(); report(text); renderTasks(); renderToolbar();
   if (preserveDrafts) void track(persist(true)).catch(() => undefined);
 }
 /** An application icon, or a custom action's own. */
@@ -273,7 +306,8 @@ function call<K extends RendererOperation>(name: K, params: Operations[K]['param
   return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
-  if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
+  if (write && (readonly || (closing && !drainEdit))) { report('Nothing was saved: Pinote is locked or closing. Copy your text to keep it.'); return null; }
+  if (write && !active) { reportUntilRefreshed('Tasks are still loading, so nothing was saved. Try again in a moment.'); return null; }
   // Flush the submitted text before dispatch; debounce alone cannot protect fast failures.
   if (write) {
     try { await persist(); } catch { report('Drafts could not be saved; the operation was not submitted. Keep this window open or copy your text.'); return null; }
@@ -284,7 +318,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
     const result = await track(send());
     if (!result.ok) {
       if (polled && result.error.code === 'busy' && ++busyPolls < BUSY_POLLS) return null;
-      report(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
+      (polled ? reportRefreshError : report)(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
       if (result.error.code === 'unknown') recoveryWarning(result.error.message, true);
       return null;
     }
@@ -293,7 +327,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
     return result.result;
   } catch (e) {
     if (write) recoveryWarning(`Outcome unknown; inspect tasks before retrying. ${message(e)}`, true);
-    else report(`Refresh failed: ${message(e)}`);
+    else (polled ? reportRefreshError : report)(`Refresh failed: ${message(e)}`);
     return null;
   }
 }
@@ -5864,7 +5898,7 @@ async function poll(): Promise<void> {
       }
     }
     const missing = baseline && !document.hidden && !collapsed && old ? old.notes.filter(t => visible(t) && !next.notes.some(n => n.id === t.id)).map(t => t.id) : [];
-    active = next; shownVersion = version; placeLaunchCopies();
+    active = next; shownVersion = version; clearRefreshNotice(); placeLaunchCopies();
     // Forget tasks that left the active list (archive, completion, dated reminder).
     if (state.later) {
       const kept = new Set(next.notes.filter(inLater).map(t => t.id));
@@ -6026,10 +6060,8 @@ async function init(): Promise<void> {
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;
-  if (readonly) {
-    composer.title = 'Read-only draft recovery: copy your text; existing state will not be overwritten.'; composer.setAttribute('aria-description', composer.title);
-    recoveryWarning(state.warning);
-  }
+  // Without a saved warning, the notice already says why the drafts could not be loaded.
+  if (state.warning) recoveryWarning(state.warning); else showLock();
   fitWindow(); renderToolbar();
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
