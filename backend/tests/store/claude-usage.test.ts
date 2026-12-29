@@ -18,7 +18,7 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   for (const path of [claude, sessions, children]) mkdirSync(path, { recursive: true });
   const line = (value: object) => JSON.stringify(value) + '\n', at = (ago: number) => new Date(now - ago).toISOString();
   const reply = (id: string, ago: number, output: number) => line({ type: 'assistant', timestamp: at(ago), message: { id, model: 'claude-opus-5-6[1m]', usage: { input_tokens: 0, output_tokens: output, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
-  const piReply = (id: string, ago: number, output: number) => line({ type: 'message', id, timestamp: at(ago), message: { role: 'assistant', model: 'claude-opus-5-6', usage: { input: 0, output, cacheRead: 0, cacheWrite: 0 } } });
+  const piReply = (id: string, ago: number, output: number, provider = 'claude-bridge') => line({ type: 'message', id, timestamp: at(ago), message: { role: 'assistant', provider, model: 'claude-opus-5-6', usage: { input: 0, output, cacheRead: 0, cacheWrite: 0 } } });
   // One reply is logged once for each of its parts, and again in a resumed session.
   const log = join(claude, 'x.jsonl'); writeFileSync(log, reply('m1', 2 * HOUR, 200) + reply('m2', 10 * MINUTE, 100) + reply('m2', 10 * MINUTE, 100));
   writeFileSync(join(claude, 'y.jsonl'), reply('m1', 2 * HOUR, 200) + line({ type: 'user', timestamp: at(HOUR), quotaLimits: { rateLimitType: 'five_hour', resetsAt: Math.round(now / 1000) - 7200 } }));
@@ -38,6 +38,11 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   assert.equal(claudeUsage(paths, now).agents[0].share, 75, 'An unfinished line waits');
   appendFileSync(log, '\n');
   assert.equal(claudeUsage(paths, now).agents[0].share, 37.5);
+  // Replies Claude did not log itself add to its use, and those outside a run have no task.
+  LocalStore.recordRun(paths.database, { id: 'r', task, file, started: now - 15 * MINUTE, finished: now - 5 * MINUTE, usd: null });
+  appendFileSync(file, piReply('p3', 2 * MINUTE, 100, 'anthropic'));
+  const later = claudeUsage(paths, now);
+  assert.deepEqual([later.agents[0].share, later.week!.tags, later.week!.untracked], [175 / 3, [{ name: 'app', share: 15 }], 85]);
 });
 
 test('A forecast follows the recent pace and says when a limit runs out', () => {

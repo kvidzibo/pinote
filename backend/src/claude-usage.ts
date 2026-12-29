@@ -112,7 +112,7 @@ function openCache(paths: Paths): DatabaseSync {
     db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
       CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS claude (id TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS pi (id TEXT PRIMARY KEY, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS pi (id TEXT PRIMARY KEY, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;`);
     return db;
   } catch (error) { db.close(); throw error; }
@@ -120,7 +120,7 @@ function openCache(paths: Paths): DatabaseSync {
 
 function scan(db: DatabaseSync, now: number): void {
   const started = Date.now(), agent = getAgentDir(), since = now - WEEK - HOUR;
-  const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO pi VALUES(?,?,?,?,?,?,?)');
+  const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO pi VALUES(?,?,?,?,?,?,?,?,?,?)');
   const refused = db.prepare('INSERT OR IGNORE INTO refused VALUES(?,?,?)');
   const claudeLine = (line: Buffer) => {
     const entry = parse(line), at = Date.parse(entry?.timestamp), quota = entry?.quotaLimits;
@@ -142,11 +142,14 @@ function scan(db: DatabaseSync, now: number): void {
       if (!(at >= since) || typeof source?.model !== 'string' || !source.model.startsWith('claude') || !source.usage) return;
       const [input, output, read, write] = [source.usage.input, source.usage.output, source.usage.cacheRead, source.usage.cacheWrite].map(amount);
       // A forked session repeats earlier entries with their ids and times. A separate usage entry has no context of its own.
-      pi.run(`${entry.id} ${entry.timestamp}`, session, Number(child), at, source.model.replace(/\[.*$/, ''), weigh(input, output, read, write), entry.type === 'usage' ? 0 : input + output + read + write);
+      pi.run(`${entry.id} ${entry.timestamp}`, session, Number(child), at, source.model.replace(/\[.*$/, ''), weigh(input, output, read, write), entry.type === 'usage' ? 0 : input + output + read + write, read, input + write,
+        // This provider runs Claude Code, whose own session files hold the same replies.
+        Number(source.provider === 'claude-bridge'));
     };
   };
   const known = new Map(db.prepare('SELECT path,size FROM files').all().map(row => [String(row.path), Number(row.size)]));
   const save = db.prepare('INSERT OR REPLACE INTO files VALUES(?,?)');
+  const current = new Set<string>();
   let files = 0, bytes = 0, failed = 0;
   for (const [root, marks, reader] of [[join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'), [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark], piLine], [children, [usageMark], piLine]] as const) {
     let names: string[];
@@ -156,7 +159,9 @@ function scan(db: DatabaseSync, now: number): void {
       const path = join(root, name);
       try {
         const { size, mtimeMs } = statSync(path), from = known.get(path) ?? 0;
-        if (mtimeMs < since || size === from) continue;
+        if (mtimeMs < since) continue;
+        current.add(path);
+        if (size === from) continue;
         checkCancelled();
         // Each file commits on its own, so an interrupted first read goes on where it stopped.
         db.exec('BEGIN IMMEDIATE');
@@ -166,6 +171,9 @@ function scan(db: DatabaseSync, now: number): void {
       } catch (error) { checkCancelled(); failed++; if (failed === 1) log('warning', `Claude usage: cannot read a session file (${(error as NodeJS.ErrnoException).code ?? (error as Error).name}).`); }
     }
   }
+  // Deleted files and those a week old leave no path behind.
+  const forget = db.prepare('DELETE FROM files WHERE path=?');
+  for (const path of known.keys()) if (!current.has(path)) forget.run(path);
   db.prepare('DELETE FROM claude WHERE at<?').run(since); db.prepare('DELETE FROM pi WHERE at<?').run(since); db.prepare('DELETE FROM refused WHERE at<?').run(since);
   if (failed || Date.now() - started > 2000) log('info', `Claude usage: read ${files} files, ${bytes} bytes in ${Date.now() - started} ms; ${failed} failed.`);
 }
@@ -179,11 +187,11 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
   try {
     scan(db, now);
     const claude = db.prepare('SELECT at,model,weight,read,input FROM claude WHERE at<=? ORDER BY at').all(now) as { at: number; model: string; weight: number; read: number; input: number }[];
-    const pi = db.prepare('SELECT session,child,at,model,weight,context FROM pi WHERE at<=? ORDER BY at').all(now) as { session: string; child: number; at: number; model: string; weight: number; context: number }[];
+    const pi = db.prepare('SELECT session,child,at,model,weight,context,read,input,logged FROM pi WHERE at<=? ORDER BY at').all(now) as { session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
     const refused = (kind: string) => db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
     const hits = refused('five_hour');
-    // Pi can use Claude without Claude's own session files; then Pi's are all there is.
-    const all = claude.length ? claude : pi;
+    // Pi can also use Claude without Claude's own session files.
+    const all = [...claude, ...pi.filter(use => !use.logged)].sort((a, b) => a.at - b.at);
     const five = limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [RECENT], hits);
     const seven = limit(reading('7d', WEEK, now), WEEK, now, all, [DAY, 2 * DAY], refused('seven_day'));
 
@@ -208,18 +216,19 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
 
     const week = all.filter(use => use.at >= now - WEEK), piWeek = pi.filter(use => use.at >= now - WEEK);
     const whole = Math.max(total(week, 0), total(piWeek, 0));
-    if (!whole) return { now, five, seven, agents, week: null };
+    const modelTotal = total(week, 0);
+    if (!modelTotal) return { now, five, seven, agents, week: null };
     const models = new Map<string | null, number>(), tags = new Map<string | null, number>(), hours = Array<number>(24).fill(0);
     for (const use of week) { add(models, use.model, use.weight); hours[new Date(use.at).getHours()] += use.weight; }
-    const modelTotal = total(week, 0);
     let untagged = 0, tracked = 0;
     for (const use of piWeek) {
-      const task = runs.get(use.session)?.filter(run => run.started <= use.at).at(-1)?.task ?? latest.get(use.session), note = task === undefined ? undefined : notes.get(task);
+      // Only an assigned agent's session has no runs of its own: it has one task throughout.
+      const own = runs.get(use.session), task = own ? own.filter(run => run.started <= use.at && use.at <= run.finished).at(-1)?.task : latest.get(use.session), note = task === undefined ? undefined : notes.get(task);
       if (!note) continue;
       tracked += use.weight;
       if (note.tag === null) untagged += use.weight; else add(tags, note.tag, use.weight);
     }
-    const read = claude.reduce((sum, use) => sum + use.read, 0), fed = claude.reduce((sum, use) => sum + use.read + use.input, 0);
+    const read = week.reduce((sum, use) => sum + use.read, 0), fed = week.reduce((sum, use) => sum + use.read + use.input, 0);
     // How much one full 5h window takes from the week, by tokens. Too coarse until both limits show some use.
     const window = five && five.used >= 10 && !five.stale ? total(all, five.start) / five.used : 0, weekly = seven && seven.used >= 5 && !seven.stale ? total(all, seven.start) / seven.used : 0;
     return { now, five, seven, agents, week: { hits: hits.length, windowsLeft: window && weekly && seven ? (100 - seven.used) * weekly / (window * 100) : null,

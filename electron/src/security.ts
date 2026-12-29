@@ -277,7 +277,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     str(run.command) && str(run.args) && nullable(run.tag) && count(run.started) && ['run','queued','estimated'].includes(String(run.kind)) && (run.finished === undefined || run.finished === null || count(run.finished)) && workerCost(run.usd));
   if (operation === 'claude_usage') {
     const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0, share = (v: unknown) => exact(v, ['name','share']) && nullable(v.name) && number(v.share);
-    const limit = (v: unknown) => v === null || exact(v, ['used','reset','seen','start','full','stale','forecast','points']) && [v.used, v.reset, v.seen, v.start].every(number) && typeof v.full === 'boolean' && typeof v.stale === 'boolean' &&
+    const limit = (v: unknown) => v === null || exact(v, ['used','reset','seen','start','full','stale','forecast','points']) && [v.used, v.reset, v.seen, v.start].every(number) && (v.reset as number) > (v.start as number) && (v.reset as number) - (v.start as number) <= 7 * 86_400_000 && typeof v.full === 'boolean' && typeof v.stale === 'boolean' &&
       (v.forecast === null || exact(v.forecast, ['likely','low','high','pace','safe','runsOut']) && Object.entries(v.forecast).every(([key, value]) => number(value) || key === 'runsOut' && value === null)) &&
       Array.isArray(v.points) && v.points.length > 0 && v.points.every(point => Array.isArray(point) && point.length === 2 && point.every(number));
     return exact(result, ['now','five','seven','agents','week']) && number(result.now) && limit(result.five) && limit(result.seven) &&

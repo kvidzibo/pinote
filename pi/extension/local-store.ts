@@ -340,7 +340,7 @@ export class LocalStore {
   /** The sessions a running Pi has open, and the tasks each session worked on since then. */
   static sessionTasks(database: string, since: number) {
     const open: { session: string; task: number | null; working: boolean }[] = [];
-    const runs = new Map<string, { task: number; started: number }[]>(), latest = new Map<string, number>();
+    const runs = new Map<string, { task: number; started: number; finished: number }[]>(), latest = new Map<string, number>();
     const path = LocalStore.path(database, false);
     if (!path) return { open, runs, latest };
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
@@ -358,9 +358,9 @@ export class LocalStore {
         open.push({ session, task: row.open === 1 ? Number(row.task_id) : null,
           working: !!db.prepare('SELECT 1 FROM task_runs WHERE file=? AND pid=? AND finished IS NULL').get(file, row.pid) });
       }
-      for (const row of db.prepare('SELECT task_id,file,started FROM task_runs WHERE started>=? ORDER BY started').all(since)) {
+      for (const row of db.prepare('SELECT task_id,file,started,finished FROM task_runs WHERE finished IS NULL OR finished>=? ORDER BY started').all(since)) {
         const session = sessions.get(String(row.file));
-        if (session) runs.set(session, [...runs.get(session) ?? [], { task: Number(row.task_id), started: Number(row.started) }]);
+        if (session) runs.set(session, [...runs.get(session) ?? [], { task: Number(row.task_id), started: Number(row.started), finished: row.finished === null ? Infinity : Number(row.finished) }]);
       }
       return { open, runs, latest };
     } finally { db.close(); }

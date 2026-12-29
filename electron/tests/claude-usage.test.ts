@@ -13,6 +13,7 @@ test('the most urgent limit gives the verdict, and a forecast below the limit ne
   assert.match(usageVerdict(usage(limit(20, 50), limit(50, 92))).title, /^Week is tight: ~92% by reset$/);
   assert.equal(usageVerdict(usage(limit(70, 130), limit(50, 92))).title, '5h runs out ~13:00, 1h 0m before reset');
   assert.equal(usageVerdict(usage(limit(100, null, { full: true }), limit(50, 130))).title, '5h limit reached. Resets in 2h 0m');
+  assert.equal(usageVerdict(usage(limit(100, null, { full: true }), limit(100, null, { full: true, reset: now + 50 * HOUR }))).title, 'Week limit reached. Resets in 2d 2h');
   assert.equal(usageVerdict(usage(null, null)).status, 'none');
   assert.equal(usageSummary(usage(limit(20, 50), limit(50, 99.8))), 'Claude usage: 5h 20%, ~50% at reset · 7d 50%, ~99% at reset');
   assert.deepEqual(['claude-opus-5-6', 'claude-sonnet-5-20260101', 'other'].map(modelName), ['Opus 5.6', 'Sonnet 5', 'other']);

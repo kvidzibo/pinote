@@ -693,7 +693,7 @@ const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => sta
     const modal = layer('Claude usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
     header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
     fitWindow();
-    return { panel: modal.panel, close: modal.close, isOpen: () => layers.includes(modal) };
+    return { panel: modal.panel, isOpen: () => layers.includes(modal) };
   },
   openTask: id => {
     const task = active?.notes.find(note => note.id === id); if (!task) { report('This task is no longer open.'); return; }

@@ -106,7 +106,7 @@ function weekChart(limit: UsageLimit, now: number, width: number, height: number
   return chart;
 }
 
-export type ClaudeUsagePage = { panel: HTMLElement; close: () => void; isOpen: () => boolean };
+export type ClaudeUsagePage = { panel: HTMLElement; isOpen: () => boolean };
 export function claudeUsage({ request, button, enabled, page, openTask }: {
   request: PinoteApi['claudeUsage'];
   button: (icon: { src: string } | null, label: string, action: () => unknown) => HTMLButtonElement;
@@ -126,6 +126,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     const model = el('span', modelName(agent.model).split(' ')[0] + ' · ', 'usage-model'), context = el('span', Math.round(agent.context / 1000) + 'k');
     context.classList.toggle('large', agent.context >= 200_000); model.append(context);
     row.title = `${title}\n${state} · ${modelName(agent.model)} · ${Math.round(agent.context / 1000)}k tokens of context`;
+    if (agent.task !== null) row.dataset.task = String(agent.task);
     if (agent.task !== null) row.setAttribute('aria-label', `${title}, ${state}, ${modelName(agent.model)}, ${Math.round(agent.context / 1000)}k context, ${share(agent.share)} of use`);
     const mark = el('span', agent.state === 'needs_input' ? '!' : '', 'usage-state'); mark.setAttribute('aria-hidden', 'true');
     row.append(mark, el('span', title, 'usage-task'), model, bar([[agent.share]], colors.used), el('span', share(agent.share), 'usage-share'));
@@ -168,7 +169,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     const text = failed && !usage ? 'Claude usage: unavailable' : usageSummary(usage);
     control.title = text; control.setAttribute('aria-label', text); control.replaceChildren(gauge(usage));
     if (!shown?.isOpen()) { shown = null; return; }
-    const top = body.scrollTop, focused = Array.from(body.querySelectorAll('button')).indexOf(document.activeElement as HTMLButtonElement);
+    const top = body.scrollTop, focused = document.activeElement instanceof HTMLElement && body.contains(document.activeElement) ? document.activeElement.dataset.task : undefined;
     const seen = Math.max(usage?.five?.seen ?? 0, usage?.seven?.seen ?? 0);
     updated.textContent = seen ? 'Updated ' + shortAge(new Date(), new Date(seen)) : '';
     if (!usage) { body.replaceChildren(el('p', failed ? 'Could not read Claude usage. It is tried again every minute.' : 'Reading Claude session files… The first time can take a minute.', 'empty')); return; }
@@ -178,7 +179,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     now.append(verdict, limitRow('5h', usage.five, usage.now), limitRow('7d', usage.seven, usage.now), ...agents(usage));
     later.append(...week(usage, Math.max(200, later.clientWidth)));
     body.scrollTop = top;
-    if (focused >= 0) (body.querySelectorAll('button')[focused] ?? shown.panel).focus({ preventScroll: true });
+    if (focused) (body.querySelector<HTMLElement>(`[data-task="${focused}"]`) ?? shown.panel).focus({ preventScroll: true });
   }
   const visible = () => enabled() && !document.hidden && (!!shown?.isOpen() || control.getClientRects().length > 0);
   async function read(): Promise<void> {
@@ -187,8 +188,9 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     loading = true;
     try {
       const result = await request();
-      failed = !result.ok; if (result.ok) usage = result.result;
-    } catch { failed = true; }
+      // Old limits would pass for current ones, so a failed reading shows none.
+      failed = !result.ok; usage = result.ok ? result.result : null;
+    } catch { failed = true; usage = null; }
     finally { loading = false; readAt = Date.now(); draw(); sync(); }
   }
   /** Reads once a minute while the gauge or the page can be seen. */
@@ -200,7 +202,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     const next = page(); if (!next) return;
     shown = next; shown.panel.classList.add('usage-page'); shown.panel.querySelector('header')!.append(updated); shown.panel.append(body);
     draw(); body.scrollTop = 0;
-    if (Date.now() - readAt > 10_000) void read();
+    if (Date.now() - readAt > 10_000) void read(); else sync();
   }
   let width = innerWidth;
   window.addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (shown?.isOpen()) draw(); } });

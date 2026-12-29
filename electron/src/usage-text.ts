@@ -47,7 +47,9 @@ export function usageSummary(usage: ClaudeUsage | null): string {
 export function usageVerdict({ now, five, seven }: ClaudeUsage): { status: Status; title: string; detail: string } {
   const limits = [{ name: '5h', other: '5h limit', limit: five }, { name: 'Week', other: 'Week', limit: seven }].flatMap(({ limit, ...names }) => limit ? [{ ...names, limit, status: limitStatus(limit) }] : []);
   if (!limits.length) return { status: 'none', title: 'No current Claude usage reading', detail: 'It appears after the next Claude reply in Pi.' };
-  const [{ name, limit, status }, other] = limits.sort((a, b) => urgency.indexOf(a.status) - urgency.indexOf(b.status) || (b.limit.forecast?.likely ?? 0) - (a.limit.forecast?.likely ?? 0));
+  const [{ name, limit, status }, other] = limits.sort((a, b) => urgency.indexOf(a.status) - urgency.indexOf(b.status) ||
+    // Of two limits reached, the later reset is when work can go on.
+    (a.status === 'full' ? b.limit.reset - a.limit.reset : 0) || (b.limit.forecast?.likely ?? 0) - (a.limit.forecast?.likely ?? 0));
   const { forecast } = limit, end = other && outcome(other.limit, now);
   const rest = end ? ` ${other.other}: ${end}.` : '';
   switch (status) {
