@@ -251,6 +251,61 @@ if (operation !== 'kitty') {
   await page.keyboard.press('Escape');
   await page.getByText('Delivery not confirmed.',{exact:false}).waitFor();
   assert.deepEqual(await poll(),{ok:true});
+  // With "Turn off after receiving", polls keep the link and one import ends it; the pairing stays.
+  await page.keyboard.press('Escape');
+  const single = await openPhone(page);
+  await single.pane.getByLabel('Turn off after receiving').click();
+  await single.pane.getByText('On · switches off after receiving tasks or 10 minutes',{exact:false}).waitFor();
+  await page.screenshot({path:join(root,'phone-once.png')});
+  // A failed change keeps the saved choice, even when another settings save is queued behind it.
+  await app.evaluate(({ipcMain}) => {
+    const original = ipcMain._invokeHandlers.get('save-state'); let held = false;
+    globalThis.__stateSaves = 0;
+    ipcMain.removeHandler('save-state'); ipcMain.handle('save-state', async (...args) => {
+      if (held) { await original(...args); globalThis.__stateSaves++; return; }
+      held = true; await new Promise(done => { globalThis.__failSave = done; }); throw new Error('Choice not saved');
+    });
+  });
+  await single.pane.getByLabel('Turn off after receiving').click();
+  for (let i=0; !await app.evaluate(() => !!globalThis.__failSave); i++) { assert.ok(i < 100, 'The choice was not saved'); await new Promise(r=>setTimeout(r,50)); }
+  await page.getByRole('tab',{name:'Phone',exact:true}).press('ArrowUp'); await page.getByRole('tab',{name:'Phone',exact:true}).click();
+  await new Promise(r=>setTimeout(r,400));
+  await app.evaluate(() => globalThis.__failSave());
+  for (let i=0; !await app.evaluate(() => globalThis.__stateSaves); i++) { assert.ok(i < 100, 'The queued save did not run'); await new Promise(r=>setTimeout(r,50)); }
+  assert.equal((await page.evaluate(() => window.pinote.loadState())).phoneOnce, true);
+  assert.equal(await single.pane.getByLabel('Turn off after receiving').isChecked(), true);
+  assert.deepEqual(await poll(),{ok:true});
+  await shows(true);
+  const once = {op:'transfer',batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a11',tasks:[{id:71,text:'Sent once',tag:null,state:'open'}]};
+  assert.deepEqual(await phone(pairing,once),{ok:true});
+  // A lost reply can be asked for again, but no other batch is taken.
+  assert.deepEqual(await phone(pairing,once),{ok:true});
+  assert.match((await phone(pairing,{...once,batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a12'})).error,/one transfer at a time/);
+  await shows(false);
+  await assert.rejects(poll());
+  // Close the arrival report, then Settings.
+  await page.getByRole('dialog',{name:'Received from phone'}).waitFor();
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await page.locator('.task-row',{hasText:'Sent once'}).waitFor();
+  await shortcut.click(); await shows(true);
+  assert.deepEqual(await poll(),{ok:true});
+  // Of two overlapping batches one is saved. The link waits for a pending delivery, takes nothing else, and ends once that is cancelled.
+  await page.locator('.task-row',{hasText:'On the computer'}).locator('.task-title').click({modifiers:['Control']});
+  await page.getByRole('button',{name:'Send to Phone'}).click();
+  for (let i=0;i<100 && !(await poll()).delivery;i++) await new Promise(r=>setTimeout(r,50));
+  const batches = ['7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a21','7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a22'], at = Date.now();
+  const answers = await Promise.all(batches.map((batch,i) => phone(pairing,{...once,batch,ts:at+i})));
+  assert.equal(answers.filter(reply => reply.ok).length, 1);
+  assert.match(answers.find(reply => !reply.ok).error,/one transfer at a time|older than one/);
+  await new Promise(r=>setTimeout(r,2500));
+  assert.ok((await poll()).delivery);
+  assert.match((await phone(pairing,{...once,batch:'7d0f8a52-6a0e-4d4e-9a53-0f3f5f0f7a23'})).error,/one transfer at a time/);
+  await page.getByRole('dialog',{name:'Received from phone'}).waitFor();
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await page.getByText('Delivery not confirmed.',{exact:false}).last().waitFor();
+  await shows(false);
+  await page.keyboard.press('Escape');
+  await shortcut.click(); await shows(true);
   // Unused tags precede Garden in the snapshot. Sort names before applying the cap.
   const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote','notes.db'), {timeout:2000});
   try {

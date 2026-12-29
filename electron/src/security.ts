@@ -182,7 +182,7 @@ const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> =
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -195,6 +195,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'slashOnLastLine') && typeof value.slashOnLastLine !== 'boolean') return false;
   if (Object.hasOwn(value, 'autosave') && typeof value.autosave !== 'boolean') return false;
   if (Object.hasOwn(value, 'enterStarts') && typeof value.enterStarts !== 'boolean') return false;
+  if (Object.hasOwn(value, 'phoneOnce') && typeof value.phoneOnce !== 'boolean') return false;
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
   if (!validLaunchSelection(value)) return false;
   const history = value.launchHistory;

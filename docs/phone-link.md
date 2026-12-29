@@ -22,7 +22,8 @@ The phone side is [Pinote for Android](android.md).
    the pairing key. This is needed once: the phone stays paired while the link
    is off.
 3. **Phone → PC:** tap **Select tasks**, check tasks, tap the up arrow
-   and choose the computer.
+   and choose the computer. A [default PC](android.md#send-and-receive) skips
+   the choice.
    The phone remembers successful sends by destination, warns on a repeat
    and keeps the selection. The PC lists the new tasks and any new tags,
    which have no folder until you choose one.
@@ -31,7 +32,12 @@ The phone side is [Pinote for Android](android.md).
    both apps open until the PC confirms delivery. No incoming phone port
    or background service is needed.
 5. The link switches off when you turn it off, when Electron closes or
-   after 10 minutes without a request unless **Live tasks** is on. **New code** replaces the
+   after 10 minutes without a request unless **Live tasks** is on. To allow one
+   transfer at a time, turn on **Turn off after receiving**: the link then
+   switches off a few seconds after tasks from the phone are saved, and
+   refuses other transfers until then. It stays on while a **Send to Phone**
+   is waiting or **Live tasks** is on. The choice is
+   remembered; the phone stays paired. **New code** replaces the
    key and port. Forget the old entry on Android and scan the new code.
 
 Copies carry text, tag, state and stored images referenced by the selected

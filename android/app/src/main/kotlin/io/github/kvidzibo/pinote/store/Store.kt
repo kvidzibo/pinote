@@ -216,6 +216,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 it["sent"]?.let { sent -> (sent as? JsonObject ?: bad()).entries.associate { (id, batch) ->
                     (id.toLongOrNull() ?: bad()) to (batch.string() ?: bad())
                 } }.orEmpty(),
+                it["default"] == JsonPrimitive(true),
             )
         }
         if (long("SELECT count(*) FROM tasks WHERE id NOT BETWEEN 1 AND $MAX_ID") > 0) bad()
@@ -270,6 +271,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                     put("hosts", JsonArray(pc.hosts.map(::JsonPrimitive)))
                     put("port", pc.port); put("name", pc.name); put("key", pc.key)
                     pc.received?.let { put("received", it) }
+                    if (pc.default) put("default", true)
                     put("sent", buildJsonObject { for ((id, batch) in pc.sent) put(id.toString(), batch) })
                 }
             }).toString())

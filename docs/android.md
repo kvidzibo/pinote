@@ -169,6 +169,11 @@ where you set them; sending a task only sends a copy of the task.
    Or tap **Done** to keep them, then send to another PC or tap **Delete
    selected**. Sending to the same PC again
    asks before making duplicates.
+
+   To skip the choice, open **More → Paired computers** and tap the star next to
+   a computer. **Send to PC** then goes straight to that default PC, except for
+   repeats. Hold the arrow, or use **More → Send options…** in the editor, for
+   another PC or a live task. Tap the star again to clear the default.
 3. To receive, keep Pinote open. It checks the paired computers for tasks
    explicitly sent from Electron. Received rows are highlighted. **Keep
    running in background** does not enable background transfers.
@@ -181,8 +186,9 @@ the bell above the keyboard. This opens **Send to PC** with **Live task** on.
 Choose the computer and tap **Start in Kitty** to send the text as your first
 Pi prompt.
 
-**More → Send to PC** still defaults to sending a copy. You can also select
-one unfinished task in the list, tap **Send to PC** and turn on **Live task**.
+**More → Send to PC** still sends a copy. You can also select
+one unfinished task in the list, tap **Send to PC** (hold it if you set a
+default PC) and turn on **Live task**.
 
 **Task** shows the read-only original. Tapping a reminder for a live task
 opens the conversation. Back returns to **Tasks**.

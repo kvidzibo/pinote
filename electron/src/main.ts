@@ -459,6 +459,19 @@ async function boot() {
     const old = liveTasks; liveTasks = undefined;
     try { old?.close(); } catch { log('Could not finalize live tasks.'); }
   };
+  // "Turn off after receiving": the batch being saved and the one saved on this connection. No other batch is taken.
+  let importing: unknown, saves = 0, received: unknown, transfers = 0, ending: ReturnType<typeof setInterval> | undefined;
+  // Follows the saved choice, not one still being written.
+  let phoneOnce = !!state.phoneOnce;
+  const oneTransfer = () => phoneOnce && !liveTasks;
+  const resetTransfer = () => { transfers++; clearInterval(ending); importing = received = undefined; saves = 0; };
+  // The delay lets the reply out. Tasks waiting for the phone are delivered or cancelled first.
+  const endAfter = (batch: unknown) => {
+    received = batch;
+    ending = setInterval(() => {
+      if (oneTransfer() && !outbox && !preparing) { log('Phone link: tasks received, turning off'); void stopPhone(); }
+    }, 2000);
+  };
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
     if (request.op === 'prompts') return { ok: true, prompts: (await piPromptNames()).slice(0, 4096) };
@@ -492,8 +505,19 @@ async function boot() {
     }
     if (Buffer.byteLength(JSON.stringify(request.tasks ?? [])) > 4 * 1024 * 1024 || Buffer.byteLength(JSON.stringify(request.images ?? {})) > 8 * 1024 * 1024)
       return { ok: false, error: 'Select fewer tasks or images.' };
-    const response = await callBackend('phone_transfer', request), done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
+    const batch = Array.isArray(request.tasks) && request.tasks.length && oneTransfer() ? request.batch : undefined;
+    // A retry of the same batch is answered again; the backend saves it only once.
+    if (batch !== undefined && (importing ?? received ?? batch) !== batch) {
+      log('Phone link: refused another transfer');
+      return { ok: false, error: 'This computer accepts one transfer at a time. Allow the connection there again, then resend.' };
+    }
+    const turn = transfers;
+    if (batch !== undefined) { importing = batch; saves++; }
+    let response: Awaited<ReturnType<typeof callBackend>>;
+    try { response = await callBackend('phone_transfer', request); } finally { if (batch !== undefined && turn === transfers && !--saves) importing = undefined; }
+    const done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
     if (done?.missing) return { ok: true, missing: done.missing };
+    if (done && batch !== undefined && turn === transfers && received === undefined) endAfter(batch);
     return done ? { ok: true } : { ok: false, error: (response as { error: { message: string } }).error.message };
   };
   const showPhoneStatus = () => { if (window && !window.isDestroyed()) window.webContents.send('phone-status', phoneStatus()); };
@@ -510,7 +534,7 @@ async function boot() {
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
-    finishSend(false);
+    finishSend(false); resetTransfer();
     stopLive(); phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
     const server = phoneServer; phoneServer = undefined;
     showPhoneStatus();
@@ -733,7 +757,7 @@ async function boot() {
           if (fresh) { stopLive(); finishSend(false); }
           phone = fresh ? { port, key } : original!;
           // An existing pairing is switched on without writing anything.
-          if (fresh) try { await savePhone(); }
+          if (fresh) try { await savePhone(); resetTransfer(); }
           catch { phone = previous; throw new Error('Cannot save phone link settings.'); }
           // The idle time may have ended meanwhile: the link then stays off until it is switched on again.
           if (stops !== phoneStops) return phoneStatus();
@@ -815,9 +839,9 @@ async function boot() {
       if (state.launchHistory) next.launchHistory = state.launchHistory;
       if (state.promptHistory) next.promptHistory = state.promptHistory;
       next.warning = state.warning; state = next;
-      // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
-      try { await persist({ templates, later }); } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout'] as const) {
+      // A base folder, the editor position, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
+      try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout', 'phoneOnce'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
