@@ -491,7 +491,8 @@ export type BackupPolicy = Omit<import('../../backend/src/backups.ts').BackupSet
 export type BackupAction = 'stats' | 'choose' | 'reset' | 'open' | 'save' | 'create' | 'review' | 'cleanup';
 export type BackupInfo = {
   settings: BackupPolicy & { folder: string | null }; folder: string; error?: string;
-  entries: import('../../backend/src/backups.ts').Snapshot[];
+  /** Null when the folder cannot be read. */
+  entries: import('../../backend/src/backups.ts').Snapshot[] | null;
   remove?: string[];
 };
 

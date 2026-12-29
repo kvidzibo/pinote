@@ -1,6 +1,6 @@
 // Fields settings and typed fields in the running desktop: types, list entries saved as arrays, preview chips.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -202,7 +202,10 @@ try {
   await page.locator('#settings-tab-data').click();
   const data = page.locator('#settings-pane-data'), daily = data.getByRole('spinbutton',{name:'Daily copies',exact:true}), wrong = data.getByText('Not saved: Daily copies must be a whole number from 1 to 365.',{exact:true});
   await page.waitForFunction(()=>document.querySelector('[aria-label="Daily copies"]').value);
-  await daily.fill('400'); await daily.press('Tab'); await wrong.waitFor();
+  await daily.fill('400'); await wrong.waitFor();
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(await daily.inputValue(),'400','Escape asks before it drops a wrong count');
+  await daily.focus(); await daily.press('Tab');
   await data.getByRole('button',{name:'Refresh backup statistics',exact:true}).click(); await page.waitForTimeout(300);
   assert.equal(await daily.inputValue(),'400'); assert.equal(await wrong.isVisible(),true);
   await data.getByText('Unsaved changes.',{exact:true}).waitFor(); await page.screenshot({path:join(root,'backup-count.png')});
@@ -518,6 +521,42 @@ try {
   assert.equal((await saved()).handoffPrompt,'Again');
   await piSection(page,'Footer layout');
   assert.equal(await piPane.getByRole('spinbutton',{name:'Max fields',exact:true}).isDisabled(),true);
+  // A failed load is a problem, not an empty or loading list, and can be tried again.
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-kitty').waitFor({state:'detached'});
+  const backups = join(env.XDG_DATA_HOME,'unreadable'); await mkdir(backups);
+  await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = async () => ({canceled:false,filePaths:[folder]}); },backups);
+  await writeFile(settingsFile,'{');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  for (const [id,failure,count] of [['fields',/^Could not load fields: /,'Fields could not be loaded.'],['watchers',/^Could not load watchers: /,'Watchers could not be loaded.'],['kitty',/^Could not load Pi settings: /]]) {
+    await writeFile(settingsFile,'{'); await page.locator(`#settings-tab-${id}`).click();
+    const pane = page.locator(`#settings-pane-${id}`), problem = pane.locator('.settings-footer p.problem').filter({hasText:failure}), again = pane.getByRole('button',{name:'Try again',exact:true});
+    await problem.waitFor();
+    if (count) await pane.locator('.warning').getByText(count,{exact:true}).waitFor();
+    await page.screenshot({path:join(root,`failed-${id}.png`)});
+    await again.click(); await page.waitForTimeout(300); assert.equal(await again.isVisible(),true,'Still failing'); assert.equal(await again.isEnabled(),true);
+    await writeFile(settingsFile,JSON.stringify({ footer:{ fields:[{name:'Notes'}] } }));
+    await again.click(); await again.waitFor({state:'hidden'}); assert.equal(await pane.locator('.settings-footer p.problem').count(),0);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),`settings-tab-${id}`,'The focus stays on the page');
+  }
+  // Every wrong Pi value is outlined, and its section has a dot. Summaries without a model say so.
+  const prefix = piPane.getByRole('textbox',{name:'Command prefix',exact:true}), width = piPane.getByRole('spinbutton',{name:'Title width',exact:true});
+  await width.fill('2'); await piSection(page,'Autostart'); await prefix.fill('a');
+  assert.deepEqual(await piPane.locator('.section-tabs .wrong').evaluateAll(tabs=>tabs.map(tab=>tab.title)),['Autostart, wrong value','Footer layout, wrong value']);
+  assert.deepEqual(await piPane.locator('[aria-invalid="true"]').evaluateAll(inputs=>inputs.map(input=>getComputedStyle(input).borderTopColor)),['rgb(224, 112, 122)','rgb(224, 112, 122)']);
+  await page.screenshot({path:join(root,'pi-wrong.png')});
+  await piSection(page,'Agent tasks'); const notice = piPane.getByText('No summaries are made until you choose a summary model.',{exact:true}), summaries = piPane.getByRole('checkbox',{name:'Task summaries',exact:true});
+  assert.equal(await notice.isVisible(),false); await summaries.check(); await notice.waitFor(); await page.screenshot({path:join(root,'pi-summaries.png')});
+  await summaries.uncheck(); assert.equal(await notice.isVisible(),false);
+  await piPane.getByRole('tab',{name:'Footer layout, wrong value',exact:true}).click(); await width.fill('44'); await piPane.getByRole('tab',{name:'Autostart, wrong value',exact:true}).click(); await prefix.fill('::'); await settingsSaved(page,'Kitty');
+  assert.equal(await piPane.locator('.wrong, [aria-invalid="true"]').count(),0);
+  // An unreadable backup folder has no count.
+  await page.locator('#settings-tab-data').click(); const dataPane = page.locator('#settings-pane-data');
+  await dataPane.getByText(/^0 backups/).waitFor(); await dataPane.getByRole('button',{name:'Choose backup folder',exact:true}).click();
+  await dataPane.locator('.data-path').getByText(backups,{exact:true}).waitFor();
+  const refresh = dataPane.getByRole('button',{name:'Refresh backup statistics',exact:true});
+  await chmod(backups,0); await refresh.click(); await dataPane.locator('.warning').getByText('Backups could not be read.',{exact:true}).waitFor();
+  assert.equal(await dataPane.getByText(/^0 backups/).count(),0); await page.screenshot({path:join(root,'backups-unreadable.png')});
+  await chmod(backups,0o700); await refresh.click(); await dataPane.getByText(/^0 backups/).waitFor();
   // A read-only window: every footer says so, and Fields and Watchers cannot be edited.
   await writeFile(settingsFile,JSON.stringify({ footer:{ fields:[{name:'Notes'}] } }));
   assert.ok(await closeApp(app)); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'{');
