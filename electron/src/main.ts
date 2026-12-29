@@ -23,7 +23,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -113,7 +113,7 @@ function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
     const fits = () => validState(snapshot) && Buffer.byteLength(JSON.stringify(snapshot)) <= MAX_STATE_FILE_BYTES;
     if (!fits()) {
       // Keep history in memory only while drafts and settings need the space.
-      delete snapshot.launchHistory;
+      delete snapshot.launchHistory; delete snapshot.promptHistory;
       if (!fits()) throw new Error('Draft state exceeds its storage limit');
     }
     return atomic(join(dataDir, 'state.json'), snapshot);
@@ -729,6 +729,15 @@ async function boot() {
     },
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
+    'prompt-history': () => state.promptHistory ?? [],
+    'remember-prompts': async (_event, names: unknown) => {
+      if (!Array.isArray(names) || !names.every(name => typeof name === 'string')) throw new Error('Invalid command names');
+      if (readonly || state.warning) return;
+      const known = new Set(await piPromptNames()), used = names.filter(name => known.has(name)).reverse();
+      if (!used.length) return;
+      state.promptHistory = [...new Set([...used, ...(state.promptHistory ?? [])])].slice(0, PROMPT_HISTORY_LIMIT);
+      await persist().catch(error => logFailure('Could not save slash command history.', error));
+    },
     'pi-models': () => piModels(),
     // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
     summarize: (_event, id: unknown) => {
@@ -750,10 +759,10 @@ async function boot() {
     // A new base folder must come from the folder picker: the backend creates tag folders inside it.
     'save-state': async (_event, value: unknown) => {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
-      // Only the main process updates custom actions and launch history. Exclude the page's
+      // Only the main process updates custom actions and the histories. Exclude the page's
       // stale history before checking the size of the proposed drafts and settings.
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const { customActions: _sent, launchHistory: _history, ...rest } = value as Record<string, unknown>;
+        const { customActions: _sent, launchHistory: _launches, promptHistory: _prompts, ...rest } = value as Record<string, unknown>;
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
@@ -761,6 +770,7 @@ async function boot() {
       if (state.later === undefined) delete next.later; else next.later = state.later;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
       if (state.launchHistory) next.launchHistory = state.launchHistory;
+      if (state.promptHistory) next.promptHistory = state.promptHistory;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); } catch (error) {

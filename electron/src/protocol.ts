@@ -347,8 +347,11 @@ export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
 export const TASK_LAUNCH_LIMIT = 5000;
 export const LAUNCH_HISTORY_LIMIT = 100;
+export const PROMPT_HISTORY_LIMIT = 100;
 export type UIState = LaunchSelection & {
   launchHistory?: LaunchSelection[];
+  /** Slash commands saved in tasks, latest first. */
+  promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */
   clearedLaunch?: LaunchSelection;
   /** Launch options set on a task, by task. They win over the global ones above. */
@@ -477,6 +480,9 @@ export type BackupInfo = {
 export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
+  promptHistory(): Promise<string[]>;
+  /** Records commands just saved in a task, in text order. */
+  rememberPrompts(names: string[]): Promise<void>;
   piModels(): Promise<string[] | null>;
   summarize(id: number): Promise<Result<Operations['summarize']['result']>>;
   launchHistory(): Promise<LaunchSelection[]>;

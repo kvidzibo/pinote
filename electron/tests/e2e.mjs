@@ -2124,6 +2124,12 @@ try {
     await page.locator('.task-title').filter({hasText:/^Bullet indentation$/}).waitFor();
     assert.deepEqual(call('snapshot',{view:'active'}).notes.filter(n=>n.text.startsWith(composerSource)).map(n=>n.text),
       [composerSource+'\n/guide'],'The second Enter submits the bullets and completed command exactly once');
+    await composer.fill('# Title'); await composer.press('Control+End'); await composer.press('Shift+Enter');
+    await page.keyboard.type('/'); await menu.waitFor();
+    assert.deepEqual(await options.allTextContents(),['/guide','/audit','/go'],'The last used command comes first');
+    await page.keyboard.type('g');
+    assert.deepEqual(await options.allTextContents(),['/guide','/go']);
+    await composer.press('Escape'); await menu.waitFor({state:'hidden'});
     await composer.fill('Selected text'); await composer.press('Control+a');
     await app.evaluate(({clipboard})=>clipboard.writeText('https://example.org/source'));
     await composer.press('Control+v');

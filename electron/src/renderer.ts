@@ -3,6 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
+import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
@@ -377,6 +378,11 @@ function setComposerDraft(text: string): void {
   composerEditor.view.dispatch({ selection: { anchor: text.length } });
   draftVersion++; fitWindow(); saveSoon();
 }
+/** Puts the commands this save added first in the `/` suggestions. */
+function rememberCommands(before: string, after: string): void {
+  const names = addedCommands(before, after);
+  if (names.length) void api.rememberPrompts(names).catch(() => {});
+}
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
 async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
@@ -391,6 +397,7 @@ async function addTask(start: boolean): Promise<void> {
   try {
     result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
+    rememberCommands('', text);
     assignNext = false;
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
@@ -3949,7 +3956,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
         }
         revision = result.revision; editEpoch++;
         if (revision !== base) pendingRevision = !tagChanged && defer ? revision : undefined;
-        if (textChanged) savedText = text;
+        if (textChanged) { rememberCommands(savedText, text); savedText = text; }
         else if (!tagChanged) for (const [name, value] of Object.entries(fields)) { if (value.length) savedFields.set(name, value); else savedFields.delete(name); }
         else {
           tag = result.tag ?? nextTag!;
