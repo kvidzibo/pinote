@@ -171,7 +171,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.100.2', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.100.3', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -425,6 +425,36 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   assert.deepEqual(await outdated(), [[Number(id)], false]);
   assert.ok(store.setSummary(id, 'Newer report', 'Worker report'));
   assert.deepEqual(await outdated(), [[], false]);
+});
+
+test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {
+  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!, db = new DatabaseSync(paths.database + '.local.db');
+  t.after(() => { db.close(); local.close(); store.close(); });
+  const id = store.add('Fix the build'), other = store.add('Other'), file = join(root, 'cut.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked');
+  const entry = (at: number, type: string, message?: object) => JSON.stringify({ type, timestamp: new Date(at).toISOString(), message }) + '\n';
+  const says = (text: string, stopReason: string) => ({ role: 'assistant', stopReason, content: [{ type: 'text', text }] });
+  const run = { task: Number(id), file, finished: null, usd: null };
+  const work = async () => (await call('snapshot', { view: 'active' })).taskRuns ?? {};
+  writeFileSync(file, entry(1000, 'message', { role: 'user', content: 'Please fix it' }) + entry(3000, 'message', says('Found the cause', 'toolUse')));
+  LocalStore.recordRun(paths.database, { ...run, id: 'cut', started: 1000 });
+  assert.deepEqual((await work())[String(id)], { worked: 0, running: [1000], finished: null, usd: null, partial: false, pending: false });
+  const crash = (run: string) => db.prepare('UPDATE task_runs SET pid=? WHERE id=?').run(spawnSync('true').pid, run);
+  crash('cut');
+  // Resumed later for another task: neither its messages nor what reopening adds belong to the dead run.
+  LocalStore.recordRun(paths.database, { ...run, id: 'next', task: Number(other), started: 90_000, finished: 95_000, usd: 1 });
+  appendFileSync(file, '{"type":"mess\n' + entry(80_000, 'custom') + entry(91_000, 'message', says('x'.repeat(100_000), 'stop')));
+  assert.deepEqual((await work())[String(id)], { worked: 2000, running: [], finished: 3000, usd: null, partial: true, pending: true });
+
+  mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
+  writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\necho 'Interrupted after finding the cause.'\n", { mode: 0o700 });
+  assert.deepEqual((await respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths)).result, { changed: true });
+  assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')).conversation,
+    [{ from: 'person', text: 'Please fix it' }, { from: 'agent', text: 'Found the cause', interrupted: true }]);
+  assert.equal(store.get(id).agent_report, 'Interrupted after finding the cause.');
+
+  // Without its session file the end is unknown, but the rest is still not the whole cost.
+  LocalStore.recordRun(paths.database, { ...run, id: 'lost', task: Number(other), file: join(root, 'missing.jsonl'), started: 1000 }); crash('lost');
+  assert.deepEqual((await work())[String(other)], { worked: 5000, running: [], finished: 95_000, usd: 1, partial: true, pending: true });
 });
 
 test('snapshot names the last Pi session of started tasks with no live one', async t => {

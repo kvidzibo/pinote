@@ -18,9 +18,12 @@ Reply in Markdown with nothing but these parts:
 3. "Verification:" and the checks the agent said it ran, with results and gaps. Leave it out if it named none.
 
 Report only what the conversation says. Never claim, infer or suggest a check that it does not mention.`;
+const INTERRUPTED = `
+
+Messages marked interrupted are progress from a run that was cut off by a crash. Unless later messages finish that work, say that it was interrupted and how far it got.`;
 
 type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
-type Message = { from: 'person' | 'agent'; text: string };
+type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
 
 async function conversation(runs: Run[]): Promise<Message[]> {
   const found: { at: number; message: Message }[] = [];
@@ -31,12 +34,14 @@ async function conversation(runs: Run[]): Promise<Message[]> {
         let entry: any;
         try { entry = JSON.parse(line); } catch { continue; } // Pi may still be appending the last line.
         const at = Date.parse(entry?.timestamp), message = entry?.type === 'message' ? entry.message : undefined;
-        if (!message || !spans.some(run => at >= run.started && at <= run.finished)) continue;
-        // An agent message that goes on to call tools is progress, not a reply.
-        if (message.role !== 'user' && !(message.role === 'assistant' && message.stopReason === 'stop')) continue;
+        const run = message && spans.find(run => at >= run.started && at <= run.finished);
+        if (!run || message.role !== 'user' && message.role !== 'assistant') continue;
+        // An agent message that goes on to call tools is progress, not a reply. An interrupted run may have nothing else.
+        const progress = message.role === 'assistant' && message.stopReason !== 'stop';
+        if (progress && !run.interrupted) continue;
         const text = (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
           ? message.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join('\n') : '').trim();
-        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text } });
+        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text, ...(progress ? { interrupted: true } : {}) } });
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -68,7 +73,7 @@ export async function summarize(database: string, id: number, model: string, thi
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;
-    try { report = await askModel(model, PROMPT, input, { timeout: 60_000, maxTokens: 800, thinking }); }
+    try { report = await askModel(model, messages.some(message => message.interrupted) ? PROMPT + INTERRUPTED : PROMPT, input, { timeout: 60_000, maxTokens: 800, thinking }); }
     catch (error) {
       if ((error as Error).name === 'AbortError') throw error;
       throw new NoteError('The summary model did not answer.'); // Its message can quote the conversation.

@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { validWorkerUsage, type WorkerUsage } from './worker-usage.ts';
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pendingPRs, recordPRs, type PRItem, type PRNotice } from './pr-events.ts';
@@ -34,6 +34,42 @@ function dead(pid: number, identity: unknown) {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
   const current = identity && processIdentity(pid);
   return !!current && current !== identity;
+}
+
+/** The time of the last message in a Pi session file from `from` until `before`, or `from` without one. Read from the end: these files can be huge. */
+function lastMessage(file: string, from: number, before: number) {
+  const fd = openSync(file, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    for (let length = Math.min(size, 65_536); ; length = Math.min(size, length * 8)) {
+      const tail = Buffer.alloc(length);
+      const lines = tail.toString('utf8', 0, readSync(fd, tail, 0, length, size - length)).split('\n');
+      if (length < size) lines.shift(); // Cut off at the start.
+      for (const line of lines.reverse()) {
+        let entry;
+        try { entry = JSON.parse(line); } catch { continue; } // Blank, or cut off by the crash.
+        const at = Date.parse(entry?.timestamp);
+        if (at < from) return from;
+        // Reopening the session adds other entries, long after the run died.
+        if (at < before && entry.type === 'message') return at;
+      }
+      if (length === size) return from;
+    }
+  } finally { closeSync(fd); }
+}
+const cutOff = new Map<string, number>();
+/** When a run ended: null while it goes on, undefined if its process died and its session file cannot tell. */
+function runEnd(db: DatabaseSync, row: Record<string, unknown>) {
+  if (row.finished !== null) return Number(row.finished);
+  if (!dead(Number(row.pid), row.identity)) return null;
+  const id = String(row.id), file = String(row.file), started = Number(row.started);
+  let end = cutOff.get(id);
+  if (end === undefined) {
+    // Whoever resumed the session continued the same file.
+    const next = db.prepare('SELECT min(started) AS started FROM task_runs WHERE file=? AND started>?').get(file, started)?.started;
+    try { cutOff.set(id, end = lastMessage(file, started, Number(next ?? Infinity))); } catch { /* Gone or unreadable. */ }
+  }
+  return end;
 }
 
 // Shared with the dispatch reservation check. The listener only reads notes;
@@ -252,9 +288,9 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
-  // Every ordinary task with recorded runs. A run whose process died has no known end and is left out.
+  // Every ordinary task with recorded runs. A run whose process died ends at its last message, without a price.
   static taskRuns(database: string): Record<string, TaskRun> {
-    const runs: Record<string, TaskRun> = {};
+    const runs: Record<string, TaskRun> = {}, incomplete = new Set<string>();
     try {
       const path = LocalStore.path(database, false);
       if (!path) return runs;
@@ -263,28 +299,32 @@ export class LocalStore {
         const covered = new Map<string, number>();
         for (const row of db.prepare('SELECT task_id,finished FROM task_summaries').all()) covered.set(String(row.task_id), Number(row.finished));
         for (const row of db.prepare('SELECT * FROM task_runs ORDER BY started').all()) {
-          const id = String(row.task_id);
-          if (row.finished === null && dead(Number(row.pid), row.identity)) continue;
+          const id = String(row.task_id), finished = runEnd(db, row);
+          if (finished === undefined) { incomplete.add(id); continue; }
           const run = runs[id] ??= { worked: 0, running: [], finished: null, usd: null, partial: false, pending: false };
-          if (row.finished === null) { run.running.push(Number(row.started)); continue; }
-          run.worked += Math.max(0, Number(row.finished) - Number(row.started));
-          run.finished = Math.max(run.finished ?? 0, Number(row.finished));
+          if (finished === null) { run.running.push(Number(row.started)); continue; }
+          run.worked += Math.max(0, finished - Number(row.started));
+          run.finished = Math.max(run.finished ?? 0, finished);
           run.pending = run.finished > (covered.get(id) ?? 0);
           if (row.usd === null) run.partial = true; else run.usd = (run.usd ?? 0) + Number(row.usd);
         }
+        for (const id of incomplete) if (runs[id]) runs[id].partial = true;
       } finally { db.close(); }
     } catch { /* An unavailable or older local store must not block the task list. */ }
     return runs;
   }
 
-  // A task's settled runs, marking those since its last summary, and the texts a summary may have left on the task.
+  // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task.
   static settledRuns(database: string, task: number) {
     const store = LocalStore.open(database);
     try {
       const last = store?.db.prepare('SELECT finished,report,previous FROM task_summaries WHERE task_id=?').get(task);
-      const rows = store?.db.prepare('SELECT file,started,finished FROM task_runs WHERE task_id=? AND finished IS NOT NULL').all(task) ?? [];
-      return { reports: [last?.report, last?.previous], runs: rows.map(row => ({ file: String(row.file), started: Number(row.started),
-        finished: Number(row.finished), fresh: Number(row.finished) > Number(last?.finished ?? 0) })) };
+      const rows = store?.db.prepare('SELECT * FROM task_runs WHERE task_id=?').all(task) ?? [];
+      return { reports: [last?.report, last?.previous], runs: rows.flatMap(row => {
+        const finished = runEnd(store!.db, row);
+        return finished == null ? [] : [{ file: String(row.file), started: Number(row.started), finished,
+          fresh: finished > Number(last?.finished ?? 0), interrupted: row.finished === null }];
+      }) };
     } finally { store?.close(); }
   }
   // Noted before the task gets the summary, so an interrupted save is not mistaken for a worker's report.
