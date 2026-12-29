@@ -7,6 +7,7 @@ import MarkdownIt, { type Token } from 'markdown-it';
 import { workerCostLabel } from '../../backend/src/worker-cost.ts';
 import { parsePreview } from '../../backend/src/preview-markdown.ts';
 import { imageElement, imageSource } from './image-refs';
+import { searchLines, type SearchLine } from './search-text';
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 type PreviewOptions = {
   markdown: boolean; workerCost?: number | null; openLink: (url: string) => void; fields?: FieldDisplay[];
@@ -128,6 +129,15 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   }
   tokens(body);
 }
+/** A report as plain lines, without Markdown marks. */
+export function reportLines(report: string): SearchLine[] {
+  const box = el('div'); markdownDOM(report.replaceAll('\u0000', ''), box, { markdown: true, openLink: () => undefined }, 'report');
+  // Each link leaves its number behind, so that a line keeps only its own addresses.
+  const urls = [...box.querySelectorAll('a')].map((a, index) => { a.append('\u0000' + index + '\u0000'); return a.title || a.href; });
+  for (const br of box.querySelectorAll('br')) br.replaceWith('\n');
+  const blocks = [...box.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, pre, td, th')].filter(node => !node.querySelector('p, li, pre'));
+  return searchLines(blocks.map(node => ({ text: node.textContent ?? '', heading: /^H\d$/.test(node.tagName) })), urls);
+}
 // In report text and code, make only recognised PR URLs interactive.
 function reportText(text: string, options: PreviewOptions, container: HTMLElement = el('p')): HTMLElement {
   if (!options.review) { container.append(text); return container; }
@@ -158,7 +168,7 @@ export function updateReviewPRs(parent: HTMLElement, checks: ReviewPR[]): void {
 }
 
 /** A list field's entries as chips, shown through its definition's format; a URL entry is a link unless the definition turns links off. */
-function fieldChips(key: string, items: string[], display: FieldDisplay | undefined, options: PreviewOptions): HTMLElement {
+export function fieldChips(key: string, items: string[], display: FieldDisplay | undefined, options: PreviewOptions): HTMLElement {
   const list = el('ul', undefined, 'field-chips'), format = display?.format ?? '<value>';
   for (const item of items) {
     const link = /^\[([^\]\n]*)\]\((https?:\/\/[^\s()]+)\)$/.exec(item);

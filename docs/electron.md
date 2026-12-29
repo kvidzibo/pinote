@@ -96,7 +96,7 @@ complete it. Click the text, or press **Enter** on it, to open the editor; a man
 or agent-created task opens its review instead. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
-scheduled reminders, Archive (with a search, a time range, restore and
+scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
@@ -521,7 +521,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   open and a running worker can still change files. **Cancel** or **Esc** leaves
   the task unchanged. **Undo** returns the task to its previous active or
   in-progress state without reattaching the worker, reopening review or
-  reversing cleanup. Both **Undo** and **Restore** from Archive keep the report
+  reversing cleanup. Both **Undo** and `pinote restore ID` keep the report
   and feedback. Pinote asks before reassignment clears them.
 - For tasks with linked PRs, **Working** continues until every current link
   in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
@@ -537,8 +537,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the manager has restarted. This leaves the manager and session history
   intact. A reused, shared or unverifiable tab is left alone; cleanup failure
   never reverses acceptance. **Undo** returns the task to review, but does
-  not reopen an exited worker or restore files removed by a handler. Restoring
-  from Archive instead reopens the task as active and unassigned.
+  not reopen an exited worker or restore files removed by a handler.
+  `pinote restore ID` instead reopens the task as active and unassigned.
 - Unassign before using ordinary Start, completion, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when
@@ -791,6 +791,29 @@ entries appear as chips in the field's format, including a value still saved as 
 - The text leaves out a plain first line that the header already shows in full.
 
 Raw HTML and remote images are not loaded, and links open externally only on explicit activation.
+
+### Archive
+
+Archived tasks are grouped by the day they were archived. A green check means completed and
+a red cross deleted; point at it for the full date. **Show details** opens the task's
+text, agent summary, cost, time and saved fields.
+
+The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
+Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
+
+The gear, or **Settings → Actions → Archive**, chooses what each row shows and in which order:
+
+- **Title line**: status, tag and archive time by default, also task ID and body character count. The
+  task text, **Show details** and **Duplicate task** are always there.
+- **Below the title**, only where the task has it: the first line of the agent summary by default, also
+  agent time, agent cost and any saved field. The choice does not depend on a field's **Show in task list**.
+
+The search also reads what is shown: the whole agent summary and the values of shown fields. For a
+Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
+**Earlier:** marks a summary written before the agent's latest work (**Maybe earlier:** when that is not
+known). A task completed by force keeps the agent's last question there. Listing the Archive never writes
+a summary; showing the details of a task with new work can. Electron keeps these choices in
+`electron/state.json`.
 
 ### Agent time, cost and summary
 

@@ -22,7 +22,7 @@ export type AgentRun = { started: number; finished: number | null; usage: Worker
 /** `ready` tasks are about to start; `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; generated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -159,6 +159,24 @@ export const isLayoutField = (id: string): id is LayoutFieldId => id.startsWith(
 export const MAX_LAYOUT_FIELDS = 128;
 export type TaskRowLabelId = LayoutFieldId | 'task-tag';
 export type TaskRowStyle = 'text' | 'both' | 'icon';
+/** What an Archive row can show: on its title line, and below it where the task has it. Saved fields go below. */
+export const ARCHIVE_TITLE_ITEMS = ['archive-state', 'task-id', 'task-text', 'more-lines', 'task-tag', 'archived-at', 'details', 'duplicate'] as const;
+export const ARCHIVE_DETAIL_ITEMS = ['summary', 'work-time', 'cost'] as const;
+export type ArchiveItemId = typeof ARCHIVE_TITLE_ITEMS[number] | typeof ARCHIVE_DETAIL_ITEMS[number] | LayoutFieldId;
+/** Without these a row could not be read, opened or used again. */
+export const ARCHIVE_REQUIRED: readonly ArchiveItemId[] = ['task-text', 'details', 'duplicate'];
+export type ArchiveLayout = { title: ArchiveItemId[]; below: ArchiveItemId[]; hidden: ArchiveItemId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export const defaultArchiveLayout = (): ArchiveLayout => ({ title: [...ARCHIVE_TITLE_ITEMS], below: [...ARCHIVE_DETAIL_ITEMS], hidden: ['task-id', 'more-lines', 'work-time', 'cost'] });
+/** Items added since the layout was saved join it hidden, as do new fields. Fields without a definition keep their place. */
+export function normalizeArchiveLayout(value: ArchiveLayout = defaultArchiveLayout(), fields: LayoutFieldId[] = []): ArchiveLayout {
+  const { title, hidden, styles, ...saved } = structuredClone(value);
+  // Fields without a definition stay only while there is room, or the layout could no longer be saved.
+  const kept = new Set(fields), below = saved.below.filter(id => !isLayoutField(id) || kept.has(id) || kept.size < MAX_LAYOUT_FIELDS && !!kept.add(id));
+  const missing = [...ARCHIVE_TITLE_ITEMS.filter(id => !title.includes(id)), ...[...ARCHIVE_DETAIL_ITEMS, ...fields].filter(id => !below.includes(id))];
+  for (const id of missing) { ((ARCHIVE_TITLE_ITEMS as readonly string[]).includes(id) ? title : below).push(id); if (!ARCHIVE_REQUIRED.includes(id)) hidden.push(id); }
+  const placed = (id: string) => !isLayoutField(id) || below.includes(id), kinds = Object.fromEntries(Object.entries(styles ?? {}).filter(([id]) => placed(id)));
+  return { title, below, hidden: [...new Set(hidden)].filter(placed), ...(Object.keys(kinds).length && { styles: kinds }) };
+}
 export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-id' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
@@ -344,6 +362,8 @@ export type UIState = LaunchSelection & {
   replies?: Record<string, ReplyDraft>; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
   bulkActions?: BulkActions;
+  /** What the Archive's rows show; the default until changed. */
+  archiveLayout?: ArchiveLayout;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
   customActions?: CustomAction[];
 };

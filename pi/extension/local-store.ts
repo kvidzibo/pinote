@@ -294,6 +294,17 @@ export class LocalStore {
         ON CONFLICT(task_id) DO UPDATE SET report=excluded.report,previous=excluded.previous`).run(task, report, previous));
     } finally { store?.close(); }
   }
+  /** Who worked on tasks: the reports a summary model wrote, saved or replaced, and the tasks any Manager's agent picked up. */
+  static provenance(database: string): { written: Record<string, unknown[]>; workers: Set<number> } | undefined {
+    try {
+      const path = LocalStore.path(database, false); if (!path) return;
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        return { written: Object.fromEntries(db.prepare('SELECT task_id,report,previous FROM task_summaries').all().map(row => [String(row.task_id), [row.report, row.previous]])),
+          workers: new Set(db.prepare('SELECT DISTINCT task_id FROM executions WHERE worker_session IS NOT NULL').all().map(row => Number(row.task_id))) };
+      } finally { db.close(); }
+    } catch { return; } // An unavailable or older local store must not block the task list.
+  }
   static summarized(database: string, task: number, finished: number) {
     const store = LocalStore.open(database);
     try {

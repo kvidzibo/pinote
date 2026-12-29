@@ -384,7 +384,7 @@ jobs:
           if [ "$SCREEN" = 800x600x24 ]; then
             run 101 'node tests/e2e.mjs --part=1' & jobs=("$!")
             run 102 'node tests/images-e2e.mjs' & jobs+=("$!")
-            run 103 'node tests/manager-e2e.mjs && node tests/chains-e2e.mjs' & jobs+=("$!")
+            run 103 'node tests/manager-e2e.mjs && node tests/chains-e2e.mjs && node tests/archive-e2e.mjs' & jobs+=("$!")
           else
             run 101 'node tests/e2e.mjs --part=2' & jobs=("$!")
             run 102 'node tests/custom-actions-e2e.mjs && node tests/watchers-e2e.mjs && node tests/autosave-e2e.mjs' & jobs+=("$!")
