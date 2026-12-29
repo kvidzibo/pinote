@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
-import type { CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import type { ArchiveLayout, CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
@@ -694,4 +694,35 @@ test('summaries need both their switch and their own model', () => {
   assert.equal(summaryModel({ ...state, taskSummaries: true }), undefined, 'No model chosen');
   assert.equal(summaryModel({ ...state, summaryModel: 'example/write' }), undefined, 'Off unless turned on');
   assert.equal(summaryModel({ ...state, taskSummaries: true, summaryModel: 'example/write' }), 'example/write');
+});
+
+test('an Archive layout keeps the required items and takes new items and fields hidden', () => {
+  const accepts = (archiveLayout: unknown) => validState({ ...initialState(), archiveLayout }), defaults = defaultArchiveLayout();
+  assert.ok(accepts(defaults));
+  assert.deepEqual(normalizeArchiveLayout(), defaults);
+  assert.ok(!([...defaults.title, ...defaults.below] as string[]).includes('restore'));
+  assert.deepEqual(defaults.hidden, ['task-id', 'more-lines', 'work-time', 'cost']);
+  // Items and fields it does not know yet join hidden, except the required ones; a removed field keeps its place.
+  const saved: ArchiveLayout = { title: ['archived-at', 'task-text'], below: ['field:Gone', 'cost', 'summary'], hidden: ['summary'], styles: { 'task-tag': 'icon', 'field:Gone': 'text', 'field:Never': 'both' } };
+  const layout = normalizeArchiveLayout(saved, ['field:PRs']);
+  assert.deepEqual(layout, { title: ['archived-at', 'task-text', 'archive-state', 'task-id', 'more-lines', 'task-tag', 'details', 'duplicate'],
+    below: ['field:Gone', 'cost', 'summary', 'work-time', 'field:PRs'], hidden: ['summary', 'archive-state', 'task-id', 'more-lines', 'task-tag', 'work-time', 'field:PRs'],
+    styles: { 'task-tag': 'icon', 'field:Gone': 'text' } });
+  assert.ok(accepts(layout)); assert.deepEqual(normalizeArchiveLayout(layout, ['field:PRs']), layout);
+  assert.deepEqual(saved.hidden, ['summary'], 'the saved layout is not changed');
+  // With every place taken by current fields, those without a definition go, so that the layout can be saved.
+  const fields = Array.from({ length: MAX_LAYOUT_FIELDS }, (_, i) => `field:${i}` as const), full = normalizeArchiveLayout(saved, fields);
+  assert.ok(!full.below.includes('field:Gone')); assert.ok(accepts(full));
+  for (const invalid of [
+    null, {}, { ...defaults, extra: [] }, { ...defaults, title: [...defaults.title, 'restore'] }, { ...defaults, title: ['task-text', 'task-text'] }, { ...defaults, title: ['summary'] },
+    { ...defaults, below: ['task-tag'] }, { ...defaults, below: ['field:'] }, { ...defaults, below: [...fields, 'field:More', 'summary', 'work-time', 'cost'] },
+    ...['task-text', 'details', 'duplicate', 'field:Unplaced'].map(id => ({ ...defaults, hidden: [id] })),
+    { ...defaults, styles: { 'task-tag': 'large' } }, { ...defaults, styles: { summary: 'icon' } },
+  ]) assert.ok(!accepts(invalid), JSON.stringify(invalid)?.slice(0, 200));
+});
+
+test('Archive snapshots check who worked on tasks and for how long', () => {
+  const accepts = (extra: object) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, ...extra } });
+  assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [] }));
+  for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { workerTasks: [0] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
 });

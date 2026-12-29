@@ -115,6 +115,40 @@ test('preview follows the bound worker through acceptance, changes and replaceme
   }
 });
 
+test('the archive tells how long workers took and which reports a model wrote', async t => {
+  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const managed = store.add('Managed', { assign: true }), written = store.add('Written'), own = store.add('Own report');
+  const sql = (query: string, ...values: any[]) => { const db = new DatabaseSync(paths.database); try { db.prepare(query).run(...values); } finally { db.close(); } };
+  // Two attempts, of one and two minutes: both count.
+  for (const [index, minutes] of [1, 2].entries()) {
+    const key = { launch_id: 'launch-' + index, worker_session: 'worker-' + index }, manager = 'manager-' + index, rev = () => store.get(managed).updated_at;
+    store.reserveDispatch(managed, rev(), key.launch_id, manager);
+    local.reserve(key.launch_id, Number(managed), rev(), manager, true);
+    assert.ok(local.bind(key, Number(managed), rev()));
+    store.agentAction(managed, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+    local.finish(key, 'response', 'Ready', rev(), 0.5);
+    store.agentAction(managed, 'complete', rev(), 'Reported', { manager });
+    sql("UPDATE agent_finishes SET finished=(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',occurred_at,?) FROM events WHERE id=start_id) WHERE start_id=(SELECT MAX(start_id) FROM agent_finishes)", '+' + minutes + ' minutes');
+    await call('agent_action', { ...target(managed), action: 'accept' });
+    if (index) continue;
+    await call('agent_action', { ...target(managed), action: 'undo_accept' });
+    await call('agent_action', { ...target(managed), action: 'changes', message: 'Again' });
+  }
+  LocalStore.summarizing(paths.database, Number(written), 'Written by a model', null);
+  sql('UPDATE notes SET agent_report=? WHERE id=?', 'Written by a model', written);
+  // The agent replaced what the model had written.
+  LocalStore.summarizing(paths.database, Number(own), 'Written by a model', null);
+  sql('UPDATE notes SET agent_report=? WHERE id=?', 'Written by its agent', own);
+  for (const id of [written, own]) await call('transition', { ...target(id), state: 'active', action: 'done' });
+  const { workerTimes, generated, workerTasks } = await call('snapshot', { view: 'archive' });
+  assert.deepEqual(Object.keys(workerTimes), [String(managed)]);
+  assert.ok(Math.abs(workerTimes[String(managed)] - 180_000) < 10, String(workerTimes[String(managed)]));
+  assert.deepEqual([generated.map(Number), workerTasks.map(Number)], [[Number(written)], [Number(managed)]]);
+  const active = await call('snapshot', { view: 'active' });
+  assert.deepEqual([active.workerTimes, active.generated, active.workerTasks], [undefined, undefined, undefined]);
+});
+
 test('force completing a review retains its estimate, not acceptance or a binding after restore', async t => {
   const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
   t.after(() => { local.close(); store.close(); });
@@ -137,7 +171,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.99.1', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.100.1', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -386,6 +420,11 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   assert.ok(store.setSummary(id, 'Worker report', 'Build fixed.\n\nVerification: tests pass'));
   assert.deepEqual((await summarize()).result, { changed: false });
   assert.deepEqual([store.get(id).agent_report, existsSync(asked)], ['Worker report', false], 'A report from elsewhere is kept, and nothing is sent');
+  // Covered work no longer waits for a summary, but the kept report is still from before it.
+  const outdated = async () => { const { outdated, taskRuns } = await call('snapshot', { view: 'archive' }); return [outdated.map(Number), taskRuns[String(id)].pending]; };
+  assert.deepEqual(await outdated(), [[Number(id)], false]);
+  assert.ok(store.setSummary(id, 'Newer report', 'Worker report'));
+  assert.deepEqual(await outdated(), [[], false]);
 });
 
 test('snapshot names the last Pi session of started tasks with no live one', async t => {
