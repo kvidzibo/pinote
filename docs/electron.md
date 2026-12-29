@@ -284,9 +284,11 @@ last tabs. Settings reopens on the tab used last.
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. The button is off
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
-  other tags. Right-click the button to make **Enter** in the new-task editor do
-  the same; the button and editor turn green while it does. While green, either
-  left-click or right-click the button to turn this off without submitting the draft.
+  other tags. Right-click the button, or double-click blank space in the new-task
+  editor, to make **Enter** there do the same; the button and editor turn green
+  while it does. While green, left-click or right-click the button, or double-click
+  blank space again, to turn this off without submitting the draft. Double-clicking
+  text still selects the word.
   The choice is kept across restarts and is also in **Settings → Pi → Enter adds
   and starts**, where it works with the button hidden. While the button is off, Enter only adds.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
@@ -1090,7 +1092,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. The chips under it and under the start prompt insert a placeholder at the cursor. |
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
-| Enter adds and starts | Off by default. **Enter** in the new-task editor also starts the task, like right-clicking **Add and start in Kitty**. |
+| Enter adds and starts | Off by default. **Enter** in the new-task editor also starts the task, like right-clicking **Add and start in Kitty** or double-clicking blank space in the editor. |
 | Duplicate open tasks | Off by default. If a running Pi has the task selected in any Kitty Pinote can find, **Start in Kitty** leaves that task and session alone and starts a copy in a new tab. The copy has the same text, pictures and tag, and the fields only you set: those without **Agent instructions**. PRs, Worktrees and all other fields are left out. **Test run** in the action editor and a Start in Kitty changed to run in the background never copy. Pi in other terminals is not detected, and a tab still starting may not be. On macOS, a task with the same ID open from another Pinote database also counts. Requires pi-note's Kitty tab support and, with an external backend, Pinote 0.77.0+. |
 | Prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | When | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |
