@@ -797,9 +797,10 @@ Raw HTML and remote images are not loaded, and links open externally only on exp
 
 ### Archive
 
+The Archive opens as a page over the task list; **Back to tasks** or Escape returns to it.
 Archived tasks are grouped by the day they were archived. A green check means completed and
 a red cross deleted; point at it for the full date. **Show details** opens the task's
-text, agent summary, cost, time and saved fields.
+text, agent summary, cost, time, Pi Child tasks and saved fields.
 
 The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
 Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
@@ -809,7 +810,7 @@ The gear, or **Settings → Actions → Archive**, chooses what each row shows a
 - **Title line**: status, tag and archive time by default, also task ID and body character count. The
   task text, **Show details** and **Duplicate task** are always there.
 - **Below the title**, only where the task has it: the first line of the agent summary by default, also
-  agent time, agent cost and any saved field. The choice does not depend on a field's **Show in task list**.
+  agent time, agent cost, Pi Child tasks and any saved field. The choice does not depend on a field's **Show in task list**.
 
 The search also reads what is shown: the whole agent summary and the values of shown fields. For a
 Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
@@ -817,6 +818,11 @@ Manager's agent, time runs from its start to its report, waiting included, and c
 known). A task completed by force keeps the agent's last question there. Listing the Archive never writes
 a summary; showing the details of a task with new work can. Electron keeps these choices in
 `electron/state.json`.
+
+**Pi Child tasks** shows how many Pi Child tasks the agent started and their estimated cost, for example
+`3 · ≈$0.030`. That cost is not part of the agent cost; `≥` means some had no complete price. It counts for the
+last task selected in that agent run. This needs pi-note 0.135.0+ and, with an external backend, Pinote 0.101.0+.
+Earlier work is not counted.
 
 ### Agent time, cost and summary
 

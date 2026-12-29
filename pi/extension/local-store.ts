@@ -123,6 +123,7 @@ function subtotal(prices: (number | null)[]) {
 type Subtotal = ReturnType<typeof subtotal>;
 /** Work on a task selected by a person: total settled agent time in ms, the starts of runs still going, and whether settled work still needs a summary. */
 export type TaskRun = { worked: number; running: number[]; finished: number | null; usd: number | null; partial: boolean; pending: boolean };
+export type ChildUsage = { count: number; usd: number | null; partial: boolean };
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
@@ -202,6 +203,9 @@ export class LocalStore {
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
       CREATE INDEX IF NOT EXISTS task_run ON task_runs(task_id);
+      CREATE TABLE IF NOT EXISTS task_children (
+        session TEXT NOT NULL, entry TEXT NOT NULL, task_id INTEGER NOT NULL, count INTEGER NOT NULL, usd REAL,
+        partial INTEGER NOT NULL, PRIMARY KEY(session,entry));
       CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
       CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);`);
   }
@@ -330,6 +334,28 @@ export class LocalStore {
       } finally { db.close(); }
     } catch { /* An unavailable or older local store must not block the task list. */ }
     return runs;
+  }
+
+  // The Pi Child tasks one agent run reported in a session entry. Reading the entry again adds nothing.
+  static recordChildren(database: string, task: number, session: string, { entry, count, usd, partial }: ChildUsage & { entry: string }) {
+    const store = LocalStore.open(database, true)!;
+    try {
+      store.write(() => store.db.prepare('INSERT OR IGNORE INTO task_children VALUES(?,?,?,?,?,?)')
+        .run(session, entry, task, count, usd, Number(partial)), true);
+    } finally { store.close(); }
+  }
+
+  /** The Pi Child tasks of every task that used any. Their price is in no agent price. */
+  static taskChildren(database: string): Record<string, ChildUsage> {
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return {};
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        return Object.fromEntries(db.prepare('SELECT task_id,SUM(count) AS count,SUM(usd) AS usd,MAX(partial) AS partial FROM task_children GROUP BY task_id').all()
+          .map(row => [String(row.task_id), { count: Number(row.count), usd: row.usd === null ? null : Number(row.usd), partial: !!row.partial }]));
+      } finally { db.close(); }
+    } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
   // A task's settled runs, marking those since its last summary and those cut off by a crash, and the texts a summary may have left on the task.

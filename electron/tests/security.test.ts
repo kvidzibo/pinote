@@ -699,12 +699,12 @@ test('an Archive layout keeps the required items and takes new items and fields 
   assert.ok(accepts(defaults));
   assert.deepEqual(normalizeArchiveLayout(), defaults);
   assert.ok(!([...defaults.title, ...defaults.below] as string[]).includes('restore'));
-  assert.deepEqual(defaults.hidden, ['task-id', 'more-lines', 'work-time', 'cost']);
+  assert.deepEqual(defaults.hidden, ['task-id', 'more-lines', 'work-time', 'cost', 'children']);
   // Items and fields it does not know yet join hidden, except the required ones; a removed field keeps its place.
   const saved: ArchiveLayout = { title: ['archived-at', 'task-text'], below: ['field:Gone', 'cost', 'summary'], hidden: ['summary'], styles: { 'task-tag': 'icon', 'field:Gone': 'text', 'field:Never': 'both' } };
   const layout = normalizeArchiveLayout(saved, ['field:PRs']);
   assert.deepEqual(layout, { title: ['archived-at', 'task-text', 'archive-state', 'task-id', 'more-lines', 'task-tag', 'details', 'duplicate'],
-    below: ['field:Gone', 'cost', 'summary', 'work-time', 'field:PRs'], hidden: ['summary', 'archive-state', 'task-id', 'more-lines', 'task-tag', 'work-time', 'field:PRs'],
+    below: ['field:Gone', 'cost', 'summary', 'work-time', 'children', 'field:PRs'], hidden: ['summary', 'archive-state', 'task-id', 'more-lines', 'task-tag', 'work-time', 'children', 'field:PRs'],
     styles: { 'task-tag': 'icon', 'field:Gone': 'text' } });
   assert.ok(accepts(layout)); assert.deepEqual(normalizeArchiveLayout(layout, ['field:PRs']), layout);
   assert.deepEqual(saved.hidden, ['summary'], 'the saved layout is not changed');
@@ -713,7 +713,7 @@ test('an Archive layout keeps the required items and takes new items and fields 
   assert.ok(!full.below.includes('field:Gone')); assert.ok(accepts(full));
   for (const invalid of [
     null, {}, { ...defaults, extra: [] }, { ...defaults, title: [...defaults.title, 'restore'] }, { ...defaults, title: ['task-text', 'task-text'] }, { ...defaults, title: ['summary'] },
-    { ...defaults, below: ['task-tag'] }, { ...defaults, below: ['field:'] }, { ...defaults, below: [...fields, 'field:More', 'summary', 'work-time', 'cost'] },
+    { ...defaults, below: ['task-tag'] }, { ...defaults, below: ['field:'] }, { ...defaults, below: [...fields, 'field:More', 'summary', 'work-time', 'cost', 'children'] },
     ...['task-text', 'details', 'duplicate', 'field:Unplaced'].map(id => ({ ...defaults, hidden: [id] })),
     { ...defaults, styles: { 'task-tag': 'large' } }, { ...defaults, styles: { summary: 'icon' } },
   ]) assert.ok(!accepts(invalid), JSON.stringify(invalid)?.slice(0, 200));

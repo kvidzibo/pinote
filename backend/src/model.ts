@@ -64,6 +64,8 @@ export class ReminderModel {
       // Settled work after these reports got no summary of its own, so no run is pending.
       const outdated = known && notes.filter(n => n.agent_report !== null && known.passed[String(n.id)] === n.agent_report).map(n => n.id);
       const workerTasks = known && notes.filter(n => known.workers.has(Number(n.id))).map(n => n.id);
+      const taskChildren = view === 'archive' ? LocalStore.taskChildren(this.paths.database) : {};
+      for (const id of Object.keys(taskChildren)) if (!notes.some(n => String(n.id) === id)) delete taskChildren[id];
       const workerTimes: Record<string, number> = {};
       if (view === 'archive' && store.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_finishes'"))
         for (const row of store.query(`SELECT n.id, e.occurred_at, f.finished FROM notes n JOIN events e ON e.note_id=n.id AND e.action='start'
@@ -80,7 +82,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...costs };
+      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

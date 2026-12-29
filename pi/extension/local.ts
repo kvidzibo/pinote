@@ -64,6 +64,17 @@ export function sessionCost(entries: SessionEntry[]): number | null {
   return recorded && Number.isFinite(total) ? total : null;
 }
 
+/** The Pi Child tasks reported since `from`, one item per report. Their price is not in the session's own usage. */
+export function childReports(entries: SessionEntry[], from: number) {
+  return entries.slice(from).flatMap(entry => {
+    const tasks = entry.type === 'custom' && entry.customType === 'pi-child-stats' && (entry.data as { tasks?: unknown } | undefined)?.tasks;
+    if (!Array.isArray(tasks) || !tasks.length) return [];
+    const prices = tasks.map(task => task?.cost).filter(cost => Number.isFinite(cost) && cost >= 0);
+    return [{ entry: entry.id, count: tasks.length, usd: prices.length ? prices.reduce((sum, cost) => sum + cost, 0) : null,
+      partial: prices.length < tasks.length || tasks.some(task => task?.partial === true) }];
+  });
+}
+
 export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   type Usage = Pick<Link, 'key' | 'database'> & { ctx: ExtensionContext; metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
