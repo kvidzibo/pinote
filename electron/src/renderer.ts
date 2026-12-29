@@ -130,9 +130,8 @@ function fitWindow(): void {
   // A row waiting with Undo keeps its place after its task has left the list.
   const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
-  const matchLines = Array.from(checklist.querySelectorAll<HTMLElement>('.task-match'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
-  const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, Math.min(rows(visible) + matchLines, Math.max(2, active.config.maxVisibleNotes) * 34) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
+  const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
@@ -328,7 +327,14 @@ function matchesAgent(task: Task): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
-function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
+// A search asks for each task several times per key. A refresh brings new objects; an edit in place drops its entry.
+const searchTexts = new WeakMap<Pick<Task, 'text' | 'tag'>, string>();
+function found(task: Pick<Task, 'text' | 'tag'>): boolean {
+  if (!findQuery) return true;
+  let text = searchTexts.get(task);
+  if (text === undefined) searchTexts.set(task, text = folded(task.text) + '\n' + folded(task.tag ?? ''));
+  return text.includes(findQuery);
+}
 function visible(task: Task): boolean { return listed(task) && found(task) && !tucked(task); }
 const chainOf = (id: number): Chain | undefined => active?.chains?.find(chain => chain.steps.some(step => step.some(task => task.id === id)));
 /** The first step with a task left to complete. */
@@ -677,7 +683,7 @@ const findField = el('div', undefined, 'find-field'), findInput = el('input'), f
 findField.setAttribute('role', 'search'); findInput.type = 'text'; findInput.placeholder = 'Find in tasks…'; findInput.setAttribute('aria-label', 'Find in tasks');
 findCount.setAttribute('role', 'status');
 { const image = el('img'); image.src = iconUrl('find'); image.alt = ''; findField.append(image, findInput, findCount, button('close', 'Close search', () => closeFind())); }
-findInput.addEventListener('input', () => { findQuery = findInput.value.trim().toLocaleLowerCase(); refilter(); });
+findInput.addEventListener('input', () => { findQuery = folded(findInput.value.trim()); refilter(); });
 findInput.addEventListener('keydown', event => {
   if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
   event.preventDefault(); checklist.querySelector<HTMLElement>('.task-title')?.focus();
@@ -1646,9 +1652,9 @@ function appendSlashCommand(content: HTMLElement, task: Task, preferences: TaskA
 
 /** The title with the search marked. When only the text below it matches, the matching line is shown under it. */
 function foundTitle(task: Task, search = true): HTMLElement {
-  const text = compactTitle(task.text), query = search ? folded(findQuery) : '', title = matched(text, query, 'task-title');
-  if (!query || findFolded(text, query) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery)) return title;
-  const line = task.text.split('\n').slice(1).find(line => line.toLocaleLowerCase().includes(findQuery));
+  const text = compactTitle(task.text), query = search ? findQuery : '', title = matched(text, query, 'task-title');
+  if (!query || findFolded(text, query) || folded(task.tag ?? '').includes(query)) return title;
+  const line = task.text.split('\n').slice(1).find(line => folded(line).includes(query));
   if (line) title.append(matched(line.trim(), query, 'task-match', true));
   return title;
 }
@@ -4074,7 +4080,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
         if (!textChanged && !tagChanged && wasRead && result.agentEvent !== undefined) state.read[id] = Math.max(state.read[id] ?? 0, result.agentEvent);
         const current = active?.notes.find(t => t.id === task.id);
         if (current && (current.updated_at === base || current.updated_at === revision)) {
-          current.updated_at = revision; current.text = savedText.replace(/\r\n/g, '\n').trim(); current.tag = tag;
+          current.updated_at = revision; current.text = savedText.replace(/\r\n/g, '\n').trim(); current.tag = tag; searchTexts.delete(current);
           if (!textChanged && !tagChanged) { current.agent_notes = Object.fromEntries(savedFields); current.agent_event_id = result.agentEvent ?? current.agent_event_id; }
           task = current;
         }
@@ -4348,10 +4354,11 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       labelled(button('clear', 'Clear selection (in-progress only)', () => { filterTags([]); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
     // While all tags are shown, Enter on a typed tag shows only that one. Otherwise it toggles, as a click does.
     for (const node of [search, list]) node.addEventListener('keydown', event => {
-      const typed = search.value.trim().toLocaleLowerCase();
+      const typed = search.value.trim();
       if (event.key !== 'Enter' || !typed) return;
       const rows = [...list.querySelectorAll<HTMLElement>('[data-tag]')];
-      const row = node === list ? rows.find(row => row === event.target) : rows.find(row => row.dataset.tag!.toLocaleLowerCase() === typed) ?? rows[0];
+      const named = matchingTag(active?.tags ?? [], typed)?.name;
+      const row = node === list ? rows.find(row => row === event.target) : rows.find(row => row.dataset.tag === named) ?? rows[0];
       if (!row) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (allTags(state.filters)) { filterTags([row.dataset.tag!]); draw(); } else row.click();
