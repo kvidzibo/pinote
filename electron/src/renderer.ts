@@ -153,8 +153,15 @@ function report(message: string, kind: NoticeKind = 'warning'): void {
     notice.append(button('done', 'I checked saved tasks; enable writes', async () => {
       if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
     }));
-  } else notice.append(button('close', 'Dismiss notice', () => { notice.hidden = true; fitWindow(); }));
+  } else notice.append(button('close', 'Dismiss notice', dismissNotice));
   fitWindow();
+}
+/** Hides an open notice, except the recovery warning, which waits for its own button. */
+function dismissNotice(): boolean {
+  if (notice.hidden || readonly && state.warning) return false;
+  dismissLaterNotice?.();
+  notice.hidden = true; fitWindow();
+  return true;
 }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 /** A main-process error without Electron's IPC prefix. */
@@ -2752,14 +2759,32 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   marked.delete(task.id);
   return true;
 }
+/** Keeps focus in a task's row while its state changes: the returned function brings it back to the redrawn row. */
+function holdRowFocus(id: number): () => void {
+  const focused = document.activeElement, row = rowNodes.get(id);
+  if (!row?.contains(focused)) return () => {};
+  // An action from the open bar returns to the control that opened the bar.
+  const source = taskActions?.task.id === id && focused?.closest('.task-actions') ? taskActions.source : focused;
+  const element = source?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement;
+  return () => {
+    if (closing || document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
+    // Start becomes Complete in the same place, and a finished row has only Undo.
+    const selectors = exiting.has(id) ? ['button'] : [`[data-row-element="${CSS.escape(element ?? '')}"]`, '[role="checkbox"]', '.task-title'];
+    for (const selector of selectors) {
+      rowNodes.get(id)?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      if (document.activeElement !== document.body) return;
+    }
+  };
+}
 async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
+  const restoreFocus = holdRowFocus(task.id);
   busyTasks.add(task.id); renderTasks();
   try {
     if (!await changeState(task, action)) return;
     await refresh();
     if (action === 'restore') showSaved(task.id);
-  } finally { busyTasks.delete(task.id); renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
+  } finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
 }
 function closeTaskActions(restoreFocus = true): void {
   const opened = taskActions;
@@ -5844,6 +5869,8 @@ document.addEventListener('keydown', e => {
   // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
   if (!nativeMenuOpen && !layers.length && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
+  // Focus stays in the row after Start, so a held Enter would go on to complete the task.
+  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row button')) { e.preventDefault(); return; }
   if (nativeMenuOpen || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
@@ -5851,8 +5878,8 @@ document.addEventListener('keydown', e => {
   if (taskActions) { closeTaskActions(); return; }
   if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
-  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
-  window.close();
+  if (dismissNotice()) return;
+  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
 });
 function dismissOutsideActions(event: Event): void {
   if (taskActions && !rowNodes.get(taskActions.task.id)?.contains(event.target as Node)) closeTaskActions(false);
