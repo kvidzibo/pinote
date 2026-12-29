@@ -92,9 +92,11 @@ Upgrading from older versions:
 Each row shows the task's first line as its title. **+N** counts the characters
 below the title, excluding leading and trailing whitespace. Counts of 1,000 or
 more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
-the exact number. Click a task's play icon to start it, then its checkmark to
-complete it. Click the text, or press **Enter** on it, to open the editor; a managed
-or agent-created task opens its review instead. Dragging selects and copies text,
+the exact number. Click a task's play icon to start it. It becomes an amber ring
+with a dot, which means only that the task is started. Point at the ring, or
+focus it with the keyboard, to see a checkmark; click it to complete the task.
+Click the text, or press **Enter** on it, to open the editor; a managed or
+agent-created task opens its review instead. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and

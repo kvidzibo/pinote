@@ -1517,7 +1517,25 @@ try {
     const completeTask=call('snapshot',{view:'active'}).notes.find(n=>n.id===completeId);
     call('transition',{id:completeId,revision:completeTask.updated_at,state:'active',action:'start'});
     const completeRow=page.locator(`[data-id="${completeId}"]`); await completeRow.waitFor();
-    await completeRow.locator('[data-row-element="done"]').click(); await completeRow.waitFor({state:'detached'});
+    // At rest the button shows a ring for "started"; its checkmark appears on hover or keyboard focus.
+    const complete=completeRow.locator('[data-row-element="done"]'), ring=()=>complete.locator('img').evaluate(n=>getComputedStyle(n).content.includes('task-started-symbolic.svg'));
+    await page.mouse.move(0,0); assert.equal(await ring(),true);
+    assert.equal(await complete.getAttribute('aria-checked'),'mixed'); assert.match(await complete.getAttribute('title'),/: Complete; right-click reset$/);
+    await complete.focus(); await page.keyboard.press('Shift+Tab'); assert.equal(await ring(),true);
+    await page.keyboard.press('Tab'); assert.ok(await complete.evaluate(n=>n===document.activeElement)); assert.equal(await ring(),false);
+    await complete.evaluate(n=>n.blur()); assert.equal(await ring(),true);
+    await complete.hover(); assert.equal(await ring(),false);
+    await complete.click(); await completeRow.waitFor({state:'detached'});
+    // A task completed elsewhere leaves with a checkmark, not the ring.
+    const elsewhere=call('add',{text:'Complete elsewhere',tag:null}).id, revision=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===elsewhere).updated_at;
+    call('transition',{id:elsewhere,revision:revision(),state:'active',action:'start'});
+    await page.locator(`[data-id="${elsewhere}"] .in-progress-check`).first().waitFor(); await page.mouse.move(0,0);
+    const leaving=page.waitForFunction(id=>{
+      const button=document.querySelector(`[data-id="${id}"] [data-row-element="done"][aria-checked="true"]`);
+      return button && getComputedStyle(button.querySelector('img')).content;
+    },elsewhere);
+    call('transition',{id:elsewhere,revision:revision(),state:'in_progress',action:'done'});
+    assert.doesNotMatch(await (await leaving).jsonValue(),/task-started-symbolic/);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===completeId).state,'done');
     await action('start').click({button:'right'});
     assert.ok(await row.evaluate(n=>n.classList.contains('marked')));
