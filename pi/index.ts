@@ -12,7 +12,7 @@ import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } fro
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
-import { endsWithAddition, withoutAppended } from './task-additions.ts';
+import { withoutAppended } from './task-additions.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
@@ -444,7 +444,7 @@ export default function pinote(pi: ExtensionAPI): void {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
             if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
             const text = launchDescription(task.text);
-            command = endsWithAddition(text, settings.taskAdditions) ? undefined : launchCommand(pi, text, settings.commandPrefix);
+            command = launchCommand(pi, text, settings.commandPrefix);
             // Selecting hides only a command that will run.
             matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, withoutAppended(text, settings.taskAdditions, settings.commandPrefix));
             if (matched) command = undefined;

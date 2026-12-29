@@ -288,7 +288,8 @@ task. Text already there is not repeated; if you remove it, the next prompt adds
 it again. `prepend` is one line, placed at the start of the title after a heading
 marker. `append` goes at the end, before a last-line command (when enabled) and
 CLI-appended previews. A task that is only a last-line command gets no additions
-in the session that runs it. Added text never runs as a command, and autostart ignores it when matching endings.
+in the session that runs it. Neither `prepend` nor the last line of `append` can start with `commandPrefix`.
+Autostart ignores appended text while the title still matches.
 If the text cannot be saved (backends before 0.105.0 cannot save it), only the agent
 gets it, above the task text. Results are logged to `~/.local/state/pinote/pi.log`, without task text.
 

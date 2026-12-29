@@ -58,7 +58,12 @@ export function parseTaskAdditions(root: Record<string, unknown>): TaskAdditions
     if (typeof text !== "string" || [...text].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(text))
       throw new Error("taskAdditions text in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
   if ((prepend as string).trim().includes("\n")) throw new Error("taskAdditions.prepend in pi-note.json must be one line.");
-  return { endings: parseEndings(endings, "taskAdditions.endings"), prepend: (prepend as string).trim(), append: (append as string).trim() };
+  const additions = { endings: parseEndings(endings, "taskAdditions.endings"), prepend: (prepend as string).trim(), append: (append as string).trim() };
+  // Saved in the task, it would run as its last-line command on the next start.
+  const commandPrefix = typeof root.commandPrefix === "string" && root.commandPrefix || "/";
+  if ([additions.prepend, additions.append.slice(additions.append.lastIndexOf("\n") + 1)].some(line => line.startsWith(commandPrefix)))
+    throw new Error("taskAdditions text in pi-note.json cannot be a command: prepend and the last line of append must not start with commandPrefix.");
+  return additions;
 }
 /** When a launch starts a turn instead of inserting a draft. */
 export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "any-line-ends-with", "never"] as const;

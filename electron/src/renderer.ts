@@ -1295,6 +1295,7 @@ function configurePi(modal: Pane): void {
   const sharedProblem = () => !validKittyStartPrompt(alertPrompt.value) ? 'Not saved: the alert prompt takes at most 4000 characters, without control characters.'
     : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
     : !validKittyStartPrompt(prepend.value) || !validKittyStartPrompt(append.value) ? 'Not saved: text to add takes at most 4000 characters, without control characters.'
+    : settings && commandPrefix.value && [prepend.value.trim(), append.value.trim().split('\n').at(-1)!].some(line => line.startsWith(commandPrefix.value)) ? 'Not saved: Prepend and the last line of Append can’t start with the command prefix.'
     : settings && !validKittyEndings(readEndings(addEndings)) ? 'Not saved: enter 1 to 100 title endings, each up to 100 characters.'
     : settings && !validKittyEndings(readEndings()) ? 'Not saved: enter 1 to 100 endings, each up to 100 characters.'
     : settings && !validKittyCommandPrefix(commandPrefix.value) ? 'Not saved: the command prefix needs 1 to 10 punctuation symbols, without spaces.'

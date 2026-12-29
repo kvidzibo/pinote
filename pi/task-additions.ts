@@ -32,9 +32,3 @@ export function withoutAppended(description: string, { endings, append }: TaskAd
   if (description.endsWith(added)) return description.slice(0, -added.length);
   return commandPrefix && description.startsWith(commandPrefix, last + 1) && description.slice(0, last).endsWith(added) ? description.slice(0, last - added.length) + description.slice(last) : description;
 }
-
-/** Whether the last line is configured text rather than a command the user wrote, even if the title or endings changed since. */
-export function endsWithAddition(description: string, { prepend, append }: TaskAdditions): boolean {
-  const lastLine = (value: string) => value.slice(value.lastIndexOf('\n') + 1), last = lastLine(description);
-  return !!append && last === lastLine(append) || !!prepend && last.startsWith(prepend);
-}

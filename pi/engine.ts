@@ -562,10 +562,15 @@ async function selectedWithAdditions(state: State, signal: AbortSignal): Promise
   const { value } = readConfigDocument(), additions = parseTaskAdditions(value);
   // Not parseAutostart: invalid autostart settings must not hide the task.
   const { commandOnStart, commandPrefix = '/' } = value;
-  const add = (text: string, parts = additions) => addToTask(text, parts, commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined);
+  let lastLine = commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined;
+  const add = (text: string, parts = additions) => addToTask(text, parts, lastLine);
   let task = await selected(state, signal);
-  // A task that is only the command this session ran: additions would change the command.
-  if (task && state.launchCommandHash === launchCommandHash(task) && !launchDescription(task.text).includes('\n')) return task;
+  if (task && state.launchCommandHash === launchCommandHash(task)) {
+    // The command this session ran stays last, whatever the settings now. Additions would change a task that is only the command.
+    const description = launchDescription(task.text), last = description.lastIndexOf('\n');
+    if (last < 0) return task;
+    lastLine = description.slice(last + 1);
+  }
   // Twice: an edit made meanwhile is kept and gets the additions too.
   for (let attempt = 1; task && attempt <= 2; attempt++) {
     const text = add(task.text);
