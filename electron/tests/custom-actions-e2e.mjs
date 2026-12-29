@@ -901,7 +901,20 @@ try {
       .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
     assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
       [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
-    await page.locator('.resume-all').waitFor({state:'hidden'});
+    await page.locator('.resume-all').waitFor({state:'detached'});
+    // A Pi that opens the session while the folder is picked keeps it: no second copy.
+    await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);
+    await writeFile(kittyLog,'');
+    await page.locator(`.task-row[data-id="${noFolder.id}"] .lost-session`).click();
+    await until(()=>app.evaluate(()=>!!globalThis.pickFolder),'The folder is asked for');
+    const opened = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
+    opened.exec('PRAGMA busy_timeout=2000');
+    opened.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,3)').run(single.id,noFolder.session,iconFile,process.pid);
+    opened.close();
+    await page.locator(`.task-row[data-id="${noFolder.id}"]`).getByRole('button',{name:`Pi session still open without task ${noFolder.id} — resume in Kitty…`,exact:true}).waitFor();
+    await app.evaluate(()=>globalThis.pickFolder());
+    await page.locator('#notice').getByText(`Task #${noFolder.id} not resumed: its session was opened meanwhile`,{exact:true}).waitFor();
+    assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
   }
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
     await window.pinote.actionFolder(id);
