@@ -166,7 +166,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     return nodes;
   }
   function draw(): void {
-    const text = failed && !usage ? 'Claude usage: unavailable' : usageSummary(usage);
+    const text = failed ? 'Claude usage: unavailable' : usageSummary(usage);
     control.title = text; control.setAttribute('aria-label', text); control.replaceChildren(gauge(usage));
     if (!shown?.isOpen()) { shown = null; return; }
     const top = body.scrollTop, focused = document.activeElement instanceof HTMLElement && body.contains(document.activeElement) ? document.activeElement.dataset.task : undefined;

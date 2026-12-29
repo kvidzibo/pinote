@@ -32,7 +32,7 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   assert.equal(usage.five!.used, 30); assert.equal(usage.seven, null, 'An ended window is not a reading');
   assert.equal(Math.round(usage.five!.forecast!.pace), 20, 'A third of the tokens, so 10%, fell in the last half hour');
   assert.deepEqual(usage.agents, [{ task, title: 'Fix login', state: 'idle', model: 'claude-opus-5-6', context: 50, share: 75 }], 'A child counts for its session');
-  assert.deepEqual([usage.week!.hits, usage.week!.tags, usage.week!.untracked], [1, [{ name: 'app', share: 25 }], 75]);
+  assert.deepEqual([usage.week!.hits, usage.week!.tags, usage.week!.untracked], [1, [], 100], 'Only work during a run counts for a tag');
 
   appendFileSync(log, reply('m3', MINUTE, 100).slice(0, -1));
   assert.equal(claudeUsage(paths, now).agents[0].share, 75, 'An unfinished line waits');
@@ -43,6 +43,10 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   appendFileSync(file, piReply('p3', 2 * MINUTE, 100, 'anthropic'));
   const later = claudeUsage(paths, now);
   assert.deepEqual([later.agents[0].share, later.week!.tags, later.week!.untracked], [175 / 3, [{ name: 'app', share: 15 }], 85]);
+  // Another configuration may be another account. Without Claude's files, Pi's own replies are all there is.
+  process.env.CLAUDE_CONFIG_DIR = join(root, 'none');
+  const other = claudeUsage(paths, now);
+  assert.deepEqual([other.week!.hits, Math.round(other.week!.untracked), other.agents[0].share], [0, 57, 100]);
 });
 
 test('A forecast follows the recent pace and says when a limit runs out', () => {

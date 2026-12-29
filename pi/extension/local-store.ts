@@ -337,22 +337,21 @@ export class LocalStore {
     finally { db.close(); }
   }
 
-  /** The sessions a running Pi has open, and the tasks each session worked on since then. */
+  /** The sessions a running Pi has open, and the runs on ordinary tasks in each session since then. */
   static sessionTasks(database: string, since: number) {
     const open: { session: string; task: number | null; working: boolean }[] = [];
-    const runs = new Map<string, { task: number; started: number; finished: number }[]>(), latest = new Map<string, number>();
+    const runs = new Map<string, { task: number; started: number; finished: number }[]>();
     const path = LocalStore.path(database, false);
-    if (!path) return { open, runs, latest };
+    if (!path) return { open, runs };
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
     try {
       const has = db.prepare('SELECT 1 FROM sqlite_master WHERE name=?');
-      if (!has.get('task_sessions') || !has.get('task_runs')) return { open, runs, latest };
+      if (!has.get('task_sessions') || !has.get('task_runs')) return { open, runs };
       const sessions = new Map<string, string>(), seen = new Set<string>();
       // The selected task comes before others the session still has open.
       for (const row of db.prepare('SELECT * FROM task_sessions ORDER BY open=1 DESC,used DESC').all()) {
         const session = String(row.session), file = String(row.file);
         sessions.set(file, session);
-        if (!latest.has(session)) latest.set(session, Number(row.task_id));
         if (!row.open || seen.has(session) || dead(Number(row.pid), row.identity)) continue;
         seen.add(session);
         open.push({ session, task: row.open === 1 ? Number(row.task_id) : null,
@@ -362,7 +361,7 @@ export class LocalStore {
         const session = sessions.get(String(row.file));
         if (session) runs.set(session, [...runs.get(session) ?? [], { task: Number(row.task_id), started: Number(row.started), finished: row.finished === null ? Infinity : Number(row.finished) }]);
       }
-      return { open, runs, latest };
+      return { open, runs };
     } finally { db.close(); }
   }
 

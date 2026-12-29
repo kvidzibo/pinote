@@ -113,13 +113,14 @@ function openCache(paths: Paths): DatabaseSync {
       CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS claude (id TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS pi (id TEXT PRIMARY KEY, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;`);
+      CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS source (roots TEXT NOT NULL);`);
     return db;
   } catch (error) { db.close(); throw error; }
 }
 
 function scan(db: DatabaseSync, now: number): void {
-  const started = Date.now(), agent = getAgentDir(), since = now - WEEK - HOUR;
+  const started = Date.now(), agent = getAgentDir(), logs = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'), since = now - WEEK - HOUR;
   const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO pi VALUES(?,?,?,?,?,?,?,?,?,?)');
   const refused = db.prepare('INSERT OR IGNORE INTO refused VALUES(?,?,?)');
   const claudeLine = (line: Buffer) => {
@@ -147,11 +148,17 @@ function scan(db: DatabaseSync, now: number): void {
         Number(source.provider === 'claude-bridge'));
     };
   };
+  // Another Claude or Pi configuration can be another account: start over.
+  const roots = JSON.stringify([logs, agent]);
+  if (db.prepare('SELECT roots FROM source').get()?.roots !== roots) {
+    db.exec('BEGIN IMMEDIATE; DELETE FROM files; DELETE FROM claude; DELETE FROM pi; DELETE FROM refused; DELETE FROM source;');
+    db.prepare('INSERT INTO source VALUES(?)').run(roots); db.exec('COMMIT');
+  }
   const known = new Map(db.prepare('SELECT path,size FROM files').all().map(row => [String(row.path), Number(row.size)]));
   const save = db.prepare('INSERT OR REPLACE INTO files VALUES(?,?)');
   const current = new Set<string>();
   let files = 0, bytes = 0, failed = 0;
-  for (const [root, marks, reader] of [[join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'), [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark], piLine], [children, [usageMark], piLine]] as const) {
+  for (const [root, marks, reader] of [[logs, [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark], piLine], [children, [usageMark], piLine]] as const) {
     let names: string[];
     try { names = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.jsonl')); } catch { continue; }
     // Pi names start with the time: an original is read before its forks.
@@ -190,15 +197,18 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
     const pi = db.prepare('SELECT session,child,at,model,weight,context,read,input,logged FROM pi WHERE at<=? ORDER BY at').all(now) as { session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
     const refused = (kind: string) => db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
     const hits = refused('five_hour');
-    // Pi can also use Claude without Claude's own session files.
-    const all = [...claude, ...pi.filter(use => !use.logged)].sort((a, b) => a.at - b.at);
+    // Pi can also use Claude without Claude's own session files, and those can be gone.
+    const lastLogged = claude.at(-1)?.at ?? -Infinity, all = [...claude, ...pi.filter(use => !use.logged || use.at > lastLogged + MINUTE)].sort((a, b) => a.at - b.at);
     const five = limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [RECENT], hits);
     const seven = limit(reading('7d', WEEK, now), WEEK, now, all, [DAY, 2 * DAY], refused('seven_day'));
 
-    const { open, runs, latest } = LocalStore.sessionTasks(paths.database, now - WEEK);
+    const { open, runs } = LocalStore.sessionTasks(paths.database, now - WEEK);
     const store = new Store(paths.database, { timeout: 0.1 });
-    let notes: Map<number, any>;
-    try { notes = new Map(store.query('SELECT id,text,tag,agent_status FROM notes').map(row => [Number(row.id), row])); } finally { store.close(); }
+    let notes: Map<number, any>, assigned: Map<string, number>;
+    try {
+      notes = new Map(store.query('SELECT id,text,tag,agent_status FROM notes').map(row => [Number(row.id), row]));
+      assigned = new Map(store.query('SELECT note_id,pi_session_id FROM agent_dispatches WHERE pi_session_id IS NOT NULL').map(row => [String(row.pi_session_id), Number(row.note_id)]));
+    } finally { store.close(); }
 
     const recent = new Map<string, number>(), last = new Map<string, typeof pi[number]>();
     for (const use of pi) {
@@ -222,8 +232,8 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
     for (const use of week) { add(models, use.model, use.weight); hours[new Date(use.at).getHours()] += use.weight; }
     let untagged = 0, tracked = 0;
     for (const use of piWeek) {
-      // Only an assigned agent's session has no runs of its own: it has one task throughout.
-      const own = runs.get(use.session), task = own ? own.filter(run => run.started <= use.at && use.at <= run.finished).at(-1)?.task : latest.get(use.session), note = task === undefined ? undefined : notes.get(task);
+      // An assigned agent has one task throughout; other sessions count for a task only while they worked on it.
+      const task = assigned.get(use.session) ?? runs.get(use.session)?.filter(run => run.started <= use.at && use.at <= run.finished).at(-1)?.task, note = task === undefined ? undefined : notes.get(task);
       if (!note) continue;
       tracked += use.weight;
       if (note.tag === null) untagged += use.weight; else add(tags, note.tag, use.weight);
