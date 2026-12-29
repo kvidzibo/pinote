@@ -337,12 +337,13 @@ export class LocalStore {
     return runs;
   }
 
-  // The Pi Child tasks one agent run reported. A repeated report replaces its earlier one.
+  // The Pi Child tasks one agent run reported. A repeated report replaces its earlier one, unless a late retry has a less complete price.
   static recordChildren(database: string, task: number, run: string, children: ChildReport[]) {
     const store = LocalStore.open(database, true)!;
     try {
       store.write(() => {
-        const save = store.db.prepare('INSERT OR REPLACE INTO task_children VALUES(?,?,?,?,?)');
+        const save = store.db.prepare(`INSERT INTO task_children VALUES(?,?,?,?,?)
+          ON CONFLICT(run,child) DO UPDATE SET usd=excluded.usd,partial=excluded.partial WHERE excluded.partial<=task_children.partial`);
         for (const { child, usd, partial } of children) save.run(run, child, task, usd, Number(partial));
       }, true);
     } finally { store.close(); }

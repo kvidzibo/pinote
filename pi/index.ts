@@ -531,6 +531,12 @@ export default function pinote(pi: ExtensionAPI): void {
     const stopped = session?.stop(event.reason);
     await ui?.release(); await stopped;
   });
+  // Registered after the worker's own handler, which ends its assignment on manual input. Pi Child reports only
+  // when the whole run settles, so a run taken over halfway is not counted: part of it is private.
+  pi.on('input', () => {
+    const task = children?.task;
+    if (running && task !== undefined && session?.view?.state.dispatchedId === task && !local.works(task)) children!.task = undefined;
+  });
   pi.on('agent_start', (_event, ctx) => {
     turnStarted = true; watcherDispatchPending = false;
     if (opened) trackTask(ctx, opened, true);

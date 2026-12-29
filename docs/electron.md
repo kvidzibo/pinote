@@ -821,7 +821,7 @@ a summary; showing the details of a task with new work can. Electron keeps these
 
 **Pi Child tasks** shows how many Pi Child tasks the agent started and their estimated cost, for example
 `3 · ≈$0.030`. That cost is not part of the agent cost; `≥` means some had no complete price. It counts for the
-last task selected in that agent run. This needs pi-note 0.135.0+ and, with an external backend, Pinote 0.101.0+.
+last task selected in that agent run; an assigned agent's run you take over by hand is not counted. This needs pi-note 0.135.0+ and, with an external backend, Pinote 0.101.0+.
 Earlier work is not counted.
 
 ### Agent time, cost and summary

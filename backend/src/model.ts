@@ -65,7 +65,8 @@ export class ReminderModel {
       const outdated = known && notes.filter(n => n.agent_report !== null && known.passed[String(n.id)] === n.agent_report).map(n => n.id);
       const workerTasks = known && notes.filter(n => known.workers.has(Number(n.id))).map(n => n.id);
       const taskChildren = view === 'archive' ? LocalStore.taskChildren(this.paths.database) : {};
-      for (const id of Object.keys(taskChildren)) if (!notes.some(n => String(n.id) === id)) delete taskChildren[id];
+      const listed = new Set(notes.map(n => String(n.id)));
+      for (const id of Object.keys(taskChildren)) if (!listed.has(id)) delete taskChildren[id];
       const workerTimes: Record<string, number> = {};
       if (view === 'archive' && store.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_finishes'"))
         for (const row of store.query(`SELECT n.id, e.occurred_at, f.finished FROM notes n JOIN events e ON e.note_id=n.id AND e.action='start'
