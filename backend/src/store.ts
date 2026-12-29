@@ -392,7 +392,11 @@ export class Store {
   /** Puts the task about to be created in the step after the latest one holding a listed task. */
   private planAfter(after:Id[]):(created:Id)=>Id {
     this.rejectRepeated(after);
-    const links=after.map(id=>{ this.get(id); return this.row('SELECT chain_id FROM chain_tasks WHERE note_id=?',id)?.chain_id as Id|undefined; });
+    const links=after.map(id=>{
+      const {state}=this.get(id), chain=this.row('SELECT chain_id FROM chain_tasks WHERE note_id=?',id)?.chain_id as Id|undefined;
+      if(chain===undefined&&state==='done') throw new NoteError(`Note ${id} is already done, so there is nothing to wait for; add the task without --after ${id}.`);
+      return chain;
+    });
     const linked=links.findIndex(chain=>chain!==undefined), chain=links[linked];
     if(chain===undefined) return this.planChain([after,[null]]);
     const other=links.findIndex(link=>link!==chain);
@@ -750,9 +754,13 @@ export class Store {
     return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='follow_up_requests'")
       && !!this.row('SELECT 1 FROM follow_up_requests WHERE request_id=?',id);
   }
+  /** The saved spelling of a tag, or the given one if no saved tag matches. */
+  saved_tag(tag:string):string {
+    const tags=this.tags(); return tags.includes(tag)?tag:tags.find(n=>caseFold(n)===caseFold(tag))??tag;
+  }
   /** Open notes by ID, tag and title, narrowed to the saved tag that a new note would get. */
   open_notes(tag:string|null):{id:Id;tag:string|null;title:string}[] {
-    if(tag!==null) { const tags=this.tags(); if(!tags.includes(tag)) tag=tags.find(n=>caseFold(n)===caseFold(tag!))??tag; }
+    if(tag!==null) tag=this.saved_tag(tag);
     return this.query(`SELECT id,tag,${titleSQL('text')} AS title FROM notes WHERE state IN ('active','in_progress','scheduled')`+(tag===null?'':' AND tag=?')+' ORDER BY id',...(tag===null?[]:[tag]))
       .map(({id,tag,title})=>({id,tag,title:shortTitle(title)}));
   }
