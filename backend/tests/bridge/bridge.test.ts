@@ -449,8 +449,15 @@ test('work cut off by a crash keeps its time, marks the cost partial and can be 
   writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\necho 'Interrupted after finding the cause.'\n", { mode: 0o700 });
   assert.deepEqual((await respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths)).result, { changed: true });
   assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')).conversation,
-    [{ from: 'person', text: 'Please fix it' }, { from: 'agent', text: 'Found the cause', interrupted: true }]);
+    [{ from: 'person', text: 'Please fix it', interrupted: true }, { from: 'agent', text: 'Found the cause', interrupted: true }]);
   assert.equal(store.get(id).agent_report, 'Interrupted after finding the cause.');
+
+  // Opening the session again settles the end, so work without a task never joins it.
+  const again = join(root, 'again.jsonl');
+  writeFileSync(again, entry(1000, 'message', { role: 'user', content: 'Go on' }) + entry(4000, 'message', says('Halfway', 'toolUse')) + entry(70_000, 'message', says('Private', 'stop')));
+  LocalStore.recordRun(paths.database, { ...run, id: 'again', file: again, started: 1000 }); crash('again');
+  LocalStore.endInterrupted(paths.database, again, 60_000);
+  assert.deepEqual((await work())[String(id)], { worked: 5000, running: [], finished: 4000, usd: null, partial: true, pending: true });
 
   // Without its session file the end is unknown, but the rest is still not the whole cost.
   LocalStore.recordRun(paths.database, { ...run, id: 'lost', task: Number(other), file: join(root, 'missing.jsonl'), started: 1000 }); crash('lost');

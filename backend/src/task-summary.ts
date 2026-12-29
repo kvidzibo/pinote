@@ -20,7 +20,7 @@ Reply in Markdown with nothing but these parts:
 Report only what the conversation says. Never claim, infer or suggest a check that it does not mention.`;
 const INTERRUPTED = `
 
-Messages marked interrupted are progress from a run that was cut off by a crash. Unless later messages finish that work, say that it was interrupted and how far it got.`;
+Messages marked interrupted are from a run that was cut off by a crash: requests it did not finish, and its progress. Unless later messages finish that work, say that it was interrupted and how far it got.`;
 
 type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
 type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
@@ -37,11 +37,10 @@ async function conversation(runs: Run[]): Promise<Message[]> {
         const run = message && spans.find(run => at >= run.started && at <= run.finished);
         if (!run || message.role !== 'user' && message.role !== 'assistant') continue;
         // An agent message that goes on to call tools is progress, not a reply. An interrupted run may have nothing else.
-        const progress = message.role === 'assistant' && message.stopReason !== 'stop';
-        if (progress && !run.interrupted) continue;
+        if (message.role === 'assistant' && message.stopReason !== 'stop' && !run.interrupted) continue;
         const text = (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
           ? message.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join('\n') : '').trim();
-        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text, ...(progress ? { interrupted: true } : {}) } });
+        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text, ...(run.interrupted ? { interrupted: true } : {}) } });
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
