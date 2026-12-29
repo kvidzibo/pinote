@@ -21,12 +21,12 @@ function commandPrefix() {
   return '/';
 }
 /** Links the CLI adds after the text. Pi parses the Markdown for this; its parser is no backend dependency. */
-const previews = /(?:\n\n!\[[^\[\]\\\n]+\]\(pinote:sha256-[0-9a-f]{64} "pinote:preview"\))+$/;
+const previews = /(?:\n\n!\[[^\[\]\\\n]+\]\(pinote:sha256-[0-9a-f]{64} "pinote:preview"\)|\n(?:`{3,}|~{3,})\n\n!\[[^\[\]\\\n]+\]\(pinote:sha256-[0-9a-f]{64} "pinote:preview:fence"\))+$/;
 /** The command on a task's last line, as Pi's launchCommand reads it. */
 function lastLineCommand(text: string, prefix: string) {
   const body = text.replace(previews, ''), line = body.slice(body.lastIndexOf('\n') + 1);
   if (!line.startsWith(prefix) || line.length > 4000 || /[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) return;
-  const [, command, args = ''] = /^((?:skill:)?[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127})(?:\s+(.*))?$/u.exec(line.slice(prefix.length)) ?? [];
+  const [, command, args = ''] = /^((?:skill:)?[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127})(?: (.*))?$/u.exec(line.slice(prefix.length)) ?? [];
   return command === undefined ? undefined : { command, args: args.trim() };
 }
 
@@ -53,17 +53,20 @@ export function commandHistory(store: Store, database: string): CommandHistory {
 
   const prefix = commandPrefix(), launches = LocalStore.launches(database), estimates = [];
   // Work an agent resumes after feedback starts from in_progress.
-  for (const event of store.query(`SELECT e.note_id,e.occurred_at,e.tag,t.value AS text FROM events e JOIN text_versions t ON t.id=e.text_id
-    WHERE e.action='start' AND e.previous_state IS NOT 'in_progress' ORDER BY e.id`)) {
+  const starts = store.query(`SELECT e.note_id,e.occurred_at,e.tag,t.value AS text FROM events e JOIN text_versions t ON t.id=e.text_id
+    WHERE e.action='start' AND e.previous_state IS NOT 'in_progress' ORDER BY e.id`), latest = new Map(starts.map(event => [Number(event.note_id), event]));
+  for (const event of starts) {
     const task = Number(event.note_id), started = Date.parse(event.occurred_at), found = lastLineCommand(event.text, prefix);
     if (!found || Number.isNaN(started) || since !== null && started >= since) continue;
-    // A launched agent starts its task within two minutes, and no command is sent.
-    if (launches.some(launch => launch.task === task && Math.abs(launch.started - started) < 120_000)) continue;
+    // An assigned agent gets no command. It starts its task within two minutes of its launch, or without one when run by hand.
+    if (launches.some(launch => launch.task === task && started >= launch.started && started - launch.started < 120_000)) continue;
+    if (latest.get(task) === event && ['working', 'needs_input', 'complete'].includes(notes.get(task)?.agent_status)) continue;
     estimates.push({ task, tag: event.tag as string | null, started, ...found });
   }
   // The first recorded command starts a moment after its task does: that start is not another run.
-  for (const run of recorded) {
-    const own = estimates.findLastIndex(start => start.task === run.task && start.started <= run.started);
+  const first = new Map([...recorded].sort((a, b) => b.started - a.started).map(run => [run.task, run]));
+  for (const run of first.values()) {
+    const own = estimates.map(start => start.task === run.task && start.started <= run.started).lastIndexOf(true);
     if (own >= 0 && run.started - estimates[own].started < 300_000 && estimates[own].command === run.command && estimates[own].args === run.args) estimates.splice(own, 1);
   }
   for (const { task, tag, ...start } of estimates) add(task, tag, { ...start, kind: 'estimated', usd: null });
