@@ -65,7 +65,7 @@ try {
   const held = () => until(() => app.evaluate(() => globalThis.__gate.held.length === 1), 'The held write was dispatched');
   const release = () => app.evaluate(() => { globalThis.__gate.hold.clear(); for (const resume of globalThis.__gate.held.splice(0)) resume(); });
   const writeSettings = async change => { const value = await saved(); change(value); await writeFile(settingsFile, `${JSON.stringify(value,null,2)}\n`); };
-  const stale = /changed while settings were open/;
+  const stale = /Not saved: pi-note.json changed elsewhere/;
   const load = () => page.evaluate(() => window.pinote.loadState());
   const settings = page.getByRole('dialog',{name:'Settings',exact:true}), discard = page.getByRole('dialog',{name:'Discard changes?',exact:true});
   const openTab = async id => {
@@ -139,19 +139,16 @@ try {
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
   await fieldList.getByRole('button',{name:'Worktrees: unique list, preset, not added',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
-  // A row that returns below the selected field joins the order: the field above it can move down.
+  // A preset removed again returns to the suggestions, which have no place in the order.
   await fieldList.getByRole('button',{name:/^PRs:/}).click();
   await fields.getByRole('button',{name:'Add field PRs',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The second preset autosaves');
   await removeField('PRs');
   await fieldList.getByRole('button',{name:/^PRs: .*preset, not added$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
-    const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
-    return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Reorder ${chosen}"]`).disabled];
-  }), [['Worktrees','PRs'], 'Worktrees', false], 'A field above the returned preset can move down');
-  await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowDown');
-  assert.deepEqual(await fields.evaluate(pane => [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field).slice(-2)), ['PRs','Worktrees']);
-  await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowUp');
+    const names = (selector) => [...pane.querySelectorAll(selector)].map(row => row.dataset.field);
+    return [names('.action-setting [data-field]').at(-1), names('[aria-label="Suggested, not added"] [data-field]'), pane.querySelector('button[aria-label="Reorder PRs"]')];
+  }), ['Links', ['Worktrees','PRs'], null]);
   // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   await fieldList.getByRole('button',{name:/^Notes:/}).click();
   await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');
@@ -163,7 +160,11 @@ try {
   await fields.getByText(stale).waitFor({timeout:5000});
   assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field is kept');
   assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext');
-  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Discard changes',exact:true}).click();
+  await fields.getByRole('button',{name:'Reload and keep my edit',exact:true}).click();
+  await until(async () => (await saved()).footer.fields[0].label === 'Notes typed more ext again', 'The kept edit autosaves');
+  assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field survives the kept edit');
+  await page.waitForFunction(() => !document.querySelector('#settings-tab-fields').classList.contains('unsaved'));
+  await page.keyboard.press('Escape');
   await settings.waitFor({state:'detached'});
 
   // Templates, Autosave on.

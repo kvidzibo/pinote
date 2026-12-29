@@ -478,7 +478,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
   .manage-tags .tag-list { max-height: 104px; overflow: auto; }
   .watchers > .tag-layout { padding-right: 2px; }
 }
-.watcher-editor { display: flex; flex-direction: column; gap: 8px; }
+.watcher-editor { display: flex; flex-direction: column; gap: 8px; margin: 0; border: 0; padding: 0; }
 .watcher-path { user-select: text; }
 .watcher-problem { color: #e5b567; }
 .watcher-events { display: flex; flex-wrap: wrap; gap: 6px 14px; }
@@ -761,6 +761,8 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
   .review-page header, .review-page .controls { padding-block: 1px; }
 }
 .fields .tag-choice .field-kind { margin-left: auto; color: #b6bfce; font-size: 11px; white-space: nowrap; }
+.field-suggestions { margin-top: 6px; border-top: 1px solid #414b5b; padding-top: 6px; }
+.field-suggestions > p { margin: 0 0 4px; }
 .fields textarea { width: 100%; resize: vertical; }
 .fields .watcher-editor { display: flex; flex-direction: column; gap: 8px; }
 .start-priority .action-setting { grid-template-columns: 28px minmax(0, 1fr); }
@@ -918,6 +920,7 @@ input.switch:focus-visible { outline-offset: 2px; }
 .data-value span { white-space: nowrap; }
 .panel .backup-keep input { width: 5em; padding: 4px; }
 .backup-keep:has(:disabled) { opacity: .5; }
+.panel .backup-keep input[aria-invalid="true"] { border-color: #e0707a; }
 .backup-list { overflow: auto; white-space: pre-wrap; user-select: text; }
 /* Archive and Later cover the task list. */
 body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }

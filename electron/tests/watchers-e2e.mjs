@@ -238,7 +238,7 @@ try {
   await dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true}).uncheck();
   await writeFile(settingsFile,`${await readFile(settingsFile,'utf8')}\n`);
   await save.click();
-  await status.getByText('Pi-note configuration changed while settings were open. Reopen settings before saving.',{exact:true}).waitFor();
+  await status.getByText('Not saved: pi-note.json changed elsewhere.',{exact:true}).waitFor();
 
   // Kitty: Pi's one-task-per-tab and completion keys, saved without touching the rest of the shared file.
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
@@ -337,7 +337,7 @@ try {
   // A change made elsewhere is not adopted: after a tab that read it saves, the older draft is still refused.
   await removed.check();
   await writeFile(settingsFile,`${await readFile(settingsFile,'utf8')}\n`);
-  const refused = status.getByText('Pi-note configuration changed while settings were open. Reopen settings before saving.',{exact:true});
+  const refused = status.getByText('Not saved: pi-note.json changed elsewhere.',{exact:true});
   await save.click(); await refused.waitFor();
   await page.locator('#settings-tab-fields').click();
   const fields = page.locator('#settings-pane-fields'), fieldSave = fields.getByRole('button',{name:'Save field settings',exact:true});
@@ -348,11 +348,13 @@ try {
   await until(async()=>(await dialog.locator('#watcher-field-names option').evaluateAll(nodes=>nodes.map(node=>node.value))).includes('Owner'),'A field saved in Fields is suggested');
   assert.equal(await removed.isChecked(),true,'The draft survives the refreshed suggestions');
   assert.equal(await refused.isVisible(),true,'The refusal stays shown');
-  // Reselecting clears the message, so the retry's refusal is a new one.
-  await list.getByRole('button',{name:/^GitHub PR:/}).click(); await refused.waitFor({state:'detached'});
-  assert.equal(await removed.isChecked(),true);
-  await save.click(); await refused.waitFor();
-  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
+  await list.getByRole('button',{name:/^GitHub PR:/}).click(); assert.equal(await refused.isVisible(),true,'Also after reselecting');
+  await dialog.getByRole('button',{name:'Reload and keep my edit',exact:true}).click(); await refused.waitFor({state:'detached'});
+  assert.equal(await removed.isChecked(),true,'The edit is kept');
+  await saveAll();
+  const kept = await saved();
+  assert.ok(kept.footer.fields.some(field=>field.name==='Owner')); assert.equal('fieldEvents' in kept.fieldWatchers.find(w=>w.path.endsWith('github-pr.mjs')),false,'The edit is back at the default events');
+  await page.keyboard.press('Escape'); await dialog.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Watchers e2e passed; screenshots in ${root}` : 'Watchers e2e passed'); passed = true;
 } catch (error) {

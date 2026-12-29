@@ -13,6 +13,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { openImagesOnClick } from './image-open';
+import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
@@ -785,10 +786,12 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // edits made before it started. Saves run one at a time, so each gets the revision the previous one wrote.
 // Every tab ends in one footer: its state on the left, or what the tab reports with `note`, and its buttons on the right.
 // `saveWith` puts Save there, after `discard`, which drops the unsaved changes; other buttons join `footer` before them.
+// `reload` reads pi-note.json again below the unsaved changes; its button shows while the tab is `stale`.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
   saved: (from: string | null, to: string, footer?: FooterSettings) => void; rebase?: (from: string | null, to: string, footer?: FooterSettings) => void;
   go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void;
-  edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement) => void;
+  edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement, reload?: () => Promise<void>) => void;
+  stale: (value: boolean) => void;
   footer: HTMLElement; note: (text: string, problem?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 // Three groups: what tasks have, the application, and what it works with. `SETTINGS_GROUPS` names each group's first tab.
@@ -859,7 +862,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , , build] = settingsTabs[index];
     let pane = panes.get(chosen), built = () => {}; const fresh = !pane;
     if (!pane) {
-      let edits = 0, tried = 0, button: HTMLButtonElement | undefined, drop: HTMLButtonElement | undefined, manual = false, asked = false;
+      let edits = 0, tried = 0, button: HTMLButtonElement | undefined, drop: HTMLButtonElement | undefined, again: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined, noted = '', failed = false;
       const foot = el('div', undefined, 'settings-footer'), state = el('p'), bar = el('div', undefined, 'controls');
       state.setAttribute('role', 'status'); foot.append(state, bar);
@@ -867,8 +870,10 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
       const status = () => {
         const dirty = unsaved.has(chosen);
         if (drop) drop.disabled = !dirty || saving.has(chosen);
-        state.textContent = noted || (!button ? 'Changes here apply at once.' : dirty ? 'Unsaved changes.' : autosave() && !manual ? 'Autosave on: all changes saved.' : 'No unsaved changes.');
-        state.className = noted ? failed ? 'problem' : '' : !button ? 'instant' : dirty ? 'problem' : 'saved';
+        state.textContent = readonly ? `Read-only: changes cannot be saved.${noted && failed ? ` ${noted}` : ''}`
+          : noted || (dirty ? 'Unsaved changes.' : !button ? 'Changes here apply at once.' : autosave() && !manual ? 'Autosave on: all changes saved.' : 'No unsaved changes.');
+        state.className = readonly ? 'problem' : noted ? failed ? 'problem' : '' : dirty ? 'problem' : !button ? 'instant' : 'saved';
+        if (again) again.disabled = readonly || saving.has(chosen);
       };
       // Edits already tried are not retried: a failed save waits for the next edit, unless a save is `asked` by hand.
       const flush = () => {
@@ -890,8 +895,10 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
           if (!autosave() || !button || manual) return;
           clearTimeout(timer); timer = setTimeout(flush, now ? 0 : 650);
         },
-        saveWith: (save, always = false, discard) => {
+        stale: value => { if (again && again.hidden === value) { again.hidden = !value; show(); } },
+        saveWith: (save, always = false, discard, reload) => {
           button = save; drop = discard; manual = always; buttons.set(chosen, save); save.classList.add('primary');
+          if (reload) { again = reloadButton(reload); again.hidden = true; bar.append(again); }
           if (discard) bar.append(labelled(discard, 'Discard'));
           bar.append(labelled(save, 'Save')); show();
           // Save and Ctrl+S share the autosave queue. Hold a manual draft from the request, not just
@@ -940,7 +947,8 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   }
   // Autosave applies live: turning it on shows no Save button and saves the changes other tabs hold.
   page.update = () => {
-    if (automatic !== autosave()) { automatic = autosave(); for (const show of shows) show(); if (automatic) for (const flush of flushers.values()) flush(); }
+    for (const show of shows) show(); // Writes may have been turned off or on.
+    if (automatic !== autosave()) { automatic = autosave(); if (automatic) for (const flush of flushers.values()) flush(); }
     for (const pane of panes.values()) pane.update?.();
   };
   // Ctrl+S saves the selected tab wherever the focus is on the page, including the tab strip.
@@ -1175,7 +1183,7 @@ function configurePi(modal: Pane): void {
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
   const { bar: sectionBar, show } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
   modal.panel.append(sectionBar, ...sections); modal.show = show; show(piSection);
-  let settings: KittySettings | undefined, saving = false, failure = '', loadFailure = '';
+  let settings: KittySettings | undefined, saving = false, stale = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
@@ -1198,7 +1206,8 @@ function configurePi(modal: Pane): void {
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
-    const failed = failure || loadFailure;
+    const failed = failure || [stale ? STALE : '', loadFailure].filter(Boolean).join(' ');
+    modal.stale(stale);
     modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
@@ -1227,11 +1236,28 @@ function configurePi(modal: Pane): void {
     update(); drawPriority(); drawBar();
   };
   const load = async () => {
-    // Read apart: an invalid value in one part of the file leaves the other editable.
+    [settings, footer] = await read(); fill(false);
+  };
+  // Read apart: an invalid value in one part of the file leaves the other editable.
+  const read = async () => {
     const [shared, layout] = await Promise.allSettled([api.kittySettings(), api.fieldSettings()]);
-    if (shared.status === 'fulfilled') settings = shared.value; else loadFailure = `Could not load Pi settings: ${ipcMessage(shared.reason)}`;
-    if (layout.status === 'fulfilled') footer = layout.value; else loadFailure ||= `Could not load the footer layout: ${ipcMessage(layout.reason)}`;
-    fill(false);
+    loadFailure = shared.status === 'rejected' ? `Could not load Pi settings: ${ipcMessage(shared.reason)}`
+      : layout.status === 'rejected' ? `Could not load the footer layout: ${ipcMessage(layout.reason)}` : '';
+    return [shared.status === 'fulfilled' ? shared.value : undefined, layout.status === 'fulfilled' ? layout.value : undefined] as const;
+  };
+  const reload = async () => {
+    if (saving || readonly) return;
+    saving = true; failure = ''; update();
+    const [shared, layout] = await read(), mine = draft(), edited = changed(), layoutEdited = footerChanged();
+    // A part that cannot be read stays as it was while it has unsaved changes, and is locked otherwise.
+    const nowSettings = shared ?? (edited ? settings : undefined), nowFooter = layout ?? (layoutEdited ? footer : undefined);
+    const kept = settings && mine && { ...settings, ...mine }, keptFooter = footer && footerDraft(footer);
+    // The controls take the merged values; what counts as saved is the file as just read.
+    if (shared) settings = settings && kept ? mergeEdits(settings, kept, shared) : shared; else settings = nowSettings && kept;
+    if (layout) footer = { raw: layout.raw, footer: footer && keptFooter ? mergeFooter(footer.footer, keptFooter, structuredClone(layout.footer)) : layout.footer };
+    else footer = nowFooter && keptFooter && { raw: nowFooter.raw, footer: keptFooter };
+    fill(false); settings = nowSettings; footer = nowFooter; stale = !shared && edited || !layout && layoutEdited;
+    saving = false; update(); drawPriority(); drawBar(); modal.edited(true);
   };
   modal.rebase = (from, to, written) => {
     if (settings?.raw === from) settings.raw = to;
@@ -1265,10 +1291,14 @@ function configurePi(modal: Pane): void {
         const written = footerDraft(footer), from = footer.raw, to = await api.saveFieldSettings(footerInput(written), from);
         modal.saved(from, to, written); footer = { raw: to, footer: written }; if (settings?.raw === from) settings.raw = to;
       }
-    } catch (error) { failure = ipcMessage(error); }
+      stale = false;
+    } catch (error) {
+      failure = ipcMessage(error);
+      if (settings && await changedElsewhere(api.kittySettings(), settings.raw) || footer && await changedElsewhere(api.fieldSettings(), footer.raw)) { stale = true; failure = ''; }
+    }
     finally { saving = false; update(); }
   }, true);
-  modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (!saving) { failure = ''; fill(); } }));
+  modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return reload(); }), reload);
   fill(); void load();
 }
 function configureWindow(modal: Pane): void {
@@ -1405,7 +1435,8 @@ const formatBytes = (bytes: number) => {
   while (value >= 999.95 && unit < units.length - 1) { value /= 1000; unit++; }
   return unit ? `${value.toFixed(1)} ${units[unit]}` : `${bytes} B`;
 };
-function backupControls() {
+/** `unsaved` hears whether a count that cannot be saved is on screen. */
+function backupControls(unsaved: (value: boolean) => void) {
   const path = el('span', undefined, 'data-path');
   const open = button({ src: customIconUrl('external-link') }, 'Open backup folder', () => run('open'));
   const choose = button('folder', 'Choose backup folder', () => run('choose'));
@@ -1414,9 +1445,10 @@ function backupControls() {
   const status = el('p', '', 'warning'); status.setAttribute('role', 'status');
   const toggle = () => { const input = settingSwitch(); input.onchange = () => void run('save'); return input; };
   const auto = toggle(), cleanup = toggle();
+  const valid = (input: HTMLInputElement) => whole(input.valueAsNumber, 1, 365);
   const count = (name: string) => {
     const input = el('input'); input.type = 'number'; input.min = '1'; input.max = '365'; input.required = true;
-    input.setAttribute('aria-label', name); input.onchange = () => void run('save');
+    input.setAttribute('aria-label', name); input.onchange = () => { if (valid(input)) void run('save'); else say(); };
     return input;
   };
   const daily = count('Daily copies'), weekly = count('Weekly copies'), keep = el('div', undefined, 'backup-keep');
@@ -1429,25 +1461,34 @@ function backupControls() {
     settingRow('Auto backup', auto, el('span', 'Daily when data changes')), settingRow('Automatic cleanup', cleanup, keep, 'Manual backups are always protected.'),
     settingRow('', actions), status);
   section.firstElementChild!.append(refresh);
-  let busy = false;
+  let busy = false, saved: import('./protocol.ts').BackupPolicy | undefined;
+  // A wrong count stays on screen and is explained; what is saved keeps the last valid one.
+  const say = (text = '') => {
+    const wrong = saved ? [daily, weekly].filter(input => !valid(input)) : [];
+    for (const input of [daily, weekly]) input.setAttribute('aria-invalid', String(wrong.includes(input)));
+    status.textContent = [text, ...wrong.map(input => `Not saved: ${input.ariaLabel} must be a whole number from 1 to 365.`)].filter(Boolean).join(' ');
+    unsaved(!!wrong.length);
+  };
   const run = async (action: import('./protocol.ts').BackupAction) => {
     if (busy) return;
     busy = true;
     for (const control of section.querySelectorAll('input, button')) control.setAttribute('disabled', '');
     try {
-      const policy = { automatic: auto.checked, cleanup: cleanup.checked, daily: daily.valueAsNumber, weekly: weekly.valueAsNumber };
+      const policy = { automatic: auto.checked, cleanup: cleanup.checked, daily: saved && !valid(daily) ? saved.daily : daily.valueAsNumber, weekly: saved && !valid(weekly) ? saved.weekly : weekly.valueAsNumber };
       if (action === 'create' && statePending) await persist();
       const info = await api.backups(action, policy);
       const { settings, entries } = info, time = (item: typeof entries[number]) => new Date(item.time).toLocaleString();
       path.textContent = path.title = info.folder;
       auto.checked = settings.automatic; cleanup.checked = settings.cleanup;
-      daily.value = String(settings.daily); weekly.value = String(settings.weekly);
+      if (!saved || valid(daily)) daily.value = String(settings.daily);
+      if (!saved || valid(weekly)) weekly.value = String(settings.weekly);
+      saved = settings;
       for (const control of [open, choose, create, clean, auto, cleanup]) control.disabled = readonly;
       reset.disabled = readonly || !settings.folder;
       daily.disabled = weekly.disabled = readonly;
       storage.textContent = `${entries.length} backup${entries.length === 1 ? '' : 's'} · ${formatBytes(entries.reduce((n, item) => n + item.bytes, 0))}`
         + (entries.length ? ` · latest ${time(entries[0])} · oldest ${time(entries.at(-1)!)}` : '');
-      status.textContent = info.error ?? '';
+      say(info.error);
       if (info.remove && section.isConnected && !closing) {
         const dialog = layer('Clean up backups'), remove = new Set(info.remove);
         const list = el('div', undefined, 'backup-list');
@@ -1466,16 +1507,16 @@ function backupControls() {
         if (remove.size) bar.append(textButton('Delete…', () => { dialog.close(); return run('cleanup'); }));
       }
     } catch (error) {
-      status.textContent = ipcMessage(error);
+      say(ipcMessage(error));
       if (action !== 'stats') {
-        busy = false; await run('stats'); status.textContent = ipcMessage(error);
+        busy = false; await run('stats'); say(ipcMessage(error));
       }
     } finally { busy = false; refresh.disabled = false; }
   };
   void run('stats');
   return section;
 }
-// Changes on Data are saved immediately; the tab is never dirty.
+// Changes on Data are saved immediately; only a backup count that cannot be saved leaves the tab dirty.
 function configureData(modal: Pane): void {
   const folder = el('span', undefined, 'data-path');
   let saving = false;
@@ -1511,7 +1552,7 @@ function configureData(modal: Pane): void {
     modal.note('');
   }, error => modal.note(`Could not load data: ${ipcMessage(error)}`, true)); };
   database.firstElementChild!.append(button('refresh', 'Refresh database statistics', load));
-  modal.panel.append(settingSection('Export', settingRow('Folder', pathField(folder, choose, clear))), backupControls(), database, files);
+  modal.panel.append(settingSection('Export', settingRow('Folder', pathField(folder, choose, clear))), backupControls(modal.dirty), database, files);
   void load();
 }
 function dueLabel(task: Task): string {
@@ -4885,21 +4926,10 @@ const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: sour
   ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
     ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
       ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
-/** A tab's bar once the other tab wrote its own: the fields either showed or hid since `from`, in the draft's order if it
- * reordered them, otherwise in the written one. */
-function mergeBar(from: FooterSettings, draft: FooterSettings, written: FooterSettings): string[] | null {
-  // Removing a definition also takes it out of the bar, which is no choice about the bar.
-  const saved = (footer: FooterSettings) => footer.fields.filter(field => field.saved).map(field => field.name);
-  const kept = saved(draft), removed = saved(from).filter(name => !kept.includes(name));
-  const unchanged = JSON.stringify(draft.bar) === JSON.stringify(from.bar && from.bar.filter(name => !removed.includes(name)));
-  if (!draft.bar && !unchanged || !written.bar && unchanged) return null;
-  // Without a custom bar, Pi shows every saved field.
-  const shown = (footer: FooterSettings) => footer.bar ?? saved(footer);
-  const before = shown(from), mine = shown(draft), theirs = shown(written);
-  const reordered = !!draft.bar && mine.filter(name => before.includes(name)).join('\n') !== before.filter(name => mine.includes(name)).join('\n');
-  const [first, second] = reordered ? [mine, theirs] : [theirs, mine];
-  return [...first.filter(name => second.includes(name) || !before.includes(name)), ...second.filter(name => !before.includes(name) && !first.includes(name))];
-}
+const reloadButton = (reload: () => Promise<void>) => labelled(button('refresh', 'Reload and keep my edit', reload), 'Reload and keep my edit');
+const STALE = 'Not saved: pi-note.json changed elsewhere.';
+/** Whether pi-note.json, as just `read`, is no longer the revision a tab holds. */
+const changedElsewhere = (read: Promise<{ raw: string | null }>, raw: string | null) => read.then(now => now.raw !== raw, () => false);
 /** Why Pi would reject the footer layout, or nothing. Pi validates again when saving. */
 function footerLayoutProblem(footer: FooterSettings): string | undefined {
   if (!whole(footer.titleWidth, 3, 1000)) return 'Title width must be a whole number from 3 to 1000.';
@@ -4923,13 +4953,13 @@ function footerProblem(footer: FooterSettings): string | undefined {
 }
 function configureFields(modal: Pane): void {
   modal.panel.classList.add('manage-tags', 'watchers', 'fields');
-  const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar'), editor = el('div', undefined, 'tag-editor watcher-editor');
+  const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar'), editor = el('fieldset', undefined, 'tag-editor watcher-editor');
   const searchBar = el('div', undefined, 'tag-search'), search = el('input');
   search.type = 'search'; search.placeholder = 'Find field…'; search.setAttribute('aria-label', 'Find field');
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Fields');
   // `selected` is a field name.
-  let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, busy = false, note = '', error = '';
+  let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, busy = false, stale = false, note = '', error = '';
   // The shown field's Visible in Pi, which the Pi tab's bar also changes.
   let visible: HTMLInputElement | undefined;
   const inBar = (name: string) => draft?.bar?.includes(name) ?? true;
@@ -4972,13 +5002,13 @@ function configureFields(modal: Pane): void {
     named.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); } });
     named.input.focus();
   });
-  const revert = button('undo', 'Discard unsaved field changes', () => { if (!settings || busy) return; draft = structuredClone(settings.footer); note = ''; draw(); });
+  const revert = button('undo', 'Discard unsaved field changes', () => { if (!settings || busy) return; draft = structuredClone(settings.footer); note = ''; draw(); if (stale) return reload(); });
   const save = button('save', 'Save field settings', async () => {
     if (!settings || !draft || busy || readonly || !dirty() || footerProblem(draft)) return;
     busy = true; error = ''; update();
     const sent = JSON.stringify(footerInput(draft)), footer = structuredClone(draft), quiet = autosave();
     try {
-      const from = settings.raw, to = await api.saveFieldSettings(footerInput(draft), from); modal.saved(from, to, footer); note = '';
+      const from = settings.raw, to = await api.saveFieldSettings(footerInput(draft), from); modal.saved(from, to, footer); note = ''; stale = false;
       // A Save shows the file as written when nothing changed meanwhile. Otherwise, and always after an autosave, the
       // draft and its controls are kept: they hold what was saved, or newer edits. The sent draft is what is saved, even
       // where the file normalises it differently, with the revision of that write: a change made elsewhere since then
@@ -4992,9 +5022,19 @@ function configureFields(modal: Pane): void {
       }
       void loadFieldDefinitions();
     }
-    catch (reason) { error = ipcMessage(reason); }
+    catch (reason) { error = ipcMessage(reason); if (await changedElsewhere(api.fieldSettings(), settings.raw)) { stale = true; error = ''; } }
     finally { busy = false; update(); }
   });
+  const reload = async () => {
+    if (!settings || !draft || busy || readonly) return;
+    busy = true; error = ''; update();
+    try {
+      const fresh = await api.fieldSettings();
+      draft = mergeFooter(settings.footer, draft, structuredClone(fresh.footer)); settings = fresh; stale = false; note = '';
+      if (!draft.fields.some(field => field.name === selected)) selected = draft.fields[0]?.name;
+      busy = false; draw(); modal.edited(true); void loadFieldDefinitions();
+    } catch (reason) { busy = false; error = `Could not reload: ${ipcMessage(reason)}`; update(); }
+  };
   // After a save that kept the draft: rows the file gained or lost join the saved state and the draft (a row changed since
   // the save is kept). Only the list is redrawn, so an input being typed in stays.
   const reconcile = (written: FooterSettings) => {
@@ -5021,8 +5061,8 @@ function configureFields(modal: Pane): void {
   const layoutLink = button(piIcon, 'Open Pi footer layout', () => modal.go('kitty', 'Footer layout')); layoutLink.className = 'tag-choice'; layoutLink.append(el('span', 'Footer layout'));
   searchBar.append(search, add); sidebar.append(searchBar, count, layoutLink, list,
     el('p', 'Green: has instructions, so agents maintain it. This order applies to the task editor and Pi’s default footer. Editing a field keeps saved values.', 'tag-hint'));
-  layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, false, revert);
-  const locked = () => busy && !autosave();
+  layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, false, revert, reload);
+  const locked = () => readonly || busy && !autosave();
   const toggle = (text: string, checked: boolean, change: (checked: boolean) => void, ...hint: (HTMLElement | string)[]) => {
     const box = settingSwitch(checked); box.addEventListener('change', () => change(box.checked)); return settingRow(text, box, ...hint);
   };
@@ -5103,24 +5143,32 @@ function configureFields(modal: Pane): void {
       row.querySelector('.field-kind')!.textContent = type;
       row.title = `${item.name}: ${type}, ${item.saved ? status : 'preset, not added'}`; row.setAttribute('aria-label', row.title);
     }
-    modal.busy(busy); modal.dirty(dirty());
+    if (editor.disabled !== readonly) { editor.disabled = readonly; drawList(); }
+    modal.busy(busy); modal.dirty(dirty()); modal.stale(stale);
     const now = draft && JSON.stringify(footerInput(draft)); if (now !== edited) { edited = now; modal.edited(); }
-    modal.note(error || (problem && autosave() ? `Not saved: ${problem}` : problem) || note, !!(error || problem));
+    modal.note(error || (problem && autosave() ? `Not saved: ${problem}` : problem) || (stale ? STALE : note), !!(error || problem || stale));
     // With Autosave, saving never disables what is being edited.
     save.disabled = busy || readonly || !dirty() || !!problem; add.disabled = locked() || !draft;
   };
   // The handles order the whole list: a search shows its matches and locks them.
   const drawList = (moved?: string) => {
     const all = draft?.fields ?? [], query = search.value.trim().toLocaleLowerCase(), matches = all.filter(item => item.name.toLocaleLowerCase().includes(query));
-    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used · drag to reorder`;
+    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used${readonly ? '' : ' · drag to reorder'}`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
-    orderedList(list, all.map(item => item.name), name => name, name => {
+    const choice = (name: string) => {
       const item = all.find(other => other.name === name)!, chosen = selected === name;
       const b = button('preview', name, () => { selected = name; draw(); });
       b.replaceChildren(el('span', undefined, 'watcher-dot'), withFieldIcon(el('span', name), item), el('span', undefined, 'field-kind'));
       b.className = `tag-choice${chosen ? ' chosen' : ''}`; b.dataset.field = b.dataset.choice = name; b.setAttribute('aria-pressed', String(chosen)); return b;
-    }, () => !!query || locked(), (name, to) => { all.splice(to, 0, ...all.splice(all.findIndex(item => item.name === name), 1)); drawList(name); update(); },
-    (row, name) => { row.hidden = !matches.some(item => item.name === name); });
+    };
+    const added = all.filter(item => item.saved), suggested = all.filter(item => !item.saved), shown = suggested.filter(item => matches.includes(item));
+    orderedList(list, added.map(item => item.name), name => name, choice, () => !!query || locked(), (name, to) => {
+      added.splice(to, 0, ...added.splice(added.findIndex(item => item.name === name), 1)); all.splice(0, all.length, ...added, ...suggested); drawList(name); update();
+    }, (row, name) => { row.hidden = !matches.some(item => item.name === name); });
+    if (shown.length) {
+      const group = el('div', undefined, 'field-suggestions'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Suggested, not added');
+      group.append(el('p', 'Suggested, not added', 'tag-hint'), ...shown.map(item => choice(item.name))); list.append(group);
+    }
     if (draft && !matches.length) list.append(el('p', 'No matching fields.', 'empty'));
     if (moved) focusHandle(list, moved); else if (focused) Array.from(list.querySelectorAll<HTMLElement>('[data-choice]')).find(node => node.dataset.choice === focused)?.focus();
   };
@@ -5142,16 +5190,16 @@ function configureFields(modal: Pane): void {
       e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   });
-  draw(); search.focus(); fitWindow(); void load();
+  modal.update = update; draw(); search.focus(); fitWindow(); void load();
 }
 function configureWatchers(modal: Pane): void {
   modal.panel.classList.add('manage-tags', 'watchers');
-  const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar'), editor = el('div', undefined, 'tag-editor watcher-editor');
+  const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar'), editor = el('fieldset', undefined, 'tag-editor watcher-editor');
   const searchBar = el('div', undefined, 'tag-search'), search = el('input');
   search.type = 'search'; search.placeholder = 'Find watcher…'; search.setAttribute('aria-label', 'Find watcher');
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Watchers');
-  let settings: WatcherSettings | undefined, draft: Watcher[] = [], selected: string | undefined, busy = false, note = '', error = '';
+  let settings: WatcherSettings | undefined, draft: Watcher[] = [], selected: string | undefined, busy = false, stale = false, note = '', error = '';
   let refreshEditor = () => {}, suggestFields = () => {};
   const empty = (value: WatcherValue | undefined) => value === undefined || value === '' || Array.isArray(value) && !value.length;
   // Rows left blank in a list are not saved.
@@ -5189,17 +5237,28 @@ function configureWatchers(modal: Pane): void {
       selected = (known ?? chosen).id; note = ''; search.value = ''; draw();
     } catch (reason) { error = ipcMessage(reason); update(); }
   });
-  const revert = button('undo', 'Discard unsaved watcher changes', () => { if (!settings || busy) return; draft = structuredClone(settings.watchers); note = ''; draw(); });
+  const revert = button('undo', 'Discard unsaved watcher changes', () => { if (!settings || busy) return; draft = structuredClone(settings.watchers); note = ''; draw(); if (stale) return reload(); });
   const save = button('save', 'Save watcher settings…', async () => {
-    if (!settings || busy || !dirty()) return;
+    if (!settings || busy || readonly || !dirty()) return;
     busy = true; error = ''; update();
-    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = ''; await load(); } }
-    catch (reason) { error = ipcMessage(reason); }
+    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = ''; stale = false; await load(); } }
+    catch (reason) { error = ipcMessage(reason); if (await changedElsewhere(api.watcherSettings(), settings.raw)) { stale = true; error = ''; } }
     finally { busy = false; update(); }
   });
+  const reload = async () => {
+    if (!settings || busy || readonly) return;
+    busy = true; error = ''; update();
+    try {
+      const fresh = await api.watcherSettings();
+      draft = mergeWatchers(settings.watchers, draft, structuredClone(fresh.watchers), { app: APP_EVENTS, task: TASK_EVENTS, field: FIELD_EVENTS });
+      settings = fresh; stale = false; note = '';
+      if (!draft.some(w => w.id === selected)) selected = draft[0]?.id;
+      busy = false; draw();
+    } catch (reason) { busy = false; error = `Could not reload: ${ipcMessage(reason)}`; update(); }
+  };
   searchBar.append(search, add); sidebar.append(searchBar, count, list, el('p', 'Trusted code, not sandboxed. Runs while Pinote is open.', 'tag-hint'));
   // Saving asks for confirmation, so Watchers keeps its Save button with Autosave on.
-  layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, true, revert);
+  layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, true, revert, reload);
   const checks = (title: string, names: readonly string[], chosen: string[], ...hint: string[]) => {
     const group = el('div', undefined, 'watcher-events'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', `${title} events`);
     for (const name of names) {
@@ -5318,11 +5377,11 @@ function configureWatchers(modal: Pane): void {
       row.querySelector('.watcher-dot')!.className = `watcher-dot ${problem(w) ? 'warn' : w.enabled ? 'on' : 'off'}`;
       row.title = `${w.name}: ${state}`; row.setAttribute('aria-label', row.title);
     }
-    refreshEditor();
+    refreshEditor(); editor.disabled = readonly;
     // A failed save stays visible until the next attempt or selection.
-    modal.busy(busy); modal.dirty(dirty());
-    modal.note(error || (dirty() ? 'Unsaved changes. Saving asks for confirmation.' : note), !!error || dirty());
-    save.disabled = busy || !dirty(); add.disabled = busy || !settings;
+    modal.busy(busy); modal.dirty(dirty()); modal.stale(stale);
+    modal.note(error || (stale ? STALE : dirty() ? 'Unsaved changes. Saving asks for confirmation.' : note), !!error || stale || dirty());
+    save.disabled = busy || readonly || !dirty(); add.disabled = busy || readonly || !settings;
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase(), matches = draft.filter(w => w.name.toLocaleLowerCase().includes(query));
@@ -5347,7 +5406,7 @@ function configureWatchers(modal: Pane): void {
       e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   });
-  draw(); search.focus(); fitWindow(); void load();
+  modal.update = update; draw(); search.focus(); fitWindow(); void load();
 }
 /** Every field can be shown in the Archive: "Show in task list" is about the checklist. */
 const archiveFields = () => new Map(fieldDefinitions.map(field => [layoutFieldId(field.name), field]));
@@ -5811,7 +5870,7 @@ checklist.addEventListener('mouseup', e => {
   if (target === checklist || target === ordinary || target === pinned || target.classList.contains('empty')) composer.focus();
 });
 function updateEditors(): void {
-  for (const modal of layers) if (modal.kind === 'edit') modal.update?.();
+  for (const modal of layers) if (modal.kind === 'edit' || modal.kind === 'settings') modal.update?.();
 }
 function setClosing(value: boolean): void {
   closing = value;
