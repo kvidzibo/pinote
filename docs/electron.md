@@ -46,7 +46,8 @@ checked against a Kitty stand-in, not real Kitty.
 ## Field watchers
 
 Electron runs [field watchers](../pi/FIELD_EVENTS.md) for exactly as long as the
-desktop is open. Tasks changed while it is closed are picked up on the next start.
+desktop is open. They start once the window has loaded, so their alerts can appear
+just after the task list. Tasks changed while it is closed are picked up on the next start.
 Pi sessions read watcher results from the shared watcher state. An alert, such as a
 PR conflict, marks the task instead of waking its agent (needs pi-note 0.135.0+).
 
