@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -147,6 +147,13 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   return !Object.hasOwn(value, 'styles') || record(value.styles) && Object.entries(value.styles).every(([id, style]) =>
     (id === 'task-tag' || fields.includes(id)) && (style === 'text' || style === 'both' || style === 'icon'));
 }
+function validArchiveLayout(value: unknown): boolean {
+  if (!record(value) || !exact(value, ['title', 'below', 'hidden', ...(Object.hasOwn(value, 'styles') ? ['styles'] : [])]) || !Array.isArray(value.below) || value.below.length > MAX_LAYOUT_FIELDS + ARCHIVE_DETAIL_ITEMS.length) return false;
+  const below = [...ARCHIVE_DETAIL_ITEMS, ...value.below.filter(validLayoutField)];
+  return uniqueList(value.title, [...ARCHIVE_TITLE_ITEMS]) && uniqueList(value.below, below) &&
+    uniqueList(value.hidden, [...ARCHIVE_TITLE_ITEMS, ...below].filter(id => !(ARCHIVE_REQUIRED as readonly string[]).includes(id))) &&
+    (!Object.hasOwn(value, 'styles') || record(value.styles) && Object.entries(value.styles).every(([id, style]) => (id === 'task-tag' || validLayoutField(id)) && ['text', 'both', 'icon'].includes(style as string)));
+}
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
   if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch'), true);
@@ -177,7 +184,7 @@ const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> =
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions),'launchHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions),'launchHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -214,6 +221,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'scroll') && (!record(scroll) || Object.keys(scroll).length !== 2 ||
     !['ordinary','pinned'].every(k => typeof scroll[k] === 'number' && Number.isFinite(scroll[k]) && scroll[k] >= 0 && scroll[k] <= 100000000))) return false;
   if (Object.hasOwn(value, 'taskActions') && !validTaskActions(value.taskActions, ((value.customActions ?? []) as CustomAction[]).map(customActionId))) return false;
+  if (Object.hasOwn(value, 'archiveLayout') && !validArchiveLayout(value.archiveLayout)) return false;
   if (Object.hasOwn(value, 'bulkActions')) {
     const bulk = value.bulkActions;
     if (!exact(bulk, ['order', 'hidden'])) return false;
@@ -299,6 +307,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
+    for (const ids of [result.generated, result.outdated, result.workerTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
+    if (result.workerTimes !== undefined && (!record(result.workerTimes) || !Object.entries(result.workerTimes).every(([key, time]) => id(Number(key)) && String(Number(key)) === key && count(time)))) return false;
     if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
       !Object.entries(result.taskRuns).every(([key, run]) => id(Number(key)) && String(Number(key)) === key &&
         exact(run, ['worked','running','finished','usd','partial','pending']) && count(run.worked) &&

@@ -1304,6 +1304,8 @@ try {
     await page.keyboard.press('End');
     assert.equal(await tab('Multi-select').getAttribute('aria-selected'),'true');
     await page.keyboard.press('ArrowLeft');
+    assert.equal(await tab('Archive').getAttribute('aria-selected'),'true');
+    await page.keyboard.press('ArrowLeft');
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('unmark'));
     await page.keyboard.press('Home');
@@ -2485,7 +2487,10 @@ try {
   await page.locator(`[data-id="${archivedCopy.id}"]`).waitFor({state:'detached'});
   await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'archive');
   await archiveSearch.fill('from electron');
-  await page.getByRole('article').filter({hasText:/Edited from Electron ☘.*Completed/}).getByRole('button',{name:'Restore task',exact:true}).click();
+  const archivedRow = page.getByRole('article').filter({hasText:'Edited from Electron ☘',has:page.getByRole('img',{name:/^Completed/})});
+  await archivedRow.waitFor(); assert.equal(await archivedRow.getByRole('button',{name:/restore/i}).count(),0);
+  // The Archive only duplicates; the backend still restores, as for the command line.
+  call('transition',{id:added.id,revision:archivedSource.updated_at,state:archivedSource.state,action:'restore'});
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   // An archived task keeps its row with Undo, which restores it.

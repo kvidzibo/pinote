@@ -765,7 +765,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;

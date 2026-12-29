@@ -5,17 +5,18 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
+import { ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
-import { agentLabels, el, fillFile, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
+import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
+import { findFolded, folded } from './search-text';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { launchDescription } from '../../pi/extension/task-images.ts';
-import { fieldItems, fieldText, formatPlaceholders } from '../../pi/field-values.ts';
+import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -107,6 +108,7 @@ const icons = {
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'task-view', unread: 'task-view-unread', reveal: 'view-reveal', menu: 'open-menu', settings: 'settings',
   close: 'window-close', warning: 'notice-warning', information: 'notice-information', schedule: 'preferences-system-notifications', find: 'edit-find',
+  archived_done: 'archive-done', archived_deleted: 'archive-deleted', show_details: 'archive-more', hide_details: 'archive-less', summary: 'archive-summary',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
@@ -1507,17 +1509,17 @@ function iconOnly(label: HTMLElement): void {
   label.classList.add('icon-only');
   label.setAttribute('role', 'img'); label.setAttribute('aria-label', label.title);
 }
-function rowStyle(preferences: TaskActionPreferences, id: TaskRowLabelId): TaskRowStyle {
+function rowStyle(preferences: Pick<TaskActionPreferences, 'styles'>, id: TaskRowLabelId, fields = rowFields): TaskRowStyle {
   const style = preferences.styles?.[id];
   if (id === 'task-tag') return style ?? 'both';
-  const field = rowFields.get(id);
+  const field = fields.get(id);
   if (!field || !fieldIconUrl(field)) return 'text';
   return style ?? (field.taskListIcon ? 'both' : 'text');
 }
-function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: TaskActionPreferences, sample = false): HTMLElement | undefined {
-  const style = rowStyle(preferences, id);
+function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: Pick<TaskActionPreferences, 'styles'>, sample = false, fields = rowFields): HTMLElement | undefined {
+  const style = rowStyle(preferences, id, fields);
   if (id === 'task-tag') return task.tag ? tagBadge(task.tag, style) : undefined;
-  const field = rowFields.get(id);
+  const field = fields.get(id);
   if (!field) return;
   const raw = Object.hasOwn(task.agent_notes, field.name) ? fieldText(task.agent_notes[field.name]) : '';
   if (!sample && !raw.trim()) return;
@@ -1743,7 +1745,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
   const tasks = active.notes.filter(task => selectedTasks.has(task.id));
   const verb = action === 'done' ? 'Complete' : 'Archive';
   const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
-  const status = el('p', 'You can restore these tasks from the archive.');
+  const status = el('p', 'They move to the archive, where you can duplicate them.');
   modal.panel.append(status);
   modal.close = () => { if (!modal.panel.inert) close(); };
   dialogButtons(modal.panel, close, verb, async () => {
@@ -2886,7 +2888,7 @@ const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolea
   else if (shown) row.push(id); else row.splice(row.indexOf(id), 1);
 };
 /** One page: each state's row and menu, and beside or over them the editor of a custom action. */
-function configureTaskActions(modal: Pane): void {
+function configureTaskActions(modal: Pane, select?: string): void {
   modal.panel.classList.add('action-settings');
   const draft = actionSettings(), bulk = structuredClone(state.bulkActions ?? defaultBulkActions());
   const bulkKey = (settings = defaultBulkActions()) => JSON.stringify([settings.order, [...settings.hidden].sort()]);
@@ -2899,11 +2901,12 @@ function configureTaskActions(modal: Pane): void {
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
-  const draftKey = () => key(draft) + bulkKey(bulk);
+  const archive = archiveLayout(), archiveKey = (layout = state.archiveLayout) => { const { title, below, hidden, styles } = archiveLayout(layout); return JSON.stringify([title, below, [...hidden].sort(), Object.entries(styles ?? {}).sort()]); };
+  const draftKey = () => key(draft) + bulkKey(bulk) + archiveKey(archive);
   let edited = draftKey(), changed = false, editor: ActionEditor | undefined;
   const mark = () => {
     const now = draftKey(); editor?.sync();
-    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions);
+    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions) + archiveKey();
     modal.dirty(changed || !!editor?.dirty());
     if (now !== edited) { edited = now; modal.edited(); }
   };
@@ -2913,10 +2916,10 @@ function configureTaskActions(modal: Pane): void {
   const tabs = el('div', undefined, 'action-state-tabs');
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Task state');
   const panel = el('div'); panel.id = 'task-action-state-panel'; panel.setAttribute('role', 'tabpanel');
-  const states = [...TASK_ACTION_STATES, 'bulk'] as const;
-  let multi = false;
+  const states = [...TASK_ACTION_STATES, 'archive', 'bulk'] as const;
+  let multi = false, archived = select === 'archive';
   const tabButtons = states.map((state, index) => {
-    const label = state === 'bulk' ? 'Multi-select' : actionStateLabels[state];
+    const label = state === 'bulk' ? 'Multi-select' : state === 'archive' ? 'Archive' : actionStateLabels[state];
     const tab = button(state === 'assigned' ? managerIcon : null, label, () => selectState(state));
     tab.append(label);
     tab.id = `task-action-tab-${state}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
@@ -2929,8 +2932,8 @@ function configureTaskActions(modal: Pane): void {
   });
   function selectState(state: typeof states[number]): void {
     if (saving) return;
-    multi = state === 'bulk';
-    if (state !== 'bulk') selected = state;
+    multi = state === 'bulk'; archived = state === 'archive';
+    if (state !== 'bulk' && state !== 'archive') selected = state;
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
@@ -2949,7 +2952,7 @@ function configureTaskActions(modal: Pane): void {
   createLine.append(create, el('span', 'Run a command in Kitty or in the background.', 'settings-hint'));
   const rowHeading = el('p', undefined, 'settings-heading');
   const single = el('div'), multiple = el('div', undefined, 'bulk-preview');
-  panel.append(single, multiple);
+  const archiveBox = el('div', undefined, 'archive-layout'); panel.append(single, multiple, archiveBox);
   const styles = el('div', undefined, 'row-styles');
   single.append(rowHeading, previewRow,
     el('p', 'Tag and task text stay visible. Actions that don’t fit move to the menu.', 'settings-hint'), styles, heading, items, menuLine);
@@ -3094,19 +3097,77 @@ function configureTaskActions(modal: Pane): void {
     })));
     focusHandle(bulkList, focus);
   }
+  // Pi's settings turn summaries on and off while this page stays open.
+  let summariesOff = false;
+  function fitSample(): void {
+    const sample = archiveBox.querySelector<HTMLElement>('.archive-sample'), sticky = archived && !!sample && !matchMedia('(max-height: 400px)').matches && sample.offsetHeight < panel.clientHeight / 2.5;
+    sample?.classList.toggle('sticky', sticky); panel.style.scrollPaddingTop = sticky ? `${sample!.offsetHeight}px` : '';
+  }
+  /** The Archive's rows: a sample, then the items of the title line and those below it, each list with its own order. */
+  function drawArchive(focus?: ArchiveItemId): void {
+    const fields = archiveFields();
+    const about = (id: ArchiveItemId): { icon: IconSource; label: string } => {
+      if (isLayoutField(id)) return { icon: 'list', label: id.slice(6) };
+      return ({ 'archive-state': { icon: 'archived_done', label: 'Status' }, 'task-id': { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' }, 'task-text': { icon: 'edit', label: 'Task text' },
+        'more-lines': { icon: 'list', label: 'Body character count' }, 'task-tag': { icon: 'tag', label: 'Tag' }, 'archived-at': { icon: { src: customIconUrl('clock') }, label: 'Archive time' }, details: { icon: 'show_details', label: 'Show details' },
+        duplicate: { icon: 'duplicate', label: 'Duplicate task' }, summary: { icon: 'summary', label: 'Agent summary' }, 'work-time': { icon: { src: customIconUrl('timer') }, label: 'Agent time' }, cost: { icon: { src: 'icons/cost.svg' }, label: 'Agent cost' } } as Record<string, { icon: IconSource; label: string }>)[id];
+    };
+    const caption = (id: ArchiveItemId) => {
+      const field = isLayoutField(id) ? fields.get(id) : undefined, node = el('span', undefined, 'action-name');
+      if (field && fieldIconUrl(field)) return withFieldIcon(el('span', field.name, 'action-name'), field);
+      const image = el('img'); image.src = iconUrl(about(id).icon); image.alt = ''; node.append(image, el('span', about(id).label)); return node;
+    };
+    const sample = { id: 1234, text: 'Fix the login redirect\n\nKeep the page that was open.', tag: 'Tag', state: 'done', archived_at: new Date().toISOString(), agent_notes: {}, agent_report: 'The login now returns to the page that was open.' } as unknown as Task;
+    const preview = el('div', undefined, 'layout-preview archive-preview'); preview.inert = true;
+    preview.append(archiveRow(sample, archive, { sample: true, generated: true, run: { worked: 754000, running: [], finished: Date.now(), usd: 0.184, partial: false, pending: false } }));
+    const sticky = el('div', undefined, 'archive-sample'); sticky.append(el('p', 'Archive row · preview', 'settings-heading'), preview); archiveBox.replaceChildren(sticky);
+    const lists = (['title', 'below'] as const).map(zone => {
+      const heading = el('div', undefined, 'action-setting headings');
+      heading.append(el('span'), el('span', zone === 'title' ? 'Title line · drag to reorder' : 'Below the title, when the task has it · drag to reorder'), el('span', 'Style'), el('span', 'Show'));
+      const box = el('div'), order = archive[zone].filter(id => !isLayoutField(id) || fields.has(id));
+      box.setAttribute('role', 'group'); box.setAttribute('aria-label', zone === 'title' ? 'Title line order' : 'Order below the title');
+      orderedList(box, order, id => about(id).label, caption, locked, (id, to) => {
+        let index = 0; archive[zone] = archive[zone].map(old => !isLayoutField(old) || fields.has(old) ? order[index++] : old);
+        drawArchive(id); mark(); status.textContent = `${about(id).label}, position ${to + 1} of ${order.length}`;
+      }, (row, id) => {
+        const { label } = about(id);
+        if (id === 'task-tag' || isLayoutField(id)) {
+          const select = el('select'), field = isLayoutField(id) ? fields.get(id) : undefined, missing = !!field && !fieldIconUrl(field);
+          select.append(new Option('Text only', 'text'), new Option('Icon + text', 'both'), new Option('Icon only', 'icon')); select.value = rowStyle(archive, id, fields);
+          select.disabled = locked() || missing; select.title = missing ? 'Choose an icon in Fields to enable icon styles.' : `${label} style`; select.setAttribute('aria-label', `${label} style`);
+          select.onchange = () => {
+            const chosen = select.value as TaskRowStyle, styles = archive.styles ??= {}; delete styles[id];
+            if (chosen !== rowStyle(archive, id, fields)) styles[id] = chosen; else if (!Object.keys(styles).length) delete archive.styles;
+            drawArchive(); mark(); archiveBox.querySelector<HTMLElement>(`[data-element="${CSS.escape(id)}"] select`)?.focus();
+          };
+          row.append(select);
+        } else row.append(el('span'));
+        if (ARCHIVE_REQUIRED.includes(id)) { const always = el('span', 'Always', 'settings-hint archive-always'); row.append(always); return; }
+        row.append(check(`Show ${label} in Archive`, !archive.hidden.includes(id), shown => {
+          archive.hidden = shown ? archive.hidden.filter(value => value !== id) : [...archive.hidden, id];
+          drawArchive(); archiveBox.querySelector<HTMLElement>(`[data-element="${CSS.escape(id)}"] input`)?.focus();
+        }));
+      });
+      archiveBox.append(heading, box); return box;
+    });
+    const hint = el('p', 'Saved fields are added and edited in Fields. “Show in task list” there does not affect the Archive.', 'settings-hint'); archiveBox.append(hint);
+    summariesOff = !summaryModel(state);
+    if (summariesOff) lists[1].querySelector('[data-element="summary"]')?.after(el('p', 'Saved summaries are shown. To get new ones for your own tasks, turn on Task summaries in Pi.', 'settings-hint archive-hint'));
+    fitSample(); for (const list of lists) focusHandle(list, focus);
+  }
   function draw(): void {
     const tops = [modal.panel.scrollTop, panel.scrollTop];
-    const current = multi ? 'bulk' : selected;
-    single.hidden = applyAll.hidden = createLine.hidden = resetAll.hidden = multi;
+    const current = archived ? 'archive' : multi ? 'bulk' : selected;
+    single.hidden = applyAll.hidden = createLine.hidden = resetAll.hidden = multi || archived; archiveBox.hidden = !archived;
     multiple.hidden = !multi;
     tabButtons.forEach((tab, index) => {
       const chosen = states[index] === current;
       tab.setAttribute('aria-selected', String(chosen)); tab.tabIndex = chosen ? 0 : -1; tab.disabled = saving;
     });
     panel.setAttribute('aria-labelledby', `task-action-tab-${current}`);
-    reset.title = `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}`; reset.setAttribute('aria-label', reset.title);
+    reset.title = archived ? 'Restore default Archive rows' : `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}`; reset.setAttribute('aria-label', reset.title);
     for (const control of [applyAll, create, reset, resetAll]) control.disabled = locked();
-    if (multi) drawBulk(); else { drawPreview(); drawStyles(); drawList(); }
+    if (archived) drawArchive(); else if (multi) drawBulk(); else { drawPreview(); drawStyles(); drawList(); }
     [modal.panel.scrollTop, panel.scrollTop] = tops; mark();
   }
   // The editor leaves the page once closed; `focus` names the action whose pencil gets the focus back. The focus moves
@@ -3141,7 +3202,8 @@ function configureTaskActions(modal: Pane): void {
   }
   const reset = button('reset', 'Restore default task actions', () => {
     if (locked()) return;
-    if (multi) Object.assign(bulk, defaultBulkActions());
+    if (archived) { delete archive.styles; Object.assign(archive, archiveLayout(defaultArchiveLayout())); }
+    else if (multi) Object.assign(bulk, defaultBulkActions());
     else draft[selected] = actionSettings(defaultTaskActions())[selected];
     draw();
   }, readonly);
@@ -3152,14 +3214,18 @@ function configureTaskActions(modal: Pane): void {
     if (readonly || stopped() || storing || !stateLoaded) return;
     const quiet = autosave();
     storing = true; save.disabled = true; if (!quiet) saving = true; modal.busy(true); if (!quiet) draw();
-    const previous = state.taskActions, previousBulk = state.bulkActions;
+    const previous = state.taskActions, previousBulk = state.bulkActions, previousArchive = state.archiveLayout;
+    if (archiveKey(archive) !== archiveKey()) state.archiveLayout = structuredClone(archive);
     state.taskActions = structuredClone(draft);
     if (bulkKey(bulk) !== bulkKey(previousBulk)) state.bulkActions = structuredClone(bulk);
     try {
-      await persist(); closeTaskActions(false); renderTasks();
+      await persist(); closeTaskActions(false); renderTasks(); for (const layer of [...layers]) if (layer.kind === 'archive') layer.update?.();
     } catch (error) {
+      if (previousArchive) state.archiveLayout = previousArchive; else delete state.archiveLayout;
       state.taskActions = previous;
       if (previousBulk) state.bulkActions = previousBulk; else delete state.bulkActions;
+      // A write queued meanwhile holds the failed settings: the restored ones follow it.
+      void persist().catch(() => undefined);
       renderTasks(); throw error;
     } finally {
       storing = saving = false; save.disabled = readonly; modal.busy(false);
@@ -3169,14 +3235,16 @@ function configureTaskActions(modal: Pane): void {
   modal.footer.append(labelled(reset, 'Reset'), labelled(resetAll, 'Reset all…'));
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
-    Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); draw();
+    Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
     // An open custom action asks before it loses its own changes.
     if (editor?.dirty()) editor.close();
   }));
   // Settings panes stay mounted while Fields saves changes in another tab.
-  refreshTaskRow = () => { Object.assign(draft, actionSettings(changed ? draft : state.taskActions)); draw(); };
+  refreshTaskRow = () => { Object.assign(draft, actionSettings(changed ? draft : state.taskActions)); const layout = archiveLayout(changed ? archive : state.archiveLayout); delete archive.styles; Object.assign(archive, layout); draw(); };
   modal.close = () => { refreshTaskRow = undefined; };
-  modal.update = () => editor?.sync(); draw(); fitWindow();
+  modal.update = () => { editor?.sync(); if (archived && !saving && summariesOff === !!summaryModel(state)) drawArchive(); };
+  // The sample stays in sight while it leaves room for the settings under it.
+  new ResizeObserver(() => fitSample()).observe(panel); draw(); fitWindow();
 }
 type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void;
   /** Follows the page: the rows the action is in, and the task the preview is for. */
@@ -3907,7 +3975,7 @@ function recoverDrafts(): void {
           draw();
           if (focused) modal.panel.focus();
         });
-        report('This task is not active. Copy its private draft here, or restore the task from Archive first.');
+        report(`This task is not active. Copy its private draft here, or run “pinote restore ${id}” first.`);
       }), button('trash', 'Discard private draft', () => confirmAction('Discard draft?', `Discard the private text for task ${id}? No task will be changed.`, 'Discard draft', async () => {
         if (closedEdits.has(Number(id))) { report('This editor is still saving. Wait for it to finish before discarding local text.'); return; }
         delete state.edits[id]; saveSoon(); draw(); void pruneImages();
@@ -5157,6 +5225,120 @@ function configureWatchers(modal: Pane): void {
   });
   draw(); search.focus(); fitWindow(); void load();
 }
+/** Every field can be shown in the Archive: "Show in task list" is about the checklist. */
+const archiveFields = () => new Map(fieldDefinitions.map(field => [layoutFieldId(field.name), field]));
+const archiveLayout = (layout = state.archiveLayout) => normalizeArchiveLayout(layout, [...archiveFields().keys()]);
+/** Each report is read once: a search goes through all of them with every key. */
+const readReports = new Map<string, ReturnType<typeof reportLines>>();
+function summaryLines(report: string): ReturnType<typeof reportLines> {
+  let lines = readReports.get(report);
+  // Older queue reports end their first line with a generated price.
+  if (!lines) readReports.set(report, lines = reportLines(report.replace(/^([^\n]+) Estimated worker cost: (?:<?\$\d+\.\d+ USD|usage unavailable\.)(?=\n\nPreview:)/i, '$1')));
+  return lines;
+}
+/** The report's first line, past a heading that only names it, or its first line holding the search. */
+function summaryLine(report: string, query = ''): string {
+  const lines = summaryLines(report), found = query ? lines.find(line => line.search.includes(query)) : undefined;
+  // A match in the address of a link shows the address.
+  if (found) return findFolded(found.text, query) ? found.text : found.text + ' ' + found.links;
+  return (lines.find(line => !line.heading || !/^(?:summary|outcome|results?|report|done):?$/i.test(line.text)) || lines[0])?.text ?? '';
+}
+/** How the summary of the latest work goes, by the same rules as summaryStatus, which also starts it. */
+function summaryState(id: number, run: TaskRun | undefined): 'running' | 'failed' | undefined {
+  if (!run?.pending || run.running.length || !summaryModel(state)) return;
+  return summarizing.has(id) ? 'running' : summaryFailed.has(id) && summaryTried.get(id) === run.finished ? 'failed' : undefined;
+}
+/** Whether a saved report is from before the latest work: known for a generated one, not for an agent's own or from an older backend. */
+const reportAge = (run: TaskRun | undefined, generated: boolean, outdated: boolean): 'Earlier' | 'Maybe earlier' | undefined => !outdated && !run?.pending && !run?.running.length ? undefined : generated ? 'Earlier' : 'Maybe earlier';
+/** Text with its first match of the search marked. `clip` keeps the match in sight on a long line: it starts near it, and shortens around it. */
+function matched(text: string, query: string, className: string, clip = false): HTMLElement {
+  const found = query ? findFolded(text, query) : undefined, node = el('span', found ? undefined : text, className);
+  if (!found) return node;
+  const [at, end] = found;
+  let before = text.slice(0, at);
+  if (clip && at > 36) { const space = before.lastIndexOf(' ', at - 20) + 1; before = '…' + before.slice(space > at - 40 ? space : at - 20); }
+  const mark = el('mark', text.slice(at, end)), after = text.slice(end);
+  if (clip) { node.classList.add('clipped'); node.append(el('span', before), mark, el('span', after)); } else node.append(before, mark, after);
+  return node;
+}
+/** A list field's values as in the details: short and linked, such as #12 for a PR. */
+const archiveChips = (field: FieldDefinition, value: FieldValue) => fieldChips(field.name, fieldItems(value), fieldDisplays().find(shown => shown.name === field.name),
+  { markdown: true, openLink });
+/** What a search reads: the text and tag, and what the rows show below the title. */
+function archiveSearchText(task: Task, layout: ArchiveLayout): string {
+  const below = layout.below.filter(id => !layout.hidden.includes(id));
+  const shown = (id: LayoutFieldId): string[] => {
+    const field = archiveFields().get(id), value = field && Object.hasOwn(task.agent_notes, field.name) ? task.agent_notes[field.name] : undefined;
+    if (!field || value === undefined) return [];
+    return [fieldText(value), ...(isListType(field.type) ? Array.from(archiveChips(field, value).children, chip => chip.textContent ?? '') : [])];
+  };
+  return [task.text, task.tag ?? '', layout.hidden.includes('task-id') ? '' : '#' + task.id, ...below.includes('summary') && task.agent_report ? summaryLines(task.agent_report).map(line => line.search) : [],
+    ...below.filter(isLayoutField).flatMap(shown)].map(text => folded(text.replace(/\s+/g, ' '))).join('\n');
+}
+const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
+const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
+const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
+type ArchiveRowData = { query?: string; run?: TaskRun; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+/** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
+function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
+  const { query = '', run, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
+  const done = task.state === 'done', status = `${done ? 'Completed' : 'Deleted'}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
+  const item = (id: ArchiveItemId): HTMLElement | undefined => {
+    if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
+    if (isLayoutField(id)) {
+      const label = taskRowLabel(task, id, layout, sample, fields), field = fields.get(id)!, style = rowStyle(layout, id, fields);
+      if (!label || sample || style === 'icon' || !isListType(field.type)) return label;
+      const chips = archiveChips(field, task.agent_notes[field.name]);
+      const node = el('span', undefined, 'archive-field'); node.title = `${field.name}: ${fieldText(task.agent_notes[field.name])}`; node.append(chips);
+      return style === 'both' ? withFieldIcon(node, field) : node;
+    }
+    if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(done ? 'archived_done' : 'archived_deleted'); image.alt = image.title = status; return image; }
+    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = task.text; return title; }
+    if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
+    if (id === 'more-lines') return hiddenCharacters(task.text);
+    if (id === 'archived-at') { const time = el('span', at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) ?? '', 'archive-time'); time.title = status; return time; }
+    if (id === 'details') return button(data.expanded ? 'hide_details' : 'show_details', data.expanded ? 'Hide details' : 'Show details', () => data.toggle?.());
+    if (id === 'duplicate') return button('duplicate', 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled);
+    if (id === 'summary') {
+      const progress = summaryState(task.id, run), age = reportAge(run, generated, outdated), found = query && task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query));
+      const note = found ? '' : progress === 'running' ? 'Summarizing…' : progress === 'failed' ? 'Could not summarize the latest work.' : '';
+      const text = note || (task.agent_report ? summaryLine(task.agent_report, query) : '');
+      if (!text) return;
+      const line = el('span', undefined, 'archive-summary'), image = el('img'); image.src = iconUrl('summary'); image.alt = '';
+      // A task completed by force keeps the agent's last question as its report, so this does not promise an outcome.
+      const from = note ? '' : age ? age + ', from the agent: ' : 'From the agent: ';
+      line.title = from + text; line.append(image, el('span', from, 'sr-only'));
+      if (!note && age) { const label = el('span', age + ':', 'archive-earlier'); label.setAttribute('aria-hidden', 'true'); line.append(label); }
+      line.append(matched(text, query, 'archive-summary-text', true)); return line;
+    }
+    if (id === 'work-time') {
+      if (!run && workerTime === undefined) return;
+      const node = el('span', undefined, 'archive-metric'), image = el('img'); image.src = customIconUrl('timer'); image.alt = ''; node.append(image, el('span', archiveTime(run, workerTime)));
+      node.title = archiveTimeTitle(run, workerTime); return node;
+    }
+    // A worker's price is its last session only, or unknown, so any sum with one is a lower bound.
+    if (run?.usd == null && workerCost == null) return;
+    const partial = !!run && (run.partial || run.running.length > 0) || workerCost !== undefined || workerTime !== undefined || worker;
+    const cost = costAmount((run?.usd ?? 0) + (workerCost ?? 0), partial, true);
+    const node = el('span', cost, 'archive-metric'); node.title = 'Estimated agent cost: ' + cost; return node;
+  };
+  const shown = (ids: ArchiveItemId[]) => ids.filter(id => !layout.hidden.includes(id)).flatMap(id => { const node = item(id); if (node) node.dataset.item = id; return node ?? []; });
+  const row = el('article', undefined, 'aux-row archive-row'), heading = el('div', undefined, 'aux-heading'); heading.append(...shown(layout.title)); row.append(heading);
+  // The details repeat all of it in full.
+  const below = data.expanded ? [] : shown(layout.below);
+  if (below.length) { const line = el('div', undefined, 'archive-below'); line.append(...below); row.append(line); }
+  return row;
+}
+function archiveDay(at: Date): string {
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000);
+  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+}
+function hiddenCharacters(text: string): HTMLElement | undefined {
+  const end = text.indexOf('\n'), characters = end < 0 ? 0 : Array.from(text.slice(end + 1).trim()).length;
+  if (!characters) return;
+  const node = el('span', `+${characters < 1000 ? characters : `${Math.round(characters / 100) / 10}k`}`, 'character-count');
+  node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`; return node;
+}
 function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   dismissLaterNotice?.();
   const kind = view === 'archive' ? 'archive' : 'later';
@@ -5175,6 +5357,9 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     search.addEventListener('input', () => draw());
     range.inputs[0].checked = true; range.box.addEventListener('change', () => { days = Number(range.chosen()); draw(); });
     bar.append(search, range.box); modal.panel.append(bar);
+    modal.panel.querySelector('header button')!.before(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
+    modal.panel.querySelector('header')!.classList.add('archive-header');
+    const close = modal.close; modal.close = () => { readReports.clear(); close(); };
   } else {
     list.classList.add('later-list');
     const tabs = segmented('Later views', 'later-view', [['later', 'No date'], ['scheduled', 'Scheduled']]);
@@ -5187,44 +5372,74 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   function draw(): void {
     const source = view === 'later' ? active?.notes.filter(inLater) : snapshot?.notes;
     if (!source) { list.replaceChildren(); signature = ''; return; }
-    const query = search.value.trim().toLocaleLowerCase();
+    const typed = search.value.trim(), query = view === 'archive' ? folded(typed.replace(/\s+/g, ' ')) : typed.toLocaleLowerCase(), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout();
     const notes = source.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
-      && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
+      && (!query || (view === 'archive' ? archiveSearchText(t, layout).includes(query) : t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query))));
     const markdown = active?.config.markdownPreview !== false;
     const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
     const runs = (view === 'later' ? active : snapshot)?.taskRuns;
-    const statuses = new Map([...expanded].map(id => [id, summaryStatus(id, runs?.[id])]));
-    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
-    if (signature === nextKey) return; signature = nextKey;
-    const top = list.scrollTop; list.replaceChildren();
+    // Only what is listed may start a summary, not a row opened before a search, or before its task left.
+    if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
+    const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
+    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
+      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+    if (signature === nextKey) {
+      // A clock still running moves on without a redraw.
+      if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
+        const time = list.querySelector<HTMLElement>(`[data-task="${id}"] [data-item="work-time"]`), worker = snapshot?.workerTimes?.[Number(id)];
+        if (time) { time.lastElementChild!.textContent = archiveTime(run, worker); time.title = archiveTimeTitle(run, worker); }
+      }
+      return;
+    }
+    signature = nextKey;
+    // A redraw, such as for another task's summary, keeps the focus on the same control.
+    const controls = (id?: string) => Array.from(list.querySelectorAll<HTMLElement>(`[data-task="${id}"] :is(a, button)`));
+    const held = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, heldTask = held?.closest<HTMLElement>('[data-task]')?.dataset.task, heldAt = held ? controls(heldTask).indexOf(held) : -1;
+    const inView = (node: HTMLElement) => { const box = node.getBoundingClientRect(), around = list.getBoundingClientRect(); return box.top >= around.top + (parseFloat(getComputedStyle(list).scrollPaddingTop) || 0) && box.bottom <= around.bottom; }, seen = !!held && inView(held);
+    if (view === 'archive') { const reports = new Set(source.map(t => t.agent_report)); for (const report of readReports.keys()) if (!reports.has(report)) readReports.delete(report); }
+    const top = list.scrollTop; list.replaceChildren(); let lastDay = '';
     for (const task of notes) {
-      const row = el('article', undefined, 'aux-row');
-      const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); }));
-      row.append(heading);
-      const metadata = el('div', undefined, 'metadata');
-      if (view !== 'later') metadata.append(el('span', view === 'archive' ? `${task.state === 'done' ? 'Completed' : 'Deleted'} · ${task.archived_at ? new Date(task.archived_at).toLocaleString() : ''}` : `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
-      if (task.tag) metadata.append(tagBadge(task.tag));
+      const toggle = () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); };
       if (view === 'archive') {
-        // Both skip a busy task themselves. The list isn't redrawn when it is free again.
-        metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly),
-          button('duplicate', 'Duplicate task without its fields', async () => { if (await duplicate(task)) modal.close(); }, readonly));
-      } else {
+        const day = task.archived_at ? archiveDay(new Date(task.archived_at)) : 'Unknown date';
+        if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
+      }
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      row.dataset.task = String(task.id);
+      if (view !== 'archive') {
+        const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
+        row.append(heading);
+        const metadata = el('div', undefined, 'metadata');
+        if (view !== 'later') metadata.append(el('span', `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
+        if (task.tag) metadata.append(tagBadge(task.tag));
         const undated = view === 'later';
         metadata.classList.add('later-actions');
         metadata.append(button('schedule', undated ? 'Set reminder…' : 'Change reminder time', () => schedule(task), readonly),
           undated ? button('reset', 'Bring back to checklist', async () => { if (await setLater([task], false)) modal.close(); }, readonly)
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
+        row.append(metadata);
       }
-      row.append(metadata);
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink, openFile });
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
+        const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;
+        if (age && !status) body.append(el('p', age === 'Earlier' ? 'The agent summary is from before the latest work.' : 'The agent summary may be from before the latest work.', 'summary-status'));
+        const workerTime = view === 'archive' ? snapshot?.workerTimes?.[task.id] : undefined;
+        if (workerTime !== undefined) body.append(el('p', workerTimeLabel(workerTime), 'worker-cost'));
         if (status) body.append(status);
         row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
     list.scrollTop = top;
+    if (held) {
+      const now = controls(heldTask), same = (node: HTMLElement) => held.dataset.item ? node.dataset.item === held.dataset.item : node.title === held.title && node.textContent === held.textContent;
+      const next = now[heldAt] && same(now[heldAt]) ? now[heldAt] : now.find(same);
+      // A row that left the list leaves the focus in the dialog.
+      (next ?? modal.panel).focus({ preventScroll: true });
+      // Rows above may have grown, by a summary for example.
+      if (next && seen && !inView(next)) next.scrollIntoView({ block: 'nearest' });
+    }
   }
   const update = async () => {
     if (view === 'later') { draw(); return; }
