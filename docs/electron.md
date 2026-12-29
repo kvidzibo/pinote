@@ -1058,8 +1058,10 @@ Invalid configuration reports an error; Pinote never creates or overwrites the f
 
 ## Shared tasks, separate UI state, and recovery
 
-Electron, the CLI, and Pi share `notes.db` and the display lock. Electron refreshes
-external changes and refuses stale saves.
+Electron, the CLI, and Pi share `notes.db` and the display lock. Electron shows
+external changes within about a second and refuses stale saves. A closed Pi session,
+a due reminder, an edited `config.toml`, or a missing tag folder can take up to
+10 seconds to show.
 
 Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
