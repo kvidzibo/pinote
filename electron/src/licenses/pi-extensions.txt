@@ -1,4 +1,4 @@
-icons/pi-child-light.svg, icons/pi-child-standard.svg (Pi Child)
+icons/pi-child-standard.svg (Pi Child)
 MIT License
 
 Copyright (c) 2026 kvidzibo

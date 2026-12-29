@@ -2144,7 +2144,7 @@ function taskTotal(panel: HTMLElement) {
     return amount;
   }
   const manager = line('Manager'), earlier = line('Earlier workers'), latest = line('Latest worker');
-  const child = line('Pi Child (not included)'), total = line('Task total');
+  const child = line('Pi Child'), total = line('Task total');
   card.append(heading, lines); tip.append(card); box.append(chip, tip);
   const reveal = () => box.classList.remove('dismissed');
   box.addEventListener('pointerenter', reveal);
@@ -2154,15 +2154,18 @@ function taskTotal(panel: HTMLElement) {
     e.preventDefault(); e.stopPropagation();
     box.classList.add('dismissed');
   });
-  function update(id: number, usage?: AgentRun['usage']) {
+  function update(id: number) {
     const costs = active?.taskCosts?.[id], worker = active?.workerCosts?.[id];
+    // Older bridges do not send the Pi Child cost of active tasks.
+    const children = active?.taskChildren?.[id] ?? { usd: null, partial: true };
     manager.textContent = costAmount(costs?.manager.usd, costs?.manager.partial);
     earlier.textContent = costAmount(costs?.earlier.usd, costs?.earlier.partial);
     latest.textContent = costAmount(worker);
-    child.textContent = costAmount(usage?.cost, usage?.partial);
+    child.textContent = costAmount(children.usd, children.partial);
     // Older bridges know only the current worker. Never call it the whole task.
-    const estimate = costs?.total ?? { usd: worker, partial: true };
-    value.textContent = total.textContent = costAmount(estimate.usd, estimate.partial, true);
+    const agents = costs?.total ?? { usd: worker, partial: true };
+    const usd = agents.usd == null ? children.usd : agents.usd + (children.usd ?? 0);
+    value.textContent = total.textContent = costAmount(usd, agents.partial || children.partial, true);
     box.hidden = value.textContent === '—';
   }
   return { box, update };
@@ -2225,11 +2228,11 @@ function reviewMetrics(panel: HTMLElement) {
       node.className = state ? name + ' ' + state : name;
     };
   };
-  const clock = metric('run-time'), light = metric('light'), standard = metric('standard');
+  const clock = metric('run-time'), children = metric('children');
   const spent = metric('run-cost'), review = metric('review-round'), price = taskTotal(panel);
   row.append(price.box);
   function update(id: number, run?: AgentRun, work?: TaskRun) {
-    price.update(id, run?.usage);
+    price.update(id);
     row.classList.toggle('no-run', !run && !work); row.hidden = !run && !work && price.box.hidden;
     const cost = !run && work && work.usd !== null ? costAmount(work.usd, work.partial, true) : undefined;
     spent(cost, 'Estimated agent cost: ' + cost);
@@ -2237,14 +2240,14 @@ function reviewMetrics(panel: HTMLElement) {
       if (!work) return;
       const { text, description } = workTime(work);
       clock(text, description, work.running.length ? 'live' : 'final');
-      for (const metric of [light, standard, review]) metric(undefined);
+      for (const metric of [children, review]) metric(undefined);
       return;
     }
     const { started, finished, usage } = run;
     const time = duration((finished ?? Date.now()) - started);
     clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
-    light(usage?.light == null ? undefined : String(usage.light), 'Pi Child · Light: ' + usage?.light);
-    standard(usage?.standard == null ? undefined : String(usage.standard), 'Pi Child: ' + usage?.standard);
+    const used = active?.taskChildren?.[id]?.count;
+    children(used ? String(used) : undefined, 'Pi Child tasks: ' + used);
     if (!usage || usage.review === 'none') return review(undefined);
     const { review: state, rounds } = usage;
     if (state === 'running') return review('R' + rounds, 'Review in progress · Round ' + rounds, state);

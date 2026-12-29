@@ -468,10 +468,14 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   receiving your private conversation. Exit frees the slot but leaves the
   task for verification, not automatic acceptance or redispatch.
 - In the task preview, **Task total** estimates USD across runs. Hover or Tab to
-  it for Manager, earlier workers and the latest worker. Escape dismisses
-  the breakdown. Pi Child is a separate charge, not included in its worker's session
-  or the total. **—** means no estimate, **$0.000** a recorded zero
+  it for Manager, earlier workers, the latest worker and Pi Child. Escape dismisses
+  the breakdown. Pi Child is a separate charge, not part of a worker's own amount, and
+  covers every recorded run of the task. **—** means no estimate, **$0.000** a recorded zero
   and **≥** a partial sum. The total updates as turns settle.
+- Pi Child cost needs pi-note 0.137.0+ in the worker and, with an external backend,
+  Pinote 0.102.0+. The total stays **≥** when a Pi Child price is missing, when a worker ran
+  with an older version, or when a session used Pi Child after you took it over by hand.
+  Pi Child tasks the Manager itself starts are not counted.
 - With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
   triggered by notices for a single task are attributable. Shared turns,
   private input and earlier unrecorded usage aren't split across tasks.
@@ -505,10 +509,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   complete**, including time waiting for answers or PR merges. Asking for
   changes starts a fresh clock on the next pickup. Older reports without a
   recorded finish time don't show the row.
-- For workers launched with pi-note 0.102.0+, the robot counts
-  accepted Pi Child tasks for this launch. A feather counts Light children from
-  Pi Child versions before 0.49.0. Their combined
-  cost appears under the latest worker in the Task total breakdown.
+- The robot counts the recorded Pi Child tasks of all runs of the task, updated
+  when a run settles. Their cost is in the Task total breakdown.
   The Pi Review bubble shows **R2** during round two and **×2 ✓** for a clean
   result after two runs. Hover for the outcome. Metrics without a value are hidden.
 - Review colours each saved PR link like Pi’s bottom bar: green for passing,

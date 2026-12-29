@@ -207,6 +207,9 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS task_children (
         run TEXT NOT NULL, child INTEGER NOT NULL, task_id INTEGER NOT NULL, usd REAL, partial INTEGER NOT NULL,
         PRIMARY KEY(run,child));
+      CREATE TABLE IF NOT EXISTS child_launches (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS open_child_runs (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
       CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);`);
   }
@@ -349,16 +352,37 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
+  /** An assigned agent's run stays open, and its task's Pi Child cost a lower bound, until its report is in or none is coming. */
+  static openChildren(database: string, task: number, run: string, open: boolean) {
+    const store = LocalStore.open(database);
+    try {
+      store?.write(() => {
+        if (open) store.db.prepare('INSERT OR IGNORE INTO open_child_runs VALUES(?,?)').run(run, task);
+        else store.db.prepare('DELETE FROM open_child_runs WHERE run=?').run(run);
+      }, true);
+    } finally { store?.close(); }
+  }
+
+  /** An assigned agent's session used Pi Child in work that is not recorded, so its launches no longer count as complete. */
+  static missChildren(database: string, session: string) {
+    const store = LocalStore.open(database);
+    try {
+      store?.write(() => { store.db.prepare('DELETE FROM child_launches WHERE launch_id IN (SELECT launch_id FROM executions WHERE worker_session=?)').run(session); }, true);
+    } finally { store?.close(); }
+  }
+
+  private static childUsage(db: DatabaseSync): Record<string, ChildUsage> {
+    return Object.fromEntries(db.prepare('SELECT task_id,COUNT(*) AS count,SUM(usd) AS usd,MAX(partial) AS partial FROM task_children GROUP BY task_id').all()
+      .map(row => [String(row.task_id), { count: Number(row.count), usd: row.usd === null ? null : Number(row.usd), partial: !!row.partial }]));
+  }
+
   /** The Pi Child tasks of every task that used any. Their price is in no agent price. */
   static taskChildren(database: string): Record<string, ChildUsage> {
     try {
       const path = LocalStore.path(database, false);
       if (!path) return {};
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
-      try {
-        return Object.fromEntries(db.prepare('SELECT task_id,COUNT(*) AS count,SUM(usd) AS usd,MAX(partial) AS partial FROM task_children GROUP BY task_id').all()
-          .map(row => [String(row.task_id), { count: Number(row.count), usd: row.usd === null ? null : Number(row.usd), partial: !!row.partial }]));
-      } finally { db.close(); }
+      try { return LocalStore.childUsage(db); } finally { db.close(); }
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
@@ -611,11 +635,21 @@ export class LocalStore {
         const turns = db.prepare("SELECT 1 FROM sqlite_master WHERE name='manager_costs'").get()
           ? db.prepare('SELECT usd FROM manager_costs WHERE task_id=?') : undefined;
         const workerCosts: Record<string, number | null> = {}, taskCosts: Record<string, TaskCosts> = {};
+        // Without the table no launch is known to record its Pi Child tasks: leave the usage unknown.
+        const children = !archive && db.prepare("SELECT 1 FROM sqlite_master WHERE name='open_child_runs'").get() ? LocalStore.childUsage(db) : undefined;
+        const unrecorded = new Set(children && db.prepare(`SELECT DISTINCT task_id FROM executions
+          WHERE worker_session IS NOT NULL AND launch_id NOT IN (SELECT launch_id FROM child_launches)
+          UNION SELECT task_id FROM open_child_runs`).all().map(row => String(row.task_id)));
+        const taskChildren: Record<string, ChildUsage> = {};
         for (const { note_id, launch_id, pi_session_id, pi_sessions } of tasks) {
           const id = String(note_id);
           const row = pi_session_id && lookup.get(launch_id, note_id, pi_session_id);
           if (row) workerCosts[id] = estimate(path, row);
           if (archive) continue;
+          if (children) {
+            const used = children[id] ?? { count: 0, usd: null, partial: false };
+            taskChildren[id] = { ...used, partial: used.partial || unrecorded.has(id) };
+          }
           // Each worker price is a replacement session total, without Pi Child.
           // Never add usage snapshots or count a resumed session twice.
           const sessions = new Set<string>(JSON.parse(String(pi_sessions)));
@@ -632,7 +666,7 @@ export class LocalStore {
           taskCosts[id] = { manager: subtotal(charges), earlier: subtotal(prior), total: subtotal([...charges, ...prior, ...latest]) };
         }
         return { workerCosts: Object.keys(workerCosts).length ? workerCosts : undefined,
-          taskCosts: Object.keys(taskCosts).length ? taskCosts : undefined };
+          taskCosts: Object.keys(taskCosts).length ? taskCosts : undefined, ...(children && { taskChildren }) };
       } finally { db.close(); }
     } catch { /* An unavailable or older local inbox must not block task previews. */ }
   }
@@ -788,6 +822,7 @@ export class LocalStore {
         WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
         .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
       if (bound) this.db.prepare('INSERT INTO review_channels(launch_id) VALUES(?)').run(key.launch_id);
+      if (bound) this.db.prepare('INSERT INTO child_launches(launch_id) VALUES(?)').run(key.launch_id);
       if (bound && identity) this.db.prepare('INSERT INTO worker_processes VALUES(?,?)').run(key.launch_id, identity);
       return !!bound;
     });

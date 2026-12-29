@@ -654,9 +654,8 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-metrics .final { --metric-icon: url(icons/lucide-clock.svg); color: #a0efda; }
 .review-metrics .run-cost::before { display: none; }
 .summary-status { display: flex; align-items: center; gap: 6px; color: #b2bfd3; }
-.review-metrics .light { --metric-icon: url(icons/pi-child-light.svg); }
-.review-metrics .standard { --metric-icon: url(icons/pi-child-standard.svg); }
-.review-metrics :is(.light,.standard)::before { background: #b2bfd3; }
+.review-metrics .children { --metric-icon: url(icons/pi-child-standard.svg); }
+.review-metrics .children::before { background: #b2bfd3; }
 .task-total { display: flex; align-items: center; margin-left: auto; }
 .task-total > span { anchor-name: --task-cost; display: flex; gap: 10px; align-items: center; padding: 6px 9px; white-space: nowrap; font-weight: normal; color: #9cc7ff; background: #2e3b50; border: 1px solid #6182ae; border-radius: 6px; cursor: help; }
 .task-total > span strong { color: #f3f5f8; }
@@ -669,8 +668,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .cost-breakdown > div > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
 .cost-breakdown dl { display: grid; grid-template-columns: 1fr auto; row-gap: 12px; border-top: 1px solid #445166; margin: 12px 0 0; padding-top: 12px; }
 .cost-breakdown dd { margin: 0; text-align: right; padding-left: 8px; }
-.cost-breakdown :is(dt,dd):nth-last-of-type(2), .cost-breakdown span { color: #b2bfd3; font-size: 12px; }
-.cost-breakdown dt:nth-last-of-type(2)::before { content: '╰ '; }
+.cost-breakdown span { color: #b2bfd3; font-size: 12px; }
 .cost-breakdown :is(dt,dd):last-of-type { font-weight: bold; border-top: 1px solid #445166; padding-top: 14px; margin-top: 4px; }
 .cost-breakdown dd:last-of-type { color: #9cc7ff; }
 .review-metrics .review-round { --metric-icon: url(icons/pi-review.svg); border-radius: 5px; padding: 4px 7px; min-width: 78px; justify-content: center; color: #b2bfd3; background: #303b4c; }

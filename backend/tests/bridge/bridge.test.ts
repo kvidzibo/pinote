@@ -72,6 +72,7 @@ test('preview follows the bound worker through acceptance, changes and replaceme
   const id = store.add('Preview', { assign: true }), rev = () => store.get(id).updated_at;
   const cost = async (view = 'active') => (await call('snapshot', { view })).workerCosts?.[String(id)];
   const costs = async () => (await call('snapshot', { view: 'active' })).taskCosts?.[String(id)];
+  const children = async () => (await call('snapshot', { view: 'active' })).taskChildren?.[String(id)];
   const price = (usd: number | null, partial = false) => ({ usd, partial });
   local.recordManagerCost(Number(id) + 1, 'other', 99);
   assert.equal(await costs(), undefined);
@@ -89,7 +90,7 @@ test('preview follows the bound worker through acceptance, changes and replaceme
       local.recordUsage(key, { light: 1, standard: 0, cost: 0.0625, partial: false, review: 'none', rounds: 0 });
       local.recordManagerCost(Number(id), 'wake', 0.25);
       local.recordManagerCost(Number(id), 'wake', 0.25);
-      assert.deepEqual((await costs()).total, price(0.25, true), 'no worker estimate; child is not a substitute');
+      assert.deepEqual((await costs()).total, price(0.25, true), 'no worker estimate');
       local.finish(key, 'response', 'First attempt', rev(), 0.1);
       assert.ok(local.beginWatcher(key));
     }
@@ -99,6 +100,16 @@ test('preview follows the bound worker through acceptance, changes and replaceme
       manager: price(0.25), earlier: price(partial ? 0.125 : null, manager === 'third'),
       total: price(0.375, partial),
     }, 'sum each settled worker session and Manager wake once, never child usage');
+    if (manager === 'first') {
+      assert.deepEqual(await children(), { count: 0, usd: null, partial: false }, 'every launch records its Pi Child tasks');
+      LocalStore.recordChildren(paths.database, Number(id), 'run', [{ child: 1, usd: 0.5, partial: false }]);
+      assert.deepEqual(await children(), { count: 1, usd: 0.5, partial: false });
+    }
+    if (manager === 'second') {
+      const db = new DatabaseSync(paths.database + '.local.db');
+      try { db.prepare('DELETE FROM child_launches WHERE launch_id=?').run(key.launch_id); } finally { db.close(); }
+      assert.deepEqual(await children(), { count: 1, usd: 0.5, partial: true }, 'a launch from an older pi-note is not recorded');
+    }
     if (manager === 'third') {
       local.recordManagerCost(Number(id), 'shared', null);
       assert.deepEqual((await costs()).manager, price(0.25, true));
@@ -171,7 +182,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.101.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.102.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);

@@ -76,7 +76,7 @@ export function childReports(entries: SessionEntry[], from: number): ChildReport
 }
 
 export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
-  type Usage = Pick<Link, 'key' | 'database'> & { ctx: ExtensionContext; metrics: WorkerMetrics; written?: WorkerUsage };
+  type Usage = Pick<Link, 'key' | 'database'> & { metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
     trackCost: boolean; reconnecting?: boolean; saving?: boolean;
@@ -104,17 +104,9 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
   let ownsLaunch: (() => boolean | undefined) | undefined;
   let usageTimer: ReturnType<typeof setTimeout> | undefined, pendingUsage: Usage | undefined;
 
-  function publishUsage(u: Usage, settled = false, retries = 24) {
+  function publishUsage(u: Usage, retries = 24) {
     clearTimeout(usageTimer);
     pendingUsage = undefined;
-    let retryCosts = false;
-    try {
-      const manager = u.ctx.sessionManager;
-      if (manager.getSessionId() === u.key.worker_session) {
-        u.metrics.collectCosts(manager, settled);
-        retryCosts = u.metrics.waitingForCosts;
-      }
-    } catch { /* Metrics never block settlement. */ }
     const usage = u.metrics.usage;
     if (usage !== u.written) {
       const attached = worker?.usage === u ? worker.store : detached?.key === u.key ? detached.store : undefined;
@@ -125,11 +117,9 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
       } catch { /* Contention in optional metrics must not affect ownership. */ }
       finally { try { temporary?.close(); } catch { /* Metrics only. */ } }
     }
-    // pi-child may wait for child shutdown (3s) and accounting (1s) in a
-    // later agent_settled handler. Poll without holding the inbox open.
-    if (retries > 0 && (retryCosts || usage !== u.written)) {
+    if (retries > 0 && usage !== u.written) {
       pendingUsage = u;
-      usageTimer = setTimeout(() => publishUsage(u, false, retries - 1), 250).unref();
+      usageTimer = setTimeout(() => publishUsage(u, retries - 1), 250).unref();
     }
   }
 
@@ -510,7 +500,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
     }
     const { reason, text } = w.final ?? {};
     w.usage.metrics.endReview(aborted ? 'cancelled' : 'incomplete');
-    publishUsage(w.usage, true);
+    publishUsage(w.usage);
     let cost: number | null = null;
     if (w.trackCost && w.ctx.sessionManager.getSessionId() === w.key.worker_session) {
       try { cost = sessionCost(w.ctx.sessionManager.getEntries()); } catch { /* Missing usage must not lose the response. */ }
@@ -556,7 +546,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
 
   function attach(store: LocalStore, session: PinoteSession, ctx: ExtensionContext, link: Link, reconnecting: boolean, metrics = new WorkerMetrics()) {
     managed = true;
-    const w = worker = { ...link, store, session, ctx, reconnecting, usage: { database: link.database, key: link.key, ctx, metrics },
+    const w = worker = { ...link, store, session, ctx, reconnecting, usage: { database: link.database, key: link.key, metrics },
       trackCost: store.tracksCost(link.key.launch_id), startup: reconnecting ? undefined : Date.now() };
     timer = setInterval(() => void tick(w), 500).unref();
     return w;
@@ -718,7 +708,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
         clearInterval(timer);
         const { key, task, database, manager, result, ctx, usage, final } = worker;
         usage.metrics.endReview('cancelled');
-        publishUsage(usage, false, 0);
+        publishUsage(usage, 0);
         // Pi reloads while idle. If shutdown raced a reserved turn, leave
         // an interruption for the owner rather than replaying the prompt.
         reloads.set(key.worker_session, { key, task, database, manager, leaf: ctx.sessionManager.getLeafId?.(),
@@ -730,7 +720,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
       }
       review = undefined;
       stop(outcome);
-      if (pendingUsage) publishUsage(pendingUsage, false, 0);
+      if (pendingUsage) publishUsage(pendingUsage, 0);
       try {
         if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
         else if (detached?.afterReconnect) detached.store.defer(detached.key, detached.afterReconnect, true);
