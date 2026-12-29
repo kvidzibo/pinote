@@ -252,12 +252,13 @@ async function boot() {
     // Pi Child's models are no longer chosen here. Its older Light worker was removed too.
     for (const saved of [old, old?.clearedLaunch, ...Object.values(old?.taskLaunch ?? {}).map(own => own?.options), ...Object.values(old?.edits ?? {}).map(edit => edit?.pendingLaunch)] as (Record<string, unknown> | null | undefined)[])
       if (saved && typeof saved === 'object') for (const key of ['childModel', 'childThinking', 'lightModel', 'lightThinking']) delete saved[key];
-    for (const [id, own] of Object.entries(old?.taskLaunch ?? {})) if (own?.options && !Object.keys(own.options).length) delete old!.taskLaunch![id];
-    if (old?.taskLaunch && !Object.keys(old.taskLaunch).length) delete old.taskLaunch;
-    if (old?.clearedLaunch && !Object.keys(old.clearedLaunch).length) delete old.clearedLaunch;
     // Automatic duplicate detection was removed. Summaries never used its model.
     if (old) { delete old.duplicateDetection; delete old.decisionModel; }
     if (!validState(value)) throw new Error('Invalid state');
+    // Entries that held only removed options.
+    for (const [id, own] of Object.entries(value.taskLaunch ?? {})) if (!Object.keys(own.options).length) delete value.taskLaunch![id];
+    if (value.taskLaunch && !Object.keys(value.taskLaunch).length) delete value.taskLaunch;
+    if (value.clearedLaunch && !Object.keys(value.clearedLaunch).length) delete value.clearedLaunch;
     delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
     delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
     state = durableState = value;
