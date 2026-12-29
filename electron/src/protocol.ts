@@ -424,8 +424,8 @@ export type AutostartMode = typeof AUTOSTART_MODES[number];
 export const START_SOURCES = ['start-command', 'last-line-command', 'autostart'] as const;
 export type StartSource = typeof START_SOURCES[number];
 export const validStartPriority = (value: unknown): value is StartSource[] => Array.isArray(value) && value.length === START_SOURCES.length && START_SOURCES.every(source => value.includes(source));
-/** 'waiting': released, not yet received. 'open': a running Pi holds the task. */
-export type WatcherAlert = { taskId: number; messages: string[]; waiting: boolean; open: boolean };
+/** 'waiting': all released, not yet received. 'released': at least one is. 'open': a running Pi holds the task. */
+export type WatcherAlert = { taskId: number; messages: string[]; waiting: boolean; released: boolean; open: boolean };
 /** Kitty settings shared with Pi in pi-note.json. */
 export type KittyShared = {
   oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
@@ -521,7 +521,8 @@ export type PinoteApi = BackendApi & {
   duplicateOpen(target: Target): Promise<Result<Operations['duplicate_open']['result']>>;
   /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.
    * A Kitty launch answers like `kitty`; a background run resolves when the command ends. */
-  runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
+  /** 'wake' also releases the task's watcher alerts to the resumed session. */
+  runAction(action: string | { session: string; wake?: true }, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
   previewAction(command: string[], target: Target, startInKitty?: boolean): Promise<{ command: string[] | null; directory: string | null }>;

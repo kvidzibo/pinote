@@ -409,7 +409,8 @@ a minute.
 - Since pi-note 0.135.0, an alert waits on the task in the desktop's list. Selecting its
   icon releases the task's current alerts to Pi, which starts one worker turn per alert;
   several PR alerts arrive as one group. Busy workers defer delivery until idle, then
-  recheck ownership, selection and status. A closed Pi session is resumed in Kitty.
+  recheck selection and status. Any open Pi showing the task can take the alert. With
+  none open, the last session is resumed in Kitty.
 - Each alert is delivered once, even if another conversation selects the task later.
   Older pi-note versions still start turns by themselves.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not

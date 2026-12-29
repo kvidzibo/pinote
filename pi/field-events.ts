@@ -454,6 +454,9 @@ export class FieldAutomation {
   }
   statuses(task: Pick<Task, 'id' | 'agent_notes'>): FieldStatus[] {
     this.reconcile();
+    return this.savedStatuses(task);
+  }
+  private savedStatuses(task: Pick<Task, 'id' | 'agent_notes'>): FieldStatus[] {
     return this.enabled.flatMap((watcher) => (this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=?').all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
       if (unboundGitHub(watcher, job) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
@@ -518,6 +521,7 @@ export class FieldAutomation {
     this.claim(task.id, contextId);
     const owner = this.db.prepare('SELECT context_id FROM owners WHERE task_id=?').get(task.id);
     if (owner?.context_id !== contextId) return [];
+    this.reconcile();
     const released = this.releases(task.id), received = new Set(receipts);
     // A receipt also counts for alerts delivered before releases existed: they are not shown as new.
     if (receipts.length) for (const { id } of this.openNotices(task, () => true)) {
@@ -531,8 +535,8 @@ export class FieldAutomation {
     return new Map((this.db.prepare('SELECT id,delivered FROM fw_releases WHERE task_id=?').all(taskId) as { id: string; delivered: number }[])
       .map(({ id, delivered }) => [id, !!delivered]));
   }
-  /** Started tasks with a current alert that no agent has received. 'waiting' means the user released all of them. */
-  alerts(): { taskId: number; messages: string[]; waiting: boolean }[] {
+  /** Started tasks with a current alert that no agent has received. 'waiting': the user released all of them; 'released': at least one. */
+  alerts(): { taskId: number; messages: string[]; waiting: boolean; released: boolean }[] {
     this.reconcile();
     if (this.notes.read() === undefined) return [];
     const checked = new Set((this.db.prepare('SELECT DISTINCT task_id FROM fw_jobs').all() as { task_id: number }[]).map((row) => row.task_id));
@@ -541,7 +545,7 @@ export class FieldAutomation {
       const open = this.openNotices(task, (id) => released.get(id) !== true);
       if (!open.length) return [];
       const fresh = open.filter(({ id }) => !released.has(id));
-      return [{ taskId: task.id, waiting: !fresh.length,
+      return [{ taskId: task.id, waiting: !fresh.length, released: fresh.length < open.length,
         messages: [...new Set((fresh.length ? fresh : open).map(({ message }) => message.replace(/^(PR #\d+) \S+: (?:PR )?/, '$1 ')))] }];
     });
   }
@@ -553,12 +557,18 @@ export class FieldAutomation {
     if (!task) return 0;
     const add = this.db.prepare('INSERT OR IGNORE INTO fw_releases(task_id,id) VALUES (?,?)');
     const count = this.openNotices(task, () => true).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
-    if (count) this.changed();
+    // Any open Pi showing the task may take them: the last one to select it can be closed.
+    if (count) { this.db.prepare('DELETE FROM owners WHERE task_id=?').run(taskId); this.changed(); }
     return count;
+  }
+  /** Takes released alerts just before they are sent, so no other conversation sends them too; undo when sending failed. */
+  accept(taskId: number, ids: readonly string[], undo = false): boolean {
+    const take = this.db.prepare('UPDATE fw_releases SET delivered=? WHERE task_id=? AND id=? AND delivered=?');
+    return ids.reduce((sum, id) => sum + Number(take.run(undo ? 0 : 1, taskId, id, undo ? 1 : 0).changes), 0) > 0;
   }
   /** Current alerts whose ID passes the filter. */
   private openNotices(task: Task, keep: (id: string) => boolean, grouped = false): FieldNotice[] {
-    let statuses = this.statuses(task);
+    let statuses = this.savedStatuses(task);
     // A selected worker tab (including a resumed tab) is not the owner of a
     // managed PR alert. This also fences notices cached by older schedulers.
     if (task.worker_launch_id && statuses.some(s => s.field === 'PR' || s.field === 'PRs')) {

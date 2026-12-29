@@ -1657,10 +1657,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   const lost = !sample && active?.lostSessions?.[task.id];
   const alert = sample ? undefined : watcherAlerts.get(task.id);
   if (alert) {
-    const text = alert.messages.join('\n');
-    const wake = button({ src: 'icons/bot-alert.svg' }, alert.waiting && !lost ? `${text} — waiting for the agent on task ${task.id}`
-      : `${text} — ${lost ? 'resume Pi session in Kitty and wake agent' : 'wake agent'} on task ${task.id}`, () => wakeAgent(task, lost || undefined), alert.waiting && !lost || actionBlocked(task, 'resume'));
-    wake.classList.add('lost-session', 'watcher-alert'); if (alert.waiting && !lost) wake.classList.add('running');
+    const text = alert.messages.join('\n'), waiting = alert.waiting && alert.open && !lost;
+    const wake = button({ src: 'icons/bot-alert.svg' }, waiting ? `${text} — waiting for the agent on task ${task.id}`
+      : `${text} — ${lost ? 'resume Pi session in Kitty and wake agent' : 'wake agent'} on task ${task.id}`, () => wakeAgent(task, lost || undefined), waiting || actionBlocked(task, 'resume'));
+    wake.classList.add('lost-session', 'watcher-alert'); if (waiting) wake.classList.add('running');
     content.insertBefore(wake, content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
   } else if (lost) {
     const plug = button({ src: 'icons/lucide-unplug.svg' }, active?.liveSessions?.includes(lost) ? `Pi session still open without task ${task.id} — resume in Kitty…` : `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
@@ -3523,7 +3523,7 @@ function closedSessions(): { task: Task; session: string }[] {
   return [...closed].map(([session, task]) => ({ task, session }));
 }
 /** Opens `session` in Kitty for the task. Returns why it did not start, if so. */
-async function launchSession(task: Task, session: string): Promise<string | undefined> {
+async function launchSession(task: Task, session: string, wake = false): Promise<string | undefined> {
   // Tasks can share a session: a second launch meanwhile would open two copies.
   if (resuming.has(session)) return 'its session is already being resumed';
   if (readonly) return 'writes are paused';
@@ -3546,7 +3546,7 @@ async function launchSession(task: Task, session: string): Promise<string | unde
           return { protocol: 1, ok: false, error: { code: 'conflict', message: `Task #${task.id} not resumed: ${failure}` } };
         }
         failure = 'outcome unknown';
-        const result = await api.runAction({ session }, target(current)) as Result<Mutation>;
+        const result = await api.runAction({ session, ...(wake ? { wake } : {}) }, target(current)) as Result<Mutation>;
         failure = result.ok ? undefined : result.error.message;
         if (result.ok) resumedAt.set(session, Date.now());
         return result;
@@ -3572,9 +3572,9 @@ async function resumeAll(): Promise<void> {
   if (failures.length) report(`Not resumed: ${failures.join('\n')}`);
 }
 /** Resumes `lost`, or asks which of several sessions to resume. One a running Pi moved to other work needs confirmation. */
-async function resumeSession(task: Task, lost?: string, before?: () => Promise<void>): Promise<void> {
+async function resumeSession(task: Task, lost?: string, wake = false): Promise<void> {
   if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
-  const start = async (session: string) => { await before?.(); await launchSession(task, session); };
+  const start = async (session: string) => { await launchSession(task, session, wake); };
   const run = async (session: string) => {
     if (!active?.liveSessions?.includes(session)) return start(session);
     confirmAction('Session still open', `A running Pi still has this session open. Continue there, selecting task ${task.id} if needed. A second copy would write to the same conversation, and reopening it later shows only the last writer's messages; the rest are under /tree.`,
@@ -3593,14 +3593,11 @@ async function resumeSession(task: Task, lost?: string, before?: () => Promise<v
 }
 /** Hands the task's watcher alerts to its agent: the running Pi, or the resumed session when Pi was closed. */
 async function wakeAgent(task: Task, lost?: string): Promise<void> {
-  const release = async () => {
-    try { await api.wakeAgent(task.id); } catch (error) { throw new Error(ipcMessage(error)); }
-    const alert = watcherAlerts.get(task.id);
-    if (alert) { watcherAlerts.set(task.id, { ...alert, waiting: true }); renderTasks(); }
-  };
-  if (lost || !watcherAlerts.get(task.id)?.open && task.pi_sessions.length) return resumeSession(task, lost, release);
-  if (!watcherAlerts.get(task.id)?.open) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
-  await release();
+  const open = watcherAlerts.get(task.id)?.open;
+  if (lost || !open && task.pi_sessions.length) return resumeSession(task, lost, true);
+  if (!open) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
+  try { await api.wakeAgent(task.id); } catch (error) { throw new Error(ipcMessage(error)); }
+  await refreshAfterWrite();
 }
 /** Saves the task as a Markdown file the user picks; `text` and `tag` replace the saved ones for an edit in progress. */
 async function exportNote(task: Task, text = task.text, tag = task.tag): Promise<void> {
