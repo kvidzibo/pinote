@@ -1226,7 +1226,7 @@ try {
     assert.deepEqual({x:state.request.x,y:state.request.y},point);
     const bounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getContentBounds());
     assert.deepEqual(state.options,{x:Math.min(point.x,bounds.width-1),y:Math.min(point.y,bounds.height-1)});
-    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','commands','collapse','phoneOn','drafts','close']);
+    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','commands','usage','collapse','phoneOn','drafts','close']);
     assert.ok(state.items.every(i=>i.type==='separator' || i.hasIcon),'Every native menu item needs a bundled icon');
     await dismissNativeMenu(); await focusReturns(bottom);
     // An in-progress task bypasses the tag filter, but its unstarted duplicate does not.
@@ -1954,7 +1954,7 @@ try {
       await settingsSaved(page,'Editor'); await closeSettings(page);
     };
     const before = await names();
-    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Add and start in Kitty','Launch options','toolbar-space','Start manager','Filter by tag','Menu','Settings']);
+    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Add and start in Kitty','Launch options','toolbar-space','Start manager','Claude usage','Filter by tag','Menu','Settings']);
     assert.equal(await page.locator('#toolbar > .toolbar-space').evaluate(node => getComputedStyle(node).getPropertyValue('app-region') || getComputedStyle(node).getPropertyValue('-webkit-app-region')),'drag','The empty space moves the window');
     await openSettingsTab(page,'editor');
     await pane.getByLabel('New-task tag style',{exact:true}).selectOption('compact');
@@ -1963,7 +1963,7 @@ try {
     await pane.getByLabel('Show Queue manager in the toolbar',{exact:true}).uncheck();
     await pane.getByRole('button',{name:'Reorder Scheduled reminders',exact:true}).focus();
     // From after Settings to just before the flexible space: the left group.
-    for(let i=0;i<11;i++) await page.keyboard.press('ArrowUp');
+    for(let i=0;i<12;i++) await page.keyboard.press('ArrowUp');
     const expected = before.filter(name => name !== 'Start manager'); expected.splice(expected.indexOf('toolbar-space'),0,'Scheduled reminders');
     assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
     await store();

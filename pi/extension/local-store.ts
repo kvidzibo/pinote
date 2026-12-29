@@ -337,6 +337,35 @@ export class LocalStore {
     finally { db.close(); }
   }
 
+  /** The sessions a running Pi has open, the runs on ordinary tasks in each session since then, and the task of each assigned agent's session. */
+  static sessionTasks(database: string, since: number) {
+    const open: { session: string; task: number | null; working: boolean }[] = [];
+    const runs = new Map<string, { task: number; started: number; finished: number }[]>(), assigned = new Map<string, number>();
+    const path = LocalStore.path(database, false);
+    if (!path) return { open, runs, assigned };
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try {
+      const has = db.prepare('SELECT 1 FROM sqlite_master WHERE name=?');
+      if (!has.get('task_sessions') || !has.get('task_runs')) return { open, runs, assigned };
+      for (const row of db.prepare('SELECT worker_session,task_id FROM executions WHERE worker_session IS NOT NULL').all()) assigned.set(String(row.worker_session), Number(row.task_id));
+      const sessions = new Map<string, string>(), seen = new Set<string>();
+      // The selected task comes before others the session still has open.
+      for (const row of db.prepare('SELECT * FROM task_sessions ORDER BY open=1 DESC,used DESC').all()) {
+        const session = String(row.session), file = String(row.file);
+        sessions.set(file, session);
+        if (!row.open || seen.has(session) || dead(Number(row.pid), row.identity)) continue;
+        seen.add(session);
+        open.push({ session, task: row.open === 1 ? Number(row.task_id) : null,
+          working: !!db.prepare('SELECT 1 FROM task_runs WHERE file=? AND pid=? AND finished IS NULL').get(file, row.pid) });
+      }
+      for (const row of db.prepare('SELECT task_id,file,started,finished FROM task_runs WHERE finished IS NULL OR finished>=? ORDER BY started').all(since)) {
+        const session = sessions.get(String(row.file));
+        if (session) runs.set(session, [...runs.get(session) ?? [], { task: Number(row.task_id), started: Number(row.started), finished: row.finished === null ? Infinity : Number(row.finished) }]);
+      }
+      return { open, runs, assigned };
+    } finally { db.close(); }
+  }
+
   static commandRuns(database: string): RecordedCommand[] {
     const path = LocalStore.path(database, false);
     if (!path) return [];
