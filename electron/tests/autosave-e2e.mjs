@@ -129,7 +129,13 @@ try {
   await fieldList.getByRole('button',{name:/^Worktrees:/}).click();
   await fields.getByRole('button',{name:'Add field Worktrees',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The added preset autosaves');
-  await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
+  const removeField = async (name, confirm = 'Remove field') => {
+    await fields.getByRole('button',{name:`Remove field ${name}…`,exact:true}).click();
+    await page.getByRole('dialog',{name:`Remove field “${name}”?`,exact:true}).getByRole('button',{name:confirm,exact:true}).click();
+  };
+  await removeField('Worktrees','Cancel');
+  assert.ok(await fields.getByRole('button',{name:'Remove field Worktrees…',exact:true}).isVisible(),'Cancel keeps the field');
+  await removeField('Worktrees');
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
   await fieldList.getByRole('button',{name:'Worktrees: unique list, preset, not added',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
@@ -137,7 +143,7 @@ try {
   await fieldList.getByRole('button',{name:/^PRs:/}).click();
   await fields.getByRole('button',{name:'Add field PRs',exact:true}).click();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The second preset autosaves');
-  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
+  await removeField('PRs');
   await fieldList.getByRole('button',{name:/^PRs: .*preset, not added$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
     const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
@@ -273,6 +279,14 @@ try {
 
   // Task editor, Autosave off: a Save writes what was submitted and holds the editor until it has settled.
   await setAutosave(page,false);
+  // Leaving during a rename waits for it, then closes without asking.
+  const tags = page.locator('#settings-pane-tags'), newTag = page.getByRole('dialog',{name:'New tag',exact:true});
+  await openTab('tags'); await tags.getByRole('button',{name:'Create saved tag',exact:true}).click();
+  await newTag.getByRole('textbox',{name:'Name',exact:true}).fill('before-rename'); await page.keyboard.press('Enter');
+  await tags.getByRole('heading',{name:'before-rename',exact:true}).waitFor();
+  await tags.getByRole('textbox',{name:'Tag name',exact:true}).fill('after-rename'); await hold('rename_tag');
+  await page.keyboard.press('Enter'); await held(); await page.keyboard.press('Escape');
+  await release(); await settings.waitFor({state:'detached'});
   const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
   const openEditor = async () => {
     await selectTaskAction(page, task.id, 'Edit text…');

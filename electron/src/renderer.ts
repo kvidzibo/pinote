@@ -440,10 +440,10 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     const index = layers.indexOf(item); if (index < 0) return;
     for (const child of layers.slice(index + 1).reverse()) child.close();
     layers.splice(index, 1); overlay.remove();
-    // A poll may have replaced the review controls while a child dialog was open.
+    // A poll or the confirmed action may have replaced the control that opened a child dialog.
     const parent = layers.at(-1);
     if (prior?.isConnected) prior.focus();
-    else if (parent?.kind === 'review') parent.panel.focus();
+    else if (parent) parent.panel.focus();
     else composer.focus();
     renderSelected();
     if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'later' || kind === 'schedule') fitWindow();
@@ -957,7 +957,8 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     // With Autosave, pending edits are saved first; only what could not be saved is discarded.
     if (autosave()) for (const flush of flushers.values()) flush();
     // A save in flight settles first: its tab is still marked unsaved.
-    if (saving.size) { leaving = autosave(); return; }
+    // Without Autosave a Save keeps the page open; a change that applies at once, such as a rename, does not.
+    if (saving.size) { leaving = autosave() || [...saving].every(id => !buttons.has(id)); return; }
     leaving = false;
     if (!unsaved.size) { leave(); return; }
     const names = settingsTabs.filter(([id]) => unsaved.has(id)).map(([, text]) => text).join(', ');
@@ -1032,7 +1033,9 @@ function configureComposer(modal: Pane): void {
     reset.disabled = locked;
     if (focus && control) list.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
-  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(defaultToolbar()); }, readonly);
+  const reset = button('reset', 'Restore default toolbar…', () => confirmAction('Reset toolbar',
+    'The toolbar’s items, their order and styles return to their defaults.', 'Reset toolbar',
+    async () => { if (readonly || holding) return; changed(defaultToolbar()); }, { danger: true }), readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
     el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
@@ -3188,7 +3191,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       tab.setAttribute('aria-selected', String(chosen)); tab.tabIndex = chosen ? 0 : -1; tab.disabled = saving;
     });
     panel.setAttribute('aria-labelledby', `task-action-tab-${current}`);
-    reset.title = archived ? 'Restore default Archive rows' : `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}`; reset.setAttribute('aria-label', reset.title);
+    reset.title = archived ? 'Restore default Archive rows…' : `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}…`; reset.setAttribute('aria-label', reset.title);
     for (const control of [applyAll, create, reset, resetAll]) control.disabled = locked();
     if (archived) drawArchive(); else if (multi) drawBulk(); else { drawPreview(); drawStyles(); drawList(); }
     [modal.panel.scrollTop, panel.scrollTop] = tops; mark();
@@ -3223,12 +3226,17 @@ function configureTaskActions(modal: Pane, select?: string): void {
     };
     if (editor) editor.close(open); else open();
   }
-  const reset = button('reset', 'Restore default task actions', () => {
-    if (locked()) return;
-    if (archived) { delete archive.styles; Object.assign(archive, archiveLayout(defaultArchiveLayout())); }
-    else if (multi) Object.assign(bulk, defaultBulkActions());
-    else draft[selected] = actionSettings(defaultTaskActions())[selected];
-    draw();
+  const reset = button('reset', 'Restore default task actions…', () => {
+    const [name, description] = archived ? ['Archive rows', 'The items of the Archive’s rows, their order and styles return to their defaults.']
+      : multi ? ['Multi-select', 'The actions of the selection toolbar and their order return to their defaults.']
+      : [actionStateLabels[selected], `The row and menu of “${actionStateLabels[selected]}” tasks return to their defaults. Custom actions stay, in the menu only.`];
+    confirmAction(`Reset ${name}`, description, `Reset ${name}`, async () => {
+      if (locked()) return;
+      if (archived) { delete archive.styles; Object.assign(archive, archiveLayout(defaultArchiveLayout())); }
+      else if (multi) Object.assign(bulk, defaultBulkActions());
+      else draft[selected] = actionSettings(defaultTaskActions())[selected];
+      draw();
+    }, { danger: true });
   }, readonly);
   const resetAll = button({ src: customIconUrl('refresh-cw') }, 'Restore default actions for all states…', () => confirmAction('Reset all states',
     'The row and menu of every task state return to their defaults. Custom actions stay, in the menus only.', 'Reset all states',
@@ -3255,7 +3263,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       if (modal.panel.isConnected) { if (quiet) mark(); else draw(); }
     }
   }, readonly);
-  modal.footer.append(labelled(reset, 'Reset'), labelled(resetAll, 'Reset all…'));
+  modal.footer.append(labelled(reset, 'Reset…'), labelled(resetAll, 'Reset all…'));
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
     Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
@@ -4335,10 +4343,21 @@ function manageTags(modal: Pane, selected?: string): void {
   const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar');
   const searchBar = el('div', undefined, 'tag-search'), search = el('input');
   search.type = 'search'; search.placeholder = 'Find tag…'; search.setAttribute('aria-label', 'Find saved tag');
-  const create = button('add', 'Create saved tag', () => newTag('', name => { selected = name; general = false; search.value = ''; draw(); }));
+  const create = button('add', 'Create saved tag', () => newTag('', name => leaveName(() => { selected = name; general = false; search.value = ''; draw(); })));
   searchBar.append(search, create);
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Saved tags');
+  // A new name typed but not applied: other changes here apply at once, this one waits for Rename.
+  let renaming = false;
+  const markName = (typed: boolean) => {
+    if (typed === renaming) return;
+    renaming = typed; modal.dirty(typed); modal.note(typed ? 'New name not saved. Press Rename or Enter.' : '', true);
+  };
+  /** Shows something else in the editor, asking first when that drops a typed name. */
+  const leaveName = (next: () => void) => {
+    if (!renaming) { next(); return; }
+    confirmAction('Discard changes?', `The new name typed for “${editorTag}” will be lost.`, 'Discard changes', async () => next(), { danger: true });
+  };
   const basePath = el('span', undefined, 'folder-path');
   const setBase = (next: string | undefined) => save(async () => {
     const previous = state.tagBaseFolder; state.tagBaseFolder = next;
@@ -4347,7 +4366,7 @@ function manageTags(modal: Pane, selected?: string): void {
   const baseButtons = [button('folder', 'Choose base folder for new tags', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setBase(chosen); }),
     button('close', 'Clear base folder', () => setBase(undefined))];
   // What new tags start with has its own entry, above the tags.
-  const defaults = button('settings', 'Defaults', () => { selected = undefined; general = true; draw(); }); defaults.append(el('span', 'Defaults'));
+  const defaults = button('settings', 'Defaults', () => leaveName(() => { selected = undefined; general = true; draw(); })); defaults.append(el('span', 'Defaults'));
   sidebar.append(searchBar, count, defaults, list, el('p', 'Tags stay saved without tasks.', 'tag-hint'));
   const editor = el('div', undefined, 'tag-editor'); layout.append(sidebar, editor); modal.panel.append(layout);
   selected ??= active?.tags[0]?.name;
@@ -4368,19 +4387,27 @@ function manageTags(modal: Pane, selected?: string): void {
     try { await action(); } finally { saving = false; draw(); }
   };
   const drawEditor = (tag?: Tag) => {
-    editor.replaceChildren(); folderPath = undefined;
+    editor.replaceChildren(); folderPath = undefined; markName(false);
     if (general) { editor.append(el('h3', 'Defaults'), settingRow('Base folder', pathField(basePath, ...baseButtons), 'New tags default to a folder named after the tag inside it.')); return; }
     if (!tag) { editor.append(el('p', 'Select a tag to edit its name and default Kitty folder.', 'empty')); return; }
     const name = el('input'); name.value = tag.name;
-    const rename = labelled(button('done', 'Rename tag', () => save(async () => {
-      const result = await call('rename_tag', { name: tag.name, newName: name.value });
-      if (result) {
-        const next = result.tag ?? name.value.trim();
-        if (creationTag === tag.name) creationTag = next;
-        if (state.filters) state.filters = state.filters.map(t => t === tag.name ? next : t);
-        saveSoon(); selected = next; search.value = ''; await refresh();
-      }
-    })), 'Rename');
+    name.addEventListener('input', () => markName(name.value.trim() !== tag.name));
+    const rename = labelled(button('done', 'Rename tag', async () => {
+      // Leaving Settings waits for the rename instead of asking about its name.
+      modal.busy(true);
+      try {
+        await save(async () => {
+          const result = await call('rename_tag', { name: tag.name, newName: name.value });
+          if (result) {
+            const next = result.tag ?? name.value.trim();
+            name.value = next; markName(false);
+            if (creationTag === tag.name) creationTag = next;
+            if (state.filters) state.filters = state.filters.map(t => t === tag.name ? next : t);
+            saveSoon(); selected = next; search.value = ''; await refresh();
+          }
+        });
+      } finally { modal.busy(false); }
+    }), 'Rename');
     name.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); rename.click(); } });
     folderPath = el('span', undefined, 'folder-path');
     editor.append(el('h3', tag.name), settingRow('Tag name', name, rename, 'Renaming updates this tag on every task. Enter renames.'),
@@ -4417,7 +4444,7 @@ function manageTags(modal: Pane, selected?: string): void {
       const focused = list.contains(document.activeElement) ? document.activeElement?.getAttribute('aria-label') : null;
       const top = list.scrollTop; list.replaceChildren();
       for (const tag of matches) {
-        const b = button('tag', tag.name, () => { selected = tag.name; general = false; draw(); });
+        const b = button('tag', tag.name, () => { if (tag.name !== editorTag) leaveName(() => { selected = tag.name; general = false; draw(); }); });
         b.append(el('span', tag.name)); b.className = `tag-choice${selected === tag.name ? ' chosen' : ''}`;
         b.setAttribute('aria-pressed', String(selected === tag.name)); list.append(b);
         if (focused === tag.name) b.focus();
@@ -5057,11 +5084,12 @@ function configureFields(modal: Pane): void {
     editor.append(settingSection('Display', ...display, shown));
     const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
     explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns with its defaults.', 'tag-hint'));
-    danger.append(explanation, labelled(button('trash', `Remove field ${item.name}`, () => {
-      const index = at(); if (index < 0) return;
-      fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
-      selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
-    }), 'Remove'));
+    danger.append(explanation, labelled(button('trash', `Remove field ${item.name}…`, () => confirmAction(`Remove field “${item.name}”?`,
+      'Its settings and agent instructions are deleted. Task values are kept.', 'Remove field', async () => {
+        const index = at(); if (index < 0) return;
+        fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
+        selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
+      }, { danger: true })), 'Remove…'));
     editor.append(danger);
   };
   // Without rebuilding controls: typing must keep its focus.
