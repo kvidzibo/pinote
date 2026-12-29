@@ -151,6 +151,10 @@ const dismissNativeMenu = async () => {
 // Settings sections are tabs of one page; a save keeps it open.
 const settingsPage = page => page.getByRole('dialog',{name:'Settings',exact:true});
 const openSettingsTab = async (page, id) => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator(`#settings-tab-${id}`).click(); await page.locator(`#settings-pane-${id}`).waitFor(); };
+const resetActions = async (settings, name) => {
+  await settings.getByRole('button',{name:`Restore default actions for ${name}…`,exact:true}).click();
+  await settings.page().getByRole('dialog',{name:`Reset ${name}`,exact:true}).getByRole('button',{name:`Reset ${name}`,exact:true}).click();
+};
 const closeSettings = async (page, discard=false) => {
   await page.keyboard.press('Escape');
   if (discard) await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click();
@@ -1346,7 +1350,7 @@ try {
     assert.equal(await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
     const stateTabs = ['Not started','Assigned to manager','In progress','Marked for deletion'];
     for(const name of stateTabs) {
-      await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
+      await tab(name).click(); await resetActions(settings,name);
     }
     await save(); assert.deepEqual(await load(),defaults);
     await openSettings(); await tab('Not started').click();
@@ -1497,7 +1501,7 @@ try {
     // Changes on every tab discard together, and resets remain state-local.
     await openSettings();
     for(const name of stateTabs) {
-      await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
+      await tab(name).click(); await resetActions(settings,name);
       await remove('Preview');
     }
     await closeSettings(page,true);
@@ -1507,7 +1511,7 @@ try {
     assert.deepEqual((await load()).assigned,defaults.assigned);
     await openSettings();
     for(const name of stateTabs) {
-      await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
+      await tab(name).click(); await resetActions(settings,name);
     }
     await tab('In progress').click(); await add('Reset progress');
     await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).uncheck();
@@ -1975,7 +1979,12 @@ try {
     assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await page.keyboard.press('Escape'); await later.waitFor({state:'detached'});
     await openSettingsTab(page,'editor');
-    await pane.getByRole('button',{name:'Restore default toolbar',exact:true}).click();
+    const resetToolbar = page.getByRole('dialog',{name:'Reset toolbar',exact:true}), previewed = () => pane.locator('.toolbar-preview > *').count(), customized = await previewed();
+    await pane.getByRole('button',{name:'Restore default toolbar…',exact:true}).click();
+    await resetToolbar.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal(await previewed(),customized,'Cancel keeps the customized toolbar');
+    await pane.getByRole('button',{name:'Restore default toolbar…',exact:true}).click();
+    await resetToolbar.getByRole('button',{name:'Reset toolbar',exact:true}).click();
     await store();
     assert.deepEqual(await names(),before,'Restoring the default brings the toolbar back');
     assert.equal(await page.locator('#toolbar .compact').count(),1,'Only Template has no text by default');
@@ -2699,6 +2708,23 @@ try {
     await page.waitForFunction(folder=>document.querySelector('.tag-editor .folder-path')?.textContent===folder,root);
     assert.equal(await name.inputValue(),'pinote-app','External folder updates must preserve the unfinished name');
     assert.equal(await name.evaluate(n=>n===document.activeElement),true,'Polling must preserve editor focus');
+    // A typed name waits for Rename: leaving it asks first.
+    const dropName = page.getByRole('dialog',{name:'Discard changes?',exact:true}), footer = manage.locator('.settings-footer [role="status"]');
+    assert.equal(await footer.textContent(),'New name not saved. Press Rename or Enter.');
+    assert.equal(await page.locator('#settings-tab-tags').getAttribute('aria-label'),'Tags, unsaved changes');
+    const query = await search.inputValue(); await search.fill('');
+    for(const go of [()=>page.keyboard.press('Escape'),()=>list.getByRole('button',{name:'docs',exact:true}).click(),()=>manage.getByRole('button',{name:'Defaults',exact:true}).click()]) {
+      await go(); await dropName.getByRole('button',{name:'Cancel',exact:true}).click();
+      assert.equal(await name.inputValue(),'pinote-app','Cancel keeps the typed name');
+    }
+    await list.getByRole('button',{name:'docs',exact:true}).click();
+    await dropName.getByRole('button',{name:'Discard changes',exact:true}).click();
+    await manage.getByRole('heading',{name:'docs',exact:true}).waitFor();
+    assert.ok(await settingsPage(page).evaluate(n=>n.contains(document.activeElement)),'Focus stays in Settings');
+    assert.equal(await footer.textContent(),'Changes here apply at once.');
+    await list.getByRole('button',{name:'pinote',exact:true}).click();
+    await name.fill('pinote-app'); await page.screenshot({path:join(root,'tag-name-unsaved.png')});
+    await search.fill(query);
     await manage.getByRole('button',{name:'Rename tag',exact:true}).click();
     await manage.getByRole('heading',{name:'pinote-app',exact:true}).waitFor();
     assert.equal(await search.inputValue(),'','The renamed selection must remain visible');
