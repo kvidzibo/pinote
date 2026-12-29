@@ -954,7 +954,8 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     // With Autosave, pending edits are saved first; only what could not be saved is discarded.
     if (autosave()) for (const flush of flushers.values()) flush();
     // A save in flight settles first: its tab is still marked unsaved.
-    if (saving.size) { leaving = autosave(); return; }
+    // Without Autosave a Save keeps the page open; a change that applies at once, such as a rename, does not.
+    if (saving.size) { leaving = autosave() || [...saving].every(id => !buttons.has(id)); return; }
     leaving = false;
     if (!unsaved.size) { leave(); return; }
     const names = settingsTabs.filter(([id]) => unsaved.has(id)).map(([, text]) => text).join(', ');

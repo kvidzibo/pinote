@@ -279,6 +279,14 @@ try {
 
   // Task editor, Autosave off: a Save writes what was submitted and holds the editor until it has settled.
   await setAutosave(page,false);
+  // Leaving during a rename waits for it, then closes without asking.
+  const tags = page.locator('#settings-pane-tags'), newTag = page.getByRole('dialog',{name:'New tag',exact:true});
+  await openTab('tags'); await tags.getByRole('button',{name:'Create saved tag',exact:true}).click();
+  await newTag.getByRole('textbox',{name:'Name',exact:true}).fill('before-rename'); await page.keyboard.press('Enter');
+  await tags.getByRole('heading',{name:'before-rename',exact:true}).waitFor();
+  await tags.getByRole('textbox',{name:'Tag name',exact:true}).fill('after-rename'); await hold('rename_tag');
+  await page.keyboard.press('Enter'); await held(); await page.keyboard.press('Escape');
+  await release(); await settings.waitFor({state:'detached'});
   const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
   const openEditor = async () => {
     await selectTaskAction(page, task.id, 'Edit text…');
