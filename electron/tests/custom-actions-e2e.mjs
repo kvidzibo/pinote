@@ -43,6 +43,9 @@ await writeFile(iconFile,'<svg xmlns="http://www.w3.org/2000/svg" width="16" hei
 // A narrow fixed size, like the window in use: the saved geometry disables the content-height fit.
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
+// An interrupted window save, removed at startup.
+const oldSave = join(env.XDG_DATA_HOME,'pinote/electron/window.json.02eed875-4303-4699-97b3-b9ffa8203600.tmp');
+await writeFile(oldSave,'');
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket',instructions:'Save the ticket.'},
@@ -64,6 +67,7 @@ try {
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await assert.rejects(readFile(oldSave),{code:'ENOENT'});
   // A new profile shows every task, tagged or not.
   await page.locator(`.task-row[data-id="${task.id}"]`).waitFor();
   assert.ok(await page.locator('.filter-bar').isHidden());

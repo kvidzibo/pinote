@@ -271,10 +271,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts } = await model.snapshot(p.view);
+    const { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, workerTimes, generated, outdated, workerTasks } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, workerTimes, generated, outdated, workerTasks, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
@@ -443,7 +443,7 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
     }
     response = await respond(request, paths);
     checkCancelled();
-    if (!response.ok && op !== 'handshake' && !reportOnly) log('warning', `Electron bridge request failed (${response.error.code}).`);
+    if (!response.ok && op !== 'handshake' && !reportOnly) log('warning', `Electron bridge request failed: ${op} (${response.error.code}).`);
   } catch (error) {
     response = failure((error as Error).name === 'AbortError'
       ? new BridgeError('unknown', 'Backend interrupted. Check saved state before retrying.') : error);

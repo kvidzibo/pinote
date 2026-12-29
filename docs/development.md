@@ -181,7 +181,7 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 `ci --ignore-scripts` installs locked npm packages without lifecycle scripts;
 `setup` prepares the bundled backend and downloads Electron.
 
-For a faster local check after setup, build once and run all 10 suites (including
+For a faster local check after setup, build once and run all suites (including
 manager) on both screens concurrently. On constrained hosts, run the two
 `test:e2e` commands above sequentially instead. Never run them concurrently in
 one checkout: both builds replace `backend/dist`. Use five workers per screen;

@@ -139,6 +139,10 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     var sending by mutableStateOf<Pairing?>(null); private set
     var pickingReminder by mutableStateOf<Long?>(null)
     var message by mutableStateOf<String?>(null)
+
+    /** The copies a computer just accepted, until the user keeps or deletes them on this phone. */
+    class Sent(val ids: Set<Long>, val computer: String)
+    var sent by mutableStateOf<Sent?>(null)
     var fresh by mutableStateOf(emptySet<Long>()); private set
     private val order = RequestOrder()
     private var visible = false
@@ -614,7 +618,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                         commit(saved?.copy(computers = computers.map {
                             if (it.key == pc.key) it.copy(sent = it.sent + tasks.associate { task -> task.id to batch }) else it
                         }))
-                        "Sent ${tasks.size} to ${pc.title()}"
+                        sent = Sent(tasks.map { it.id }.toSet(), pc.title())
+                        null
                     }
                     offered.isNotEmpty() && reply == Reply.Failed("Invalid operation.") ->
                         "Update Pinote on the computer to send tasks with images."
