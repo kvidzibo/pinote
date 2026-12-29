@@ -3215,6 +3215,7 @@ try {
   const contentLimit=1024*1024, warningExpansionLimit=6*4096;
   const capacityState=await reopened.evaluate(()=>window.pinote.loadState());
   capacityState.draft=''; capacityState.read={}; capacityState.edits={}; capacityState.warning='';
+  delete capacityState.promptHistory; // Dropped, not rejected, when space runs out.
   for(let id=1;id<=16;id++) capacityState.edits[String(id)]={text:'a'.repeat(65536),revision:'capacity-revision'};
   const targetBytes=contentLimit-16;
   const excess=Buffer.byteLength(JSON.stringify(capacityState))-targetBytes;
