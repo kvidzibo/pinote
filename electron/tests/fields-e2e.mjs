@@ -527,7 +527,7 @@ try {
   await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = async () => ({canceled:false,filePaths:[folder]}); },backups);
   await writeFile(settingsFile,'{');
   await page.getByRole('button',{name:'Settings',exact:true}).click();
-  for (const [id,failure,count] of [['fields',/^Could not load fields: /,'Fields could not be loaded.'],['watchers',/^Could not load watchers: /,'Watchers could not be loaded.'],['kitty',/^Could not load Pi settings: /]]) {
+  for (const [id,failure,loaded,count] of [['fields',/^Could not load fields: /,'[data-field="Notes"]','Fields could not be loaded.'],['watchers',/^Could not load watchers: /,'[data-watcher]','Watchers could not be loaded.'],['kitty',/^Could not load Pi settings: /,'[role="tabpanel"]:not([hidden]) input:enabled']]) {
     await writeFile(settingsFile,'{'); await page.locator(`#settings-tab-${id}`).click();
     const pane = page.locator(`#settings-pane-${id}`), problem = pane.locator('.settings-footer p.problem').filter({hasText:failure}), again = pane.getByRole('button',{name:'Try again',exact:true});
     await problem.waitFor();
@@ -535,7 +535,7 @@ try {
     await page.screenshot({path:join(root,`failed-${id}.png`)});
     await again.click(); await page.waitForTimeout(300); assert.equal(await again.isVisible(),true,'Still failing'); assert.equal(await again.isEnabled(),true);
     await writeFile(settingsFile,JSON.stringify({ footer:{ fields:[{name:'Notes'}] } }));
-    await again.click(); await again.waitFor({state:'hidden'}); assert.equal(await pane.locator('.settings-footer p.problem').count(),0);
+    await again.click(); await pane.locator(loaded).first().waitFor(); await again.waitFor({state:'hidden'}); assert.equal(await pane.locator('.settings-footer p.problem').count(),0);
     assert.equal(await page.evaluate(()=>document.activeElement.id),`settings-tab-${id}`,'The focus stays on the page');
   }
   // Every wrong Pi value is outlined, and its section has a dot. Summaries without a model say so.
