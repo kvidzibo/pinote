@@ -823,15 +823,17 @@ a summary; showing the details of a task with new work can. Electron keeps these
 For a task you select in Pi yourself, its preview and expanded Archive entry show:
 
 - **Time**: how long the agent worked over all runs, without the time it waited for you, and
-  when it last finished. A run cut off by a crash is not counted.
-- **Cost**: the estimated USD price of those runs. `≥` means some had no price.
+  when it last finished. A run cut off by a crash counts until its last saved message.
+- **Cost**: the estimated USD price of those runs. `≥` means some had no price,
+  such as a run cut off by a crash.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
   A separate model writes it when you open the preview after new work, or once the task is
   completed and its agent has stopped, if Pinote runs within a day. A Manager worker's report is kept. If that fails, choose **Retry summary**.
 
 Summaries are off by default. To get them, turn on **Task summaries** and choose a
 **Summary model** in [Settings → Pi → Agent tasks](#configuration). A hosted model receives
-the task's text, its fields, your messages and the agent's final replies, not tool output. Assigned tasks keep the worker's own report.
+the task's text, its fields, your messages and the agent's final replies, not tool output.
+For a run cut off by a crash, it also receives the agent's progress messages. Assigned tasks keep the worker's own report.
 
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
