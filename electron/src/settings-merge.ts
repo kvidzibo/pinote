@@ -1,5 +1,5 @@
 // Puts a Settings tab's unsaved changes on top of what another tab or program wrote: `from` is what the draft started from.
-import type { FieldDefinition, FooterSettings, Watcher } from './protocol.ts';
+import type { FieldDefinition, FooterSettings, Watcher, WatcherValue } from './protocol.ts';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** `first`, with each name only `second` has after the one before it there, or last if it was last there. */
@@ -46,10 +46,15 @@ export function mergeBar(from: FooterSettings, draft: FooterSettings, written: F
   return (draft.bar && reordered(before, mine) ? mergeOrder(mine, theirs) : mergeOrder(theirs, mine))
     .filter(name => !before.includes(name) || mine.includes(name) && theirs.includes(name));
 }
+/** Without the choices at their defaults, which the file leaves out: one switched on and off again is no edit. */
+const plain = ({ taskList, taskListIcon, taskListSmall, ...field }: FieldDefinition): FieldDefinition =>
+  ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}), ...(taskListSmall === false ? { taskListSmall } : {}) });
 export function mergeFooter(from: FooterSettings, draft: FooterSettings, written: FooterSettings): FooterSettings {
   // An edited preset that the file no longer defines is still listed there, as a suggestion: the edit keeps it added.
   const merge = (old: FieldDefinition, own: FieldDefinition, current: FieldDefinition) => own.saved && !current.saved && !same(own, old) ? own : mergeEdits(old, own, current);
-  const fields = mergeList(from.fields, draft.fields, written.fields, field => field.name, merge);
+  const fields = mergeList(from.fields.map(plain), draft.fields.map(plain), written.fields.map(plain), field => field.name, merge);
+  // A preset removed on both sides is a suggestion again.
+  fields.push(...written.fields.filter(field => !field.saved && !fields.some(other => other.name === field.name)));
   return { ...mergeEdits(from, draft, written), bar: mergeBar(from, draft, written), fields: [...fields.filter(field => field.saved), ...fields.filter(field => !field.saved)] };
 }
 /** Each event and field name is a choice of its own; `order` is how the events are listed. */
@@ -58,9 +63,30 @@ function mergeNames<T extends string>(from: T[], draft: T[], written: T[], order
   const names = [...written.filter(name => draft.includes(name) || !from.includes(name)), ...draft.filter(name => !from.includes(name) && !written.includes(name))];
   return order ? order.filter(name => names.includes(name)) : names;
 }
+type Row = Record<string, string>;
+/** Rows have no name: without a row added or removed they are matched by place, otherwise by content. */
+function mergeRows(from: Row[], draft: Row[], written: Row[]): Row[] {
+  if (from.length === draft.length && from.length === written.length) return written.map((row, at) => mergeEdits(from[at], draft[at], row));
+  const has = (rows: Row[], row: Row) => rows.some(other => same(other, row));
+  return [...written.filter(row => has(draft, row) || !has(from, row)), ...draft.filter(row => !has(from, row) && !has(written, row))];
+}
+/** Blank values and rows are not saved, so they are no edit. */
+function mergeParams(from: Watcher['params'], draft: Watcher['params'], written: Watcher['params']): Watcher['params'] {
+  const filled = (params: Watcher['params']) => Object.fromEntries(Object.entries(params)
+    .map(([key, value]): [string, WatcherValue] => [key, Array.isArray(value) ? value.filter(row => Object.keys(row).length) : value])
+    .filter(([, value]) => value !== '' && !(Array.isArray(value) && !value.length)));
+  const before = filled(from), mine = filled(draft), theirs = filled(written), merged = mergeEdits(before, mine, theirs);
+  for (const key of new Set([...Object.keys(before), ...Object.keys(mine), ...Object.keys(theirs)])) {
+    const lists = [before[key] ?? [], mine[key] ?? [], theirs[key] ?? []];
+    if (!lists.every(value => Array.isArray(value)) || same(lists[0], lists[1])) continue;
+    const rows = mergeRows(...lists as [Row[], Row[], Row[]]);
+    if (rows.length) merged[key] = rows; else delete merged[key];
+  }
+  return merged;
+}
 export function mergeWatchers(from: Watcher[], draft: Watcher[], written: Watcher[], events: { app: readonly string[]; task: readonly string[]; field: readonly string[] }): Watcher[] {
   return mergeList(from, draft, written, watcher => watcher.id, (old, own, current) => ({ ...mergeEdits(old, own, current),
     appEvents: mergeNames(old.appEvents, own.appEvents, current.appEvents, events.app), taskEvents: mergeNames(old.taskEvents, own.taskEvents, current.taskEvents, events.task),
     fieldEvents: mergeNames(old.fieldEvents, own.fieldEvents, current.fieldEvents, events.field), fields: mergeNames(old.fields, own.fields, current.fields),
-    params: mergeEdits(old.params, own.params, current.params) }));
+    params: mergeParams(old.params, own.params, current.params) }));
 }

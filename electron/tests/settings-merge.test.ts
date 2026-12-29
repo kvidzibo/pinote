@@ -22,9 +22,18 @@ test('an edited preset removed elsewhere stays added; an untouched one does not'
   assert.deepEqual(mergeFooter(from, footer([field('PRs', { label: 'Mine' })]), written).fields, [field('PRs', { label: 'Mine' })]);
   assert.deepEqual(mergeFooter(from, from, written).fields, written.fields);
 });
+test('a preset removed on both sides is suggested, and a choice switched back is no edit', () => {
+  const preset = field('PRs', { saved: false });
+  assert.deepEqual(mergeFooter(footer([field('A'), field('PRs')]), footer([field('A', { taskList: false, taskListSmall: true })]), footer([field('A', { taskList: true, taskListSmall: false }), preset])).fields,
+    [field('A', { taskList: true, taskListSmall: false }), preset]);
+});
 test('watcher events are separate choices', () => {
   const watcher = (fieldEvents: string[], params = {}) => ({ id: 'a', path: '/a', appEvents: [], taskEvents: [], fieldEvents, fields: [], params }) as unknown as Watcher;
   const [merged] = mergeWatchers([watcher(['added', 'changed', 'removed'])], [watcher(['added', 'changed'], { mine: 1 })], [watcher(['changed', 'removed'], { theirs: 2 })],
     { app: [], task: [], field: ['added', 'changed', 'removed'] });
   assert.deepEqual([merged.fieldEvents, merged.params], [['changed'], { theirs: 2, mine: 1 }]);
+  const rows = (from: object[], draft: object[], written: object[]) => mergeWatchers([watcher([], { rows: from })], [watcher([], { rows: draft })], [watcher([], { rows: written })], { app: [], task: [], field: [] })[0].params.rows;
+  assert.deepEqual(rows([{ url: 'a' }], [{ url: 'a' }, {}], [{ url: 'a' }, { url: 'b' }]), [{ url: 'a' }, { url: 'b' }], 'A blank row is no edit');
+  assert.deepEqual(rows([{ url: 'a' }, { url: 'b' }], [{ url: 'mine' }, { url: 'b' }], [{ url: 'a' }, { url: 'theirs' }]), [{ url: 'mine' }, { url: 'theirs' }]);
+  assert.deepEqual(rows([{ url: 'a' }], [{ url: 'a' }, { url: 'mine' }], [{ url: 'theirs' }]), [{ url: 'theirs' }, { url: 'mine' }]);
 });
