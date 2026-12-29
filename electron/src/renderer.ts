@@ -1689,7 +1689,7 @@ function foundTitle(task: Task, search = true): HTMLElement {
   const text = compactTitle(task.text), query = search ? findQuery : '', title = matched(text, query, 'task-title');
   if (!query || findFolded(text, query) || folded(task.tag ?? '').includes(query)) return title;
   const line = task.text.split('\n').slice(1).find(line => folded(line).includes(query));
-  if (line) title.append(matched(line.trim(), query, 'task-match', true));
+  if (line) title.append(matched(line.trim(), query, 'task-match'));
   return title;
 }
 function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
