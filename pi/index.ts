@@ -24,7 +24,7 @@ import { agentMessage, database, noteShellCommand, requestHash, selectable, type
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
-type ChildRun = { id: string; session: string; from: number; task?: number };
+type ChildRun = { id: string; session: string; from: number; task?: number; open?: boolean };
 const childRunsKey = Symbol.for('pinote.child-runs.v1');
 const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= new Map());
 
@@ -206,22 +206,38 @@ export default function pinote(pi: ExtensionAPI): void {
     const { id, task, from, session } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
     children.from = entries.length;
     if (reports.length) writeLocal(() => task === undefined ? LocalStore.missChildren(database(), session) : LocalStore.recordChildren(database(), task, id, reports));
+    if (reports.length) closeChildren();
     return reports.length > 0;
+  };
+  // A run taken over by hand stays open: its Pi Child tasks are never recorded.
+  const closeChildren = () => {
+    if (!children?.open || children.task === undefined) return;
+    const { id, task } = children;
+    children.open = false;
+    writeLocal(() => LocalStore.openChildren(database(), task, id, false));
   };
   // Pi Child reports in a later agent_settled handler, once its children have stopped and been priced.
   const awaitChildren = (ctx: ExtensionContext, retries = 24) => {
     clearTimeout(childTimer);
     try { if (saveChildren(ctx) || !retries) return; } catch { return; /* The session was replaced. */ }
-    childTimer = setTimeout(() => awaitChildren(ctx, retries - 1), 250).unref();
+    childTimer = setTimeout(() => { awaitChildren(ctx, retries - 1); if (retries === 1) closeChildren(); }, 250).unref();
   };
   const trackChildren = (ctx: ExtensionContext, starting = false) => {
     const state = session?.view?.state, task = state?.selectedId, manager = ctx.sessionManager;
     if (starting) {
       awaitChildren(ctx, 0); // A late report belongs to the previous run.
+      closeChildren();
       children = ctx.mode === 'tui' && manager.getSessionFile() ? { id: randomUUID(), session: manager.getSessionId(), from: manager.getEntries().length } : undefined;
     }
     // After a manual takeover, turns in an assigned task's session are private.
-    if (children && typeof task === 'number' && (state?.dispatchedId === undefined || local.works(task))) children.task = task;
+    if (children && typeof task === 'number' && (state?.dispatchedId === undefined || local.works(task))) {
+      children.task = task;
+      if (state?.dispatchedId !== undefined && !children.open) {
+        const { id } = children;
+        children.open = true;
+        writeLocal(() => LocalStore.openChildren(database(), task, id, true));
+      }
+    }
   };
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;

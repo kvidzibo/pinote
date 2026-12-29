@@ -76,7 +76,7 @@ export function childReports(entries: SessionEntry[], from: number): ChildReport
 }
 
 export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
-  type Usage = Pick<Link, 'key' | 'database'> & { ctx: ExtensionContext; metrics: WorkerMetrics; written?: WorkerUsage };
+  type Usage = Pick<Link, 'key' | 'database'> & { metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
     trackCost: boolean; reconnecting?: boolean; saving?: boolean;
@@ -546,7 +546,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
 
   function attach(store: LocalStore, session: PinoteSession, ctx: ExtensionContext, link: Link, reconnecting: boolean, metrics = new WorkerMetrics()) {
     managed = true;
-    const w = worker = { ...link, store, session, ctx, reconnecting, usage: { database: link.database, key: link.key, ctx, metrics },
+    const w = worker = { ...link, store, session, ctx, reconnecting, usage: { database: link.database, key: link.key, metrics },
       trackCost: store.tracksCost(link.key.launch_id), startup: reconnecting ? undefined : Date.now() };
     timer = setInterval(() => void tick(w), 500).unref();
     return w;

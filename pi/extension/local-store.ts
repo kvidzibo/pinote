@@ -209,6 +209,7 @@ export class LocalStore {
         PRIMARY KEY(run,child));
       CREATE TABLE IF NOT EXISTS child_launches (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS open_child_runs (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
       CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);`);
   }
@@ -349,6 +350,17 @@ export class LocalStore {
         for (const { child, usd, partial } of children) save.run(run, child, task, usd, Number(partial));
       }, true);
     } finally { store.close(); }
+  }
+
+  /** An assigned agent's run stays open, and its task's Pi Child cost a lower bound, until its report is in or none is coming. */
+  static openChildren(database: string, task: number, run: string, open: boolean) {
+    const store = LocalStore.open(database);
+    try {
+      store?.write(() => {
+        if (open) store.db.prepare('INSERT OR IGNORE INTO open_child_runs VALUES(?,?)').run(run, task);
+        else store.db.prepare('DELETE FROM open_child_runs WHERE run=?').run(run);
+      }, true);
+    } finally { store?.close(); }
   }
 
   /** An assigned agent's session used Pi Child in work that is not recorded, so its launches no longer count as complete. */
@@ -624,9 +636,10 @@ export class LocalStore {
           ? db.prepare('SELECT usd FROM manager_costs WHERE task_id=?') : undefined;
         const workerCosts: Record<string, number | null> = {}, taskCosts: Record<string, TaskCosts> = {};
         // Without the table no launch is known to record its Pi Child tasks: leave the usage unknown.
-        const children = !archive && db.prepare("SELECT 1 FROM sqlite_master WHERE name='child_launches'").get() ? LocalStore.childUsage(db) : undefined;
+        const children = !archive && db.prepare("SELECT 1 FROM sqlite_master WHERE name='open_child_runs'").get() ? LocalStore.childUsage(db) : undefined;
         const unrecorded = new Set(children && db.prepare(`SELECT DISTINCT task_id FROM executions
-          WHERE worker_session IS NOT NULL AND launch_id NOT IN (SELECT launch_id FROM child_launches)`).all().map(row => String(row.task_id)));
+          WHERE worker_session IS NOT NULL AND launch_id NOT IN (SELECT launch_id FROM child_launches)
+          UNION SELECT task_id FROM open_child_runs`).all().map(row => String(row.task_id)));
         const taskChildren: Record<string, ChildUsage> = {};
         for (const { note_id, launch_id, pi_session_id, pi_sessions } of tasks) {
           const id = String(note_id);

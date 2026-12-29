@@ -1903,7 +1903,7 @@ test('a dead worker is reaped once without depending on Pi shutdown or task hist
 });
 
 test('worker review progress, verdicts and retries survive reload without replaying pi-review entries', async t => {
-  const { database, dispatch, open, tick } = reviews(t);
+  const { database, dispatch, open } = reviews(t);
   const w = await dispatch();
   const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: w.id }]).get(w.id);
   assert.equal(w.local.beginWatcher(Number(w.id)), true);

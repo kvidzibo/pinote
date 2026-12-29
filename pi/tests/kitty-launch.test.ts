@@ -576,6 +576,7 @@ test('replacement workers get only the claimed Request changes feedback in their
 
   const turn = async (child: string, takeover?: [string, object]) => {
     await replacement.handlers.get('agent_start')!({}, replacement.ctx);
+    if (child === 'assigned') assert.equal(preview()?.partial, true, 'A run without its Pi Child report is a lower bound');
     if (takeover) await replacement.handlers.get(takeover[0])!(takeover[1], replacement.ctx);
     replacement.entries.push({ type: 'custom', customType: 'pi-child-stats', id: child, data: { tasks: [{ taskId: 1, cost: 0.5 }] } });
     await replacement.handlers.get('agent_settled')!({ aborted: false }, replacement.ctx);
