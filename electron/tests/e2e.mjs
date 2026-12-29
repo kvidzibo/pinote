@@ -2737,11 +2737,14 @@ try {
     const picker = page.getByRole('dialog',{name:'Task tag',exact:true}), row = page.locator(`[data-id="${tagged.id}"]`);
     const details = page.getByRole('dialog',{name:'Task preview',exact:true});
     await row.getByRole('button',{name:'Change tag: Side project',exact:true}).click();
-    await picker.locator('[data-tag="Work"]').click(); await picker.waitFor({state:'detached'});
-    await untilInPage(page, id => document.activeElement?.matches(`[data-id="${id}"] [aria-label^="Change tag: Work"]`), tagged.id, 'The new tag has focus');
+    const focused = tag => untilInPage(page, ([id,tag]) => document.activeElement?.matches(`[data-id="${id}"] [aria-label^="Change tag: ${tag}"]`), [tagged.id,tag], `${tag} has focus`);
+    await picker.locator('[data-tag="Work"]').click(); await picker.waitFor({state:'detached'}); await focused('Work');
+    await row.locator('.badge').click(); await picker.getByRole('searchbox').fill('Clicked');
+    await picker.getByRole('button',{name:'Create tag “Clicked”…',exact:true}).click();
+    await page.getByRole('button',{name:'Create tag',exact:true}).click(); await picker.waitFor({state:'detached'}); await focused('Clicked');
     assert.equal(await details.count(),0,'The tag does not open the task');
     await selectTaskAction(page, tagged.id, 'Preview');
-    await details.getByRole('button',{name:'Change tag: Work',exact:true}).click();
+    await details.getByRole('button',{name:'Change tag: Clicked',exact:true}).click();
     await picker.getByRole('button',{name:/^No tag:/}).click(); await picker.waitFor({state:'detached'});
     await details.locator('.badge').waitFor({state:'detached'});
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});

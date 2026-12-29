@@ -2860,15 +2860,16 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   marked.delete(task.id);
   return true;
 }
-/** Keeps focus in a task's row while its state or tag changes: the returned function brings it back to the redrawn row. */
-function holdRowFocus(id: number, action?: Transition): () => void {
+/** Keeps focus in a task's row while its state or tag changes: the returned function brings it back to the redrawn row,
+ *  unless focus has moved elsewhere. `force` overrides that. */
+function holdRowFocus(id: number, action?: Transition): (force?: boolean) => void {
   const focused = document.activeElement, row = rowNodes.get(id);
   if (!row?.contains(focused)) return () => {};
   const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '';
   // Start becomes Complete. The started row's own "start" element is Reset progress.
   const same = action === 'start' && element === 'start' ? '[role="checkbox"]' : `[data-row-element="${CSS.escape(element)}"]`;
-  return () => {
-    if (closing || document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
+  return force => {
+    if (closing || !force && document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
     const row = rowNodes.get(id);
     // A finished row has only Undo.
     for (const selector of exiting.has(id) ? ['button'] : [same, '.task-title']) {
@@ -4377,6 +4378,7 @@ function localInput(value: string | Date): string {
 
 type TagMode = 'creation' | 'filter' | 'task';
 function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, folder?: string | null, folderIfNew?: string) => Promise<boolean>): void {
+  const restoreFocus = task && !selectTag ? holdRowFocus(task.id) : undefined;
   const menu = layer(mode === 'filter' ? 'Filter by tag' : mode === 'creation' ? 'New-task tag' : 'Task tag', 'tags', task?.id);
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search or create tag…'; search.setAttribute('aria-label', 'Search tags');
   const list = el('div', undefined, 'tag-list scroll');
@@ -4388,7 +4390,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       filterTags(shown.includes(name) ? shown.filter(t => t !== name) : [...shown, name]); draw();
     } else if (mode === 'creation') { creationTag = name || null; saveSoon(); renderToolbar(); menu.close(); composer.focus(); }
     else if (selectTag) { if (await selectTag(name || null)) { menu.close(); await refresh(); } }
-    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); const restoreFocus = holdRowFocus(task.id); await refresh(); restoreFocus(); } }
+    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); await refresh(); restoreFocus?.(); } }
   };
   let lastDraw = '';
   function draw(): void {
@@ -4422,7 +4424,8 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     if (query && !active?.tags.some(t => t.name.toLocaleLowerCase() === lower)) {
       list.append(textButton(`Create tag “${query}”…`, () => newTag(query, async name => {
         if (mode === 'creation') { creationTag = name; saveSoon(); renderToolbar(); menu.close(); }
-        else if (mode === 'task') menu.close();
+        // The row is already redrawn, so closing focused the composer.
+        else if (mode === 'task') { menu.close(); restoreFocus?.(true); }
         else draw();
       }, mode === 'task' && !selectTag ? task : undefined, selectTag ? (name, folder, folderIfNew) => selectTag(name, folder, folderIfNew) : undefined)));
     }
