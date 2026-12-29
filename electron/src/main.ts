@@ -440,15 +440,14 @@ async function boot() {
     try { old?.close(); } catch { log('Could not finalize live tasks.'); }
   };
   // "Turn off after receiving": the batch being saved and the one saved on this connection. No other batch is taken.
-  let importing: unknown, received: unknown, transfers = 0, ending: ReturnType<typeof setInterval> | undefined;
+  let importing: unknown, saves = 0, received: unknown, transfers = 0, ending: ReturnType<typeof setInterval> | undefined;
   const oneTransfer = () => !!state.phoneOnce && !liveTasks;
-  const resetTransfer = () => { transfers++; clearInterval(ending); importing = received = undefined; };
+  const resetTransfer = () => { transfers++; clearInterval(ending); importing = received = undefined; saves = 0; };
   // The delay lets the reply out. Tasks waiting for the phone are delivered or cancelled first.
   const endAfter = (batch: unknown) => {
     received = batch;
     ending = setInterval(() => {
-      if (!oneTransfer()) resetTransfer();
-      else if (!outbox && !preparing) { log('Phone link: tasks received, turning off'); void stopPhone(); }
+      if (oneTransfer() && !outbox && !preparing) { log('Phone link: tasks received, turning off'); void stopPhone(); }
     }, 2000);
   };
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
@@ -491,9 +490,9 @@ async function boot() {
       return { ok: false, error: 'This computer accepts one transfer at a time. Allow the connection there again, then resend.' };
     }
     const turn = transfers;
-    if (batch !== undefined) importing = batch;
+    if (batch !== undefined) { importing = batch; saves++; }
     let response: Awaited<ReturnType<typeof callBackend>>;
-    try { response = await callBackend('phone_transfer', request); } finally { if (batch !== undefined && turn === transfers) importing = undefined; }
+    try { response = await callBackend('phone_transfer', request); } finally { if (batch !== undefined && turn === transfers && !--saves) importing = undefined; }
     const done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
     if (done?.missing) return { ok: true, missing: done.missing };
     if (done && batch !== undefined && turn === transfers && received === undefined) endAfter(batch);
@@ -735,10 +734,10 @@ async function boot() {
           const previous = phone;
           let port = original?.port ?? 0;
           if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          if (fresh) { stopLive(); finishSend(false); resetTransfer(); }
+          if (fresh) { stopLive(); finishSend(false); }
           phone = fresh ? { port, key } : original!;
           // An existing pairing is switched on without writing anything.
-          if (fresh) try { await savePhone(); }
+          if (fresh) try { await savePhone(); resetTransfer(); }
           catch { phone = previous; throw new Error('Cannot save phone link settings.'); }
           // The idle time may have ended meanwhile: the link then stays off until it is switched on again.
           if (stops !== phoneStops) return phoneStatus();
