@@ -15,7 +15,7 @@ const api: PinoteApi = {
   fieldSettings: () => ipcRenderer.invoke('field-settings'),
   saveFieldSettings: (footer, raw) => ipcRenderer.invoke('save-field-settings', footer, raw),
   watcherAlerts: () => ipcRenderer.invoke('watcher-alerts'), wakeAgent: (id, alerts) => ipcRenderer.invoke('wake-agent', id, alerts),
-  reviewPRs: (id, prs, legacy) => ipcRenderer.invoke('review-prs', id, prs, legacy),
+  reviewPRs: (id, prs) => ipcRenderer.invoke('review-prs', id, prs),
   popupMenu: request => ipcRenderer.invoke('popup-menu', request),
   dataVersion: () => ipcRenderer.invoke('data-version'),
   loadState: () => ipcRenderer.invoke('load-state'),

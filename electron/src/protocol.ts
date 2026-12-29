@@ -492,7 +492,7 @@ export type PinoteApi = BackendApi & {
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
   /** Saved watcher display data matching the current PRs and legacy PR text. */
-  reviewPRs(id: number, prs: string, legacy: string): Promise<ReviewPR[]>;
+  reviewPRs(id: number, prs: string): Promise<ReviewPR[]>;
   /** Watcher alerts of started tasks that no agent has received. */
   watcherAlerts(): Promise<WatcherAlert[]>;
   /** Releases the alerts shown on the task to its agent. */
