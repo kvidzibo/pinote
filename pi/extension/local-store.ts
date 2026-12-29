@@ -173,7 +173,8 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);`);
   }
 
-  private static path(database: string, create: boolean) {
+  /** Undefined when missing; throws for a file that is not safe to open. */
+  static path(database: string, create: boolean) {
     const path = realpathSync.native(database) + '.local.db';
     if (create) {
       try { closeSync(openSync(path, 'wx', 0o600)); }

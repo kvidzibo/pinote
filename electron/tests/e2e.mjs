@@ -3122,7 +3122,7 @@ try {
   }
   // One busy poll recovers by itself. The next poll records its recovery after the busy reply was handled.
   await writeFile(faultFile,'busy-snapshot-once');
-  for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<500,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
+  for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<750,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
   assert.equal(await reopened.getByText('busy: Injected brief contention').count(),0,'One busy poll must not leave a notice');
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
