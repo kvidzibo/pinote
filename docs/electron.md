@@ -820,8 +820,9 @@ Raw HTML and remote images are not loaded, and links open externally only on exp
 
 The Archive opens as a page over the task list; **Back to tasks** or Escape returns to it.
 Archived tasks are grouped by the day they were archived. A green check means completed and
-a red cross deleted; point at it for the full date. **Show details** opens the task's
-text, agent summary, cost, time, Pi Child tasks and saved fields.
+a red cross deleted; point at it for the full date. **Show details**, or a click on the title line,
+opens the task's text, agent summary, cost, time, Pi Child tasks and saved fields. The list starts
+with the newest 100 tasks; **Show 100 more** adds to it. Windows narrower than 380 px hide the archive time.
 
 The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
 Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
@@ -833,8 +834,13 @@ The gear, or **Settings → Actions → Archive**, chooses what each row shows a
 - **Below the title**, only where the task has it: the first line of the agent summary by default, also
   agent time, agent cost, Pi Child tasks and any saved field. The choice does not depend on a field's **Show in task list**.
 
-The search also reads what is shown: the whole agent summary and the values of shown fields. For a
-Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
+The Archive opens with the cursor in its search, and **Ctrl/Cmd+F** returns there. The search covers
+every archived task, not only the listed ones: its text, tag, whole agent summary and all saved fields,
+shown in the rows or not. The task ID is searched only while shown. When the match is not in
+the title or the shown summary, the matching line appears below the title. When **1d** or **7d** hides matches, a note counts the older
+ones and **Search all** lists them.
+
+For a Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
 **Earlier:** marks a summary written before the agent's latest work (**Maybe earlier:** when that is not
 known). A task completed by force keeps the agent's last question there. Listing the Archive never writes
 a summary; showing the details of a task with new work can. Electron keeps these choices in
