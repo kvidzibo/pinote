@@ -150,7 +150,9 @@ last tabs. Settings reopens on the tab used last.
   **Discard** returns the tab to what is saved. Unsaved changes survive
   switching tabs; a dot marks their tab.
 - The footer shows whether the tab has unsaved changes and why a value cannot
-  be saved; a save that failed is reported. In a read-only window every footer
+  be saved; a save that failed is reported. When **Fields**, **Watchers** or
+  **Pi** cannot be loaded, it says why and offers **Try again**. In **Pi**, each
+  wrong value is outlined and a dot marks its section. In a read-only window every footer
   says so, and **Fields** and **Watchers** cannot be edited.
 - When `pi-note.json` changed elsewhere, such as in Pi, **Fields**, **Pi** and
   **Watchers** refuse to save over it. **Reload and keep my edit** in the footer
@@ -174,7 +176,9 @@ last tabs. Settings reopens on the tab used last.
   **Back up now** creates a protected manual copy. The refresh icon updates the
   count, size and oldest/latest times. Auto backup and cleanup are independent
   and both default to off. Changes save immediately. A daily or weekly count
-  outside 1 to 365 stays on screen, explained and unsaved. **Clean up…** previews
+  outside 1 to 365 is explained as you type and stays unsaved; leaving Settings
+  asks before dropping it. A backup folder that cannot be read shows no count.
+  **Clean up…** previews
   the saved retention policy. You can edit the daily and weekly counts even
   when automatic cleanup is off. In that mode, only confirming a manual
   cleanup removes copies.
@@ -1099,7 +1103,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Alert prompt | Instructions sent with a watcher alert when you wake the agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
-| Task summaries | Off by default; needs a summary model. See [agent time, cost and summary](#agent-time-cost-and-summary). |
+| Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |

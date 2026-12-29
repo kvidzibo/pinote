@@ -58,7 +58,7 @@ export function desktopBackups(database: string, parent: () => BrowserWindow, lo
           buttons: ['Cancel', 'Delete backups'], defaultId: 0, cancelId: 0 });
         if (result.response === 1) await backups.cleanup(settings, remove);
       } else if (action !== 'stats' && action !== 'review') throw new Error('Invalid backup action');
-      const info: BackupInfo = { settings, folder: backups.folder(settings), entries: [], error: failure };
+      const info: BackupInfo = { settings, folder: backups.folder(settings), entries: null, error: failure };
       if (action === 'review') {
         const { entries, remove } = await backups.planCleanup(settings);
         info.entries = entries;

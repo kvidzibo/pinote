@@ -563,7 +563,7 @@ function settingSection(title: string, ...content: HTMLElement[]): HTMLElement {
   section.append(el('h3', title, 'settings-heading'), ...content); return section;
 }
 let settingIds = 0;
-/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name. */
+/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name, `mark` puts a dot on those holding a wrong value. */
 function sectionTabs(title: string, name: string, icons: IconSource[], sections: HTMLElement[], opened: (section: string) => void) {
   const bar = el('div', undefined, 'section-tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', title);
   const names = sections.map(section => section.getAttribute('aria-label')!);
@@ -584,7 +584,11 @@ function sectionTabs(title: string, name: string, icons: IconSource[], sections:
     });
     bar.append(tab); return tab;
   });
-  return { bar, show };
+  const mark = (wrong: HTMLElement[]) => tabs.forEach((tab, index) => {
+    const marked = wrong.some(control => sections[index].contains(control));
+    tab.classList.toggle('wrong', marked); tab.title = marked ? `${names[index]}, wrong value` : names[index]; tab.setAttribute('aria-label', tab.title);
+  });
+  return { bar, show, mark };
 }
 /** The label names `control`; text after it is a hint. */
 function settingRow(label: string, control: HTMLElement, ...rest: (HTMLElement | string)[]): HTMLElement {
@@ -883,11 +887,12 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // Every tab ends in one footer: its state on the left, or what the tab reports with `note`, and its buttons on the right.
 // `saveWith` puts Save there, after `discard`, which drops the unsaved changes; other buttons join `footer` before them.
 // `reload` reads pi-note.json again below the unsaved changes; its button shows while the tab is `stale`.
+// `retry` shows Try again for a load that failed, until it is called without one.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
   saved: (from: string | null, to: string, footer?: FooterSettings) => void; rebase?: (from: string | null, to: string, footer?: FooterSettings) => void;
   go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement, reload?: () => Promise<void>) => void;
-  stale: (value: boolean) => void;
+  stale: (value: boolean) => void; retry: (load?: () => Promise<void>) => void;
   footer: HTMLElement; note: (text: string, problem?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 // Three groups: what tasks have, the application, and what it works with. `SETTINGS_GROUPS` names each group's first tab.
@@ -961,6 +966,16 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
       let edits = 0, tried = 0, button: HTMLButtonElement | undefined, drop: HTMLButtonElement | undefined, again: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined, noted = '', failed = false;
       const foot = el('div', undefined, 'settings-footer'), state = el('p'), bar = el('div', undefined, 'controls');
+      let load: (() => Promise<void>) | undefined;
+      const retry = retryButton(async () => {
+        if (!load) return;
+        retry.disabled = true;
+        try { await load(); } finally { retry.disabled = false; }
+        // A disabled or hidden button loses the focus.
+        const at = document.activeElement;
+        if (current === chosen && layers[layers.length - 1] === page && (!at || at === document.body || at === retry)) (retry.hidden ? tabs[index] : retry).focus();
+      });
+      retry.hidden = true; bar.append(retry);
       state.setAttribute('role', 'status'); foot.append(state, bar);
       // What the tab reports comes first; otherwise how its changes are saved, and whether any wait.
       const status = () => {
@@ -992,6 +1007,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
           clearTimeout(timer); timer = setTimeout(flush, now ? 0 : 650);
         },
         stale: value => { if (again && again.hidden === value) { again.hidden = !value; show(); } },
+        retry: next => { load = next; if (retry.hidden === !!next) { retry.hidden = !next; show(); } },
         saveWith: (save, always = false, discard, reload) => {
           button = save; drop = discard; manual = always; buttons.set(chosen, save); save.classList.add('primary');
           if (reload) { again = reloadButton(reload); again.hidden = true; bar.append(again); }
@@ -1251,7 +1267,7 @@ function configurePi(modal: Pane): void {
       fieldIcons: option(fieldIcons, saved.fieldIcons), fieldsOnNewLine: option(fieldsOnNewLine, saved.fieldsOnNewLine), bar };
   };
   const footerChanged = () => !!footer && JSON.stringify(footerInput(footerDraft(footer))) !== JSON.stringify(footerInput(footer.footer));
-  const layoutProblem = () => footer && footerLayoutProblem(footerDraft(footer));
+  const summaryNotice = el('p', 'No summaries are made until you choose a summary model.', 'tag-hint warning');
   const sections = [settingSection('Start in Kitty',
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
@@ -1274,7 +1290,7 @@ function configurePi(modal: Pane): void {
     settingRow('Prepend', prepend, 'Goes at the start of the title, e.g. READ ONLY. Leave empty for none.'),
     settingRow('Append', append, 'Goes at the end of the task, before a last-line command. Leave empty for none.'),
     settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
-    settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.'),
+    settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
@@ -1282,7 +1298,7 @@ function configurePi(modal: Pane): void {
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
-  const { bar: sectionBar, show } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
+  const { bar: sectionBar, show, mark } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
   modal.panel.append(sectionBar, ...sections); modal.show = show; show(piSection);
   let settings: KittySettings | undefined, saving = false, stale = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
@@ -1292,14 +1308,24 @@ function configurePi(modal: Pane): void {
       commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority,
       taskAdditions: { endings: readEndings(addEndings), prepend: prepend.value.trim(), append: append.value.trim() } };
   };
-  const sharedProblem = () => !validKittyStartPrompt(alertPrompt.value) ? 'Not saved: the alert prompt takes at most 4000 characters, without control characters.'
-    : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
-    : !validKittyStartPrompt(prepend.value) || !validKittyStartPrompt(append.value) ? 'Not saved: text to add takes at most 4000 characters, without control characters.'
-    : settings && commandPrefix.value && [prepend.value.trim(), append.value.trim().split('\n').at(-1)!].some(line => line.startsWith(commandPrefix.value)) ? 'Not saved: Prepend and the last line of Append can’t start with the command prefix.'
-    : settings && !validKittyEndings(readEndings(addEndings)) ? 'Not saved: enter 1 to 100 title endings, each up to 100 characters.'
-    : settings && !validKittyEndings(readEndings()) ? 'Not saved: enter 1 to 100 endings, each up to 100 characters.'
-    : settings && !validKittyCommandPrefix(commandPrefix.value) ? 'Not saved: the command prefix needs 1 to 10 punctuation symbols, without spaces.'
-    : layoutProblem() ? `Not saved: ${layoutProblem()}` : '';
+  /** Each wrong value: its control and why it is not saved. */
+  const problems = (): [HTMLElement, string][] => {
+    const layout = footer && footerLayoutProblems(footerDraft(footer));
+    const checks: [HTMLElement, string | false | undefined][] = [
+      [name, !validKittyTabTitle(name.value) && 'the tab name needs text on one line, at most 256 characters.'],
+      [prompt, !validKittyStartPrompt(prompt.value) && 'the start prompt takes at most 4000 characters, without control characters.'],
+      [alertPrompt, !validKittyStartPrompt(alertPrompt.value) && 'the alert prompt takes at most 4000 characters, without control characters.'],
+      [autoPrompt, !validKittyStartPrompt(autoPrompt.value) && 'the autostart prompt takes at most 4000 characters, without control characters.'],
+      ...[prepend, append].map((input): [HTMLElement, string | false] => [input, !validKittyStartPrompt(input.value) && 'text to add takes at most 4000 characters, without control characters.']),
+      ...[prepend, append].map((input): [HTMLElement, string | false | undefined] => [input, settings && commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.']),
+      [addEndings, settings && !validKittyEndings(readEndings(addEndings)) && 'enter 1 to 100 title endings, each up to 100 characters.'],
+      [endings, settings && !validKittyEndings(readEndings()) && 'enter 1 to 100 endings, each up to 100 characters.'],
+      [commandPrefix, settings && !validKittyCommandPrefix(commandPrefix.value) && 'the command prefix needs 1 to 10 punctuation symbols, without spaces.'],
+      [titleWidth, layout?.titleWidth], [fieldWidth, layout?.fieldWidth], [maxFields, layout?.maxFields], [barRows, layout?.bar]];
+    const wrong = checks.flatMap(([control, text]): [HTMLElement, string][] => text ? [[control, `Not saved: ${text}`]] : []);
+    for (const [control] of checks) control.setAttribute('aria-invalid', String(wrong.some(([other]) => other === control)));
+    return wrong;
+  };
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
@@ -1309,11 +1335,12 @@ function configurePi(modal: Pane): void {
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
-    const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
-      : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
-    const failed = failure || [stale ? STALE : '', loadFailure].filter(Boolean).join(' ');
-    modal.stale(stale);
-    modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
+    summaryNotice.hidden = !summaries.checked || !!summary;
+    const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
+    const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
+    // While stale, Reload and keep my edit reads the file again too.
+    modal.stale(stale); modal.retry(loadFailure && !stale ? reload : undefined);
+    modal.note(failed || (settings && footer ? '' : 'Loading…'), !!failed);
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
     modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || changed() || footerChanged());
@@ -1352,7 +1379,7 @@ function configurePi(modal: Pane): void {
     return [shared.status === 'fulfilled' ? shared.value : undefined, layout.status === 'fulfilled' ? layout.value : undefined] as const;
   };
   const reload = async () => {
-    if (saving || readonly) return;
+    if (saving || readonly && !loadFailure) return;
     saving = true; failure = ''; update();
     const [shared, layout] = await read(), mine = draft(), edited = changed(), layoutEdited = footerChanged();
     // A part that cannot be read stays as it was while it has unsaved changes, and is locked otherwise.
@@ -1372,7 +1399,7 @@ function configurePi(modal: Pane): void {
     bar = mergeBar(footer.footer, { ...footer.footer, bar }, written); footer.footer = structuredClone(written); drawBar(); update();
   };
   const save = button('save', 'Save Pi settings', async () => {
-    if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.value) || !validKittyStartPrompt(prompt.value) || sharedProblem()) return;
+    if (saving || readonly || stopped() || !stateLoaded || problems().length) return;
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
@@ -1387,13 +1414,13 @@ function configurePi(modal: Pane): void {
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
-      if (settings && sent && !sharedProblem() && changed()) {
+      if (settings && sent && !problems().length && changed()) {
         // What was sent is saved, with the revision of that write: a change made elsewhere since then makes the next save
         // stale instead of being overwritten. A choice changed during the save stays and is saved next.
         const from = settings.raw, to = await api.saveKittySettings(sent, from);
         modal.saved(from, to); settings = { ...settings, raw: to, ...sent }; if (footer?.raw === from) footer.raw = to;
       }
-      if (footer && footerChanged() && !layoutProblem()) {
+      if (footer && footerChanged() && !footerLayoutProblem(footerDraft(footer))) {
         const written = footerDraft(footer), from = footer.raw, to = await api.saveFieldSettings(footerInput(written), from);
         modal.saved(from, to, written); footer = { raw: to, footer: written }; if (settings?.raw === from) settings.raw = to;
       }
@@ -1567,7 +1594,7 @@ function backupControls(unsaved: (value: boolean) => void) {
   const valid = (input: HTMLInputElement) => whole(input.valueAsNumber, 1, 365);
   const count = (name: string) => {
     const input = el('input'); input.type = 'number'; input.min = '1'; input.max = '365'; input.required = true;
-    input.setAttribute('aria-label', name); input.onchange = () => { if (valid(input)) void run('save'); else say(); };
+    input.setAttribute('aria-label', name); input.oninput = () => say(); input.onchange = () => { if (valid(input)) void run('save'); };
     return input;
   };
   const daily = count('Daily copies'), weekly = count('Weekly copies'), keep = el('div', undefined, 'backup-keep');
@@ -1575,14 +1602,15 @@ function backupControls(unsaved: (value: boolean) => void) {
   const actions = el('div', undefined, 'controls');
   const create = labelled(button({ src: customIconUrl('hard-drive-download') }, 'Back up now', () => run('create')), 'Back up now'), clean = labelled(button('trash', 'Clean up…', () => run('review')), 'Clean up…');
   create.classList.add('primary'); actions.append(create, clean);
-  const refresh = button('refresh', 'Refresh backup statistics', () => run('stats'));
+  const refresh = button('refresh', 'Refresh backup statistics', () => run('stats')), UNREAD = 'Backups could not be read.';
   const section = settingSection('Backups', settingRow('Folder', pathField(path, open, choose, reset), storage),
     settingRow('Auto backup', auto, el('span', 'Daily when data changes')), settingRow('Automatic cleanup', cleanup, keep, 'Manual backups are always protected.'),
     settingRow('', actions), status);
   section.firstElementChild!.append(refresh);
-  let busy = false, saved: import('./protocol.ts').BackupPolicy | undefined;
-  // A wrong count stays on screen and is explained; what is saved keeps the last valid one.
-  const say = (text = '') => {
+  let busy = false, said = '', saved: import('./protocol.ts').BackupPolicy | undefined;
+  // A wrong count stays on screen and is explained as it is typed; what is saved keeps the last valid one.
+  const say = (text = said) => {
+    said = text;
     const wrong = saved ? [daily, weekly].filter(input => !valid(input)) : [];
     for (const input of [daily, weekly]) input.setAttribute('aria-invalid', String(wrong.includes(input)));
     status.textContent = [text, ...wrong.map(input => `Not saved: ${input.ariaLabel} must be a whole number from 1 to 365.`)].filter(Boolean).join(' ');
@@ -1596,7 +1624,7 @@ function backupControls(unsaved: (value: boolean) => void) {
       const policy = { automatic: auto.checked, cleanup: cleanup.checked, daily: saved && !valid(daily) ? saved.daily : daily.valueAsNumber, weekly: saved && !valid(weekly) ? saved.weekly : weekly.valueAsNumber };
       if (action === 'create' && statePending) await persist();
       const info = await api.backups(action, policy);
-      const { settings, entries } = info, time = (item: typeof entries[number]) => new Date(item.time).toLocaleString();
+      const { settings } = info, entries = info.entries ?? [], time = (item: typeof entries[number]) => new Date(item.time).toLocaleString();
       path.textContent = path.title = info.folder;
       auto.checked = settings.automatic; cleanup.checked = settings.cleanup;
       if (!saved || valid(daily)) daily.value = String(settings.daily);
@@ -1605,9 +1633,10 @@ function backupControls(unsaved: (value: boolean) => void) {
       for (const control of [open, choose, create, clean, auto, cleanup]) control.disabled = readonly;
       reset.disabled = readonly || !settings.folder;
       daily.disabled = weekly.disabled = readonly;
-      storage.textContent = `${entries.length} backup${entries.length === 1 ? '' : 's'} · ${formatBytes(entries.reduce((n, item) => n + item.bytes, 0))}`
+      storage.classList.toggle('warning', !info.entries);
+      storage.textContent = !info.entries ? UNREAD : `${entries.length} backup${entries.length === 1 ? '' : 's'} · ${formatBytes(entries.reduce((n, item) => n + item.bytes, 0))}`
         + (entries.length ? ` · latest ${time(entries[0])} · oldest ${time(entries.at(-1)!)}` : '');
-      say(info.error);
+      say(info.error ?? '');
       if (info.remove && section.isConnected && !closing) {
         const dialog = layer('Clean up backups'), remove = new Set(info.remove);
         const list = el('div', undefined, 'backup-list');
@@ -1626,6 +1655,7 @@ function backupControls(unsaved: (value: boolean) => void) {
         if (remove.size) bar.append(textButton('Delete…', () => { dialog.close(); return run('cleanup'); }));
       }
     } catch (error) {
+      if (!saved) { storage.textContent = UNREAD; storage.classList.add('warning'); }
       say(ipcMessage(error));
       if (action !== 'stats') {
         busy = false; await run('stats'); say(ipcMessage(error));
@@ -5148,16 +5178,19 @@ const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: sour
     ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
       ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
 const reloadButton = (reload: () => Promise<void>) => labelled(button('refresh', 'Reload and keep my edit', reload), 'Reload and keep my edit');
+const retryButton = (load: () => Promise<void>) => labelled(button('refresh', 'Try again', load), 'Try again');
 const STALE = 'Not saved: pi-note.json changed elsewhere.';
 /** Whether pi-note.json, as just `read`, is no longer the revision a tab holds. */
 const changedElsewhere = (read: Promise<{ raw: string | null }>, raw: string | null) => read.then(now => now.raw !== raw, () => false);
-/** Why Pi would reject the footer layout, or nothing. Pi validates again when saving. */
-function footerLayoutProblem(footer: FooterSettings): string | undefined {
-  if (!whole(footer.titleWidth, 3, 1000)) return 'Title width must be a whole number from 3 to 1000.';
-  if (!whole(footer.fieldWidth, 3, 1000)) return 'Field width must be a whole number from 3 to 1000.';
-  if (!whole(footer.maxFields, 0, 64)) return 'Max fields must be a whole number from 0 to 64.';
-  return footer.bar && footer.bar.length > 64 ? 'At most 64 fields can be visible in Pi.' : undefined;
-}
+/** Why Pi would reject each part of the footer layout. Pi validates again when saving. */
+const footerLayoutProblems = (footer: FooterSettings) => ({
+  titleWidth: whole(footer.titleWidth, 3, 1000) ? undefined : 'Title width must be a whole number from 3 to 1000.',
+  fieldWidth: whole(footer.fieldWidth, 3, 1000) ? undefined : 'Field width must be a whole number from 3 to 1000.',
+  maxFields: whole(footer.maxFields, 0, 64) ? undefined : 'Max fields must be a whole number from 0 to 64.',
+  bar: footer.bar && footer.bar.length > 64 ? 'At most 64 fields can be visible in Pi.' : undefined,
+});
+/** The first of them, or nothing. */
+const footerLayoutProblem = (footer: FooterSettings) => Object.values(footerLayoutProblems(footer)).find(Boolean);
 /** The same for the whole footer. */
 function footerProblem(footer: FooterSettings): string | undefined {
   const control = /[\x00-\x1f\x7f-\x9f]/u, layout = footerLayoutProblem(footer); if (layout) return layout;
@@ -5194,6 +5227,7 @@ function configureFields(modal: Pane): void {
     } catch (reason) { settings = undefined; draft = undefined; note = `Could not load fields: ${ipcMessage(reason)}`; }
     draw();
   };
+  const retry = () => { note = ''; draw(); return load(); };
   modal.rebase = (from, to, written) => {
     if (settings?.raw !== from) return;
     settings.raw = to; if (!written || !draft) return;
@@ -5367,14 +5401,17 @@ function configureFields(modal: Pane): void {
     if (editor.disabled !== readonly) { editor.disabled = readonly; drawList(); }
     modal.busy(busy); modal.dirty(dirty()); modal.stale(stale);
     const now = draft && JSON.stringify(footerInput(draft)); if (now !== edited) { edited = now; modal.edited(); }
-    modal.note(error || (problem && autosave() ? `Not saved: ${problem}` : problem) || (stale ? STALE : note), !!(error || problem || stale));
+    // `note` holds only a failed load.
+    modal.retry(note ? retry : undefined);
+    modal.note(error || (problem && autosave() ? `Not saved: ${problem}` : problem) || (stale ? STALE : note), !!(error || problem || stale || note));
     // With Autosave, saving never disables what is being edited.
     save.disabled = busy || readonly || !dirty() || !!problem; add.disabled = locked() || !draft;
   };
   // The handles order the whole list: a search shows its matches and locks them.
   const drawList = (moved?: string) => {
     const all = draft?.fields ?? [], query = search.value.trim().toLocaleLowerCase(), matches = all.filter(item => item.name.toLocaleLowerCase().includes(query));
-    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used${readonly ? '' : ' · drag to reorder'}`;
+    count.classList.toggle('warning', !!note);
+    count.textContent = note ? 'Fields could not be loaded.' : !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used${readonly ? '' : ' · drag to reorder'}`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
     const choice = (name: string) => {
       const item = all.find(other => other.name === name)!, chosen = selected === name;
@@ -5443,6 +5480,7 @@ function configureWatchers(modal: Pane): void {
     } catch (error) { settings = undefined; draft = []; note = `Could not load watchers: ${ipcMessage(error)}`; }
     draw();
   };
+  const retry = () => { note = ''; draw(); return load(); };
   // Fields may have changed the names suggested here; nothing else is redrawn or taken from that read.
   modal.rebase = (from, to) => {
     if (settings?.raw === from) settings.raw = to;
@@ -5601,13 +5639,16 @@ function configureWatchers(modal: Pane): void {
     refreshEditor(); editor.disabled = readonly;
     // A failed save stays visible until the next attempt or selection.
     modal.busy(busy); modal.dirty(dirty()); modal.stale(stale);
-    modal.note(error || (stale ? STALE : dirty() ? 'Unsaved changes. Saving asks for confirmation.' : note), !!error || stale || dirty());
+    // `note` holds only a failed load.
+    modal.retry(note ? retry : undefined);
+    modal.note(error || (stale ? STALE : dirty() ? 'Unsaved changes. Saving asks for confirmation.' : note), !!(error || stale || note) || dirty());
     save.disabled = busy || readonly || !dirty(); add.disabled = busy || readonly || !settings;
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase(), matches = draft.filter(w => w.name.toLocaleLowerCase().includes(query));
     error = '';
-    count.textContent = query ? `${matches.length} of ${draft.length} watchers` : `${draft.length} of 32 watchers`;
+    count.classList.toggle('warning', !!note);
+    count.textContent = note ? 'Watchers could not be loaded.' : !settings ? 'Loading watchers…' : query ? `${matches.length} of ${draft.length} watchers` : `${draft.length} of 32 watchers`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.watcher : undefined;
     list.replaceChildren();
     for (const w of matches) {
