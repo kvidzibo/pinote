@@ -103,7 +103,7 @@ If a launch response is lost, send the **same unchanged live task** to the
 same computer. Pinote reuses its launch ID. If interrupted between import and
 launch, it will not risk starting twice; check the task and Kitty on the PC.
 If the desktop cannot confirm the import or launch, it pauses writes and
-keeps your drafts. After checking, use the desktop notice to enable writes.
+keeps your drafts. After checking, use the desktop notice to unlock Pinote.
 Acknowledging the notice does not retry the import or launch.
 
 While the session is open, **Retry reply** uses the same reply ID.

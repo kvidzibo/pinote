@@ -204,6 +204,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS task_sessions (
         task_id INTEGER NOT NULL, session TEXT NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         open INTEGER NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(task_id,session,pid));
+      CREATE TABLE IF NOT EXISTS agent_turns (pid INTEGER PRIMARY KEY, identity TEXT);
       CREATE TABLE IF NOT EXISTS task_runs (
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
@@ -292,6 +293,17 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
+  /** Whether this process's agent is in a turn, on any task or none. */
+  static recordTurn(database: string, working: boolean) {
+    const store = LocalStore.open(database);
+    try {
+      store?.write(() => {
+        if (working) store.db.prepare('INSERT OR REPLACE INTO agent_turns VALUES(?,?)').run(process.pid, processIdentity(process.pid) ?? null);
+        else store.db.prepare('DELETE FROM agent_turns WHERE pid=?').run(process.pid);
+      }, true);
+    } finally { store?.close(); }
+  }
+
   // One agent run on an ordinary task, written when it starts and again when it settles.
   static recordRun(database: string, run: OrdinaryRun) {
     const store = LocalStore.open(database, true)!;
@@ -335,6 +347,35 @@ export class LocalStore {
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
     try { return db.prepare('SELECT task_id,started FROM executions').all().map(row => ({ task: Number(row.task_id), started: Number(row.started) })); }
     finally { db.close(); }
+  }
+
+  /** The sessions a running Pi has open, the runs on ordinary tasks in each session since then, and the task of each assigned agent's session. */
+  static sessionTasks(database: string, since: number) {
+    const open: { session: string; task: number | null; working: boolean }[] = [];
+    const runs = new Map<string, { task: number; started: number; finished: number }[]>(), assigned = new Map<string, number>();
+    const path = LocalStore.path(database, false);
+    if (!path) return { open, runs, assigned };
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try {
+      const has = db.prepare('SELECT 1 FROM sqlite_master WHERE name=?');
+      if (!has.get('task_sessions') || !has.get('task_runs')) return { open, runs, assigned };
+      for (const row of db.prepare('SELECT worker_session,task_id FROM executions WHERE worker_session IS NOT NULL').all()) assigned.set(String(row.worker_session), Number(row.task_id));
+      const sessions = new Map<string, string>(), seen = new Set<string>();
+      // The selected task comes before others the session still has open.
+      for (const row of db.prepare('SELECT * FROM task_sessions ORDER BY open=1 DESC,used DESC').all()) {
+        const session = String(row.session), file = String(row.file);
+        sessions.set(file, session);
+        if (!row.open || seen.has(session) || dead(Number(row.pid), row.identity)) continue;
+        seen.add(session);
+        open.push({ session, task: row.open === 1 ? Number(row.task_id) : null,
+          working: !!db.prepare('SELECT 1 FROM task_runs WHERE file=? AND pid=? AND finished IS NULL').get(file, row.pid) });
+      }
+      for (const row of db.prepare('SELECT task_id,file,started,finished FROM task_runs WHERE finished IS NULL OR finished>=? ORDER BY started').all(since)) {
+        const session = sessions.get(String(row.file));
+        if (session) runs.set(session, [...runs.get(session) ?? [], { task: Number(row.task_id), started: Number(row.started), finished: row.finished === null ? Infinity : Number(row.finished) }]);
+      }
+      return { open, runs, assigned };
+    } finally { db.close(); }
   }
 
   static commandRuns(database: string): RecordedCommand[] {
@@ -506,6 +547,19 @@ export class LocalStore {
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
         const read = db.prepare('SELECT pid,identity FROM task_sessions WHERE task_id=? AND open=1');
+        return new Set(tasks.filter(id => read.all(id).some(row => !dead(Number(row.pid), row.identity))));
+      } finally { db.close(); }
+    } catch { return new Set(); /* As for lostSessions. */ }
+  }
+  /** Tasks open in a Pi session whose agent is in a turn now. */
+  static workingTasks(database: string, tasks: number[]): Set<number> {
+    if (!tasks.length) return new Set();
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return new Set();
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        const read = db.prepare('SELECT pid,t.identity FROM task_sessions JOIN agent_turns t USING(pid) WHERE task_id=? AND open=1');
         return new Set(tasks.filter(id => read.all(id).some(row => !dead(Number(row.pid), row.identity))));
       } finally { db.close(); }
     } catch { return new Set(); /* As for lostSessions. */ }

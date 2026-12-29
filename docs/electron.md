@@ -46,7 +46,8 @@ checked against a Kitty stand-in, not real Kitty.
 ## Field watchers
 
 Electron runs [field watchers](../pi/FIELD_EVENTS.md) for exactly as long as the
-desktop is open. Tasks changed while it is closed are picked up on the next start.
+desktop is open. They start once the window has loaded, so their alerts can appear
+just after the task list. Tasks changed while it is closed are picked up on the next start.
 Pi sessions read watcher results from the shared watcher state. An alert, such as a
 PR conflict, marks the task instead of waking its agent (needs pi-note 0.135.0+).
 
@@ -102,15 +103,21 @@ The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **La
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
-[Command history](#command-history),
+[Command history](#command-history), [Claude usage](#claude-usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
   tag holds the typed text, within the tag filter, and marks the match in each
-  title; the field counts them. **↓** or **Enter** moves to the first task;
+  title. When only the text below the title matches, the matching line is shown
+  under it. The field counts the tasks. **↓** or **Enter** moves to the first task;
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
+- **Escape** closes what is open: a page, menu, search or selection. With
+  nothing open it hides a notice, then clears the new-task tag. It never quits;
+  use **Menu → Quit Pinote** or close the window.
+- **Keyboard focus** stays in the row after an action changes the task: on
+  **Complete** after Start, and on **Undo** after Complete.
 - **Undo:** a task completed or archived from its row stays about five seconds
   with an **Undo** button, then leaves. **Ctrl+Z** outside a text field takes
   back the latest one. Undo restores the task from the archive and starts it
@@ -120,7 +127,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   or page opened from the toolbar makes room for itself. The toolbar then always has the
   button to expand it again.
 - While a filter hides tasks, a bar above the list names it, counts the hidden
-  tasks and offers **Show all**.
+  tasks and offers **Show all**. With most tags on, it names the others:
+  **All except infra · 2 hidden**.
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
@@ -232,7 +240,7 @@ last tabs. Settings reopens on the tab used last.
   sit at the right edge. **Show** hides or shows just that item; **Settings** always
   stays. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers and the filter. By default, new-task
-  controls are on the left and **Queue manager**, **Filter**, **Menu** and
+  controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
   **Settings** on the right. The separate launch pickers and **Move window** are
   hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
@@ -314,6 +322,8 @@ last tabs. Settings reopens on the tab used last.
 - **Menu → Select tasks…** or **Ctrl/Cmd+click** a task title to select tasks.
   Click rows to toggle, **Shift+click** for a range, or use the top checkbox
   for all tasks in the filtered list (including in-progress tasks).
+  A search stays until the selection ends, and the bar shows it beside the count.
+  **Link tasks…** closes it, as a chain needs other tasks too.
   **Move to Later** puts the selection in **Later → No date** without opening
   the reminder picker. **Undo** brings the whole batch back.
   **Link** joins two or more tasks in a [chain](#task-chains).
@@ -504,7 +514,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   three managed statuses together, preserving task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
-  something for the agent; hover for details. Select it to wake the agent. An open
+  something for the agent; hover for details. It appears only once the agent has
+  finished its turn (needs pi-note 0.138.2+). Select it to wake the agent. An open
   Pi gets the alert once idle, and the icon spins until then. A closed Pi session
   is resumed in Kitty first, so the icon replaces the plug. The icon leaves when
   the agent gets the alert or the problem is gone, and returns for a new alert.
@@ -588,7 +599,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
   after a state change. Completed, archived and filtered-out tasks still
-  disappear, the first two after their [Undo](#controls) row.
+  disappear, the first two after their [Undo](#controls) row. Changing the filter
+  or search restores the usual order.
 - **Settings → Actions** configures the row and the action menu separately
   for **Not started**, **Assigned to manager**, **In progress** and
   **Marked for deletion** tasks. The **Assigned to manager** layout starts
@@ -623,6 +635,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
     **Actions**.
+  - Actions with an active state also offer **Always**, **If active** or
+    **If not active** while **Row** is checked. **Launch options** is active when
+    the task has its own options, **Preview** when it has an unread agent
+    update, **Later or reminder** when it has a reminder, **Link tasks** when
+    it is linked, and a background custom action while its command runs.
+    The preview always shows these icons, and the menu is not affected.
   - **Apply to all states…** copies the selected state to
     the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
@@ -779,11 +797,14 @@ Electron only.
 - In the checklist, an amber number beside a tag shows how many tasks with
   that tag are in progress. It excludes tasks in Later, ignores search and
   filters, and disappears when the count is zero.
+- Click a task's tag, in its row or on its page, to change it.
 - Tag selectors and filters are searchable. Tags with the newest tasks come
   first, then unused tags. Each shows its number of tasks and how many are in
   progress. The final **No tag** option (`#`) selects tasks without a tag
   or clears the tag in a picker. These tasks have no badge in the list.
-  In the filter, **All** and **None** check or clear every tag.
+  In the filter, **All** and **None** check or clear every tag. While all are
+  shown, typing a tag and pressing **Enter** shows only that tag; a click
+  switches one tag on or off.
   A highlighted funnel means a filter is active. While it hides tasks, it shows
   the visible and total number, such as `6/12`. In-progress tasks bypass the tag
   filter and always count as visible. New profiles start with every tag shown.
@@ -868,6 +889,30 @@ on the task's last line or set as Start command:
   leaves them without a tag.
 - Not listed: earlier Start command runs, commands of assigned agents, commands of extensions and commands run
   without a selected task.
+
+### Claude usage
+
+The two tanks in the toolbar show the 5-hour limit (left) and the weekly limit (right). Solid is used, faint is
+the forecast at the reset. Yellow means close to the limit, red with `!` that it runs out before its reset, red
+with a bar that it is reached. A dashed outline means there is no current reading, or that Claude was used after
+the last one. Click it, or **Menu → Claude usage**, for the details:
+
+- **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
+  The forecast continues the pace of the last 30 minutes (5h) or 24 hours (7d). Its range also covers slower and
+  faster paces in the same window.
+- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the last
+  30 minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
+- **This week**, **Models**, **Tags** and **Busiest hours** cover the current week or the last seven days.
+
+Limits come from the readings pi-review saves in `review-usage-5h.json` and `review-usage-7d.json` in Pi's agent
+directory; without them only agents and shares are shown. Use on other devices counts in them but cannot be split up.
+Shares and the shape of the curve are estimates from the token counts in Claude's and Pi's session files, weighted by
+relative API prices (output 5, cache read 0.1, cache write 1.25), the same for every model. Anthropic does not publish
+the real formula.
+
+It updates once a minute while visible. The first time reads a week of session files, which can take up to a minute. Pinote
+keeps their paths, session and message IDs, token counts, times and models for a week in `claude-usage-*.db` in its
+state directory, never their text; deleting it is safe. An external backend needs Pinote 0.104.0+.
 
 ### Agent time, cost and summary
 
@@ -1145,7 +1190,8 @@ Recovery:
   preserving recoverable drafts; do not discard it as a generic reset.
 - **An uncertain write** blocks further writes and is **never automatically
   retried**. Inspect saved tasks and any new Kitty tab first, then use
-  “I checked saved tasks; enable writes” and confirm. Acknowledgement does not
+  “I checked, unlock Pinote”. Until then the new-task field is locked;
+  its text can still be copied. Unlocking does not
   replay the operation.
 - If the renderer fails and recovery cannot be saved, a native dialog keeps the
   app alive to retry or copy recovered state; quitting without saving requires an

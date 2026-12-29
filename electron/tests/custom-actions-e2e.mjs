@@ -484,9 +484,25 @@ try {
   // Commands with the placeholders take the task's own options too, except on a task assigned to an agent.
   const expanded = id => page.evaluate(async target=>(await window.pinote.previewAction(['pi','{launch:model}','{launch:thinking}'],target)).command,{id,revision:tasks().find(note=>note.id===id).updated_at});
   assert.deepEqual(await expanded(task.id),['pi','example/org/astra','high']);
+  // The row can show an icon only while its action is active, or only while it is not.
+  const rowLaunch = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="launch"]`);
+  const showLaunch = async when => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), inRow = actionsPane.getByRole('checkbox',{name:'Show Launch options… in row',exact:true});
+    const condition = actionsPane.getByRole('combobox',{name:'When to show Launch options… in row',exact:true});
+    if (when === undefined) { await condition.selectOption(''); await inRow.uncheck(); assert.ok(await condition.isHidden()); }
+    else { await inRow.check(); await condition.selectOption(when); await condition.scrollIntoViewIfNeeded(); await shot(`row-condition-${when}`); }
+    await page.keyboard.press('Control+s');
+    await until(async()=>{ const { row, when: saves } = (await saved()).taskActions.active; return row.includes('launch')===(when!==undefined) && saves?.launch===when; },'The row condition is saved');
+    await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
+  };
+  await showLaunch('active'); await rowLaunch.waitFor({state:'detached'});
   await selectTaskAction(page,other.id,'Launch options…'); await pickOwn('Launch thinking','off');
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The other task has its own options');
+  await rowLaunch.waitFor(); await shot('row-launch-active');
+  await showLaunch('inactive'); await rowLaunch.waitFor({state:'detached'});
+  await showLaunch();
   assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
   const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
   assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
@@ -882,6 +898,10 @@ try {
     note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
     const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} on task ${lostTask.id}`,exact:true});
     await alertIcon('wake agent').waitFor({timeout:45_000}); await shot('watcher-alert');
+    // An agent still in its turn may be fixing it already: the alert waits for the turn to end.
+    const turn = working => LocalStore.recordTurn(join(env.XDG_DATA_HOME,'pinote/notes.db'),working);
+    turn(true); await alertIcon('wake agent').waitFor({state:'detached'});
+    turn(false); await alertIcon('wake agent').waitFor();
     await writeFile(kittyLog,'');
     await alertIcon('wake agent').click();
     await alertIcon('waiting for the agent').and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');

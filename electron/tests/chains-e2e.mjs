@@ -44,9 +44,23 @@ call('create_tag',{name:'work',folder:project});
 const add = (text, tag) => call('add',{text,tag}).id;
 const first = add('First',null), left = add('Left','work'), right = add('Right','work'), folderless = add('No folder',null), last = add('Last','work');
 call('save_chain',{steps:[[first],[left,right,folderless],[last]]});
+// A task added just after the backend reads the first list, before the page asks for it.
+const bridge = env.PINOTE_BRIDGE_COMMAND, early = join(root,'early-task');
+await writeFile(join(bin,'bridge'), `#!${process.execPath}
+const { execFileSync } = require('node:child_process'), fs = require('node:fs');
+const input = fs.readFileSync(0,'utf8'), output = execFileSync(${JSON.stringify(bridge)},{input,maxBuffer:1e8});
+if (JSON.parse(input).operation === 'snapshot' && !fs.existsSync(${JSON.stringify(early)}))
+  fs.writeFileSync(${JSON.stringify(early)},execFileSync(${JSON.stringify(env.PINOTE_NOTE_COMMAND)},['--no-notify','add','--json','--','Added during startup']));
+process.stdout.write(output);
+`,{mode:0o700});
 let app, page, passed = false;
 try {
+  env.PINOTE_BRIDGE_COMMAND = join(bin,'bridge');
   ({ app, page } = await launch());
+  env.PINOTE_BRIDGE_COMMAND = bridge;
+  // Sooner than the periodic refresh, which would hide an outdated first list.
+  await page.locator('.task-row',{hasText:'Added during startup'}).waitFor({timeout:5000});
+  cli('done',String(JSON.parse(await readFile(early,'utf8')).id));
   await app.evaluate(({BrowserWindow,dialog})=>{ globalThis.__dialogs=0; dialog.showOpenDialog=async()=>{globalThis.__dialogs++; return {canceled:true,filePaths:[]};}; BrowserWindow.getAllWindows()[0].hide(); });
   cli('done',String(first));
   await until(async()=>(await launched()).length===2,'Both tasks with a folder start');
@@ -56,6 +70,7 @@ try {
   await until(async()=>(await page.locator('#notice').textContent()).includes('Task #' + folderless + ' is next in its chain but was not started: Its tag has no folder.'),'The failed start is reported');
   assert.equal(state(folderless),'active');
   const logs = join(env.XDG_STATE_HOME,'pinote/electron'), log = await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
+  assert.match(log,/Startup task list discarded: data changed\n/);
   assert.match(log,new RegExp('Chained task #' + folderless + ' was not started\\. Cause: Its tag has no folder\n'));
   assert.equal(await app.evaluate(()=>globalThis.__dialogs),0);
   // The last step becomes ready while Pinote is closed, and starts at the next launch.

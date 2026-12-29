@@ -1,6 +1,7 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
+import type { ClaudeUsage } from '../../backend/src/claude-usage.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -58,6 +59,8 @@ export type Operations = {
   completions: { params: { ids: number[] }; result: number[] };
   /** Every slash command run, newest first. */
   command_history: { params: Record<string, never>; result: CommandHistory };
+  /** Only the main process sends it: its first run can take a minute. */
+  claude_usage: { params: Record<string, never>; result: ClaudeUsage };
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
@@ -186,7 +189,9 @@ export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-id' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+/** Shows a row icon only while its action is active, or only while it is not. */
+export type TaskRowCondition = 'active' | 'inactive';
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -235,7 +240,10 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
-    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(source.hideSlashCommand && { hideSlashCommand: true }) };
+    // Conditions of actions the Assigned tab cannot show stay as they were.
+    const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
+    const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
+    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
         row: copyAssigned(source.row, target.row), ...appearance, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
@@ -283,7 +291,8 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     if (builtin.filter(id => id !== 'unmark').join() === UNGROUPED_ORDER.join() && (!marked || builtin.at(-2) === 'unmark') && order.slice(0, builtin.length).join() === builtin.join())
       order.splice(0, order.length, ...taskActionIds(marked ? 'marked' : 'active').slice(0, -1), ...order.slice(builtin.length), 'archive');
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
-    return { order, hidden: known(preferences.hidden), row,
+    const conditions = preferences.when ?? {}, when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
+    return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
       ...(Object.keys(styles).length && { styles }) };
   };
@@ -307,7 +316,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -334,10 +343,12 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
     else order.push(id);
     if (hiddenBefore.includes(id)) hidden.add(id);
   }
+  // Claude usage follows the manager.
+  const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
   // A saved copy of the previous default is not a custom toolbar.
   if (!value.order.includes('launch') && order.join() === previous.join() && !compact.length &&
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
-  return { order, hidden: [...hidden], compact };
+  return { order: withUsage, hidden: [...hidden], compact };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; pendingLaunch?: TaskLaunch; fields?: Record<string, FieldValue> };
@@ -397,12 +408,14 @@ export function templateProblem(templates: readonly Template[]): string | undefi
 }
 /** The model that writes summaries, once they are turned on. */
 export const summaryModel = (state: UIState): string | undefined => state.taskSummaries ? state.summaryModel : undefined;
+/** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
+export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
-export type MenuAction = 'select' | 'find' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'later' | 'scheduled' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'usage' | 'later' | 'scheduled' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;
@@ -485,6 +498,7 @@ export type BackupInfo = {
 export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
+  claudeUsage(): Promise<Result<ClaudeUsage>>;
   promptHistory(): Promise<string[]>;
   /** Records commands just saved in a task, in text order. */
   rememberPrompts(names: string[]): Promise<void>;

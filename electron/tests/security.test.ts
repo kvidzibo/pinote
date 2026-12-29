@@ -352,6 +352,27 @@ test('agent origin visibility follows row settings without removing the status s
   assert.equal(settings.in_progress.hideAgentOrigin, undefined);
 });
 
+test('row icon conditions are validated, kept and copied to other states', () => {
+  const settings = defaultTaskActions();
+  settings.active.when = { launch: 'active', preview: 'inactive' };
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  for (const when of [{ launch: 'yes' }, { 'task-tag': 'active' }, { 'custom:gone': 'active' }, 'active'])
+    assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active: { ...settings.active, when } } }));
+  const deleted = { ...settings, active: { ...settings.active, when: { 'custom:gone': 'active' as const } } };
+  assert.equal(normalizeTaskActions(deleted).active.when, undefined);
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress.when, settings.active.when);
+  // Assigned rows never show Launch options, so its condition elsewhere stays.
+  settings.assigned.when = { link: 'active' };
+  applyTaskActions(settings, 'assigned');
+  assert.deepEqual(settings.active.when, { link: 'active', launch: 'active' });
+  // Only Marked has Cancel deletion mark, so its condition is not copied.
+  settings.marked.when = { unmark: 'active' };
+  applyTaskActions(settings, 'marked');
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+});
+
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
@@ -660,14 +681,14 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
   const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
   assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch']);
-  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch'), order);
+  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch' && id !== 'usage'), order);
   assert.deepEqual(normalizeToolbar(saved({ compact: ['tag'] })), saved({ compact: ['tag'] }));
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.

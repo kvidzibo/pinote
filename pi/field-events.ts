@@ -195,11 +195,19 @@ export function runFieldHandler(handler: string, input: unknown, signal: AbortSi
   });
 }
 
+// Renewing only in the second half saves disk writes, which block the desktop's main process.
+const LEASE_MS = 90_000, RENEW_MS = LEASE_MS / 2;
+/** Whether a lease owner's process is gone. False when unknown: older versions saved no process ID. */
+function exited(owner: string | null): boolean {
+  const pid = Number(/^(\d+):/.exec(owner ?? '')?.[1]);
+  if (!pid) return false;
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
 /** Durable watcher state. start() runs the scheduler; a SQLite lease fences competing processes.
  * Without start() this is a reader of the results another process saves. */
 export class FieldAutomation {
   private db: DatabaseSync;
-  private owner = randomUUID();
+  private owner = `${process.pid}:${randomUUID()}`;
   private lifetime = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
@@ -236,10 +244,18 @@ export class FieldAutomation {
   readonly path: string;
   /** Touched by the scheduler's host whenever saved results change; lease renewals do not count. */
   readonly changes: string;
+  /** 'wal', unless another process was using the database when it was first converted. */
+  readonly journal: string;
   private constructor(db: DatabaseSync, path: string, notes: ReturnType<typeof notesVersion>, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure: WatcherFailureLog | SchedulerFailureLog) => void) {
     this.notes = notes;
     this.db = db; this.path = path; this.changes = join(dirname(path), 'changed'); this.configuration = configuration; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
-    db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+    db.exec('PRAGMA busy_timeout=5000');
+    // Converting needs the database to itself. The old journal works too: a later open tries again.
+    try { db.exec('PRAGMA journal_mode=WAL'); } catch (error) { if ((error as { errcode?: number }).errcode !== 5) throw error; }
+    this.journal = String(db.prepare('PRAGMA journal_mode').get()!.journal_mode);
+    // Safe only with WAL. A power cut may lose the last writes: their checks run again.
+    if (this.journal === 'wal') db.exec('PRAGMA synchronous=NORMAL');
+    db.exec('BEGIN IMMEDIATE');
     try {
       const migrate = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fw_pr_notices'").get();
       db.exec(`
@@ -309,6 +325,27 @@ export class FieldAutomation {
   }
   private leased(): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM fw_scheduler WHERE id=1 AND owner=? AND lease_until>?').get(this.owner, Date.now()));
+  }
+  /** Whether this process still holds the lease, extending it when it is close to expiry. */
+  private renew(): boolean {
+    const now = Date.now();
+    const row = this.db.prepare('SELECT lease_until FROM fw_scheduler WHERE id=1 AND owner=? AND lease_until>?').get(this.owner, now) as { lease_until: number } | undefined;
+    if (!row) return false;
+    const left = row.lease_until - now;
+    // More than a whole lease left: the clock was set back.
+    if (left > RENEW_MS && left <= LEASE_MS) return true;
+    return Boolean(this.db.prepare('UPDATE fw_scheduler SET lease_until=? WHERE id=1 AND owner=? AND lease_until>?').run(now + LEASE_MS, this.owner, now).changes);
+  }
+  /** Take or keep the lease. Another process's lease must have ended, or that process must have crashed:
+   * waiting for expiry would miss task events, which are read only from the takeover on. */
+  private acquire(): boolean {
+    if (this.renew()) return true;
+    const now = Date.now();
+    const held = this.db.prepare('SELECT owner, lease_until FROM fw_scheduler WHERE id=1').get() as { owner: string | null; lease_until: number };
+    // More than a whole lease left: the clock was set back.
+    if (held.lease_until > now && held.lease_until <= now + LEASE_MS && !exited(held.owner)) return false;
+    return Boolean(this.db.prepare('UPDATE fw_scheduler SET owner=?, lease_until=? WHERE id=1 AND owner IS ? AND lease_until=?')
+      .run(this.owner, now + LEASE_MS, held.owner, held.lease_until).changes);
   }
   private transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -651,9 +688,7 @@ export class FieldAutomation {
   }
   private async performTick(): Promise<void> {
     this.lifetime.signal.throwIfAborted();
-    const acquired = this.db.prepare('UPDATE fw_scheduler SET owner=?, lease_until=? WHERE id=1 AND (lease_until<=? OR owner=?)')
-      .run(this.owner, Date.now() + 90_000, Date.now(), this.owner).changes;
-    if (!acquired) return;
+    if (!this.acquire()) return;
     try {
       this.reconcile(true);
       // Without start() (tick() alone), the first step is the start.
@@ -661,10 +696,8 @@ export class FieldAutomation {
       const generation = this.generation;
       const valid = () => {
         this.reconcile(true);
-        if (!this.leased() || generation !== this.generation || this.lifetime.signal.aborted) return false;
-        // Many watchers can make intake longer than one lease; each bounded operation renews it.
-        this.db.prepare('UPDATE fw_scheduler SET lease_until=? WHERE id=1 AND owner=?').run(Date.now() + 90_000, this.owner);
-        return true;
+        // Many watchers can make intake longer than one lease; each bounded operation may renew it.
+        return generation === this.generation && !this.lifetime.signal.aborted && this.renew();
       }
       let drained = false;
       // Read event history only after notes.db or the watcher set (see reconcile) changed.
@@ -776,9 +809,10 @@ export class FieldAutomation {
       // Superseded pending changes are coalesced before any field check runs; startup and task events need not wait.
       this.dispatch(!drained);
       if (!drained && (intake || this.reviewsDirty)) await this.releaseReviews(valid);
-    } finally {
-      // Invocations in flight keep the lease; the last one to finish releases it.
+    } catch (error) {
+      // Kept between steps, but not by a scheduler that cannot run: another process may take over. Invocations in flight need it.
       if (!this.running.size) this.release();
+      throw error;
     }
   }
   private startupWatchers(): Set<string> {
@@ -825,14 +859,13 @@ export class FieldAutomation {
         this.running.delete(watcher.id);
         if (this.running.size) return;
         clearInterval(this.poll); this.poll = undefined;
-        if (!this.ticking && this.db.isOpen) this.release();
       });
       this.running.set(watcher.id, { input, key: input(watcher), controller, promise });
       // Settings changes cancel affected invocations; the lease is renewed while any run.
       this.poll ??= setInterval(() => {
         try {
           // Another process may have taken an expired lease: its scheduler runs these watchers now.
-          if (!this.db.prepare('UPDATE fw_scheduler SET lease_until=? WHERE id=1 AND owner=? AND lease_until>?').run(Date.now() + 90_000, this.owner, Date.now()).changes) throw new Error('Field scheduler lease lost');
+          if (!this.renew()) throw new Error('Field scheduler lease lost');
           this.reconcile(true);
         } catch { for (const run of this.running.values()) run.controller.abort(); }
       }, 100);

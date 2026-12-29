@@ -833,7 +833,7 @@ try {
   assert.ok(await page.locator('img[src]').evaluateAll(images=>images.every(i=>i.complete&&i.naturalWidth>0)),'Bundled icons must load');
   await page.screenshot({path:join(root,'checklist.png')});
   assert.equal(await page.locator('#ordinary .badge').count(),0);
-  assert.equal(await page.locator('#pinned .badge').getAttribute('aria-label'),'Work: 1 in progress');
+  assert.equal(await page.locator('#pinned .badge').getAttribute('aria-label'),'Change tag: Work: 1 in progress');
   assert.equal(await page.locator('#pinned .tag-progress').textContent(),'1');
   assert.equal(await page.locator('#toolbar .filter-active').textContent(),'3/103');
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
@@ -948,10 +948,10 @@ try {
     await peer.locator('[data-row-element="actions"]').click();
     transition(progress,'reset');
     await peer.locator('.tag-progress').waitFor({state:'detached'});
-    assert.equal(await peer.locator('.badge').getAttribute('title'),'Work');
+    assert.equal(await peer.locator('.badge').getAttribute('title'),'Change tag: Work');
     assert.ok(await peer.getByRole('toolbar').isVisible());
     transition(progress,'start');
-    await peer.getByRole('img',{name:'Work: 1 in progress'}).waitFor();
+    await peer.getByRole('button',{name:'Change tag: Work: 1 in progress',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.locator('#pinned .tag-progress').waitFor();
@@ -1226,7 +1226,7 @@ try {
     assert.deepEqual({x:state.request.x,y:state.request.y},point);
     const bounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getContentBounds());
     assert.deepEqual(state.options,{x:Math.min(point.x,bounds.width-1),y:Math.min(point.y,bounds.height-1)});
-    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','commands','collapse','phoneOn','drafts','close']);
+    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','commands','usage','collapse','phoneOn','drafts','close']);
     assert.ok(state.items.every(i=>i.type==='separator' || i.hasIcon),'Every native menu item needs a bundled icon');
     await dismissNativeMenu(); await focusReturns(bottom);
     // An in-progress task bypasses the tag filter, but its unstarted duplicate does not.
@@ -1954,7 +1954,7 @@ try {
       await settingsSaved(page,'Editor'); await closeSettings(page);
     };
     const before = await names();
-    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Add and start in Kitty','Launch options','toolbar-space','Start manager','Filter by tag','Menu','Settings']);
+    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Add and start in Kitty','Launch options','toolbar-space','Start manager','Claude usage','Filter by tag','Menu','Settings']);
     assert.equal(await page.locator('#toolbar > .toolbar-space').evaluate(node => getComputedStyle(node).getPropertyValue('app-region') || getComputedStyle(node).getPropertyValue('-webkit-app-region')),'drag','The empty space moves the window');
     await openSettingsTab(page,'editor');
     await pane.getByLabel('New-task tag style',{exact:true}).selectOption('compact');
@@ -1963,7 +1963,7 @@ try {
     await pane.getByLabel('Show Queue manager in the toolbar',{exact:true}).uncheck();
     await pane.getByRole('button',{name:'Reorder Scheduled reminders',exact:true}).focus();
     // From after Settings to just before the flexible space: the left group.
-    for(let i=0;i<11;i++) await page.keyboard.press('ArrowUp');
+    for(let i=0;i<12;i++) await page.keyboard.press('ArrowUp');
     const expected = before.filter(name => name !== 'Start manager'); expected.splice(expected.indexOf('toolbar-space'),0,'Scheduled reminders');
     assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
     await store();
@@ -2562,6 +2562,51 @@ try {
   const hiddenBySearch = call('snapshot',{view:'active'}).notes.find(n=>n.text==='Hidden by the search');
   call('transition',{id:hiddenBySearch.id,revision:hiddenBySearch.updated_at,state:hiddenBySearch.state,action:'rm'});
   await page.locator(`[data-id="${hiddenBySearch.id}"]`).waitFor({state:'detached'});
+  // Filter and search do what was typed.
+  {
+    for (const name of ['infra','infra-later']) call('create_tag',{name,folder:null});
+    const infra = call('add',{text:'Rotate the certificates\nFirst line\nAsk before the zebra gateway restarts',tag:'infra'}).id;
+    const later = call('add',{text:'Zebra cleanup',tag:'infra-later'}).id;
+    const shown = () => page.locator('#checklist .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)).sort((a,b)=>a-b));
+    const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await page.waitForTimeout(50); } assert.fail(text); };
+    const row = id => page.locator(`#checklist [data-id="${id}"]`), bar = page.locator('.filter-bar > span');
+    await row(infra).waitFor(); await row(later).waitFor();
+    if (await bar.isVisible()) await page.getByRole('button',{name:'Show all tasks',exact:true}).click();
+    const all = await shown(), others = call('snapshot',{view:'active'}).notes.filter(note=>note.state==='in_progress').map(note=>note.id);
+    await page.getByRole('button',{name:/^Filter by tag:/}).click();
+    const box = page.getByRole('group',{name:'Tag filters',exact:true}).getByRole('checkbox',{name:/^infra:/});
+    await box.click();
+    assert.equal(await bar.textContent(),'All except infra · 1 hidden');
+    await box.click(); assert.ok(await page.locator('.filter-bar').isHidden());
+    // The newer tag "infra-later" is listed first, yet the typed one counts.
+    await page.keyboard.type('infra'); await page.keyboard.press('Enter');
+    assert.deepEqual(await shown(),[...others,infra].sort((a,b)=>a-b));
+    assert.match(await bar.textContent(),/^Showing infra · /);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Show all tasks',exact:true}).click();
+    // A match below the title shows its line; the search stays while its results are selected.
+    await page.keyboard.press('Control+f'); await find.fill('zebra');
+    assert.deepEqual(await shown(),[infra,later].sort((a,b)=>a-b));
+    assert.equal(await row(infra).locator('.task-match').textContent(),'Ask before the zebra gateway restarts');
+    assert.equal(await row(later).locator('.task-match').count(),0);
+    await page.screenshot({path:join(root,'find-body.png')});
+    await row(infra).locator('.task-title').click({modifiers:['Control'],position:{x:5,y:8}});
+    await page.getByRole('checkbox',{name:'Select all visible tasks'}).click();
+    assert.match(await page.locator('.bulk-bar [role="status"]').innerText(),/^2 selected\s*· “zebra”$/);
+    await page.screenshot({path:join(root,'find-selection.png')});
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await shown(),all); assert.equal(await find.count(),0);
+    // The pointer holds a started task in place until the search changes.
+    await page.mouse.move(100,100); await row(infra).hover();
+    const task = call('snapshot',{view:'active'}).notes.find(note=>note.id===infra);
+    call('transition',{id:infra,revision:task.updated_at,state:task.state,action:'start'});
+    await page.locator(`#ordinary .task-row.progress[data-id="${infra}"]`).waitFor();
+    await page.keyboard.press('Control+f'); await find.fill('zebra');
+    await until(()=>page.locator(`#pinned [data-id="${infra}"]`).count(),'A search restores the usual order');
+    await page.keyboard.press('Escape');
+    for (const id of [infra,later]) { const { updated_at: revision, state } = call('snapshot',{view:'active'}).notes.find(note=>note.id===id); call('transition',{id,revision,state,action:'rm'}); await row(id).waitFor({state:'detached'}); }
+    for (const name of ['infra','infra-later']) call('delete_tag',{name});
+  }
   // Ctrl+Z outside a text field takes back a completion, and a task that was in progress starts again.
   await selectTaskAction(page, added.id, 'Start');
   await page.locator(`[data-id="${added.id}"].progress`).waitFor();
@@ -2650,11 +2695,60 @@ try {
   assert.deepEqual(await page.locator('.tag-choice').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Side project: 1 task','Work: 101 tasks, 1 in progress','Empty filter: 0 tasks','No tag: 4 tasks']);
   await page.screenshot({path:join(root,'recent-tags.png')});
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape'); // reset creation tag, not the filter or existing tasks
+  {
+    // Escape hides a notice, then resets the creation tag, not the filter or existing tasks, and never quits.
+    const {id}=call('add',{text:'Escape and row focus',tag:null}), row=page.locator(`[data-id="${id}"]`);
+    await row.waitFor();
+    await selectTaskAction(page,id,'Later or reminder…');
+    await page.getByRole('button',{name:'Move to Later',exact:true}).click();
+    await page.locator('#notice').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#notice').waitFor({state:'hidden',timeout:2000}); // before it hides by itself
+    await page.getByRole('button',{name:'New-task tag: Side project',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
+    await page.getByRole('dialog',{name:'Later',exact:true}).getByRole('article').filter({hasText:'Escape and row focus'}).getByRole('button',{name:'Bring back to checklist'}).click();
+    if(await page.getByRole('dialog',{name:'Later',exact:true}).count()) await page.keyboard.press('Escape');
+    await row.waitFor();
+    // Start keeps focus on the row's button, where a held Enter does not complete the task; Complete moves it to Undo.
+    const focused=selector=>page.waitForFunction(([id,selector])=>document.activeElement===document.querySelector(`[data-id="${id}"]${selector}`),[id,selector]);
+    const pointer=type=>page.evaluate(type=>document.documentElement.dispatchEvent(new PointerEvent(type)),type);
+    await pointer('pointerenter'); // rows keep their place while the pointer is inside
+    await row.locator('[data-row-element="start"]').focus();
+    await page.keyboard.down('Enter');
+    await focused('.progress [data-row-element="done"]');
+    await pointer('pointerleave'); await page.locator(`#pinned [data-id="${id}"]`).waitFor();
+    await focused('.progress [data-row-element="done"]');
+    await page.keyboard.down('Enter'); await page.keyboard.up('Enter'); await page.waitForTimeout(300);
+    assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===id)?.state,'in_progress');
+    await row.locator('[data-row-element="actions"]').focus(); await page.keyboard.press('Enter');
+    await row.getByRole('toolbar').getByRole('button',{name:'Reset progress',exact:true}).focus(); await page.keyboard.press('Enter');
+    await focused(':not(.progress) [data-row-element="actions"]');
+    await row.locator('[data-row-element="start"]').focus(); await page.keyboard.press('Enter');
+    await focused('.progress [data-row-element="done"]'); await page.keyboard.press('Enter');
+    await focused('.undoable button');
+    await row.waitFor({state:'detached'});
+  }
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
-  await selectTaskAction(page, tagged.id, 'Change tag…');
-  await page.getByRole('dialog').getByRole('button',{name:/^No tag:/}).click();
-  await page.getByRole('dialog').waitFor({state:'detached'});
+  {
+    // Clicking a task's tag, in its row or on its page, opens the tag picker.
+    const picker = page.getByRole('dialog',{name:'Task tag',exact:true}), row = page.locator(`[data-id="${tagged.id}"]`);
+    const details = page.getByRole('dialog',{name:'Task preview',exact:true});
+    await row.getByRole('button',{name:'Change tag: Side project',exact:true}).click();
+    const focused = tag => untilInPage(page, ([id,tag]) => document.activeElement?.matches(`[data-id="${id}"] [aria-label^="Change tag: ${tag}"]`), [tagged.id,tag], `${tag} has focus`);
+    await picker.locator('[data-tag="Work"]').click(); await picker.waitFor({state:'detached'}); await focused('Work');
+    await row.locator('.badge').click(); await picker.getByRole('searchbox').fill('Clicked');
+    await picker.getByRole('button',{name:'Create tag “Clicked”…',exact:true}).click();
+    await page.getByRole('button',{name:'Create tag',exact:true}).click(); await picker.waitFor({state:'detached'}); await focused('Clicked');
+    assert.equal(await details.count(),0,'The tag does not open the task');
+    await selectTaskAction(page, tagged.id, 'Preview');
+    await details.getByRole('button',{name:'Change tag: Clicked',exact:true}).click();
+    await picker.getByRole('button',{name:/^No tag:/}).click(); await picker.waitFor({state:'detached'});
+    await details.locator('.badge').waitFor({state:'detached'});
+    await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+  }
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,null);
   // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
   {
@@ -2978,9 +3072,9 @@ try {
   await writeFile(join(kittyBin,'kitty'),`#!/bin/sh\nprintf attempted > '${kittyMarker}'\nexit 1\n`,{mode:0o700});
   await writeFile(join(kittyBin,'pi'),'#!/bin/sh\nexit 0\n',{mode:0o700});
   const originalPath=await app.evaluate(()=>process.env.PATH);
-  await app.evaluate(({dialog},{directory,path})=>{process.env.PATH=path;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});},{directory:root,path:`${kittyBin}:${originalPath}`});
+  await app.evaluate(({dialog},{directory,path})=>{process.env.PATH=path;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});},{directory:root,path:`${kittyBin}:${originalPath}`});
   await selectTaskAction(page, added.id, 'Start in Kitty…');
-  await page.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await page.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   assert.equal(await readFile(kittyMarker,'utf8'),'attempted','The failure must follow an actual external launch');
   await app.evaluate((_,path)=>{process.env.PATH=path;},originalPath);
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).state,'in_progress','A real failed Kitty launch retains the saved start');
@@ -3188,14 +3282,42 @@ try {
   await writeFile(faultFile,'busy-snapshot-once');
   for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<750,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
   assert.equal(await reopened.getByText('busy: Injected brief contention').count(),0,'One busy poll must not leave a notice');
+  // A lasting refresh error is shown once, and goes away with the next successful refresh.
+  const refreshError=reopened.getByText('busy: Injected rapid failure',{exact:true});
+  const polls=async(count=8)=>{for(let i=0;i<count;i++) {await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));await reopened.waitForTimeout(250);}};
+  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+  await polls(); assert.equal(await reopened.locator('#notice').isHidden(),true,'A dismissed refresh error must not return');
+  await writeFile(faultFile,''); await polls(4);
+  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await writeFile(faultFile,''); await polls(1); await refreshError.waitFor({state:'hidden'});
+  // Before the first load, adding keeps the text and says to try again.
+  await close(); await writeFile(faultFile,'snapshot'); reopened=await reopen(true);
+  await reopened.getByText('Loading tasks…',{exact:true}).waitFor();
+  const early=reopened.getByRole('textbox',{name:'Add a task…',exact:true});
+  await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
+  await early.fill('Typed before loading'); await early.press('Enter');
+  const stillLoading=reopened.getByText('Tasks are still loading, so nothing was saved. Try again in a moment.',{exact:true}); await stillLoading.waitFor();
+  assert.equal(await sourceValue(early),'Typed before loading');
+  await reopened.screenshot({path:join(root,'loading.png')});
+  await writeFile(faultFile,''); await reopened.locator('.task-row').first().waitFor(); await stillLoading.waitFor({state:'hidden'});
+  assert.equal(await reopened.getByText('Loading tasks…',{exact:true}).count(),0);
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).waitFor();
   await writeFile(faultFile,'snapshot');
   await reopened.getByText('busy: Injected rapid failure',{exact:true}).waitFor();
-  assert.equal(await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).count(),1);
+  assert.equal(await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).count(),1);
   assert.equal(await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).count(),0);
   await reopened.screenshot({path:join(root,'recovery.png')});
+  // The new-task field says why it is locked, and a short window shows the whole warning.
+  await reopened.getByText('Locked: check the warning above, then unlock',{exact:true}).waitFor();
+  const openBounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
+  await setBounds({...openBounds,width:300,height:180});
+  assert.ok(await reopened.locator('#notice').evaluate(n=>n.scrollHeight<=n.clientHeight),'A short window must not cut off the warning');
+  assert.ok(await reopened.locator('#checklist').evaluate(n=>n.offsetHeight>=100),'Tasks to check must stay reachable in a short window');
+  await reopened.screenshot({path:join(root,'recovery-short.png')});
+  await setBounds(openBounds);
   // Recovery keeps copy, export and private editing available, but disables all write actions.
   const readonlyActions=reopened.getByRole('button',{name:`Actions for task ${added.id}`,exact:true});
   await readonlyActions.click();
@@ -3216,14 +3338,13 @@ try {
   await writeFile(faultFile,''); await close();
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).draft,'Rapid uncertain add draft');
   reopened=await reopen();
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   // Enabling writes re-renders the rows, which would close an action bar opened before it applies.
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   await selectTaskAction(reopened, added.id, 'Edit text…');
   await writeFile(faultFile,'edit');
   await reopened.evaluate(()=>{const input=document.querySelector('.cm-content[aria-label="Task text"]');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain edit draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,ctrlKey:true,bubbles:true}));});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).waitFor();
   await close();
   const submitted=JSON.parse(await readFile(join(stateDir,'state.json'),'utf8'));
   assert.equal(submitted.edits[String(added.id)].text,'Rapid uncertain edit draft');
@@ -3238,8 +3359,7 @@ try {
   assert.equal(recovered.draft,'Rapid uncertain add draft'); assert.equal(recovered.edits[String(added.id)].text,'Rapid uncertain edit draft'); assert.match(recovered.warning,/previous operation may have succeeded/);
   // Hold only finish-close, after the renderer's final persistence, to expose late input deterministically.
   reopened=await reopen();
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   // Enabling writes re-renders the rows, which would close an action bar opened before it applies.
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   await selectTaskAction(reopened, added.id, 'Edit text…');
@@ -3315,8 +3435,7 @@ try {
 
   // A rejected recovery save must not let close discard newer text in read-only mode.
   reopened=await reopen();
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   const tinyDraft='x', newerDraft='Newer unsaved draft: '+'z'.repeat(4096);
   const newerCapacity=structuredClone(capacityState);
@@ -3353,7 +3472,7 @@ try {
   assert.equal(await reopened.evaluate(()=>document.body.inert),false,'Failed recovery close must restore interaction');
   assert.equal(await sourceValue(capacityComposer),newerDraft,'Failed recovery close must preserve newer text');
   assert.equal(await capacityComposer.evaluate(input=>input.getAttribute('aria-readonly')==='true'),true,'Unknown outcome must still require explicit acknowledgement');
-  await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click();
+  await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
   assert.equal(await recoveryEditor.evaluate(input=>input.getAttribute('aria-readonly')==='true'),false,'Acknowledgement must immediately restore eligible editors');
   await reopened.keyboard.press('Escape');

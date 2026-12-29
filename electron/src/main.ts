@@ -25,7 +25,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -200,7 +200,7 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
     const menu = Menu.buildFromTemplate([
       item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, separator,
       item('later', 'Later', 'preferences-system-notifications'), item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'),
-      item('archive', 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), separator,
+      item('archive', 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Claude usage', 'claude-usage'), separator,
       collapsed ? item('collapse', 'Expand checklist', 'view-expand') : item('collapse', 'Collapse checklist', 'view-collapse'),
       phoneOn ? item('phoneOff', 'Stop phone connection', 'smartphone') : item('phoneOn', 'Allow phone connection', 'smartphone'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
@@ -227,7 +227,7 @@ async function boot() {
   const bundle = join(bundles, 'bridge.mjs');
   const command = backendCommand(bundle);
   const backend = new Backend(command.executable, process.env, command.args);
-  const summaries = new Backend(command.executable, process.env, command.args);
+  const summaries = new Backend(command.executable, process.env, command.args), usage = new Backend(command.executable, process.env, command.args);
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
@@ -244,6 +244,24 @@ async function boot() {
   app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   logFile = join(profile, 'app.log');
+  const chainNotes = notesVersion(database);
+  const localData = notesVersion(database + '.local.db');
+  const localVersion = () => { try { return LocalStore.path(database, false) ? localData.read() : 'none'; } catch { return undefined; } };
+  // Changes after another process commits to either database; an undefined part means it cannot tell.
+  const dataVersions = () => ({ notes: chainNotes.read(), local: localVersion() });
+  // The page's first list, read while the window loads. The versions come first, so a change during the read shows.
+  let firstList: { versions: ReturnType<typeof dataVersions>; response: Promise<Result<unknown> | undefined> } | undefined =
+    { versions: dataVersions(), response: backend.call('snapshot', { view: 'active' }).catch(() => undefined) };
+  /** Used at most once, and only if nothing was written since it was requested. */
+  const takeFirstList = async () => {
+    const first = firstList; firstList = undefined;
+    if (!first) return;
+    const response = await first.response, { notes, local } = dataVersions();
+    const reason = !response?.ok ? 'it could not be read' : notes === undefined || local === undefined ? 'changes cannot be checked'
+      : notes !== first.versions.notes || local !== first.versions.local ? 'data changed' : '';
+    log(reason ? `Startup task list discarded: ${reason}` : 'Startup task list used');
+    return reason ? undefined : response;
+  };
   // Window saves interrupted by a kill leave their temporary files. The lock is held, so no save is running.
   for (const name of await readdir(dataDir).catch(() => [])) if (/^window\.json\.[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/.test(name)) await rm(join(dataDir, name), { force: true }).catch(error => logFailure('Cannot remove an old window save.', error));
   try {
@@ -265,7 +283,7 @@ async function boot() {
     delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
     state = durableState = value;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.'; }
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
   }
   // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
   if (!readonly) {
@@ -295,7 +313,9 @@ async function boot() {
     return { ...result, settings: { path, bytes }, home: homedir() };
   };
   // Field watchers run exactly as long as this desktop; Pi sessions read their saved results.
-  watchers = (async () => {
+  let watching: Awaited<typeof watchers>;
+  const startWatchers = async () => {
+    if (watchersStop) return;
     try {
       const { startFieldWatchers } = await watcherHost() as WatcherHost;
       const started = await startFieldWatchers({
@@ -307,9 +327,9 @@ async function boot() {
         },
       });
       log('Pinote field watchers started');
-      return { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
+      return watching = { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
     } catch (error) { logFailure('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.', error); }
-  })();
+  };
   const styleNonce = randomUUID();
   const assets = new Set(['index.html','renderer.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
   // Stored images never change under their hash: keep recent ones in memory and drop pruned ones.
@@ -591,7 +611,7 @@ async function boot() {
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'summarize' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'summarize' || op === 'claude_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -615,7 +635,8 @@ async function boot() {
           throw new Error('Live tasks unavailable.');
         }
         // Settings and the Later list can change while a chained start waits its turn.
-        const response = await backend.call(op,op === 'chain_start' ? chainParams : params);
+        const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
+        const response = early ?? await backend.call(op,op === 'chain_start' ? chainParams : params);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
           forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
@@ -639,9 +660,6 @@ async function boot() {
   };
   // Task chains: only the main process starts the next tasks, since a hidden page does not poll. The backend marks each one
   // started before it opens Kitty. Tasks that became ready while Pinote was closed or in recovery start here later.
-  const chainNotes = notesVersion(database);
-  const localData = notesVersion(database + '.local.db');
-  const localVersion = () => { try { return LocalStore.path(database, false) ? localData.read() : 'none'; } catch { return undefined; } };
   let chainWork = false, chainRetry = 0;
   // A read can meet another client's exclusive lock: the next tick tries again.
   const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
@@ -759,18 +777,19 @@ async function boot() {
     },
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request); },
-    // Changes after another process commits to either database; undefined means it cannot tell.
     'data-version': () => {
-      const notes = chainNotes.read(), local = localVersion();
+      const { notes, local } = dataVersions();
       if (notes !== undefined && local !== undefined) return `${notes} ${local}`;
       failures.log(`Cannot check ${notes === undefined ? 'the task database' : 'local agent data'} for changes; the list is refreshed without the check.`);
     },
     'load-state': () => structuredClone(state),
     'acknowledge-warning': async () => {
       if (readonly) return false;
-      const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Have you checked saved tasks and any new Kitty tab?', detail: 'Continue only after reconciling the uncertain operation. No task or launch will be retried.', buttons: ['Cancel', 'I checked; enable writes'], defaultId: 0, cancelId: 0 });
-      if (result.response !== 1) return false;
-      uncertain = false; state.warning = ''; await persist(); return true;
+      // A write still in flight keeps its journal, and its outcome may need its own check.
+      const seen = state.warning; await tasks;
+      if (state.warning !== seen) return false;
+      uncertain = false; state.warning = ''; await persist();
+      log('Uncertain operation acknowledged by the user; writes enabled.'); return true;
     },
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
@@ -785,6 +804,8 @@ async function boot() {
       await persist().catch(error => logFailure('Could not save slash command history.', error));
     },
     'pi-models': () => piModels(),
+    // Its own queue: reading session files must not hold up tasks.
+    'claude-usage': () => usage.call('claude_usage', {}),
     // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
     summarize: (_event, id: unknown) => {
       const model = summaryModel(state);
@@ -968,10 +989,10 @@ async function boot() {
       try { return host.reviewPRs(id, prs); }
       catch { throw new Error('Cannot read PR watcher results.'); }
     },
-    'watcher-alerts': async () => {
-      const host = await watchers;
-      if (watchersStop || !host) return [];
-      try { return host.alerts(); }
+    // Never waits for the watchers to start, as the task list waits for this: a later tick shows their alerts.
+    'watcher-alerts': () => {
+      if (watchersStop || !watching) return [];
+      try { return watching.alerts(); }
       catch { throw new Error('Cannot read watcher alerts.'); }
     },
     'wake-agent': async (_event, id: unknown, alerts: unknown) => {
@@ -1128,7 +1149,10 @@ async function boot() {
     },
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
-  await window.loadURL(`${origin}/index.html`);
+  const loaded = window.loadURL(`${origin}/index.html`);
+  // Starting them earlier would delay the first list.
+  watchers = loaded.then(startWatchers, () => undefined);
+  await loaded;
   setInterval(() => void startChained(), 1000).unref();
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();

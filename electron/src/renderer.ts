@@ -6,8 +6,8 @@ import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
+import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -17,6 +17,7 @@ import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-mer
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
@@ -32,6 +33,7 @@ const composer = composerEditor.dom; composer.id = 'draft';
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
 $('draft-host').addEventListener('load', () => fitWindow(), true);
 const composerHint = el('span', undefined, 'composer-hint'); composerHint.setAttribute('aria-hidden', 'true'); $('draft-host').append(composerHint);
+const composerLock = el('div', undefined, 'composer-lock'); composerLock.hidden = true; $('draft-host').before(composerLock);
 // Says what the filter hides; the tag filter never hides tasks in progress.
 const filterBar = el('div', undefined, 'filter-bar'), filterText = el('span'); filterBar.hidden = true;
 const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
@@ -84,7 +86,7 @@ let scrollReady = false;
 let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
-let editEpoch = 0;
+let editEpoch = 0, readEpoch = 0; // readEpoch: the edit epoch of the last snapshot shown.
 // Top: editor and toolbar, in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
 function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
@@ -142,25 +144,64 @@ const noticeIcon = el('img', undefined, 'notice-icon');
 function setNoticeKind(kind: NoticeKind): void {
   notice.dataset.kind = kind; noticeIcon.src = `icons/${icons[kind]}-symbolic.svg`; noticeIcon.alt = kind === 'warning' ? 'Warning' : 'Information';
 }
-/** Adds a button before the last one, which dismisses the notice or enables writes. */
+/** Adds a button before the last one, which dismisses the notice or unlocks Pinote. */
 function addNoticeAction(action: HTMLButtonElement): void { notice.lastElementChild!.before(action); }
 function report(message: string, kind: NoticeKind = 'warning'): void {
   setNoticeKind(readonly && state.warning ? 'warning' : kind);
   notice.replaceChildren(noticeIcon, el('span', message));
   notice.hidden = false;
-  if (readonly && state.warning) {
+  const locked = readonly && !!state.warning;
+  notice.classList.toggle('locked', locked);
+  if (locked) {
     if (message !== state.warning) notice.append(el('span', state.warning));
-    notice.append(button('done', 'I checked saved tasks; enable writes', async () => {
-      if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
-    }));
-  } else notice.append(button('close', 'Dismiss notice', () => { notice.hidden = true; fitWindow(); }));
+    if (state.warning !== UNREADABLE_STATE) {
+      const unlock = labelled(button('done', 'I checked, unlock Pinote', async () => {
+        if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; showLock(); notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
+      }), 'I checked, unlock Pinote');
+      unlock.classList.add('unlock'); notice.append(unlock);
+    }
+  } else notice.append(button('close', 'Dismiss notice', dismissNotice));
   fitWindow();
+}
+/** Hides an open notice, except the recovery warning, which waits for its own button. */
+function dismissNotice(): boolean {
+  if (notice.hidden || readonly && state.warning) return false;
+  dismissLaterNotice?.();
+  notice.hidden = true; fitWindow();
+  return true;
+}
+// Notices about a failed or missing refresh, which the next successful one makes obsolete.
+let refreshNotice: ChildNode | null = null;
+const shownRefreshErrors = new Set<string>();
+function reportUntilRefreshed(message: string): void { report(message); refreshNotice = notice.querySelector('span')!.firstChild; }
+/** Polling repeats a lasting error, so each one is shown once until a refresh succeeds. */
+function reportRefreshError(message: string): void {
+  if (shownRefreshErrors.has(message)) return;
+  shownRefreshErrors.add(message); reportUntilRefreshed(message);
+}
+function clearRefreshNotice(): void {
+  shownRefreshErrors.clear();
+  const text = refreshNotice?.parentElement;
+  if (!text?.isConnected) { refreshNotice = null; return; }
+  // Undo is on this notice for a few seconds: a later refresh clears it.
+  if (notice.querySelectorAll('button').length > 1) return;
+  refreshNotice!.remove(); refreshNotice = null;
+  // Other messages may have joined it.
+  if (text.textContent) return;
+  if (readonly && state.warning) report(state.warning); else notice.hidden = true;
+}
+/** Marks the new-task field as locked and says why. */
+function showLock(): void {
+  const reason = !readonly ? '' : state.warning && state.warning !== UNREADABLE_STATE ? 'Locked: check the warning above, then unlock' : 'Locked: saved drafts could not be read';
+  composerLock.textContent = reason; composerLock.hidden = !reason; $('composer').classList.toggle('locked', readonly);
+  composer.title = reason;
+  if (reason) composer.setAttribute('aria-description', reason); else composer.removeAttribute('aria-description');
 }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 /** A main-process error without Electron's IPC prefix. */
 function ipcMessage(error: unknown): string { return message(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
 function recoveryWarning(text: string, preserveDrafts = false): void {
-  readonly = true; manager.draw(); state.warning = text; composerEditor.readOnly = true; updateEditors(); report(text); renderTasks(); renderToolbar();
+  readonly = true; manager.draw(); state.warning = text; composerEditor.readOnly = true; showLock(); updateEditors(); report(text); renderTasks(); renderToolbar();
   if (preserveDrafts) void track(persist(true)).catch(() => undefined);
 }
 /** An application icon, or a custom action's own. */
@@ -195,6 +236,14 @@ function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
   }
   if (style !== 'icon') badge.append(el('span', name));
   else iconOnly(badge);
+  return badge;
+}
+/** A task's tag. Clicking it opens the tag picker. */
+function taskTagButton(task: Task, name: string, style?: TaskRowStyle): HTMLButtonElement {
+  const badge = button(null, `Change tag: ${name}`, () => tagsMenu('task', task), actionBlocked(task, 'tag'));
+  const label = tagBadge(name, style);
+  badge.classList.add(...label.classList); badge.setAttribute('aria-haspopup', 'dialog');
+  badge.append(...label.childNodes);
   return badge;
 }
 function textButton(text: string, action: () => unknown): HTMLButtonElement {
@@ -273,7 +322,8 @@ function call<K extends RendererOperation>(name: K, params: Operations[K]['param
   return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
-  if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
+  if (write && (readonly || (closing && !drainEdit))) { report('Nothing was saved: Pinote is locked or closing. Copy your text to keep it.'); return null; }
+  if (write && !active) { reportUntilRefreshed('Tasks are still loading, so nothing was saved. Try again in a moment.'); return null; }
   // Flush the submitted text before dispatch; debounce alone cannot protect fast failures.
   if (write) {
     try { await persist(); } catch { report('Drafts could not be saved; the operation was not submitted. Keep this window open or copy your text.'); return null; }
@@ -284,7 +334,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
     const result = await track(send());
     if (!result.ok) {
       if (polled && result.error.code === 'busy' && ++busyPolls < BUSY_POLLS) return null;
-      report(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
+      (polled ? reportRefreshError : report)(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
       if (result.error.code === 'unknown') recoveryWarning(result.error.message, true);
       return null;
     }
@@ -293,7 +343,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
     return result.result;
   } catch (e) {
     if (write) recoveryWarning(`Outcome unknown; inspect tasks before retrying. ${message(e)}`, true);
-    else report(`Refresh failed: ${message(e)}`);
+    else (polled ? reportRefreshError : report)(`Refresh failed: ${message(e)}`);
     return null;
   }
 }
@@ -327,7 +377,14 @@ function matchesAgent(task: Task): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
-function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
+// A search asks for each task several times per key. A refresh brings new objects; an edit in place drops its entry.
+const searchTexts = new WeakMap<Pick<Task, 'text' | 'tag'>, string>();
+function found(task: Pick<Task, 'text' | 'tag'>): boolean {
+  if (!findQuery) return true;
+  let text = searchTexts.get(task);
+  if (text === undefined) searchTexts.set(task, text = folded(task.text) + '\n' + folded(task.tag ?? ''));
+  return text.includes(findQuery);
+}
 function visible(task: Task): boolean { return listed(task) && found(task) && !tucked(task); }
 const chainOf = (id: number): Chain | undefined => active?.chains?.find(chain => chain.steps.some(step => step.some(task => task.id === id)));
 /** The first step with a task left to complete. */
@@ -349,14 +406,33 @@ function indexWaiting(snapshot: Snapshot): void {
 }
 function chainWaiting(task: Task): boolean { return !isProgress(task) && waitingIds.has(task.id); }
 /** Find also shows waiting tasks. */
-let selectingFromFind = false;
-function tucked(task: Task): boolean { return !findQuery && !selectingFromFind && chainWaiting(task); }
+function tucked(task: Task): boolean { return !findQuery && chainWaiting(task); }
+const everyTag = () => ['', ...(active?.tags.map(t => t.name) ?? [])];
+const allTags = (tags: string[] | null) => !tags || everyTag().every(tag => tags.includes(tag));
+/** The tags left out, when fewer than the ones shown. */
+function exceptTags(): string[] {
+  const shown = state.filters, out = shown ? everyTag().filter(tag => !shown.includes(tag)) : [];
+  return shown && out.length < shown.length ? out : [];
+}
 function filterName(): string {
-  const tags = state.filters === null ? '' : state.filters.map(tag => tag || 'No tag').join(', ') || 'In progress only';
+  const names = (tags: string[]) => tags.map(tag => tag || 'No tag').join(', '), except = exceptTags();
+  const tags = state.filters === null ? '' : except.length ? names(except) : names(state.filters) || 'In progress only';
   return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
 }
+/** Draws a changed filter or search in the usual order, even while the pointer holds the rows in place. */
+function refilter(): void {
+  const held = pointerInside;
+  pointerInside = false;
+  try { renderTasks(); } finally { pointerInside = held; }
+  renderToolbar();
+}
+/** Shows the tasks with these tags; null shows all. */
+function filterTags(tags: string[] | null): void {
+  state.filters = allTags(tags) ? null : tags;
+  saveSoon(); refilter();
+}
 function clearFilters(): void { agentFilter = 'all'; selectAll(); }
-function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
+function selectAll(): void { filterTags(null); }
 function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   scrollToId = id;
   // A refresh already in flight may not yet include a newly created task.
@@ -447,7 +523,8 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent) parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (kind === 'usage') usage.sync();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -617,6 +694,19 @@ phoneControl.id = 'phone-connection';
 function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enabled; phoneProblem = status.problem ?? ''; renderToolbar(); }
 api.onPhoneStatus(showPhoneStatus);
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
+const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
+const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => stateLoaded && !closing,
+  page: () => {
+    const open = layers.find(l => l.kind === 'usage'); if (open) { open.panel.focus(); return null; }
+    const modal = layer('Claude usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
+    header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
+    fitWindow();
+    return { panel: modal.panel, isOpen: () => layers.includes(modal) };
+  },
+  openTask: id => {
+    const task = active?.notes.find(note => note.id === id); if (!task) { report('This task is no longer open.'); return; }
+    if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else void edit(task);
+  } });
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
 { const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); ordinary.before(filterBar); }
@@ -640,6 +730,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   addStart: { icon: addStartIcon, label: 'Add and start in Kitty', node: addStartControl },
   launch: { icon: launchIcon, label: 'Launch options', node: launchControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
+  usage: { icon: usageIcon, label: 'Claude usage', node: usage.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
@@ -657,7 +748,7 @@ const findField = el('div', undefined, 'find-field'), findInput = el('input'), f
 findField.setAttribute('role', 'search'); findInput.type = 'text'; findInput.placeholder = 'Find in tasks…'; findInput.setAttribute('aria-label', 'Find in tasks');
 findCount.setAttribute('role', 'status');
 { const image = el('img'); image.src = iconUrl('find'); image.alt = ''; findField.append(image, findInput, findCount, button('close', 'Close search', () => closeFind())); }
-findInput.addEventListener('input', () => { findQuery = findInput.value.trim().toLocaleLowerCase(); renderTasks(); renderToolbar(); });
+findInput.addEventListener('input', () => { findQuery = folded(findInput.value.trim()); refilter(); });
 findInput.addEventListener('keydown', event => {
   if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
   event.preventDefault(); checklist.querySelector<HTMLElement>('.task-title')?.focus();
@@ -670,7 +761,7 @@ async function openFind(): Promise<void> {
 }
 function closeFind(focus = true): void {
   if (!finding) return;
-  finding = false; findQuery = findInput.value = ''; placeToolbar(); renderTasks(); renderToolbar();
+  finding = false; findQuery = findInput.value = ''; placeToolbar(); refilter();
   if (focus) composer.focus();
 }
 /** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
@@ -696,7 +787,7 @@ function placeToolbar(fit = true): void {
   if (!resumeAllControl.hidden) nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
-  toolbar.replaceChildren(...nodes); manager.sync();
+  toolbar.replaceChildren(...nodes); manager.sync(); usage.sync();
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
   if (fit) fitWindow();
 }
@@ -731,7 +822,8 @@ function renderToolbar(): void {
   filterCount.textContent = hidden ? `${count}/${current.length}` : String(count);
   filterBar.hidden = !hidden;
   if (hidden) {
-    filterText.replaceChildren('Showing ', el('strong', filterName()), ' · ', el('b', `${hidden} task${hidden === 1 ? '' : 's'} hidden`));
+    const except = exceptTags().length > 0;
+    filterText.replaceChildren(except ? 'All except ' : 'Showing ', el('strong', filterName()), ' · ', el('b', except ? `${hidden} hidden` : `${hidden} task${hidden === 1 ? '' : 's'} hidden`));
     filterText.title = filterText.textContent!;
   }
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} of ${current.length} tasks shown, including in-progress)`;
@@ -772,6 +864,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
     case 'later': case 'scheduled': auxiliary(action); break;
     case 'archive': auxiliary('archive'); break;
     case 'commands': commandHistory(); break;
+    case 'usage': usage.open(); break;
     case 'drafts': recoverDrafts(); break;
     case 'close': window.close(); break;
   }
@@ -1045,7 +1138,7 @@ function configureComposer(modal: Pane): void {
     'The toolbar’s items, their order and styles return to their defaults.', 'Reset toolbar',
     async () => { if (readonly || holding) return; changed(defaultToolbar()); }, { danger: true }), readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Claude usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -1636,12 +1729,17 @@ function appendSlashCommand(content: HTMLElement, task: Task, preferences: TaskA
   content.append(chip);
 }
 
+/** The title with the search marked. When only the text below it matches, the matching line is shown under it. */
+function foundTitle(task: Task, search = true): HTMLElement {
+  const text = compactTitle(task.text), query = search ? findQuery : '', title = matched(text, query, 'task-title');
+  if (!query || findFolded(text, query) || folded(task.tag ?? '').includes(query)) return title;
+  const line = task.text.split('\n').slice(1).find(line => folded(line).includes(query));
+  if (line) title.append(matched(line.trim(), query, 'task-match'));
+  return title;
+}
 function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
-  // A lower-cased title of another length has other offsets: such a title is listed without the mark.
-  const text = compactTitle(task.text), lower = text.toLocaleLowerCase(), at = findQuery && !sample && lower.length === text.length ? lower.indexOf(findQuery) : -1;
-  const title = el('span', at < 0 ? text : undefined, 'task-title');
-  if (at >= 0) title.append(text.slice(0, at), el('mark', text.slice(at, at + findQuery.length)), text.slice(at + findQuery.length));
+  const title = foundTitle(task, !sample);
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   // A click or Enter opens the task: its agent review, or the editor.
   const openTask = () => { if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else edit(task); };
@@ -1687,13 +1785,13 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
-      const label = taskRowLabel(task, id, preferences, !!sample);
+      const label = id === 'task-tag' && task.tag && !sample ? taskTagButton(task, task.tag, rowStyle(preferences, id)) : taskRowLabel(task, id, preferences, !!sample);
       if (!label) continue;
       node = label;
     }
     else if (id === 'actions') node = menuButton();
     else {
-      if (!sample && unavailable(task, id)) continue;
+      if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
@@ -1994,14 +2092,14 @@ selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks
 countSelected.setAttribute('role', 'status');
 bulkBar.hidden = true; checklist.before(bulkBar);
 function selectionMode(on: boolean, id?: number, linking = false): void {
-  selectingFromFind = on && !!findQuery;
-  closeTaskActions(false); if (on) closeFind(false);
+  // The search stays while its results are selected. A chain needs other tasks too.
+  closeTaskActions(false); if (!on || linking) closeFind(false);
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on; $('composer').hidden = on;
   if (on) manager.close();
-  manager.sync();
+  manager.sync(); usage.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
 }
@@ -2011,7 +2109,9 @@ function syncSelection(): void {
   const n = selectedTasks.size;
   selectVisible.checked = n > 0 && n === boxes.length;
   selectVisible.indeterminate = n > 0 && n < boxes.length;
-  countSelected.textContent = n + ' selected';
+  const search = findInput.value.trim();
+  countSelected.replaceChildren(el('span', n + ' selected'), ...(search ? [el('span', `· “${search}”`, 'bulk-search')] : []));
+  countSelected.title = search ? `Selecting from tasks matching “${search}”` : '';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
   if (n < 2) bulkButtons.link.disabled = true;
   const selected = active?.notes.filter(t => selectedTasks.has(t.id)) ?? [];
@@ -2042,7 +2142,7 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   label.append(box);
   for (const id of preferences.row) {
     if (id === 'task-text') {
-      label.append(el('span', compactTitle(task.text), 'task-title'));
+      label.append(foundTitle(task));
       appendSlashCommand(label, task, preferences);
     } else if (id === 'task-id') label.append(el('span', `#${task.id}`, 'task-id'));
     else if (id === 'agent-status' && showAgentBadge(task, preferences)) label.append(agentBadge(task, false));
@@ -2385,7 +2485,7 @@ function openReview(initial: Task, trigger: string): void {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
       header.querySelector('.badge')?.remove();
-      if (task.tag) tools.before(tagBadge(task.tag));
+      if (task.tag) tools.before(taskTagButton(task, task.tag));
       editText.disabled = task.agent_status === 'complete';
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink, openFile,
@@ -2555,10 +2655,12 @@ function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
 // A sibling can start or stop without changing this task. Keep its row, focus and open actions.
 function updateTagProgress(row: HTMLElement, name: string, progress: number): void {
   const badge = row.querySelector<HTMLElement>('.badge');
-  const title = progress ? `${name}: ${progress} in progress` : name;
-  if (!badge || badge.getAttribute('aria-label') === title) return;
+  if (!badge) return;
+  const control = badge instanceof HTMLButtonElement;
+  const title = (control ? 'Change tag: ' : '') + name + (progress ? `: ${progress} in progress` : '');
+  if (badge.getAttribute('aria-label') === title) return;
   badge.title = title;
-  badge.setAttribute('role', 'img');
+  if (!control) badge.setAttribute('role', 'img');
   badge.setAttribute('aria-label', title);
   badge.querySelector('.tag-progress')?.remove();
   if (progress) badge.append(el('span', String(progress), 'tag-progress'));
@@ -2608,7 +2710,7 @@ function renderTasks(): void {
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -2664,7 +2766,13 @@ function renderTasks(): void {
     let cursor: ChildNode | null = parent.firstChild;
     for (const row of rows) {
       while (cursor instanceof HTMLElement && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
-      if (row === cursor) cursor = cursor.nextSibling; else parent.insertBefore(row, cursor);
+      if (row === cursor) cursor = cursor.nextSibling;
+      // Unlike insertBefore, moveBefore keeps focus; TypeScript's DOM types lack it.
+      else if (row.isConnected) {
+        (parent as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(row, cursor);
+        if (row.dataset.id && row.contains(document.activeElement)) scrollToId ??= Number(row.dataset.id);
+      }
+      else parent.insertBefore(row, cursor);
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
@@ -2765,14 +2873,33 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   marked.delete(task.id);
   return true;
 }
+/** Keeps focus in a task's row while its state or tag changes: the returned function brings it back to the redrawn row,
+ *  unless focus has moved elsewhere. `force` overrides that. */
+function holdRowFocus(id: number, action?: Transition): (force?: boolean) => void {
+  const focused = document.activeElement, row = rowNodes.get(id);
+  if (!row?.contains(focused)) return () => {};
+  const element = focused?.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? '';
+  // Start becomes Complete. The started row's own "start" element is Reset progress.
+  const same = action === 'start' && element === 'start' ? '[role="checkbox"]' : `[data-row-element="${CSS.escape(element)}"]`;
+  return force => {
+    if (closing || !force && document.activeElement !== document.body && !rowNodes.get(id)?.contains(document.activeElement)) return;
+    const row = rowNodes.get(id);
+    // A finished row has only Undo.
+    for (const selector of exiting.has(id) ? ['button'] : [same, '.task-title']) {
+      row?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      if (row?.contains(document.activeElement)) { row.scrollIntoView({ block: 'nearest' }); return; }
+    }
+  };
+}
 async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
+  const restoreFocus = holdRowFocus(task.id, action);
   busyTasks.add(task.id); renderTasks();
   try {
     if (!await changeState(task, action)) return;
-    await refresh();
+    await refreshAfterWrite();
     if (action === 'restore') showSaved(task.id);
-  } finally { busyTasks.delete(task.id); renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
+  } finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
 }
 function closeTaskActions(restoreFocus = true): void {
   const opened = taskActions;
@@ -2904,6 +3031,24 @@ function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
   return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
 }
+/** What makes a row icon active, or undefined for an action that is never active. */
+function activeMeaning(id: TaskActionId): string | undefined {
+  if (id === 'launch') return 'the task has its own launch options';
+  if (id === 'preview') return 'the task has an unread agent update';
+  if (id === 'schedule') return 'the task has a reminder';
+  if (id === 'link') return 'the task is linked to others';
+  return customAction(id)?.mode === 'background' ? 'its command is running' : undefined;
+}
+function actionActive(task: Task, id: TaskActionId): boolean {
+  if (id === 'launch') return !!Object.keys(taskLaunch(task)).length;
+  if (id === 'preview') return unread(task);
+  if (id === 'schedule') return !!(task.reminder_due_at ?? task.remind_at);
+  if (id === 'link') return !!chainOf(task.id);
+  return runningActions.has(`${id}:${task.id}`);
+}
+function rowConditionMet(task: Task, id: TaskActionId, { when }: TaskActionPreferences): boolean {
+  return !when?.[id] || !activeMeaning(id) || actionActive(task, id) === (when[id] === 'active');
+}
 function actionBlocked(task: Task, id: TaskAction): boolean {
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
@@ -2976,8 +3121,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, styles, hideAgentOrigin, hideSlashCommand } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -3136,6 +3281,24 @@ function configureTaskActions(modal: Pane, select?: string): void {
     previewRow.replaceChildren(content); fitTaskRows();
     if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
+  // Only actions that can be active offer the choice, and only while the row shows them.
+  function rowCondition(id: TaskActionId, shown: HTMLInputElement): HTMLSelectElement | undefined {
+    const preferences = draft[selected], meaning = activeMeaning(id);
+    if (!meaning) return;
+    const select = el('select', undefined, 'row-condition');
+    select.append(new Option('Always', ''), new Option('If active', 'active'), new Option('If not active', 'inactive'));
+    select.value = preferences.when?.[id] ?? ''; select.disabled = locked(); select.hidden = !shown.checked;
+    select.setAttribute('aria-label', `When to show ${choice(id).label} in row`);
+    select.title = `When to show it in the row. Active: ${meaning}.`;
+    select.onchange = () => {
+      const when = preferences.when ??= {};
+      if (select.value) when[id] = select.value as TaskRowCondition; else delete when[id];
+      if (!Object.keys(when).length) delete preferences.when;
+      mark();
+    };
+    shown.addEventListener('change', () => { select.hidden = !shown.checked; });
+    return select;
+  }
   function drawList(focus?: TaskActionId): void {
     const preferences = draft[selected], order = preferences.order.filter(visible);
     orderedList(items, order, id => choice(id).label, name, locked, (id, to) => {
@@ -3144,7 +3307,9 @@ function configureTaskActions(modal: Pane, select?: string): void {
     }, (row, id) => {
       const custom = customAction(id);
       if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
-      row.append(inRow(id), check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
+      const shown = inRow(id), condition = rowCondition(id, shown);
+      if (condition) row.querySelector('.action-name')!.append(condition);
+      row.append(shown, check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
     });
     menuLine.replaceChildren(el('span'), name('actions'), inRow('actions'));
     focusHandle(items, focus);
@@ -4059,7 +4224,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
         if (!textChanged && !tagChanged && wasRead && result.agentEvent !== undefined) state.read[id] = Math.max(state.read[id] ?? 0, result.agentEvent);
         const current = active?.notes.find(t => t.id === task.id);
         if (current && (current.updated_at === base || current.updated_at === revision)) {
-          current.updated_at = revision; current.text = savedText.replace(/\r\n/g, '\n').trim(); current.tag = tag;
+          current.updated_at = revision; current.text = savedText.replace(/\r\n/g, '\n').trim(); current.tag = tag; searchTexts.delete(current);
           if (!textChanged && !tagChanged) { current.agent_notes = Object.fromEntries(savedFields); current.agent_event_id = result.agentEvent ?? current.agent_event_id; }
           task = current;
         }
@@ -4264,6 +4429,7 @@ function localInput(value: string | Date): string {
 
 type TagMode = 'creation' | 'filter' | 'task';
 function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, folder?: string | null, folderIfNew?: string) => Promise<boolean>): void {
+  const restoreFocus = task && !selectTag ? holdRowFocus(task.id) : undefined;
   const menu = layer(mode === 'filter' ? 'Filter by tag' : mode === 'creation' ? 'New-task tag' : 'Task tag', 'tags', task?.id);
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search or create tag…'; search.setAttribute('aria-label', 'Search tags');
   const list = el('div', undefined, 'tag-list scroll');
@@ -4271,11 +4437,11 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   menu.panel.append(search, list);
   const choose = async (name: string) => {
     if (mode === 'filter') {
-      if (state.filters === null) state.filters = ['', ...(active?.tags.map(t => t.name) ?? [])];
-      state.filters = state.filters.includes(name) ? state.filters.filter(t => t !== name) : [...state.filters, name]; saveSoon(); renderTasks(); renderToolbar(); draw();
+      const shown = state.filters ?? everyTag();
+      filterTags(shown.includes(name) ? shown.filter(t => t !== name) : [...shown, name]); draw();
     } else if (mode === 'creation') { creationTag = name || null; saveSoon(); renderToolbar(); menu.close(); composer.focus(); }
     else if (selectTag) { if (await selectTag(name || null)) { menu.close(); await refresh(); } }
-    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); await refresh(); } }
+    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); await refresh(); restoreFocus?.(); } }
   };
   let lastDraw = '';
   function draw(): void {
@@ -4309,7 +4475,8 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     if (query && !active?.tags.some(t => t.name.toLocaleLowerCase() === lower)) {
       list.append(textButton(`Create tag “${query}”…`, () => newTag(query, async name => {
         if (mode === 'creation') { creationTag = name; saveSoon(); renderToolbar(); menu.close(); }
-        else if (mode === 'task') menu.close();
+        // The row is already redrawn, so closing focused the composer.
+        else if (mode === 'task') { menu.close(); restoreFocus?.(true); }
         else draw();
       }, mode === 'task' && !selectTag ? task : undefined, selectTag ? (name, folder, folderIfNew) => selectTag(name, folder, folderIfNew) : undefined)));
     }
@@ -4324,13 +4491,24 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     status.addEventListener('change', () => {
       agentFilter = status.value;
       if (!readonly && notice.querySelector('[data-hidden-task]')) notice.hidden = true;
-      renderTasks(); renderToolbar();
+      refilter();
     });
     const field = el('label', 'Agent status', 'agent-filter'); field.append(status);
     menu.panel.insertBefore(field, search);
     const bar = controls(menu.panel); bar.classList.add('filter-footer');
     bar.append(labelled(button('all', 'Select all tags', () => { selectAll(); draw(); }), 'All'),
-      labelled(button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
+      labelled(button('clear', 'Clear selection (in-progress only)', () => { filterTags([]); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
+    // While all tags are shown, Enter on a typed tag shows only that one. Otherwise it toggles, as a click does.
+    for (const node of [search, list]) node.addEventListener('keydown', event => {
+      const typed = search.value.trim();
+      if (event.key !== 'Enter' || !typed) return;
+      const rows = [...list.querySelectorAll<HTMLElement>('[data-tag]')];
+      const named = matchingTag(active?.tags ?? [], typed)?.name;
+      const row = node === list ? rows.find(row => row === event.target) : rows.find(row => row.dataset.tag === named) ?? rows[0];
+      if (!row) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (allTags(state.filters)) { filterTags([row.dataset.tag!]); draw(); } else row.click();
+    });
   }
   searchableList(search, list, draw);
 }
@@ -5829,7 +6007,12 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
 // Filter recovery and Undo need a snapshot taken after the committed write,
 // not a still-running poll from before it.
 async function refreshAfterWrite(): Promise<void> {
-  if (polling) { editEpoch++; await polling; }
+  if (polling) {
+    const written = ++editEpoch;
+    await polling;
+    // That poll has already read again.
+    if (readEpoch >= written) return;
+  }
   await refresh();
 }
 function refresh(): Promise<void> {
@@ -5858,12 +6041,17 @@ async function tick(): Promise<void> {
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
-  const epoch = editEpoch;
   try {
-    refreshedAt = performance.now(); shownVersion = undefined;
-    // Read before the snapshot: a change made meanwhile is then seen at the next tick.
-    const version = await dataVersion();
-    const [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next || epoch !== editEpoch) return;
+    let epoch: number, version: string | undefined, next: Snapshot | null;
+    // A write during the read makes it stale: read again, as others may be waiting for this poll.
+    do {
+      epoch = editEpoch;
+      refreshedAt = performance.now(); shownVersion = undefined;
+      // Read before the snapshot: a change made meanwhile is then seen at the next tick.
+      version = await dataVersion();
+      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next) return;
+    } while (epoch !== editEpoch);
+    readEpoch = epoch;
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);
@@ -5877,7 +6065,7 @@ async function poll(): Promise<void> {
       }
     }
     const missing = baseline && !document.hidden && !collapsed && old ? old.notes.filter(t => visible(t) && !next.notes.some(n => n.id === t.id)).map(t => t.id) : [];
-    active = next; shownVersion = version; placeLaunchCopies();
+    active = next; shownVersion = version; clearRefreshNotice(); placeLaunchCopies();
     // Forget tasks that left the active list (archive, completion, dated reminder).
     if (state.later) {
       const kept = new Set(next.notes.filter(inLater).map(t => t.id));
@@ -5891,14 +6079,18 @@ async function poll(): Promise<void> {
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
-    // A restored row must cancel a still-running exit animation.
-    for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
+    // A restored row must cancel a still-running exit animation. A task finished since the read is not restored.
+    if (epoch === editEpoch) for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
     renderTasks(); renderToolbar();
     if (!scrollReady) { restoreScroll(); scrollReady = true; }
     for (const modal of [...layers]) modal.update?.();
   } finally { polling = undefined; }
 }
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
+// Focus stays in the row after an action, so a held Enter would go on to complete or open the task.
+document.addEventListener('keydown', e => {
+  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
   if (!nativeMenuOpen && !layers.length && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); void openFind(); return; }
@@ -5913,10 +6105,10 @@ document.addEventListener('keydown', e => {
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
-  if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
-  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
-  window.close();
+  if (finding) { closeFind(); return; }
+  if (dismissNotice()) return;
+  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
 });
 function dismissOutsideActions(event: Event): void {
   if (taskActions && !rowNodes.get(taskActions.task.id)?.contains(event.target as Node)) closeTaskActions(false);
@@ -5939,7 +6131,7 @@ function updateEditors(): void {
 function setClosing(value: boolean): void {
   closing = value;
   if (value) manager.close();
-  manager.sync();
+  manager.sync(); usage.sync();
   document.body.inert = value;
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
@@ -6039,10 +6231,8 @@ async function init(): Promise<void> {
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;
-  if (readonly) {
-    composer.title = 'Read-only draft recovery: copy your text; existing state will not be overwritten.'; composer.setAttribute('aria-description', composer.title);
-    recoveryWarning(state.warning);
-  }
+  // Without a saved warning, the notice already says why the drafts could not be loaded.
+  if (state.warning) recoveryWarning(state.warning); else showLock();
   fitWindow(); renderToolbar();
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
