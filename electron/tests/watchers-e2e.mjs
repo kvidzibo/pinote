@@ -286,12 +286,14 @@ try {
     await piSection(page,'Autostart'); await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
   }
   await piSection(page,'Agent tasks'); await kitty.getByRole('textbox',{name:'Alert prompt',exact:true}).fill('Fix it, then stop.');
+  await kitty.getByRole('textbox',{name:'When title ends with',exact:true}).fill('?\n!!'); const append = kitty.getByRole('textbox',{name:'Append',exact:true});
+  await append.fill('::review'); await kitty.getByText('can’t start with the command prefix',{exact:false}).waitFor(); await append.fill('- READ ONLY');
   await page.screenshot({path:join(root,'kitty-alert-prompt.png')});
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
   assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartWithoutPrompt:true,autostartPrompt:'Check scope\nthen wait',
-    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.'},'Only the Kitty keys change');
+    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.',taskAdditions:{endings:['?','!!'],prepend:'',append:'- READ ONLY'}},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
   await piSection(page,'Autostart'); assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');

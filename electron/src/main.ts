@@ -25,7 +25,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -1022,16 +1022,16 @@ async function boot() {
     },
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
     'save-kitty-settings': async (_event, settings: unknown, raw: unknown) => {
-      const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt } = (settings ?? {}) as Record<string, unknown>;
+      const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt, taskAdditions } = (settings ?? {}) as Record<string, unknown>;
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Pi settings.');
       if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
         !TASK_CONTEXT_UPDATES.includes(taskContextUpdates as TaskContextUpdates) ||
         !AUTOSTART_MODES.includes(autostart as AutostartMode) || !validKittyEndings(autostartSuffix) ||
         typeof autostartWithoutPrompt !== 'boolean' || typeof autostartPrompt !== 'string' || autostartPrompt.length > 8000 ||
         typeof watcherPrompt !== 'string' || watcherPrompt.length > 8000 || typeof commandOnStart !== 'boolean' ||
-        typeof commandPrefix !== 'string' || !validKittyCommandPrefix(commandPrefix) || !validStartPriority(startPriority) ||
+        typeof commandPrefix !== 'string' || !validKittyCommandPrefix(commandPrefix) || !validStartPriority(startPriority) || !validTaskAdditions(taskAdditions) ||
         !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Pi settings');
-      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt }, raw);
+      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt, taskAdditions }, raw);
     },
     'window-settings': () => {
       const current = window!.getBounds();
