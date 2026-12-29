@@ -2695,7 +2695,42 @@ try {
   assert.deepEqual(await page.locator('.tag-choice').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Side project: 1 task','Work: 101 tasks, 1 in progress','Empty filter: 0 tasks','No tag: 4 tasks']);
   await page.screenshot({path:join(root,'recent-tags.png')});
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape'); // reset creation tag, not the filter or existing tasks
+  {
+    // Escape hides a notice, then resets the creation tag, not the filter or existing tasks, and never quits.
+    const {id}=call('add',{text:'Escape and row focus',tag:null}), row=page.locator(`[data-id="${id}"]`);
+    await row.waitFor();
+    await selectTaskAction(page,id,'Later or reminder…');
+    await page.getByRole('button',{name:'Move to Later',exact:true}).click();
+    await page.locator('#notice').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#notice').waitFor({state:'hidden',timeout:2000}); // before it hides by itself
+    await page.getByRole('button',{name:'New-task tag: Side project',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
+    await page.getByRole('dialog',{name:'Later',exact:true}).getByRole('article').filter({hasText:'Escape and row focus'}).getByRole('button',{name:'Bring back to checklist'}).click();
+    if(await page.getByRole('dialog',{name:'Later',exact:true}).count()) await page.keyboard.press('Escape');
+    await row.waitFor();
+    // Start keeps focus on the row's button, where a held Enter does not complete the task; Complete moves it to Undo.
+    const focused=selector=>page.waitForFunction(([id,selector])=>document.activeElement===document.querySelector(`[data-id="${id}"]${selector}`),[id,selector]);
+    const pointer=type=>page.evaluate(type=>document.documentElement.dispatchEvent(new PointerEvent(type)),type);
+    await pointer('pointerenter'); // rows keep their place while the pointer is inside
+    await row.locator('[data-row-element="start"]').focus();
+    await page.keyboard.down('Enter');
+    await focused('.progress [data-row-element="done"]');
+    await pointer('pointerleave'); await page.locator(`#pinned [data-id="${id}"]`).waitFor();
+    await focused('.progress [data-row-element="done"]');
+    await page.keyboard.down('Enter'); await page.keyboard.up('Enter'); await page.waitForTimeout(300);
+    assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===id)?.state,'in_progress');
+    await row.locator('[data-row-element="actions"]').focus(); await page.keyboard.press('Enter');
+    await row.getByRole('toolbar').getByRole('button',{name:'Reset progress',exact:true}).focus(); await page.keyboard.press('Enter');
+    await focused(':not(.progress) [data-row-element="actions"]');
+    await row.locator('[data-row-element="start"]').focus(); await page.keyboard.press('Enter');
+    await focused('.progress [data-row-element="done"]'); await page.keyboard.press('Enter');
+    await focused('.undoable button');
+    await row.waitFor({state:'detached'});
+  }
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   await selectTaskAction(page, tagged.id, 'Change tag…');
   await page.getByRole('dialog').getByRole('button',{name:/^No tag:/}).click();

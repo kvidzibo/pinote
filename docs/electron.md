@@ -112,6 +112,11 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   under it. The field counts the tasks. **↓** or **Enter** moves to the first task;
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
+- **Escape** closes what is open: a page, menu, search or selection. With
+  nothing open it hides a notice, then clears the new-task tag. It never quits;
+  use **Menu → Quit Pinote** or close the window.
+- **Keyboard focus** stays in the row after an action changes the task: on
+  **Complete** after Start, and on **Undo** after Complete.
 - **Undo:** a task completed or archived from its row stays about five seconds
   with an **Undo** button, then leaves. **Ctrl+Z** outside a text field takes
   back the latest one. Undo restores the task from the archive and starts it

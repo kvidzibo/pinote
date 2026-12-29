@@ -34,6 +34,8 @@ const wait = async condition => { const until=Date.now()+10000; while(!await con
 let wm, app, windowId; let stderr='';
 const statePath=join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const savedDraft=()=>readFile(statePath,'utf8').then(text=>JSON.parse(text).draft,()=>undefined);
+// Asks the window to close, as its title bar and Menu → Quit Pinote do.
+const closeWindow=()=>assert.equal(run('i3-msg',['-s',socket,`[id=${windowId}] kill`]).status,0);
 const socket=join(root,'i3.sock'); await writeFile(join(root,'i3.conf'),`font pango:monospace 9\nipc-socket ${socket}\n`);
 try {
   wm=spawn('i3',['-a','-c',join(root,'i3.conf')],{env,stdio:'ignore'});
@@ -66,7 +68,7 @@ try {
   // Its autosave shows the composer took the text; closing must keep it.
   await wait(async()=>await savedDraft()==='Packaged unfinished draft');
   const stopped=new Promise(r=>app.once('close',r));
-  run('xdotool',['key','Escape']); await stopped; app=undefined;
+  closeWindow(); await stopped; app=undefined;
   const logs=join(env.XDG_STATE_HOME,'pinote/electron'), log=await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
   assert.match(log,/Pinote field watchers started/); assert.match(log,/Pinote field watchers stopped/); assert.doesNotMatch(log,/failed|did not/);
   assert.equal(await savedDraft(),'Packaged unfinished draft');
@@ -75,8 +77,7 @@ try {
   app=spawn(binary,[],{env,cwd:root,stdio:['ignore','ignore','pipe']}); app.stderr.on('data',b=>stderr+=b);
   await wait(()=>{const p=run('xdotool',['search','--all','--pid',String(app.pid),'--name','^Pinote$']);windowId=p.stdout.trim().split('\n')[0];return p.status===0&&!!windowId;});
   await new Promise(r=>setTimeout(r,500));
-  run('xdotool',['windowfocus',windowId]);
-  const closed=new Promise(r=>app.once('close',r)); run('xdotool',['key','Escape']); await closed; app=undefined;
+  const closed=new Promise(r=>app.once('close',r)); closeWindow(); await closed; app=undefined;
   assert.equal(await readFile(statePath,'utf8'),'unreadable draft JSON');
   const absent=spawnSync(binary,[],{env:{...env,PINOTE_NODE:join(root,'missing')},cwd:root,encoding:'utf8',timeout:10000});
   assert.equal(absent.status,1); assert.match(absent.stdout,/Install Node/);
