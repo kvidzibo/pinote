@@ -11,8 +11,8 @@ import { checkCancelled, log, type Paths } from './runtime.ts';
 import { Store } from './store.ts';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
-/** Shares count this long back. */
-const RECENT = 30 * MINUTE;
+/** Agents, models and the 5h pace count this many minutes back by default. */
+const RECENT = 30;
 /** An older reading is out of date once Claude was used after it. */
 const FRESH = 15 * MINUTE;
 
@@ -20,12 +20,14 @@ const FRESH = 15 * MINUTE;
 export type Forecast = { likely: number; low: number; high: number; pace: number; safe: number; runsOut: number | null };
 export type UsageLimit = { used: number; reset: number; seen: number; start: number; full: boolean; stale: boolean;
   forecast: Forecast | null; points: [at: number, used: number][] };
-/** `share` is a percent of the Claude use in the last 30 minutes. */
+/** `share` is a percent of the recent Claude use. */
 export type UsageAgent = { task: number | null; title: string | null; state: 'working' | 'needs_input' | 'idle'; model: string; context: number; share: number };
 export type UsageShare = { name: string | null; share: number };
 export type ClaudeUsage = {
   now: number; five: UsageLimit | null; seven: UsageLimit | null;
   agents: UsageAgent[];
+  /** Use in the last `minutes`, which the agents' shares and the 5h pace count too. */
+  recent: { minutes: number; models: UsageShare[] };
   /** The last seven days; null without any recorded use. */
   week: { hits: number; windowsLeft: number | null; cached: number; models: UsageShare[]; tags: UsageShare[]; untagged: number; untracked: number; hours: number[] } | null;
 };
@@ -186,7 +188,8 @@ const shares = (weights: Map<string | null, number>, whole: number): UsageShare[
   [...weights].map(([name, weight]) => ({ name, share: weight / whole * 100 })).sort((a, b) => b.share - a.share);
 const add = <K>(map: Map<K, number>, key: K, weight: number) => map.set(key, (map.get(key) ?? 0) + weight);
 
-export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
+export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): ClaudeUsage {
+  const span = minutes * MINUTE;
   const db = openCache(paths);
   try {
     scan(db, now);
@@ -197,7 +200,7 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
     // Claude's session files hold most of Pi's replies too, with the same token counts. They can be missing, though.
     const tokens = (use: { weight: number; read: number; input: number }) => `${use.weight} ${use.read} ${use.input}`, logged = new Set(claude.map(tokens));
     const all = [...claude, ...pi.filter(use => !use.logged || !logged.has(tokens(use)))].sort((a, b) => a.at - b.at);
-    const five = limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [RECENT], hits);
+    const five = limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [span], hits);
     const seven = limit(reading('7d', WEEK, now), WEEK, now, all, [DAY, 2 * DAY], refused('seven_day'));
 
     const { open, runs, assigned } = LocalStore.sessionTasks(paths.database, now - WEEK);
@@ -207,10 +210,13 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
 
     const recent = new Map<string, number>(), last = new Map<string, typeof pi[number]>();
     for (const use of pi) {
-      if (use.at >= now - RECENT) add(recent, use.session, use.weight);
+      if (use.at >= now - span) add(recent, use.session, use.weight);
       if (!use.child && use.context) last.set(use.session, use);
     }
-    const recentTotal = Math.max(total(all, now - RECENT), total(pi, now - RECENT));
+    const recentTotal = Math.max(total(all, now - span), total(pi, now - span));
+    const recentModels = new Map<string | null, number>();
+    for (const use of all) if (use.at >= now - span) add(recentModels, use.model, use.weight);
+    const lately = { minutes, models: shares(recentModels, total(all, now - span)) };
     const agents = open.flatMap(({ session, task, working }): UsageAgent[] => {
       const use = last.get(session), note = task === null ? undefined : notes.get(task);
       if (!use) return [];
@@ -222,7 +228,7 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
     const week = all.filter(use => use.at >= now - WEEK), piWeek = pi.filter(use => use.at >= now - WEEK);
     const whole = Math.max(total(week, 0), total(piWeek, 0));
     const modelTotal = total(week, 0);
-    if (!modelTotal) return { now, five, seven, agents, week: null };
+    if (!modelTotal) return { now, five, seven, agents, recent: lately, week: null };
     const models = new Map<string | null, number>(), tags = new Map<string | null, number>(), hours = Array<number>(24).fill(0);
     for (const use of week) { add(models, use.model, use.weight); hours[new Date(use.at).getHours()] += use.weight; }
     let untagged = 0, tracked = 0;
@@ -236,7 +242,7 @@ export function claudeUsage(paths: Paths, now = Date.now()): ClaudeUsage {
     const read = week.reduce((sum, use) => sum + use.read, 0), fed = week.reduce((sum, use) => sum + use.read + use.input, 0);
     // How much one full 5h window takes from the week, by tokens. Too coarse until both limits show some use.
     const window = five && five.used >= 10 && !five.stale ? total(all, five.start) / five.used : 0, weekly = seven && seven.used >= 5 && !seven.stale ? total(all, seven.start) / seven.used : 0;
-    return { now, five, seven, agents, week: { hits: hits.length, windowsLeft: window && weekly && seven ? (100 - seven.used) * weekly / (window * 100) : null,
+    return { now, five, seven, agents, recent: lately, week: { hits: hits.length, windowsLeft: window && weekly && seven ? (100 - seven.used) * weekly / (window * 100) : null,
       cached: fed ? read / fed * 100 : 0, models: shares(models, modelTotal), tags: shares(tags, whole), untagged: untagged / whole * 100, untracked: (whole - tracked) / whole * 100,
       hours: hours.map(weight => weight / modelTotal * 100) } };
   } finally { db.close(); }

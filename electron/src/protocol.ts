@@ -68,7 +68,7 @@ export type Operations = {
   /** Every slash command run, newest first. */
   command_history: { params: Record<string, never>; result: CommandHistory };
   /** Only the main process sends it: its first run can take a minute. */
-  claude_usage: { params: Record<string, never>; result: ClaudeUsage };
+  claude_usage: { params: { minutes?: number }; result: ClaudeUsage };
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
@@ -567,7 +567,21 @@ export type PinPlace = typeof PIN_PLACES[number];
 /** When the Claude 5h limit shows at the top of the window. The first is the default. */
 export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
 export type LimitStrip = typeof LIMIT_STRIPS[number];
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; current: { x: number; y: number; width: number; height: number } };
+/** What it can show besides the used share. */
+export const LIMIT_PARTS = ['pace', 'safe', 'forecast', 'agents', 'models'] as const;
+export type LimitPart = typeof LIMIT_PARTS[number];
+/** Its parts, how many models it names, and the minutes that pace, agents and models count back. */
+export type LimitContent = { show: LimitPart[]; models: number; minutes: number };
+export const DEFAULT_LIMIT_CONTENT: LimitContent = { show: [...LIMIT_PARTS], models: 2, minutes: 30 };
+export const LIMIT_RANGES = { models: [1, 5], minutes: [5, 300] } as const;
+/** The content with its parts in order, or null when it is invalid. */
+export function limitContent(value: unknown): LimitContent | null {
+  const { show, models, minutes } = (value ?? {}) as Partial<LimitContent>;
+  const within = (number: unknown, [min, max]: readonly [number, number]) => Number.isSafeInteger(number) && number as number >= min && number as number <= max;
+  if (!Array.isArray(show) || !show.every(part => LIMIT_PARTS.includes(part)) || !within(models, LIMIT_RANGES.models) || !within(minutes, LIMIT_RANGES.minutes)) return null;
+  return { show: LIMIT_PARTS.filter(part => show.includes(part)), models: models!, minutes: minutes! };
+}
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; limitContent: LimitContent; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -618,7 +632,7 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip, limitContent: LimitContent): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */

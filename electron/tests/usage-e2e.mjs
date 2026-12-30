@@ -19,7 +19,7 @@ const first = call('add', { text: 'First task', tag: null }).id, second = call('
 const HOUR = 3_600_000;
 const reading = (used, shares, runsOut = null) => {
   const now = Date.now(), limit = { used, reset: now + 2 * HOUR, seen: now, start: now - 3 * HOUR, full: false, stale: false, forecast: { likely: used + 20, low: used, high: used + 30, pace: 10, safe: 25, runsOut }, points: [[now - 3 * HOUR, 0], [now, used]] };
-  return { protocol: 1, ok: true, result: { now, five: limit, seven: { ...limit, start: now - 160 * HOUR, reset: now + 8 * HOUR }, week: null,
+  return { protocol: 1, ok: true, result: { now, five: limit, seven: { ...limit, start: now - 160 * HOUR, reset: now + 8 * HOUR }, week: null, recent: { minutes: 30, models: [{ name: 'claude-opus-5-6', share: 80 }, { name: 'claude-sonnet-5', share: 15 }, { name: 'claude-haiku-4-5', share: 5 }] },
     agents: shares.map(([task, share]) => ({ task, title: 'Task ' + task, state: 'working', model: 'claude-opus-5-6', context: 1000, share })) } };
 };
 const app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: ['--class=pinote-electron', resolve('dist/main.cjs')], env, chromiumSandbox: true, timeout: 20000 });
@@ -55,12 +55,24 @@ try {
   const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
   await dialog.getByRole('button', { name: 'Back to tasks' }).click(); assert.equal(await strip.isVisible(), false); const before = await height();
   await answer(reading(60, [[first, 90]], Date.now() + HOUR)); await page.clock.fastForward(61_000); await strip.waitFor();
-  assert.match(await strip.getAttribute('aria-label'), /^Claude 5h 60% used · pace 10%\/h · safe 25%\/h, runs out ~\d\d:\d\d · resets \d\d:\d\d\. Open Claude usage$/);
+  assert.match(await strip.getAttribute('aria-label'), /^Claude 5h 60% used · pace 10%\/h · safe 25%\/h · 1 active · Opus 5\.6 ~80% · Sonnet 5 ~15%, runs out ~\d\d:\d\d · resets \d\d:\d\d\. Open Claude usage$/);
   for (const end = Date.now() + 5000; await height() <= before;) { assert.ok(Date.now() < end, 'The window grows by the row'); await new Promise(done => setTimeout(done, 50)); }
   await strip.click(); await dialog.waitFor();
   await answer(reading(50, [[first, 90]])); await page.clock.fastForward(61_000); await strip.waitFor({ state: 'hidden' });
   await dialog.getByRole('button', { name: 'Back to tasks' }).click();
   await choose('Always'); await strip.waitFor(); await back(); assert.match(await strip.innerText(), /^5h 50%/);
+  assert.match(await strip.getAttribute('title'), /\nModels, last 30 min: Opus 5\.6 ~80%, Sonnet 5 ~15%, Haiku 4\.5 ~5%\n/);
+  // What it shows is configurable, and extras leave a window without room for them, models first.
+  await choose('Always'); const shows = page.getByRole('group', { name: '5h limit shows', exact: true });
+  for (const name of ['Safe pace', 'Forecast and reset']) await shows.getByRole('checkbox', { name, exact: true }).uncheck();
+  const saved = async () => JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitContent;
+  await page.getByRole('spinbutton', { name: 'Models named', exact: true }).fill('1'); await page.getByRole('spinbutton', { name: 'Minutes counted', exact: true }).fill('60');
+  const label = /^Claude 5h 50% used · pace 10%\/h · 1 active · Opus 5\.6 ~80%\. Open/;
+  for (const end = Date.now() + 5000; (await saved())?.minutes !== 60;) { assert.ok(Date.now() < end, 'The settings are saved'); await new Promise(done => setTimeout(done, 50)); }
+  assert.deepEqual(await saved(), { show: ['pace', 'agents', 'models'], models: 1, minutes: 60 }); await back(); assert.match(await strip.getAttribute('aria-label'), label);
+  const resize = width => app.evaluate(({ BrowserWindow }, width) => { const window = BrowserWindow.getAllWindows()[0]; window.setBounds({ ...window.getBounds(), width }); }, width);
+  const extras = count => page.waitForFunction(count => [...document.querySelectorAll('.limit-strip .extra')].filter(node => !node.hidden).length === count, count);
+  await resize(600); await extras(2); await resize(300); await extras(1); await resize(600); await extras(2);
   await choose('Never'); await strip.waitFor({ state: 'hidden' }); await back();
   assert.equal(JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitStrip, 'never');
 
