@@ -1139,7 +1139,7 @@ function configureComposer(modal: Pane): void {
     settingRow('Start as Markdown', toggle, 'New drafts start with # and heading formatting. Existing text is kept.'),
     settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
     settingRow('Slash behavior', slash, 'In the title, / stays at the cursor. Below it, Last line starts a command at the end, reusing a blank line, empty bullet or empty heading.'),
-    settingRow('Autosave', automatic, 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.')));
+    settingRow('Autosave', automatic, 'Save settings and task edits as you go. When off, use Save or Ctrl+S. Tags, Data and Phone apply changes immediately either way. Watchers always asks before saving.')));
   const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of inputs) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.

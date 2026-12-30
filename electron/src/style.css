@@ -313,6 +313,18 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
   #settings-pane-editor .action-setting { grid-template-columns: 22px minmax(0, 1fr) minmax(70px, 102px) 44px; gap: 2px; padding-inline: 0; }
   .toolbar-settings-list select { min-width: 0; font-size: 11px; }
 }
+/* On narrow windows, replace the Style column with a menu below each name. */
+@media (width < 400px) {
+  #settings-pane-editor .action-setting { grid-template-columns: 22px minmax(0, 1fr) 44px; }
+  #settings-pane-editor .action-setting > span:nth-child(3) { display: none; }
+  .toolbar-settings-list select { grid-area: 2 / 2; justify-self: start; margin: 0 0 4px 21px; }
+}
+/* The preview stays in sight above the scrolled list where both have room. */
+@media (width >= 400px) and (height > 400px) {
+  /* Mask rows passing the preview, including in the pane's top padding. */
+  .toolbar-preview.layout-preview { position: sticky; top: -5px; z-index: 1; box-shadow: 0 0 0 10px #232832; }
+  #settings-pane-editor { scroll-padding-top: 72px; }
+}
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-row.progress { background: #30333a; }
 .task-row.progress .checkbox { background: #594624; }
