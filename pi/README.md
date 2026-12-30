@@ -339,7 +339,7 @@ containing control characters other than tabs are skipped.
 
 When several of these apply to a **Start in Kitty**, only the highest runs.
 A start command set in a task's own launch options always goes first, whatever
-the order (desktop 0.180.0+, pi-note 0.142.0+). For the rest:
+the order (desktop 0.181.0+, pi-note 0.142.0+). For the rest:
 
 Reorder them in **Settings → Pi → Start priority** (desktop 0.120.0+,
 pi-note 0.114.0+), or list all three in `startPriority` in `pi-note.json`,
