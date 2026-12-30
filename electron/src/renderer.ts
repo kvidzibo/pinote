@@ -1958,10 +1958,11 @@ function configureWindow(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillOrder(); fill(); } }));
   fillOrder(); void load();
 }
-// The link is switched and its pairing code replaced at once, so the tab is never dirty.
+// Phone settings take effect without a separate Save step.
 function configurePhone(modal: Pane): void {
   const toggle = settingSwitch(), shown = el('span', undefined, 'tag-hint'); toggle.setAttribute('aria-label', 'Allow a paired phone to connect');
   const live = settingSwitch(); live.setAttribute('aria-label', 'Allow live tasks');
+  const liveHint = el('span', 'Turn on Allow connection first. ');
   const once = settingSwitch(); once.setAttribute('aria-label', 'Turn off after receiving');
   const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
   const address = el('span', undefined, 'data-path');
@@ -1975,12 +1976,15 @@ function configurePhone(modal: Pane): void {
     catch (error) { problem = ipcMessage(error); }
     finally { busy = false; update(); }
   };
-  const renew = labelled(button('refresh', 'New pairing code', () => apply(true, true)), 'New code');
+  const renew = labelled(button('refresh', 'New pairing code', () => confirmAction('Replace pairing code?',
+    'This disconnects all paired phones and turns off Live tasks. Scan the new code on each phone to pair it again.',
+    'Replace code', () => apply(true, true), { danger: true })), 'New code');
   const row = settingRow('Address', pathField(address)), pairing = settingRow('Pairing code', code, renew, 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.');
   row.classList.add('phone-address');
   const update = () => {
     renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
     live.disabled = busy || !status?.listening || (readonly && !status.live);
+    liveHint.hidden = status?.enabled !== false;
     once.disabled = readonly; once.checked = choice ?? !!state.phoneOnce;
     if (!busy) { toggle.checked = !!status?.enabled; live.checked = !!status?.live; }
     modal.note(problem, true);
@@ -2011,6 +2015,7 @@ function configurePhone(modal: Pane): void {
   const access = el('li', 'Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).');
   const liveAccess = el('p', 'Anyone with the pairing code can run Pi with your permissions in configured tag folders, read live output, send prompts and stop active turns. The link stays on without an idle timeout. Turning this off ends sharing, not Pi.', 'tag-hint');
   access.id = 'phone-access'; toggle.setAttribute('aria-describedby', access.id);
+  liveAccess.prepend(liveHint);
   liveAccess.id = 'phone-live-access'; live.setAttribute('aria-describedby', liveAccess.id);
   how.append(access,
     el('li', 'Open Pinote on the phone to receive copies. Edits and deletions stay local.'),
