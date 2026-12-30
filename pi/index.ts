@@ -33,7 +33,7 @@ const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= 
 /** Runs that waited for background work at /reload, by Pi session. */
 type TaskWork = OrdinaryRun & { entries: number };
 const waitingRunsKey = Symbol.for('pinote.waiting-runs.v1');
-const waitingRuns: Map<string, { work: TaskWork; leaf?: string | null }> = ((globalThis as any)[waitingRunsKey] ??= new Map());
+const waitingRuns: Map<string, { work: TaskWork; entries: number }> = ((globalThis as any)[waitingRunsKey] ??= new Map());
 
 // Pi can reuse the loaded factory across sessions. Snapshot the release with the
 // code that generates the instructions and handles the session socket, not at session_start.
@@ -342,7 +342,7 @@ export default function pinote(pi: ExtensionAPI): void {
         awaitChildren(ctx);
         const carried = waitingRuns.get(piSession); waitingRuns.delete(piSession);
         // Not one left by an earlier /reload that disabled this extension.
-        if (carried?.work.finished && Date.now() - carried.work.finished < 60_000 && carried.leaf === ctx.sessionManager.getLeafId?.()) {
+        if (carried?.work.finished && Date.now() - carried.work.finished < 60_000 && carried.entries === ctx.sessionManager.getEntries().length) {
           run = Object.assign(carried.work, { finished: null, usd: null });
           writeRun(run);
         }
@@ -597,7 +597,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
     if (running) { running = false; trackTurn(ctx); }
     // Ended for now: the extension may be gone after the reload.
-    if (event.reason === 'reload' && run && local.waiting) waitingRuns.set(ctx.sessionManager.getSessionId(), { work: run, leaf: ctx.sessionManager.getLeafId?.() });
+    if (event.reason === 'reload' && run && local.waiting) waitingRuns.set(ctx.sessionManager.getSessionId(), { work: run, entries: ctx.sessionManager.getEntries().length });
     endRun(ctx); awaitChildren(ctx, 0);
     typed = launching = expanded = undefined;
     // Pi Child can still report after /reload has replaced this extension.
