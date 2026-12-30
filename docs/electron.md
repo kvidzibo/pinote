@@ -196,7 +196,9 @@ last tabs. Settings reopens on the tab used last.
 
 ### Composer and editor
 
-- **Enter** adds a task; **Shift+Enter** inserts a newline.
+- **Enter** adds a task; **Shift+Enter** inserts a newline. The field clears at once
+  for the next task. If the task cannot be added, its text returns above
+  anything typed since.
 - Both style Markdown **source** live (headings, bold, italic, code); markers
   stay visible and stored text is never rewritten by styling.
 - The first newline after a plain single-line task turns it into `# Task`
@@ -1258,7 +1260,7 @@ Recovery:
 - **An uncertain write** blocks further writes and is **never automatically
   retried**. Inspect saved tasks and any new Kitty tab first, then use
   “I checked, unlock Pinote”. Until then the new-task field is locked;
-  its text can still be copied. Unlocking does not
+  its text, including a task whose add was uncertain, can still be copied. Unlocking does not
   replay the operation.
 - If the renderer fails and recovery cannot be saved, a native dialog keeps the
   app alive to retry or copy recovered state; quitting without saving requires an

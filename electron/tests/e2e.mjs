@@ -3290,7 +3290,7 @@ try {
     assert.equal(await reopened.locator('#ordinary').evaluate(node=>node.scrollTop),scroll);
     await reopened.screenshot({path:join(root,'restart-restored.png')});
     await composer().press('Enter');
-    await reopened.waitForFunction(()=>document.querySelector('#draft .cm-placeholder'));
+    await reopened.locator('.task-title').filter({hasText:'Restart keeps the draft and its tag'}).waitFor();
     const addedAfterRestart=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Restart keeps the draft and its tag');
     assert.equal(addedAfterRestart?.tag,'Work');
     // Moving the collapsed window to the top must not clamp its hidden expanded rectangle.
@@ -3593,13 +3593,14 @@ try {
   await reopened.keyboard.type(' MUST NOT BE ACCEPTED');
   assert.equal(await sourceValue(recoveryEditor),recoveryText);
   await reopened.getByText(/Draft cache could not be saved:/).waitFor();
-  assert.equal(await sourceValue(capacityComposer),newerDraft,'Unknown outcome must retain the newer draft');
+  const bothDrafts=`${tinyDraft}\n\n${newerDraft}`;
+  assert.equal(await sourceValue(capacityComposer),bothDrafts,'Unknown outcome must retain the submitted and the newer draft');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
   await reopened.getByText(/Could not finish closing:/).waitFor();
   assert.equal(app.process().exitCode,null,'Rejected read-only recovery save must keep the app alive');
   assert.equal(reopened.isClosed(),false,'Rejected read-only recovery save must keep the window open');
   assert.equal(await reopened.evaluate(()=>document.body.inert),false,'Failed recovery close must restore interaction');
-  assert.equal(await sourceValue(capacityComposer),newerDraft,'Failed recovery close must preserve newer text');
+  assert.equal(await sourceValue(capacityComposer),bothDrafts,'Failed recovery close must preserve both texts');
   assert.equal(await capacityComposer.evaluate(input=>input.getAttribute('aria-readonly')==='true'),true,'Unknown outcome must still require explicit acknowledgement');
   await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');
