@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { createPinoteEngine, StaleAction, type AgentContext } from '../engine.ts';
+import { createPinoteEngine, StaleAction, type AgentContext, type IsCommand } from '../engine.ts';
 import { FieldAutomation } from '../field-events.ts';
 
 export class PinoteFailure extends Error {
@@ -11,11 +11,11 @@ export class PinoteFailure extends Error {
     this.uncertain = uncertain && !stale; this.stale = stale;
   }
 }
-export type { AgentContext };
+export type { AgentContext, IsCommand };
 /** Local task storage as one session sees it. Every call carries the conversation's saved state. */
 export interface Peer {
   view(meta: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
-  context(meta: Record<string, unknown>, signal: AbortSignal): Promise<AgentContext>;
+  context(meta: Record<string, unknown>, signal: AbortSignal, isCommand?: IsCommand): Promise<AgentContext>;
   tool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>, signal: AbortSignal): Promise<{ result: unknown }>;
   action(params: Record<string, unknown>, signal: AbortSignal): Promise<{ view: unknown; draft?: string; preview?: string }>;
   /** Ask the desktop's scheduler to check this task's PRs soon; absent without watcher results. */

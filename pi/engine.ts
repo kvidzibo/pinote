@@ -560,21 +560,22 @@ function logAddition(line: string) {
   try { mkdirSync(directory, { recursive: true, mode: 0o700 }); appendFileSync(join(directory, 'pi.log'), `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); }
   catch { /* Logging must not hide the task. */ }
 }
-/** Whether the text's last line is a slash command that Start priority puts above autostart. An absolute path is not a command. */
-function commandFirst(text: string, value: Record<string, unknown>, prefix: string | undefined): boolean {
-  const description = launchDescription(text), line = description.slice(description.lastIndexOf('\n') + 1);
-  if (!prefix || !line.startsWith(prefix) || !/^[^\s/]+(\s|$)/.test(line.slice(prefix.length))) return false;
+/** Whether the last line of a task's description, starting with the prefix, is a command Pi can run. */
+export type IsCommand = (description: string, prefix: string) => boolean;
+/** Whether the text's last line is a slash command that Start priority puts above autostart. Only a command that Pi has counts. */
+function commandFirst(text: string, value: Record<string, unknown>, prefix: string | undefined, isCommand?: IsCommand): boolean {
+  if (!prefix || !isCommand?.(launchDescription(text), prefix)) return false;
   let priority;
   try { priority = parseStartPriority(value); } catch { priority = parseStartPriority({}); }
   return priority.indexOf('last-line-command') < priority.indexOf('autostart');
 }
 /** The selected task, first saving the additions its title calls for, unless a command starts it. If they cannot be saved, the agent still gets them. */
-async function selectedWithAdditions(state: State, signal: AbortSignal): Promise<Task | null> {
+async function selectedWithAdditions(state: State, signal: AbortSignal, isCommand?: IsCommand): Promise<Task | null> {
   const { value } = readConfigDocument(), additions = parseTaskAdditions(value);
   // Not parseAutostart: invalid autostart settings must not hide the task.
   const { commandOnStart, commandPrefix = '/' } = value;
   const lastLine = commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined;
-  const add = (text: string) => commandFirst(text, value, lastLine) ? text : addToTask(text, additions, lastLine);
+  const add = (text: string) => commandFirst(text, value, lastLine, isCommand) ? text : addToTask(text, additions, lastLine);
   let task = await selected(state, signal);
   // A command started this session, whatever the settings now.
   if (task && (state.startCommandId === task.id || state.launchCommandHash === launchCommandHash(task))) return task;
@@ -593,14 +594,14 @@ async function selectedWithAdditions(state: State, signal: AbortSignal): Promise
   }
   if (!task) return null;
   const { text } = task;
-  const missing = commandFirst(text, value, lastLine) ? [] : missingAdditions(text, additions);
+  const missing = commandFirst(text, value, lastLine, isCommand) ? [] : missingAdditions(text, additions);
   if (!missing.length) return task;
   // First, as truncation cuts the end and the saved task lacks them.
   return { ...task, text: [...missing, text].join('\n\n') };
 }
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
-async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {
-  const task = await selectedWithAdditions(state, signal);
+async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation, isCommand?: IsCommand): Promise<AgentContext> {
+  const task = await selectedWithAdditions(state, signal, isCommand);
   if (!task) {
     // Read storage anyway: unreadable storage must report unavailable context, not no task.
     await note(['agent', 'tags'], signal);
@@ -690,7 +691,7 @@ return {
     const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups);
     return view(data, ...features(meta), options.watcherLogPath);
   }),
-  context: (meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(() => agentContext(context(meta).state, signal, options.fieldAutomation)),
+  context: (meta: Record<string, unknown> | undefined, signal: AbortSignal, isCommand?: IsCommand) => sharedSerial(() => agentContext(context(meta).state, signal, options.fieldAutomation, isCommand)),
   action: (input: unknown, signal: AbortSignal) => sharedSerial(async () => {
   const params = Action.parse(input);
   const caller = context(params._meta);

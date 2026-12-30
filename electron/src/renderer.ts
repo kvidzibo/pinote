@@ -16,7 +16,7 @@ import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
-import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
@@ -1360,7 +1360,8 @@ function configurePi(modal: Pane): void {
       ...ruleCards.flatMap(({ rule, endings, prepend, append }, index): [HTMLElement, string | false][] => [
         [endings, !blankRule(rule) && !validKittyEndings(lines(rule.endings)) && `rule ${index + 1} needs 1 to 100 title endings, each up to 100 characters.`],
         ...[prepend, append].map((input): [HTMLElement, string | false] => [input, !validKittyStartPrompt(input.value) ? 'text to add takes at most 4000 characters, without control characters.'
-          : !!commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.'])]),
+          : !!commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.']),
+        [append, !taskAdditionsFit(titleRules.slice(0, index + 1)) && 'the texts of all rules take at most 10000 characters together.']]),
       [endings, settings && !validKittyEndings(readEndings()) && 'enter 1 to 100 endings, each up to 100 characters.'],
       [commandPrefix, settings && !validKittyCommandPrefix(commandPrefix.value) && 'the command prefix needs 1 to 10 punctuation symbols, without spaces.'],
       [titleWidth, layout?.titleWidth], [fieldWidth, layout?.fieldWidth], [maxFields, layout?.maxFields], [barRows, layout?.bar]];
@@ -1372,8 +1373,8 @@ function configurePi(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix, undoRule]) input.disabled = toggle.disabled;
-    addRule.disabled = toggle.disabled || titleRules.length >= MAX_TASK_ADDITIONS; undoRule.hidden = !removedRule;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    addRule.disabled = undoRule.disabled = toggle.disabled || titleRules.length >= MAX_TASK_ADDITIONS; undoRule.hidden = !removedRule;
     for (const control of ruleList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>('input, textarea, button')) control.disabled = toggle.disabled;
     for (const handle of ruleList.querySelectorAll<HTMLElement>('.action-drag')) handle.draggable = !toggle.disabled;
     ruleCards.forEach(({ rule, trash, idle }, index) => {

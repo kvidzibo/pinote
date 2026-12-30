@@ -297,6 +297,7 @@ marker. `append` goes at the end, before CLI-appended previews. A task started b
 command gets no additions: a last-line command (when enabled) that `startPriority`
 puts above autostart, or a Start command that ran. If autostart wins over the
 last-line command, the text goes before that line. Neither `prepend` nor the last line of `append` can start with `commandPrefix`.
+Each text takes at most 4000 characters, and all rules together 10000.
 Autostart ignores appended text while the title still matches.
 If the text cannot be saved (backends before 0.106.0 cannot save it), only the agent
 gets it, above the task text. Results are logged to `~/.local/state/pinote/pi.log`, without task text.

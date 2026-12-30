@@ -43,6 +43,7 @@ test('Every matching rule applies in order, once', () => {
   assert.deepEqual(parseTaskAdditions({ taskAdditions: rules }), rules);
   assert.deepEqual([parseTaskAdditions({}), parseTaskAdditions({ taskAdditions: rules[1] })], [[], [rules[1]]]);
   assert.throws(() => parseTaskAdditions({ taskAdditions: [rules[0], 'x'] }), /object or an array/);
+  assert.throws(() => parseTaskAdditions({ taskAdditions: ['a', 'b', 'c'].map(letter => ({ append: letter.repeat(4000) })) }), /10000 characters/);
 });
 
 test('Pi saves additions in the task before the agent gets it, and a restart still autostarts', async (t) => {
@@ -89,6 +90,7 @@ test('A command that starts the task keeps the additions out, following Start pr
     [['last-line-command', 'autostart', 'start-command'], 'Why?', 'audit', 'Go', 'Why?\n\nREAD ONLY'],
     [['last-line-command', 'autostart', 'start-command'], 'Now!', 'audit', '/audit', 'Now!'],
     [['start-command', 'last-line-command', 'autostart'], 'Why?', 'audit', '/audit', 'Why?'],
+    [['last-line-command', 'autostart', 'start-command'], 'Why?\n/unknown', undefined, 'Go', 'Why?\n\nREAD ONLY\n/unknown'],
     [['last-line-command', 'autostart', 'start-command'], 'Why?\n/etc/hosts', undefined, 'Go', 'Why?\n\nREAD ONLY\n/etc/hosts'],
   ];
   for (const [startPriority, task, startCommand, sent, saved] of cases) {
@@ -98,6 +100,12 @@ test('A command that starts the task keeps the additions out, following Start pr
     await prompt(client); await prompt(client);
     assert.equal(text(launch.task_id), saved, `${task} ${startPriority}`);
   }
+  // A Start command that turns out to be unavailable sends nothing, so the next prompt gets the text.
+  configure(settings);
+  const launch = request('Why?', 'missing'), client = await open(launch);
+  assert.deepEqual(client.sent, []);
+  await prompt(client);
+  assert.equal(text(launch.task_id), 'Why?\n\nREAD ONLY');
 });
 
 test('Text that cannot be saved still reaches the agent, and invalid autostart settings do not hide the task', async (t) => {

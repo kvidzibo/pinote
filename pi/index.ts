@@ -324,6 +324,7 @@ export default function pinote(pi: ExtensionAPI): void {
     ready = false; shownSelection = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
+      session.isCommand = (description, prefix) => !!launchCommand(pi, description, prefix);
       if (reason === 'reload') {
         const piSession = ctx.sessionManager.getSessionId();
         children = childRuns.get(piSession); childRuns.delete(piSession);
@@ -551,6 +552,7 @@ export default function pinote(pi: ExtensionAPI): void {
           // Check after discovery, in Pi's dispatch order: an extension can shadow a prompt.
           const match = pi.getCommands().find(item => item.name === run.text.slice(1));
           if (match?.source !== 'prompt' || match.sourceInfo?.scope !== 'user' || match.sourceInfo.origin !== 'top-level') {
+            owner.dropStartCommand();
             ctx.ui.notify(`Pinote: personal template ${run.text} is unavailable or shadowed. Nothing was sent.`, 'warning');
             return;
           }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { connectPeer, failure, PinoteFailure, type AgentContext, type Peer, type PeerFactory } from './client.ts';
+import { connectPeer, failure, PinoteFailure, type AgentContext, type IsCommand, type Peer, type PeerFactory } from './client.ts';
 import { StateSchema, ViewSchema, UI_CONTEXT, UI_FEATURES, type NativeView, type NativeControl } from './protocol.ts';
 
 export const ENTRY_TYPE = 'pinote-remote-v1';
@@ -40,6 +40,7 @@ export class PinoteSession {
   view?: NativeView;
   fullscreen = false;
   acceptingReview = false;
+  isCommand?: IsCommand;
   onChange = () => {};
   onCompleted?: (taskId: number, signal: AbortSignal) => Promise<void>;
   onFieldNotification?: (notice: NonNullable<NativeView['fieldNotifications']>[number]) => boolean;
@@ -205,12 +206,17 @@ export class PinoteSession {
       })();
     }, 75);
   }
+  /** The Start command did not run after all, so it no longer keeps text out of the task. */
+  dropStartCommand(): void {
+    if (this.saved?.state.startCommandId === undefined) return;
+    delete this.saved.state.startCommandId; this.persist(structuredClone(this.saved));
+  }
   context(signal?: AbortSignal): Promise<AgentContext> {
     return this.serial(async () => {
       const current = this.current();
       try {
         const peer = await this.connected(true);
-        const context = await peer.context(this.meta(), signal ? AbortSignal.any([this.signal, signal]) : this.signal);
+        const context = await peer.context(this.meta(), signal ? AbortSignal.any([this.signal, signal]) : this.signal, this.isCommand);
         if (!current() || this.peer !== peer) throw new PinoteFailure();
         return context;
       } catch (error) { if (current()) this.failed(error, false); throw new PinoteFailure(); }
