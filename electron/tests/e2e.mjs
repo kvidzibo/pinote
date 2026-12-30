@@ -340,7 +340,7 @@ try {
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
     assert.ok(await showOrigin.isChecked());
     await showOrigin.uncheck();
-    assert.equal(await shownRow.locator('.agent-status').count(),0);
+    assert.equal(await shownRow.locator('.agent-status:not(.run-state)').count(),0);
     await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
     await showOrigin.uncheck();
     await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
@@ -1255,7 +1255,9 @@ try {
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
     const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
-    const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','pin','actions'], when = {pin:'active'};
+    const defaultRow = primary => [primary,'task-tag','task-text','run-state','agent-status','more-lines','preview','pin','actions'], when = {pin:'active'};
+    // Only an in-progress row shows whose turn it is.
+    const idle = row => row.filter(id=>id!=='run-state'), idleRow = primary => idle(defaultRow(primary));
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start'),when},
       assigned:{order:current,hidden:[],row:defaultRow('start'),when},
@@ -1304,10 +1306,10 @@ try {
     },original);
     await page.reload(); await row.waitFor(); await resize(580);
     await openSettings();
-    assert.deepEqual(await rowOrder(),defaultRow('start'));
+    assert.deepEqual(await rowOrder(),idleRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),defaultRow('start').slice(1));
+    assert.deepEqual(await rowOrder(),idleRow('start').slice(1));
     assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
     assert.equal(await inRow('Unassign').count(),1);
     assert.equal(await inRow('Start').count(),0);
@@ -1316,7 +1318,7 @@ try {
     assert.deepEqual(await rowOrder(),defaultRow('done'));
     await tab('In progress').click(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','A chosen state keeps the focus');
-    assert.deepEqual(await rowOrder(),defaultRow('unmark'));
+    assert.deepEqual(await rowOrder(),idleRow('unmark'));
     await tab('Tasks').click();
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','Tasks chosen again keeps the state');
     await page.keyboard.press('End');
@@ -1377,7 +1379,7 @@ try {
       }});
     },{original});
     await page.reload(); await row.waitFor(); await openSettings();
-    assert.deepEqual(await rowOrder(),defaultRow('copy'));
+    assert.deepEqual(await rowOrder(),idleRow('copy'));
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),defaultRow('start'));
     await tab('Marked for deletion').click();
     assert.deepEqual(await menuOrder(),['unmark',...current]);
@@ -1391,7 +1393,7 @@ try {
     // The task ID is optional: it joins before the tag, shows in both list modes and gives way on narrow rows.
     assert.equal(await inRow('Task ID').isChecked(),false);
     await add('Task ID');
-    assert.deepEqual(await rowOrder(),['start','task-id',...defaultRow('start').slice(1)]);
+    assert.deepEqual(await rowOrder(),['start','task-id',...idleRow('start').slice(1)]);
     await page.screenshot({path:join(root,'task-id-settings.png')});
     await save();
     assert.equal(await action('task-id').textContent(),`#${first}`);
@@ -1405,7 +1407,7 @@ try {
     await action('task-id').waitFor();
     await openSettings(); await tab('Not started').click(); await remove('Task ID');
     await save(); assert.deepEqual(await load(),defaults); await openSettings(); await tab('Not started').click();
-    assert.deepEqual(await rowOrder(),defaultRow('start'));
+    assert.deepEqual(await rowOrder(),idleRow('start'));
     // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
     for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
     await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});
@@ -1451,7 +1453,7 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
-    assert.deepEqual(persisted.active,{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow,when});
+    assert.deepEqual({...persisted.active,row:idle(persisted.active.row)},{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow,when});
     assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
@@ -1548,7 +1550,7 @@ try {
     await closeSettings(page,true);
     assert.deepEqual((await load()).in_progress,defaults.in_progress);
     assert.deepEqual((await load()).marked,defaults.marked);
-    assert.deepEqual((await load()).active.row,customRow.filter(id=>id!=='actions'));
+    assert.deepEqual(idle((await load()).active.row),customRow.filter(id=>id!=='actions'));
     assert.deepEqual((await load()).assigned,defaults.assigned);
     await openSettings();
     for(const name of stateTabs) {
@@ -1558,7 +1560,7 @@ try {
     await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).uncheck();
     await tab('Marked for deletion').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).uncheck();
-    await tab('Not started').click(); assert.deepEqual(await rowOrder(),defaultRow('start')); await save();
+    await tab('Not started').click(); assert.deepEqual(await rowOrder(),idleRow('start')); await save();
     assert.deepEqual((await load()).in_progress.row,[...defaultRow('done'),'start']);
     const progressRow=page.locator(`[data-id="${progress}"]`);
     await checkRowDecoration(progressRow);
@@ -1604,11 +1606,11 @@ try {
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
     await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply to all states',exact:true}).click();
-    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),[...defaultRow('start').slice(1),'copy']);
+    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),[...idleRow('start').slice(1),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
-    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...defaultRow('unmark'),'copy']);
+    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...idleRow('unmark'),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
     await page.screenshot({path:join(root,'task-actions-applied.png')});
     await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
