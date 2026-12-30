@@ -685,7 +685,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   puts them directly above the other tasks (default) or at the top of the window,
   with the empty space below them. It changes nothing when the list fills the
   window or with **Editor at top**.
-- Right-click a row action (other than **Open task**): on an unstarted task it marks
+- Right-click **Start in Kitty…**, in the row or the task's actions, to choose
+  [launch options](#launch-options-for-one-task) before it starts.
+- Right-click any other row action (except **Open task**): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
@@ -1150,6 +1152,10 @@ start command, model and thinking level for that task alone. Each option you set
 wins over Default; the button is highlighted while there is one. A
 [preset](#composer-and-editor) copies its overrides here.
 
+To choose them and start in one step, right-click the task's **Start in Kitty…**
+button. They are saved when you click **Start in Kitty** (Ctrl+Enter); **Cancel**
+changes nothing.
+
 - **Use default**, the initial choice, follows Default and shows its current value.
 - **None** (command), **Pi default** (model) or **Model default** (thinking)
   ignores the corresponding default for this task, leaving the choice to Pi.
@@ -1215,7 +1221,7 @@ its usual **Undo**, then with **Undo completion**, **Link tasks…** and **Copy 
 each task of the next step in progress and starts it in its own Kitty tab; the completed
 row then leaves. It uses the Start in Kitty command, its tag limit, tab name and handoff setting, in the tag's folder.
 The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
-Right-click the button to set those options for every task it starts, and with
+Right-click the button to choose those options for every task and start them, and with
 **Also apply to later steps** for the tasks after them. **Differs** marks an option
 that is not the same in all of them; picking one replaces it in each.
 

@@ -598,6 +598,10 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .launch-panel .launch-row.chosen { background: #283a51; }
 .launch-panel .launch-row.chosen .launch-value { color: #d5e6ff; }
 .launch-panel .preset-heading ~ .launch-row.chosen { background: #1f252f; border-color: #4b5563; }
+.launch-panel p.launch-task { flex-shrink: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #dbe4f0; }
+.launch-task span { margin-right: 8px; color: #b6bfce; }
+button.launch-start.labelled.primary { background: #34445c; border-color: #7096c9; }
+button.launch-start.labelled.primary:hover { background: #354c6b; border-color: #89b4fa; }
 .launch-panel input.switch:checked { background: #a6e3a1; }
 .launch-panel .launch-row:hover, .preset-title button:hover, .preset-heading button:hover { background: #354c6b; }
 .launch-panel .setting-toggle { align-items: center; justify-content: space-between; border-top: 1px solid #414b5b; padding-top: 9px; margin: 2px 0; }

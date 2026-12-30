@@ -604,7 +604,17 @@ try {
   await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
   await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
   await page.keyboard.press('Escape'); await taskEditor.waitFor({state:'detached'});
-  await selectTaskAction(page,task.id,'Start in Kitty…');
+  // A right-click on Start in Kitty holds picks until its dialog starts the task.
+  const startWithOptions = async () => {
+    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
+    await rowBar.getByRole('button',{name:'Start in Kitty…',exact:true}).click({button:'right'}); await ownDialog.waitFor();
+  };
+  await startWithOptions(); await pickOwn('Launch thinking','off');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','off']);
+  await shot('task-start-options'); await ownDialog.getByRole('button',{name:'Cancel',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
+  assert.equal(await launches(),0,'Cancel starts nothing');
+  await startWithOptions(); assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high'],'Cancel drops the picks');
+  await page.keyboard.press('Control+Enter'); await ownDialog.waitFor({state:'detached'});
   await until(async()=>await launches()===1,'The task starts with its own thinking level');
   const ownLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(ownLaunch.slice(-4),[':--model',':example/org/astra',':--thinking',':high']);
