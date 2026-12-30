@@ -31,6 +31,17 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 #checklist.mixed .pinned { max-height: 50%; }
 /* Spare height goes above the first task, so both lists stay next to the new-task field. */
 #app:not(.composer-top) #ordinary { align-content: safe end; }
+/* Tasks pinned to the top. The spare height goes above them too, unless they sit at the top of the window. */
+#kept { flex: 0 1 auto; border-bottom: 1px solid #4b5563; }
+#kept:empty { display: none; }
+#kept:has(~ #ordinary > *) { max-height: 45%; }
+/* With tasks in progress too, neither group may crowd out the others. */
+#kept:has(~ #ordinary > *):has(~ #pinned:not([hidden])), #kept:not(:empty):has(~ #ordinary > *) ~ #pinned { max-height: 40%; }
+#kept:has(~ #ordinary > *):has(.acting) { max-height: 75%; }
+#kept > .task-row:last-child::after { display: none; }
+#app:not(.composer-top, .pins-top) #kept { margin-top: auto; }
+/* The other tasks still give way first when the window is too short. */
+#app:not(.composer-top, .pins-top) #kept:not(:empty) + #ordinary { flex: 0 9999 auto; }
 .composer-top .pinned { border-top: 0; border-bottom: 1px solid #4b5563; }
 .task-row { position: relative; display: flex; align-items: center; min-height: 33px; gap: 2px; border: 1px solid transparent; border-radius: 4px; overflow: hidden; }
 .task-row::after { content: ''; position: absolute; left: var(--separator-left); right: var(--separator-right); bottom: 0; height: 1px; background: rgb(89 101 119 / 38%); pointer-events: none; }
@@ -274,6 +285,10 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) img { content: url(icons/task-started-symbolic.svg); }
 .task-row.marked { background: #4a2e35; }
 .task-row.marked .checkbox { background: #733341; }
+/* The pin of a pinned task shows what a click does while it is pointed at or focused. */
+.task-row .checkbox[data-row-element="pin"] { background: transparent; }
+.task-row .checkbox[data-row-element="pin"]:is(:hover, :focus-visible) { background: #374151; }
+.task-row:not(.layout-preview) .pinned-check:is(:hover, :focus-visible) img { content: url(icons/lucide-pin-off.svg); }
 .task-title { min-width: 12px; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.6; user-select: text; cursor: text; }
 .badge { display: inline-flex; align-items: center; gap: 3px; color: #b6bfce; font-size: 11px; white-space: nowrap; max-width: 24%; min-width: 0; flex-shrink: 1; }
 .badge img { width: 14px; height: 14px; flex-shrink: 0; }

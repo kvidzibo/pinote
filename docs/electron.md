@@ -588,7 +588,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
-  **Later or reminder…**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
+  **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
   **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and **Remove to archive** in red. The
   hovered or focused action is named below. **Start** and **Preview** are left out
@@ -604,13 +604,22 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   its own history and no reminders or Pi sessions. Older action menus get
   **Duplicate task** after **Copy note**. If you use an external backend,
   duplication requires Pinote 0.42.0+.
+- **Pin to top** keeps a task above all others, started or not, with a pin in its
+  row; click the pin, or choose **Unpin from top**, to release it. With many tasks,
+  the pinned ones scroll on their own. Pinning a [linked task](#task-chains) pins its whole
+  chain. The tag filter and Find still apply. Electron saves pins in
+  `electron/state.json`, not in the task, and forgets them once the task is
+  completed, archived or scheduled. **Settings → Window → Pinned tasks → Position**
+  puts them directly above the other tasks (default) or at the top of the window,
+  with the empty space below them. It changes nothing when the list fills the
+  window or with **Editor at top**.
 - Right-click a row action (other than Preview): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
   after a state change. Completed, archived and filtered-out tasks still
-  disappear, the first two after their [Undo](#controls) row. Changing the filter
-  or search restores the usual order.
+  disappear, the first two after their [Undo](#controls) row. Pinning a task, or
+  changing the filter or search, restores the usual order.
 - **Settings → Actions** configures the row and the action menu separately
   for **Not started**, **Assigned to manager**, **In progress** and
   **Marked for deletion** tasks. The **Assigned to manager** layout starts
@@ -645,12 +654,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
-    **Actions**.
+    **Actions**, the pin of a pinned task last.
   - Actions with an active state also offer **Always**, **If active** or
     **If not active** while **Row** is checked. **Launch options** is active when
     the task has its own options, **Preview** when it has an unread agent
     update, **Later or reminder** when it has a reminder, **Link tasks** when
-    it is linked, and a background custom action while its command runs.
+    it is linked, **Pin to top** when it is pinned (its default), and a background custom action while its command runs.
     The preview always shows these icons, and the menu is not affected.
   - **Apply to all states…** copies the selected state to
     the others. Each keeps its own first button where the selected state

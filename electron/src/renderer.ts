@@ -15,7 +15,7 @@ import { findFolded, folded } from './search-text';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
@@ -23,7 +23,7 @@ import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
+const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; draftVersion++; fitWindow(); saveSoon();
@@ -87,14 +87,15 @@ let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
 let editEpoch = 0, readEpoch = 0; // readEpoch: the edit epoch of the last snapshot shown.
-// Top: editor and toolbar, in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
+// Top: editor and toolbar, pinned and in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
 function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
-  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
+  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
   restoreScroll();
 }
+function placePins({ pinPlace }: Pick<WindowSettings, 'pinPlace'>): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); }
 function restoreScroll(): void {
   ordinary.scrollTop = state.scroll?.ordinary ?? 0;
   pinned.scrollTop = state.scroll?.pinned ?? 0;
@@ -134,7 +135,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -364,6 +365,7 @@ function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
   return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
+const isPinned = (task: Task) => state.pins?.[task.id] === task.created_at;
 function checklistTagCounts() {
   const counts = new Map<string, { count: number; progress: number }>();
   for (const task of active?.notes ?? []) {
@@ -422,13 +424,14 @@ function filterName(): string {
   const tags = state.filters === null ? '' : except.length ? names(except) : names(state.filters) || 'In progress only';
   return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
 }
-/** Draws a changed filter or search in the usual order, even while the pointer holds the rows in place. */
-function refilter(): void {
+/** Draws the usual order, even while the pointer holds the rows in place. */
+function settleTasks(): void {
   const held = pointerInside;
   pointerInside = false;
   try { renderTasks(); } finally { pointerInside = held; }
-  renderToolbar();
 }
+/** Draws a changed filter or search. */
+function refilter(): void { settleTasks(); renderToolbar(); }
 /** Shows the tasks with these tags; null shows all. */
 function filterTags(tags: string[] | null): void {
   state.filters = allTags(tags) ? null : tags;
@@ -723,7 +726,7 @@ const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => sta
   } });
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
-{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); ordinary.before(filterBar); }
+{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); }
 async function toggleChecklist(): Promise<void> {
   const next = !collapsed; if (next) closeFind(false);
   // Set before main answers: a fit sent meanwhile must already use the new state's height.
@@ -1516,30 +1519,34 @@ function configureWindow(modal: Pane): void {
   const size = group('Starting size', 'Size', 'window-size', [['Width', 'width', 280], ['Height', 'height', 120]],
     ['Kept on screen. Positions are desktop coordinates. Your window manager may still tile or move the window.']);
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
-  for (const input of views.inputs) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
+  for (const input of [...views.inputs, ...places.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
+  placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
   modal.panel.append(settingSection('At startup', position.row, size.row),
-    settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
+    settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')),
+    settingSection('Pinned tasks', settingRow('Position', places.box, placeHint)));
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const off = !settings || saving && !autosave() || readonly;
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
-    for (const input of views.inputs) input.disabled = off;
+    for (const input of [...views.inputs, ...places.inputs]) input.disabled = off;
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = off || saving || !!problem;
     modal.busy(saving);
-    modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView));
+    modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace));
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
-    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; }
+    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; }
     update();
   };
   // After an autosave the inputs are kept: they hold what was saved, or newer edits.
-  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; if (keep) update(); else fill(); },
+  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; placePins(loaded); if (keep) update(); else fill(); },
     error => { failure = `Could not load window settings: ${ipcMessage(error)}`; update(); });
   const save = button('save', 'Save window settings', async () => {
     if (!settings || saving || stopped() || !position.valid() || !size.valid()) return;
@@ -1549,7 +1556,7 @@ function configureWindow(modal: Pane): void {
     const fixedPosition = position.value(), fixedSize = size.value();
     if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
     if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-    try { await api.saveWindowSettings(startup, views.chosen()!); await load(quiet || autosave()); }
+    try { await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!); await load(quiet || autosave()); }
     catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
@@ -1903,8 +1910,9 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
-      const b = button(id === 'preview' && unread(task) ? 'unread' : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
-      b.classList.add('row-action'); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
+      const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
+      const b = button(id === 'preview' && unread(task) ? 'unread' : pinnedCheck ? pinnedIcon : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
+      b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
       if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
         if (!mark) b.classList.add(isProgress(task) ? 'in-progress-check' : 'empty-check');
@@ -1977,11 +1985,14 @@ function fitTaskRows(): void {
         remaining -= width;
       }
     }
-    for (const action of actions.reverse()) {
-      if (content.scrollWidth <= content.clientWidth) break;
+    const hideAction = (action: HTMLElement) => {
+      if (content.scrollWidth <= content.clientWidth) return;
       action.hidden = true;
       if (overflow) overflow.hidden = false;
-    }
+    };
+    // The pin of a pinned task tells it apart, so it goes last.
+    const pin = actions.find(action => action.classList.contains('pinned-check'));
+    for (const action of actions.reverse()) if (action !== pin) hideAction(action);
     // Many icon-only fields can still crowd out the title and menu after every action moved.
     for (const label of labels.reverse()) {
       if (content.scrollWidth <= content.clientWidth) break;
@@ -1991,6 +2002,7 @@ function fitTaskRows(): void {
     if (characterCount && content.scrollWidth > content.clientWidth) characterCount.hidden = true;
     if (taskId && content.scrollWidth > content.clientWidth) taskId.hidden = true;
     if (command && content.scrollWidth > content.clientWidth) command.hidden = true;
+    if (pin) hideAction(pin);
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
@@ -2818,7 +2830,7 @@ function renderTasks(): void {
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -2832,13 +2844,13 @@ function renderTasks(): void {
   // Capture placement before replacing row content; state and controls still update.
   const placement = new Map<number, { parent: HTMLElement; index: number }>();
   const chainPlacement = new Map<number, { parent: HTMLElement; index: number }>();
-  if (pointerInside) for (const parent of [ordinary, pinned]) {
+  if (pointerInside) for (const parent of [kept, ordinary, pinned]) {
     Array.from(parent.children).forEach((row, index) => {
       if (row instanceof HTMLElement && row.dataset.chain) chainPlacement.set(Number(row.dataset.chain), { parent, index });
       if (row instanceof HTMLElement && row.dataset.id) placement.set(Number(row.dataset.id), { parent, index });
     });
   }
-  const ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
+  const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
@@ -2850,8 +2862,9 @@ function renderTasks(): void {
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
-    const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
-    if (parent === ordinary) ordinaryRows.push(row);
+    const parent = placement.get(task.id)?.parent ?? (isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
+    if (parent === kept) keptRows.push(row);
+    else if (parent === ordinary) ordinaryRows.push(row);
     else if (task.agent_status) managedRows.push(row);
     else manualRows.push(row);
   }
@@ -2864,7 +2877,7 @@ function renderTasks(): void {
     current: new Set(chain.steps[currentStep(chain)].map(task => task.id)),
   }));
   // Tasks of a chain stay together, where its first one is.
-  for (const rows of [ordinaryRows, progressRows]) for (const { ids } of chains) {
+  for (const rows of [keptRows, ordinaryRows, progressRows]) for (const { ids } of chains) {
     const own = rows.filter(row => ids.has(Number(row.dataset.id))), at = rows.indexOf(own[0]);
     if (own.length < 2) continue;
     const others = rows.filter(row => !own.includes(row)); rows.splice(0, rows.length, ...others.slice(0, at), ...own, ...others.slice(at));
@@ -2884,20 +2897,20 @@ function renderTasks(): void {
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
-  if (pointerInside) for (const rows of [ordinaryRows, progressRows]) {
+  if (pointerInside) for (const rows of [keptRows, ordinaryRows, progressRows]) {
     rows.sort((a, b) => (placement.get(Number(a.dataset.id))?.index ?? Infinity) - (placement.get(Number(b.dataset.id))?.index ?? Infinity));
   }
   const lines = new Set<number>();
-  const bottomUp = (state.composerAtTop ? [...progressRows, ...ordinaryRows] : [...ordinaryRows, ...progressRows]).reverse();
+  const bottomUp = [...keptRows, ...state.composerAtTop ? [...progressRows, ...ordinaryRows] : [...ordinaryRows, ...progressRows]].reverse();
   for (const { chain, ids, current } of chains) {
     const last = bottomUp.find(row => current.has(Number(row.dataset.id))) ?? bottomUp.find(row => ids.has(Number(row.dataset.id)));
     if (!last) continue;
-    const list = ordinaryRows.includes(last) ? ordinaryRows : progressRows, line = chainLine(chain);
+    const list = [keptRows, ordinaryRows, progressRows].find(rows => rows.includes(last))!, line = chainLine(chain);
     line.classList.toggle('progress', last.classList.contains('progress'));
     list.splice(list.indexOf(last) + 1, 0, line); lines.add(chain.id);
   }
   for (const [id, { node }] of chainLines) if (!lines.has(id)) { node.remove(); chainLines.delete(id); }
-  reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
+  reconcile(kept, keptRows); reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
   if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
@@ -2906,7 +2919,7 @@ function renderTasks(): void {
     if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
     ordinary.append(empty);
   }
-  checklist.classList.toggle('mixed', ordinaryRows.length > 0);
+  checklist.classList.toggle('mixed', keptRows.length + ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
   if (!bulkBar.hidden) {
     for (const id of selectedTasks) if (!wanted.has(id)) selectedTasks.delete(id);
@@ -3116,7 +3129,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
-  schedule: { icon: 'schedule', label: 'Later or reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
+  schedule: { icon: 'schedule', label: 'Later or reminder…' }, pin: { icon: { src: customIconUrl('pin') }, label: 'Pin to top' }, tag: { icon: 'tag', label: 'Change tag…' },
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
@@ -3129,7 +3142,9 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
+const pinnedIcon: IconSource = { src: 'icons/pin-filled.svg' };
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
+  if (id === 'pin' && isPinned(task)) return { id, icon: { src: 'icons/lucide-pin-off.svg' }, label: 'Unpin from top' };
   if (id === 'done' && task.agent_status) return { id: 'force_done', icon: 'force_done', label: 'Force complete' };
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
@@ -3146,6 +3161,7 @@ function activeMeaning(id: TaskActionId): string | undefined {
   if (id === 'launch') return 'the task has its own launch options';
   if (id === 'preview') return 'the task has an unread agent update';
   if (id === 'schedule') return 'the task has a reminder';
+  if (id === 'pin') return 'the task is pinned to the top';
   if (id === 'link') return 'the task is linked to others';
   return customAction(id)?.mode === 'background' ? 'its command is running' : undefined;
 }
@@ -3153,6 +3169,7 @@ function actionActive(task: Task, id: TaskActionId): boolean {
   if (id === 'launch') return !!Object.keys(taskLaunch(task)).length;
   if (id === 'preview') return unread(task);
   if (id === 'schedule') return !!(task.reminder_due_at ?? task.remind_at);
+  if (id === 'pin') return isPinned(task);
   if (id === 'link') return !!chainOf(task.id);
   return runningActions.has(`${id}:${task.id}`);
 }
@@ -3859,6 +3876,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
+    case 'pin': if (!actionBlocked(task, action)) togglePin(task); break;
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
@@ -4431,6 +4449,27 @@ function recoverDrafts(): void {
     if (!Object.keys(state.edits).length) list.append(el('p', 'No private edit drafts.'));
   };
   draw();
+}
+/** Pins a task to the top, or unpins it, with every task of its chain. */
+function togglePin(task: Task): void {
+  const restoreFocus = holdRowFocus(task.id), pin = !isPinned(task), ids = new Set(chainOf(task.id)?.steps.flat().map(step => step.id) ?? [task.id]);
+  const pins = { ...state.pins };
+  // Unpinning also forgets a completed step, which would pin its chain again.
+  for (const id of ids) delete pins[id];
+  if (pin) for (const { id, created_at } of active!.notes) if (ids.has(id)) pins[id] = created_at;
+  state.pins = pins; saveSoon();
+  settleTasks(); restoreFocus();
+}
+/** A task linked to a pinned one is pinned too. Tasks that left the active list are forgotten, unless they can still be undone. */
+function syncPins(): void {
+  if (!state.pins) return;
+  const old = state.pins, pinnedChains = (active!.chains ?? []).filter(chain => chain.steps.some(step => step.some(task => old[task.id])));
+  const linked = new Set(pinnedChains.flatMap(chain => chain.steps.flat().map(task => task.id)));
+  const pins = Object.fromEntries(active!.notes.filter(task => isPinned(task) || linked.has(task.id)).map(task => [task.id, task.created_at]));
+  for (const id of [...undoable.keys(), ...busyTasks]) if (old[id]) pins[id] ??= old[id];
+  if (JSON.stringify(pins) === JSON.stringify(old)) return;
+  if (Object.keys(pins).length) state.pins = pins; else delete state.pins;
+  saveSoon();
 }
 async function setLater(tasks: Task[], hide: boolean): Promise<boolean> {
   if (readonly || closing || !active || !tasks.length || tasks.some(t => busyTasks.has(t.id))) return false;
@@ -6201,6 +6240,7 @@ async function poll(): Promise<void> {
         if (!kept.has(Number(key)) && !busyTasks.has(Number(key))) { delete state.later[key]; saveSoon(); }
       }
     }
+    syncPins();
     for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
@@ -6362,6 +6402,7 @@ async function init(): Promise<void> {
   // Without a saved warning, the notice already says why the drafts could not be loaded.
   if (state.warning) recoveryWarning(state.warning); else showLock();
   fitWindow(); renderToolbar();
+  void api.windowSettings().then(placePins, () => undefined);
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
   // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.
