@@ -478,23 +478,29 @@ test('a watcher result alone starts no CLI process, while task changes and due r
     await writeFile(calls, ''); await run();
     return (await readFile(calls, 'utf8')).split('\n').filter(Boolean).length;
   };
-  await view();
-  changes = 0;
-  await writeFile(peer.automation!.changes, `${Date.now()}\n`, { mode: 0o600 });
-  for (const deadline = Date.now() + 10_000; !changes;) {
-    assert.ok(Date.now() < deadline, 'A watcher result must still refresh the session');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  const watcherResult = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2500)); // Earlier task changes were noticed.
+    await view();
+    changes = 0;
+    await writeFile(peer.automation!.changes, `${Date.now()}\n`, { mode: 0o600 });
+    for (const deadline = Date.now() + 10_000; !changes;) {
+      assert.ok(Date.now() < deadline, 'A watcher result must still refresh the session');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  await watcherResult();
   assert.equal(await started(view), 0);
+  assert.notEqual(await started(view), 0, 'A refresh without a reported change reads tasks again');
+  await watcherResult();
   await cli('edit', String(task.id), 'Edited task');
   assert.match(await view(), /Edited task/);
   // The reminder comes due without a database change.
-  const due = Date.now() + 5000;
+  const due = Date.now() + 10_000;
   const db = new DatabaseSync(database);
   db.prepare("UPDATE notes SET state='scheduled',remind_at=? WHERE id=?").run(new Date(due).toISOString().replace('Z', '000+00:00'), later.id);
   db.close();
   assert.doesNotMatch(await view(), /Scheduled task/);
-  assert.equal(await started(view), 0);
+  await watcherResult();
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, due - Date.now()) + 50));
   assert.match(await view(), /Scheduled task/);
 });
