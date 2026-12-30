@@ -984,16 +984,25 @@ the forecast at the reset. Yellow means close to the limit, red with `!` that it
 with a bar that it is reached. A dashed outline means there is no current reading, or that Claude was used after
 the last one.
 
-**Settings → Window → Claude 5h limit** shows use, pace and forecast of the 5-hour limit at the top of the window:
-always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with a filter) leave it out.
+**Settings → Window → Claude 5h limit** shows the 5-hour limit at the top of the window: always, when red (default)
+or never. Collapsed windows and those under 160 pixels high (190 with a filter) leave it out. **5h limit shows**
+sets what follows the used share:
+
+- **Pace**, **Safe pace**, **Forecast and reset**, **Active agents** and **Models**: all on by default. Models, then
+  agents, are left out where they do not fit; the tooltip has them all.
+- **Models named**: 1 to 5 of the most used models, 2 by default.
+- **Minutes counted**: how far back the 5h pace, active agents and models count, here and on the Claude usage page.
+  5 to 300, 30 by default. Another value needs backend 0.110.0+ if you use an external one, as do the models.
+
+They are saved as `limitContent` in `window.json` in Electron's data directory.
 
 Click the gauge, the 5-hour limit at the top of the window, or **Menu → Claude usage**, for the details:
 
 - **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
-  The forecast continues the pace of the last 30 minutes (5h) or 24 hours (7d). Its range also covers slower and
+  The forecast continues the pace of the last 30 minutes (5h, see **Minutes counted**) or 24 hours (7d). Its range also covers slower and
   faster paces in the same window.
-- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the last
-  30 minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
+- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the
+  counted minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
 - **This week**, **Models**, **Tags** and **Busiest hours** cover the current week or the last seven days.
 
 Limits come from the readings pi-review saves in `review-usage-5h.json` and `review-usage-7d.json` in Pi's agent
