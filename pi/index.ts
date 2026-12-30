@@ -30,6 +30,8 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 type ChildRun = { id: string; session: string; from: number; task?: number; open?: boolean };
 const childRunsKey = Symbol.for('pinote.child-runs.v1');
 const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= new Map());
+const waitingStopsKey = Symbol.for('pinote.waiting-stops.v1');
+const waitingStops: Map<string, Map<number, string>> = ((globalThis as any)[waitingStopsKey] ??= new Map());
 
 // Pi can reuse the loaded factory across sessions. Snapshot the release with the
 // code that generates the instructions and handles the session socket, not at session_start.
@@ -257,6 +259,26 @@ export default function pinote(pi: ExtensionAPI): void {
     return command !== undefined && pi.getCommands().some(item => item.name === command && item.source !== 'extension') ? { command, args: args.trim() } : undefined;
   };
   const recordCommand = (use: CommandUse) => writeLocal(() => LocalStore.recordCommand(database(), use));
+  /** Tell the desktop's judge which runs ended with their agent stopped. By task, those that a background job can still wake:
+   * they wait until none is left. The recorded time of a run does not include that. */
+  let waiting = new Map<number, string>(), stopTimer: ReturnType<typeof setInterval> | undefined;
+  const finishStops = () => {
+    clearInterval(stopTimer);
+    if (!waiting.size) return;
+    for (const [task, id] of waiting) writeLocal(() => LocalStore.recordStop(database(), task, id));
+    waiting = new Map();
+    session?.recheckPRs(); // The job may have pushed.
+  };
+  const awaitStops = (ctx: ExtensionContext) => {
+    clearInterval(stopTimer);
+    if (waiting.size) stopTimer = setInterval(() => { if (ctx.isIdle() && !ctx.hasPendingMessages?.() && !backgroundWork(pi)) finishStops(); }, 500).unref();
+  };
+  const trackStop = (ctx: ExtensionContext, { id, task }: OrdinaryRun) => {
+    if (!backgroundWork(pi)) { writeLocal(() => LocalStore.recordStop(database(), task, id)); return; }
+    waiting.set(task, id);
+    writeLocal(() => { if (waiting.get(task) === id) LocalStore.recordStop(database(), task, id, true); });
+    awaitStops(ctx);
+  };
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;
     const state = session?.view?.state;
@@ -271,19 +293,10 @@ export default function pinote(pi: ExtensionAPI): void {
       writeRun(run); run = undefined;
     }
     if (task === undefined || !file) return;
+    // This run says more than an earlier one that still waits.
+    if (waiting.delete(task)) writeLocal(() => LocalStore.dropStop(database(), task));
     run = { id: randomUUID(), task, file, started: Date.now(), finished: null, usd: null, entries: ctx.sessionManager.getEntries().length };
     writeRun(run);
-  };
-  /** Tell the desktop's judge that a run's agent stopped, once nothing it started can wake it. The run's recorded time does not include the wait. */
-  let stopping: ReturnType<typeof setInterval> | undefined;
-  const trackStop = (ctx: ExtensionContext, { id, task }: OrdinaryRun) => {
-    clearInterval(stopping);
-    stopping = setInterval(() => {
-      if (!ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork(pi)) return;
-      clearInterval(stopping);
-      writeLocal(() => LocalStore.recordStop(database(), task, id));
-      session?.recheckPRs(); // The job may have pushed.
-    }, 500).unref();
   };
   /** Refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
@@ -343,6 +356,8 @@ export default function pinote(pi: ExtensionAPI): void {
         const piSession = ctx.sessionManager.getSessionId();
         children = childRuns.get(piSession); childRuns.delete(piSession);
         awaitChildren(ctx);
+        waiting = waitingStops.get(piSession) ?? waiting; waitingStops.delete(piSession);
+        awaitStops(ctx);
       }
       if (reason === 'reload' && !request && !manager) local.restore(database(), session, ctx);
       session.onFieldNotification = (notice) => {
@@ -589,7 +604,9 @@ export default function pinote(pi: ExtensionAPI): void {
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event, ctx) => {
-    clearInterval(stopping);
+    // Pi Job and Pi Delegate go on after /reload. Otherwise nothing can wake this session's agent any more.
+    if (event.reason === 'reload') { clearInterval(stopTimer); waitingStops.set(ctx.sessionManager.getSessionId(), waiting); waiting = new Map(); }
+    else finishStops();
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
     if (running) { running = false; trackTurn(ctx); }
     trackRun(ctx); awaitChildren(ctx, 0);
@@ -614,7 +631,7 @@ export default function pinote(pi: ExtensionAPI): void {
     await ui?.release(); await stopped;
   });
   pi.on('agent_start', (_event, ctx) => {
-    turnStarted = true; watcherDispatchPending = false; clearInterval(stopping);
+    turnStarted = true; watcherDispatchPending = false;
     if (!running) alerts.begin();
     if (opened) trackTask(ctx, opened, true);
     if (!running) trackChildren(ctx, true); // Retries and queued follow-ups continue the run.

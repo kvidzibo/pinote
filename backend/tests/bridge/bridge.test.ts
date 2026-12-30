@@ -509,9 +509,11 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.equal((await shown()).reason, `Checks failed on ${url}.`);
   // Two sessions on one task: the one that ends last is judged, in the task's current revision.
   run('three', 5000, null); run('four', 5500); assert.equal((await shown()).outdated, true);
-  LocalStore.recordStop(paths.database, id, 'four'); assert.deepEqual(LocalStore.stops(paths.database), []);
+  LocalStore.recordStop(paths.database, id, 'four'); assert.deepEqual(LocalStore.stops(paths.database, [id]), []);
   run('three', 5000, 9000); LocalStore.recordStop(paths.database, id, 'three');
-  assert.deepEqual(LocalStore.stops(paths.database).map(stop => stop.run), ['three']);
+  const stops = () => LocalStore.stops(paths.database, [id]).map(stop => stop.run); assert.deepEqual(stops(), ['three']);
+  run('five', 5000, 6000); LocalStore.recordStop(paths.database, id, 'five', true); assert.deepEqual(stops(), [], 'A job of the other session still runs');
+  LocalStore.recordStop(paths.database, id, 'five'); assert.deepEqual(stops(), ['three']);
   revision = 'older'; assert.deepEqual(await judge('three'), { changed: false });
 });
 

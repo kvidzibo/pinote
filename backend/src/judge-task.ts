@@ -10,8 +10,8 @@ import { judge, type Work } from './judge.ts';
 import { cancellationSignal } from './runtime.ts';
 import { NoteError, Store } from './store.ts';
 
-/** A linked pull request whose checks have finished. */
-export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks: 'passed' | 'none' | 'failed' | 'conflict'; head?: string }
+/** A linked pull request. Checks can be pending only beside one with a problem. */
+export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks: 'passed' | 'none' | 'failed' | 'conflict' | 'pending'; head?: string }
 export interface JudgeRequest { id: number; revision: string; run: string; model: string; launchThinking?: string; prs: JudgedPR[] }
 /** Nothing is saved when the task changed or its agent went on meanwhile, or with a `failure`, whose text is safe to log. */
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; model?: string | null; thinking?: string | null; usd?: number | null; failure?: string; retryAt?: number };
@@ -33,10 +33,14 @@ async function merged(path: string, heads: string[]): Promise<boolean | undefine
   try {
     const git = await gitIn(path);
     if (await git('status', '--porcelain', '--ignore-submodules=all')) return false;
-    const branches = await git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master');
-    // A squash merge leaves the commits outside the default branch.
-    for (const target of [...heads, ...branches.split('\n').filter(Boolean)]) if (await git('merge-base', '--is-ancestor', 'HEAD', target).then(() => true, () => false)) return true;
-    return false;
+    const inside = async (targets: string[]) => {
+      for (const target of targets) if (await git('merge-base', '--is-ancestor', 'HEAD', target).then(() => true, () => false)) return true;
+      return false;
+    };
+    if (await inside(heads)) return true; // A squash merge leaves the commits outside the default branch.
+    const refs = (await git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin', 'refs/heads')).split('\n'), copies = (name: string) => [`refs/remotes/origin/${name}`, `refs/heads/${name}`].filter(ref => refs.includes(ref));
+    const main = await git('symbolic-ref', 'refs/remotes/origin/HEAD').then(ref => ref.replace('refs/remotes/origin/', ''), () => ['main', 'master'].find(name => copies(name).length));
+    return main === undefined ? undefined : await inside(copies(main));
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
 async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promise<Work['worktrees']> {
@@ -47,7 +51,7 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
 }
 
 export async function judgeTask(database: string, { id, revision, run, model, launchThinking, prs }: JudgeRequest): Promise<JudgeResult> {
-  if (!LocalStore.stops(database).some(stop => stop.task === id && stop.run === run)) return { changed: false };
+  if (!LocalStore.stops(database, [id]).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = () => {
     const store = new Store(database, { timeout: 1, readOnly: true });
@@ -60,6 +64,7 @@ export async function judgeTask(database: string, { id, revision, run, model, la
   const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read() && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   const problems = prs.flatMap(({ url, checks }) => checks === 'failed' ? [`Checks failed on ${url}.`] : checks === 'conflict' ? [`${url} has merge conflicts.`] : []);
   if (problems.length) return save({ verdict: 'send_back', reason: problems.join(' ').slice(0, 1000), model: null, thinking: null, usd: null });
+  if (prs.some(({ checks }) => checks === 'pending')) return { changed: false };
   try {
     const { runs } = LocalStore.settledRuns(database, id);
     const work: Work = { pull_requests: prs.map(({ url, state, checks }) => ({ url, state, checks: checks as 'passed' | 'none' })), worktrees: await worktrees(note.agent_notes.Worktrees, prs) };

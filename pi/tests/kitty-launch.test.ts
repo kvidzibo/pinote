@@ -250,7 +250,7 @@ test('a stop is recorded once no background job can wake the agent, unless the r
   const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
   const task = cli('agent', 'create', '--text=Judged', '--tag=Project');
   const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
-  const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), stops = () => LocalStore.stops(database).map(stop => stop.task);
+  const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), stops = () => LocalStore.stops(database, [task.id]).map(stop => stop.task);
   let busy = true;
   client.events.on('delegate:query-busy', (query: any) => query.reply(busy));
   t.mock.timers.enable({ apis: ['setInterval'] });
@@ -261,6 +261,11 @@ test('a stop is recorded once no background job can wake the agent, unless the r
   assert.equal(LocalStore.taskRuns(database)[task.id].finished, finished, 'Agent time leaves out the wait');
   await fire('agent_start'); await fire('agent_settled', { aborted: true });
   t.mock.timers.tick(500); assert.deepEqual(stops(), []);
+  await fire('agent_start'); await fire('agent_settled'); assert.deepEqual(stops(), [task.id], 'At once without a job');
+  busy = true; await fire('agent_start'); await fire('agent_settled'); assert.deepEqual(stops(), []);
+  await fire('session_shutdown', { reason: 'reload' }); await fire('session_start', { reason: 'reload' });
+  t.mock.timers.tick(500); assert.deepEqual(stops(), [], 'The job survives a reload');
+  await fire('session_shutdown', { reason: 'quit' }); assert.deepEqual(stops(), [task.id], 'Nothing can wake a closed session');
 });
 
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {

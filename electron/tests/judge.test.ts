@@ -14,7 +14,8 @@ test('pull requests are ready once every check finished after the stop, or one i
   assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed', 1)], 10),
     [['open', 'passed'], ['open', 'none'], ['merged', 'passed'], ['closed', 'passed']].map(([state, checks]) => ({ url, state, checks, head })));
   for (const waiting of [pr('passing', 5), pr('failed', 5), pr('pending'), pr('error'), pr(undefined)]) assert.equal(typeof finishedPRs([pr('passing'), waiting], 10), 'string');
-  assert.deepEqual(finishedPRs([pr('pending'), pr('conflict')], 10), [{ url, state: 'open', checks: 'conflict', head }]);
+  assert.deepEqual(finishedPRs([pr('pending'), pr('conflict')], 10), ['pending', 'conflict'].map(checks => ({ url, state: 'open', checks, head })));
+  assert.equal(typeof finishedPRs([pr('passing', 5), pr('conflict')], 10), 'string', 'Its commit is not known yet');
 });
 
 test('tasks for an answer are told by a line, not by a mention', () => {
@@ -45,6 +46,7 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   assert.equal(await count(), 1); assert.equal(await count(), 0);
   now += 60_000; assert.equal(await count(), 1); now += 300_000; assert.equal(await count(), 1);
   now += 3_600_000; assert.equal(await count(), 0, 'Three tries'); assert.match(lines.at(-1)!, /Giving up/);
+  linked = [pr('conflict', now)]; assert.equal(await count(), 1, 'Bad checks need no model'); linked = [];
 
   assert.ok(LocalStore.recordVerdict(database, 1, 'run1', { verdict: 'finished', reason: 'Done.', model: null, thinking: null, usd: null, commits: { [url]: head } }));
   on = false; linked = [pr('passing', now)]; await tick(); assert.equal(LocalStore.verdicts(database)[1].outdated, false);
