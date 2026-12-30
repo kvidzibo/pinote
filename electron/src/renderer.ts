@@ -126,6 +126,17 @@ for (const list of [ordinary, pinned]) list.addEventListener('scroll', () => {
 });
 const busyTasks = new Set<number>();
 let pointerInside = false;
+/** Tasks added with Start in Kitty: they show with the started ones until that start has ended. */
+const starting = new Set<number>();
+/** The task leaving its held place in this draw, because its start failed. */
+let released: number | undefined;
+/** From here the task shows where its state puts it, even while the pointer holds the rows in place. */
+function endStart(id: number): void {
+  if (!starting.delete(id)) return;
+  const task = active?.notes.find(task => task.id === id);
+  if (task && !isProgress(task)) released = scrollToId = id;
+  try { renderTasks(); } finally { released = undefined; }
+}
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
   reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', more: 'more',
@@ -579,16 +590,21 @@ function rememberCommands(before: string, after: string): void {
   const names = addedCommands(before, after);
   if (names.length) void api.rememberPrompts(names).catch(() => {});
 }
+/** The lost image the user has been told about. */
+let toldLostImage = 0;
 /** Adds the draft as a task, one per picked tag; `start` then runs Start in Kitty on each. */
 async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
-  const restored = restoredDrafts;
+  const restored = restoredDrafts, told = toldLostImage;
   await composerEditor.imagesSettled();
   // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
   if (restored !== restoredDrafts) return;
   // The tags or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (blankDraft(composerEditor.value) || readonly || closing) return;
+  // Pressed again after this notice, Enter adds the text alone.
+  const lost = composerEditor.lostImage;
+  if (lost && lost !== told) { toldLostImage = lost; report('Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.'); return; }
   const linked = !!state.creationLinked;
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
@@ -610,6 +626,7 @@ async function addTask(start: boolean): Promise<void> {
   const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
   const added: Task[] = [], failures: string[] = [];
+  let current: number[] = [];
   try {
     try { result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }), ...(assign && { assign: true }) }); }
     finally {
@@ -621,7 +638,7 @@ async function addTask(start: boolean): Promise<void> {
     saveSoon();
     rememberCommands('', text);
     // Later linked tasks wait in the chain, neither shown nor started yet.
-    const ids = result.ids ?? [result.id!], current = linked ? ids.slice(0, 1) : ids;
+    const ids = result.ids ?? [result.id!]; current = linked ? ids.slice(0, 1) : ids;
     // Each task takes these as its own launch options once a read shows it, before it starts.
     if (launch) for (const id of ids) launchCopies.set(id, launch);
     // From what was sent: the list may not hold the tasks yet when a refresh was already under way.
@@ -629,6 +646,7 @@ async function addTask(start: boolean): Promise<void> {
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
     scrollToId = current.at(-1);
+    if (start) for (const id of current) starting.add(id);
     await refreshAfterWrite();
     // Closing skips that refresh, and a failed one leaves the tasks' launch options waiting: read once more for them.
     if (launch && ids.some(id => launchCopies.has(id))) placeLaunchCopies((await call('snapshot', { view: 'active' }))?.notes);
@@ -641,15 +659,17 @@ async function addTask(start: boolean): Promise<void> {
       else added.push(task);
     }
   } finally {
+    for (const id of current) if (!added.some(task => task.id === id)) endStart(id);
     adding--; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
     if (!layers.length && !closing && ![toolbar, draftOptions].some(bar => bar.contains(document.activeElement))) composerEditor.view.focus();
   }
   // In turn, so the first can open the Kitty window the others join.
   for (const task of added) {
-    if (closing) return;
+    if (closing) { for (const { id } of added) starting.delete(id); return; }
     const prior = notice.querySelector('span'), locked = readonly;
     const ran = await runCustomAction(task, customAction('kitty')!).catch(error => report(message(error)));
+    endStart(task.id);
     // Copies share a title, so one notice names each that did not start.
     if (ran || picked.length < 2) continue;
     // An unknown outcome locks Pinote with a warning, which the final notice keeps.
@@ -830,6 +850,41 @@ const tagControl = button('tag', 'New-task tag', () => tagsMenu('creation'));
 tagControl.className = 'creation-tag';
 const tagLabel = el('span'); tagControl.append(tagLabel, el('span', '▾', 'tag-chevron'));
 tagControl.addEventListener('contextmenu', e => { e.preventDefault(); clearCreationTags(); });
+// The tags last used, one click away in the toolbar's free space.
+const recentTags = el('div', undefined, 'recent-tags'); recentTags.setAttribute('role', 'group'); recentTags.setAttribute('aria-label', 'Recent tags');
+recentTags.addEventListener('pointerleave', () => drawRecentTags(false));
+recentTags.addEventListener('focusout', () => queueMicrotask(drawRecentTags));
+/** In the tag picker's order, without the picked tags. While in use they keep their places, so a click never meets another tag. */
+function drawRecentTags(hovered = recentTags.matches(':hover')): void {
+  const names = [...(active?.tags.map(tag => tag.name) ?? [])].reverse(), picked = creationTags();
+  const shown = () => Array.from(recentTags.children) as HTMLButtonElement[], drawn = shown().map(b => b.dataset.tag!);
+  const held = (hovered || recentTags.contains(document.activeElement)) && drawn.length && drawn.every(name => names.includes(name));
+  const next = held ? drawn : names.filter(name => !picked.includes(name)).slice(0, 5);
+  if (next.join('\n') !== drawn.join('\n')) {
+    recentTags.replaceChildren(...next.map(name => {
+      const b = button(null, `Tag new tasks with ${name}`, () => { pickCreationTags([name]); composer.focus(); });
+      b.dataset.tag = name; b.append(el('span', name)); return b;
+    }));
+    recentTags.style.maxWidth = ''; fitRecentTags(recentTags);
+  }
+  for (const b of shown()) b.setAttribute('aria-pressed', String(picked.includes(b.dataset.tag!)));
+}
+/** Shows the tags that fit whole. The strip is as wide as all of them where there is room, and never takes it from other items. */
+function fitRecentTags(strip: HTMLElement): void {
+  if (!strip.isConnected) return;
+  const buttons = Array.from(strip.children) as HTMLElement[];
+  for (const b of buttons) b.hidden = false;
+  const left = strip.getBoundingClientRect().left, edges = buttons.map(b => b.getBoundingClientRect());
+  strip.style.maxWidth = `${Math.ceil((edges.at(-1)?.right ?? left) - left)}px`;
+  const room = left + strip.getBoundingClientRect().width;
+  let skipped = 0;
+  for (const [i, b] of buttons.entries()) {
+    b.hidden = edges[i].right - skipped > room + .5;
+    if (b.hidden) skipped += (edges[i + 1]?.left ?? 0) - edges[i].left;
+  }
+}
+const recentTagsFit = new ResizeObserver(entries => { for (const { target } of entries) fitRecentTags(target as HTMLElement); });
+recentTagsFit.observe(recentTags);
 // An action, not a state: its label never changes.
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
@@ -860,7 +915,7 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
 assignControl.id = 'assign-agent';
-const addStartIcon = { src: customIconUrl('kitty') };
+const addStartIcon = { src: customIconUrl('kitty') }, enterIcon = { src: 'icons/lucide-corner-down-left.svg' };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
 const startBlocked = () => {
   if (assignNext) return 'turn off Assign next task to agent first';
@@ -962,6 +1017,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   launch: { icon: launchIcon, label: 'Launch options', node: launchDrop },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   usage: { icon: usageIcon, label: 'Usage', node: usage.control },
+  recentTags: { icon: 'tag', label: 'Recent tags', node: recentTags },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
@@ -1094,7 +1150,7 @@ function currentItems(settings: ToolbarSettings) {
   const limit = shortcutLimit(), overflow = Math.max(0, shown.filter(id => isNextAction(id) && !settings.corner.includes(id)).length - limit);
   let shortcuts = 0;
   const items = settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign' || overflow && id === 'launch') &&
-    !(finding && ['tag', 'template', 'space', 'find'].includes(id)) && !(isNextAction(id) && ++shortcuts > limit));
+    !(finding && ['tag', 'template', 'recentTags', 'space', 'find'].includes(id)) && !(isNextAction(id) && ++shortcuts > limit));
   // Changing Enter mode can change only overflow, not the visible shortcuts.
   return { items, overflow };
 }
@@ -1138,6 +1194,7 @@ function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLEleme
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
     if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.classList.remove('overridden'); node.removeAttribute('aria-disabled'); node.setAttribute('aria-pressed', String(preview === 'starts')); }
     if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; node.ariaLabel = 'Launch options · Default and presets'; }
+    if (copy && id === 'recentTags') recentTagsFit.observe(node);
     node.classList.toggle('compact', settings.compact.includes(id));
     nodes.push(node);
   }
@@ -1191,13 +1248,16 @@ function drawToolbar(): void {
   const pickers = Object.values(launchPickers), used = usedNextAction(), pin = presetById(state.pinnedPreset);
   for (const picker of pickers) picker.render(used);
   const scope = assignNext ? 'Agent' : nextAction ? enterStarts() ? 'Next only' : 'Add only · Next' : pin ? 'Pinned' : enterStarts() ? 'Default' : 'Add only';
-  launchScope.replaceChildren(scope + (used ? ': ' : ''));
-  if (used) {
-    const icon = el('img'); icon.src = nextAction ? customIconUrl(used.icon) : 'icons/lucide-pin.svg'; icon.alt = '';
-    launchScope.prepend(icon); launchScope.append(el('b', nextActionName(used)));
+  // Icons say what Enter does; words only name a preset. Redrawn on a change only, as new images show late.
+  const scopeIcons = [enterIcon, assignNext ? bot : enterStarts() ? addStartIcon : 'add' as const, ...used ? [{ src: nextAction ? customIconUrl(used.icon) : 'icons/lucide-pin.svg' }] : []].map(iconUrl);
+  const scopeWords = used ? [`${nextAction ? 'Next only' : 'Pinned'}: `, nextActionName(used)] : [], scopeKey = JSON.stringify([scopeIcons, scopeWords]);
+  if (launchScope.dataset.key !== scopeKey) {
+    launchScope.dataset.key = scopeKey;
+    launchScope.replaceChildren(...scopeIcons.map(src => { const image = el('img'); image.src = src; image.alt = ''; return image; }));
+    if (used) launchScope.append(el('span', scopeWords[0]), el('b', scopeWords[1]));
   }
   launchScope.classList.toggle('once', !!used && !!nextAction);
-  const details = ['Launch options', scope + (used ? ': ' + nextActionName(used) : ''), enterStarts() ? 'Enter adds and starts in Kitty' : 'Enter only adds',
+  const details = ['Launch options', scope + (used ? ': ' + nextActionName(used) : ''), assignNext ? 'Enter adds and assigns to agent' : enterStarts() ? 'Enter adds and starts in Kitty' : 'Enter only adds',
     ...pickers.map(picker => picker.summary(used))];
   if (used && nextAction) details.push('Then: ' + (pin ? nextActionName(pin) : 'Default'));
   for (const summary of summaryButtons) summary.setAttribute('aria-label', details.join(' · '));
@@ -1229,6 +1289,7 @@ function drawToolbar(): void {
   const tags = creationTags(), several = tags.length > 1, linked = !!state.creationLinked;
   showTag(tagControl, tagLabel, several ? `${tags.length} ${linked ? 'linked' : 'tags'}` : tags[0] ?? null);
   const tagName = several ? `New-task tags${linked ? ', linked' : ''}: ${tags.join(linked ? ' → ' : ', ')}` : `New-task tag: ${tags[0] ?? 'No tag'}`;
+  drawRecentTags();
   tagControl.setAttribute('aria-label', tagName); tagControl.title = several ? `${tagName}\nRight-click or Escape: only ${tags[0]}` : tagName;
   const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
   if (hiddenTask && !readonly && !active?.notes.some(t => t.id === Number(hiddenTask) && !visible(t))) notice.hidden = true;
@@ -1272,10 +1333,11 @@ async function openMenu(event: MouseEvent): Promise<void> {
       if (collapsed) await toggleChecklist();
       selectionMode(true); break;
     case 'find': await openFind(); break;
+    case 'filter': tagsMenu('filter'); break;
     case 'collapse': await toggleChecklist(); break;
     // The link may have stopped by itself while the menu was open.
     case 'phoneOn': case 'phoneOff': await switchPhone(action === 'phoneOn'); break;
-    case 'later': case 'scheduled': auxiliary(action); break;
+    case 'later': auxiliary('later'); break;
     case 'archive': auxiliary('archive'); break;
     case 'commands': commandHistory(); break;
     case 'usage': usage.open(); break;
@@ -3593,7 +3655,8 @@ function drawTasks(): void {
   if (pointerInside) for (const parent of [kept, ordinary, pinned]) {
     Array.from(parent.children).forEach((row, index) => {
       if (row instanceof HTMLElement && row.dataset.chain) chainPlacement.set(Number(row.dataset.chain), { parent, index });
-      if (row instanceof HTMLElement && row.dataset.id) placement.set(Number(row.dataset.id), { parent, index });
+      const id = row instanceof HTMLElement && Number(row.dataset.id);
+      if (id && id !== released && (parent === pinned || !starting.has(id))) placement.set(id, { parent, index });
     });
   }
   const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
@@ -3603,14 +3666,14 @@ function drawTasks(): void {
     // It stays: only its time for Undo keeps another row.
     if (finished && !undoable.has(task.id) && exiting.delete(task.id)) rowKeys.delete(task.id);
     // The next task of a chain takes the place of the one before it.
-    const chain = chainPlacement.size && !placement.has(task.id) ? chainOf(task.id) : undefined, place = chain && chainPlacement.get(chain.id);
+    const chain = chainPlacement.size && !placement.has(task.id) && task.id !== released ? chainOf(task.id) : undefined, place = chain && chainPlacement.get(chain.id);
     if (place) placement.set(task.id, place);
     const key = keyOf(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]), held = row?.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? 'task-text' : undefined; row?.replaceWith(next); if (held) (next.querySelector<HTMLElement>('[data-row-element="' + held + '"]:not(:disabled)') ?? next.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
-    const parent = placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
+    const parent = !finished && starting.has(task.id) ? pinned : placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
     else if (parent === ordinary) ordinaryRows.push(row);
     else if (!finished && task.agent_status) managedRows.push(row);
@@ -3648,9 +3711,10 @@ function drawTasks(): void {
   if (pointerInside) for (const rows of [keptRows, ordinaryRows, progressRows]) {
     const heldAt = (row: HTMLElement) => placement.get(Number(row.dataset.id))?.index ?? Infinity, sorted = [...rows];
     rows.sort((a, b) => heldAt(a) - heldAt(b));
-    // A new row goes last; in an order other than oldest first, it joins where it belongs.
-    if ((state.taskSort ?? 'oldest') !== 'oldest' || state.groupByTag) sorted.forEach((row, index) => {
-      if (heldAt(row) !== Infinity) return;
+    // A new row goes last; in an order other than oldest first, or while it starts, it joins where it belongs.
+    const joins = (state.taskSort ?? 'oldest') !== 'oldest' || state.groupByTag;
+    sorted.forEach((row, index) => {
+      if (heldAt(row) !== Infinity || !joins && !starting.has(Number(row.dataset.id))) return;
       rows.splice(rows.indexOf(row), 1); rows.splice(index ? rows.indexOf(sorted[index - 1]) + 1 : 0, 0, row);
     });
   }

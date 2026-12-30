@@ -579,8 +579,8 @@ wake-up alarm, or automatic Dunst notification** for timers.
 - **CLI:** `pinote schedule ID "YYYY-MM-DD HH:MM"`, `pinote reminders`, and
   `pinote restore ID` to bring one back early. `pinote rm ID` archives a scheduled
   note and cancels its timer.
-- **Electron:** **Later or reminder… → Set reminder** in a task's actions; **Menu → Scheduled
-  reminders** lists, reschedules and releases them. The tag filter still applies
+- **Electron:** **Later or reminder… → Set reminder** in a task's actions; **Menu → Later and
+  reminders → Scheduled** lists, reschedules and releases them. The tag filter still applies
   when a reminder returns.
 - **Time zones:** times are stored in UTC. Input without an offset uses the system
   timezone or an installed IANA zone such as `America/New_York`. If `TZ` is an

@@ -183,6 +183,37 @@ try {
   await until(submitted, 'The task is added once its image is stored');
   assert.equal(images().length, 1);
   assert.equal(submitted().text, `Submitted while storing\n![image](pinote:sha256-${images()[0].hash})`);
+  // A picture that cannot be stored keeps the task in the editor, also when Enter was pressed twice before that showed.
+  await app.evaluate(({ipcMain}) => {
+    const original = ipcMain._invokeHandlers.get('backend'), gate = globalThis.__images = { fail:0, release:undefined };
+    ipcMain.removeHandler('backend');
+    ipcMain.handle('backend', async (event, ...args) => {
+      if (args[0] !== 'image_add' || !gate.fail) return original(event, ...args);
+      gate.fail--; await new Promise(resolve => { gate.release = resolve; });
+      return { ok:false, error:{ code:'invalid', message:'This image cannot be stored.' } };
+    });
+  });
+  const failPaste = async () => {
+    await app.evaluate(() => { globalThis.__images.fail = 1; }); await copy(); await page.keyboard.press('Control+V');
+    await until(() => app.evaluate(() => !!globalThis.__images.release), 'The picture is being stored');
+  };
+  const failNow = () => app.evaluate(() => { globalThis.__images.release(); globalThis.__images.release = undefined; });
+  const notAdded = page.locator('#notice').getByText('Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.',{exact:true});
+  const withText = text => call('snapshot',{view:'active'}).notes.filter(n => n.text.startsWith(text));
+  await composer.click(); await page.keyboard.type('Lost while storing'); await failPaste();
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await failNow();
+  await notAdded.waitFor(); await page.waitForTimeout(300);
+  assert.equal(withText('Lost while storing').length, 0); assert.equal((await composer.innerText()).trim(), 'Lost while storing', 'The text stays');
+  await page.screenshot({ path:join(root,'picture-lost.png') });
+  await page.keyboard.press('Enter'); await until(() => withText('Lost while storing').length === 1, 'Enter again adds the task without it');
+  // It failed before Enter: the task waits as well. A second paste that works needs no further Enter.
+  await failPaste(); await failNow(); await page.locator('#notice').getByText(/This image cannot be stored/).waitFor();
+  await page.keyboard.type('Lost before Enter'); await page.keyboard.press('Enter'); await notAdded.waitFor();
+  assert.equal(withText('Lost before Enter').length, 0);
+  await failPaste(); await failNow(); await page.locator('#notice').getByText(/This image cannot be stored/).waitFor();
+  await copy(); await page.keyboard.press('Control+V'); await thumbnail.waitFor(); await page.keyboard.press('Enter');
+  await until(() => withText('Lost before Enter').length === 1, 'The picture pasted again goes with the task');
+  assert.match(withText('Lost before Enter')[0].text, /pinote:sha256-/);
   // An image pasted into an empty bullet takes its line; the bullet continues below.
   await copy(); await composer.click(); await page.keyboard.type('# Bullets'); await page.keyboard.press('Shift+Enter');
   // Text typed while the image is stored stays in the continued bullet.

@@ -1229,7 +1229,7 @@ try {
     assert.deepEqual({x:state.request.x,y:state.request.y},point);
     const bounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getContentBounds());
     assert.deepEqual(state.options,{x:Math.min(point.x,bounds.width-1),y:Math.min(point.y,bounds.height-1)});
-    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','commands','usage','collapse','phoneOn','drafts','close']);
+    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','filter','later','archive','commands','usage','collapse','phoneOn','drafts','close']);
     assert.ok(state.items.every(i=>i.type==='separator' || i.hasIcon),'Every native menu item needs a bundled icon');
     await dismissNativeMenu(); await focusReturns(bottom);
     // An in-progress task bypasses the tag filter, but its unstarted duplicate does not.
@@ -2019,7 +2019,7 @@ try {
       await settingsSaved(page,'Editor'); await closeSettings(page);
     };
     const before = await names();
-    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Enter adds and starts in Kitty','Launch options · Default and presets','toolbar-space','Start manager','Claude usage','Filter by tag','Menu','Settings']);
+    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Enter adds and starts in Kitty','Launch options · Default and presets','Recent tags','toolbar-space','Start manager','Claude usage','Filter by tag','Menu','Settings']);
     assert.equal(await page.locator('#toolbar > .toolbar-space').evaluate(node => getComputedStyle(node).getPropertyValue('app-region') || getComputedStyle(node).getPropertyValue('-webkit-app-region')),'drag','The empty space moves the window');
     await openSettingsTab(page,'editor');
     await pane.getByLabel('New-task tag style',{exact:true}).selectOption('compact');
@@ -2753,7 +2753,8 @@ try {
   await remind.click();
   await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
   assert.ok(call('snapshot',{view:'scheduled'}).notes.some(n=>n.id===added.id));
-  await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'scheduled');
+  await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
+  await later.getByRole('radio',{name:'Scheduled'}).check();
   // Drop a date, then put the same task back on the schedule.
   await parked.getByRole('button',{name:'Change reminder time'}).click();
   assert.equal(await when.inputValue(),'2099-01-01T12:00','An existing reminder keeps its time');

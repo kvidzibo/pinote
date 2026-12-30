@@ -298,6 +298,9 @@ export class MarkdownEditor {
   // Pastes still being stored, and the ranges they will replace (mapped through later edits).
   private pasting = new Set<Promise<void>>();
   private targets = new Set<Range>();
+  /** Numbers the last paste with an image that could not be stored; 0 once a later paste works or the text is cleared. */
+  lostImage = 0;
+  private losses = 0;
   /** Read-only for typing only: images pasted before still arrive (a Save waiting for them). */
   acceptImages = false;
   constructor(parent: HTMLElement, text: string, label: string, composer: boolean, changed: () => void, submit: () => void,
@@ -314,12 +317,15 @@ export class MarkdownEditor {
       const target: Range = main.empty && EMPTY_ITEM.test(line.text) ? { from: line.from, to: line.to, item: true } : { from: main.from, to: main.to };
       this.targets.add(target);
       // Every file of the paste is accepted now; insertion keeps their order.
-      const stored = files.map(file => storeImage(file));
+      const stored = files.map(file => storeImage(file)), retry = this.lostImage;
       const work: Promise<void> = (async () => {
+        let lost = false;
         for (const pending of stored) {
           const ref = await pending;
+          if (!ref) lost = true;
           if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
         }
+        if (lost) this.lostImage = ++this.losses; else if (this.lostImage === retry) this.lostImage = 0;
       })().finally(() => { this.targets.delete(target); this.pasting.delete(work); });
       this.pasting.add(work);
       return true;
@@ -365,6 +371,7 @@ export class MarkdownEditor {
       ]),
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
+        if (!update.state.doc.length) this.lostImage = 0;
         // Text typed over a pending paste's selection stays; the image then goes after it.
         for (const target of this.targets) {
           let replaced = false;

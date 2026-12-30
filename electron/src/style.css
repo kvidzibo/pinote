@@ -441,6 +441,10 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .summary .replaced, .summary .launch-scope.once { color: #fff; }
 .summary .launch-scope { flex: 0 1 auto; color: #bfdbff; }
 .enter-starts .summary .launch-scope:not(.once) { color: #bbefc2; }
+.summary .launch-scope { min-width: 28px; }
+.launch-scope > span { flex: none; }
+/* The narrowest windows have room for the preset's name only. */
+@media (max-width: 310px) { .launch-scope > span { display: none; } }
 .launch-scope b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; }
 .summary:has(.launch-scope b) .kittyStartCommand:not(.compact) { min-width: 4ch; }
 .summary:has(.launch-scope b) { gap: 4px; }
@@ -466,6 +470,15 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 @media (min-width: 381px) { #draft-host:has(.cm-focused .cm-placeholder) .composer-hint { display: flex; } }
 #toolbar, .toolbar-preview { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .toolbar-space { flex: 1 1 0; min-width: 0; }
+/* Whole buttons only, in the free space: with no room for one the strip is gone, down to the toolbar gap before it. */
+.recent-tags { display: flex; flex: 1000 1 0; align-items: center; gap: 4px; min-width: 0; margin-left: -2px; overflow: hidden; white-space: nowrap; }
+.recent-tags::before { content: ''; flex: none; width: 6px; }
+.recent-tags button { flex: none; max-width: 140px; min-height: 24px; height: 24px; padding: 0 8px; border-color: #414b5b; border-radius: 12px; color: #c6d0de; font-size: 11px; }
+.recent-tags button > span { overflow: hidden; text-overflow: ellipsis; }
+.recent-tags button:hover { border-color: #89b4fa; color: #fff; }
+.recent-tags button[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; color: #fff; }
+#toolbar > .recent-tags { align-self: stretch; -webkit-app-region: drag; app-region: drag; cursor: move; }
+#toolbar > .recent-tags button { -webkit-app-region: no-drag; app-region: no-drag; }
 /* Empty toolbar space moves the window; a preview's must not. */
 #toolbar > .toolbar-space { align-self: stretch; min-width: 12px; -webkit-app-region: drag; app-region: drag; cursor: move; }
 #add-start[aria-disabled="true"] { opacity: .4; cursor: default; }
@@ -519,6 +532,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 }
 @media (max-width: 430px) {
   #toolbar, .toolbar-preview { gap: 0; }
+  .recent-tags { margin-left: 0; }
   #toolbar .filter-active .filter-count { font-size: 11px; }
 }
 @media (max-width: 375px) {
