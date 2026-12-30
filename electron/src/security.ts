@@ -171,7 +171,7 @@ function validToolbar(value: unknown): boolean {
   if (!Array.isArray(next) || next.length > MAX_NEXT_ACTIONS || !next.every(validNextAction)) return false;
   const actions = next.map(action => action.id);
   const fields = value.order.filter(validLayoutField);
-  const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields']), ...actions], order = value.order;
+  const allowed = [...TOOLBAR_ITEMS, 'launch', ...(fields.length ? fields : ['fields']), ...actions], order = value.order;
   const shows = [value.hidden, value.starts ?? [], value.adds ?? []], optionalItems = allowed.filter(id => !TOOLBAR_REQUIRED.includes(id));
   return uniqueList(order, allowed) && order.includes('settings') && uniqueList(value.corner ?? [], [...LAUNCH_ITEMS, ...actions].filter(id => order.includes(id))) && new Set(actions).size === actions.length && actions.every(id => order.includes(id)) &&
     shows.every(list => uniqueList(list, optionalItems)) && uniqueList(shows.flat(), optionalItems) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields, ...actions]);

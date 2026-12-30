@@ -306,7 +306,7 @@ gets it, above the task text. Results are logged to `~/.local/state/pinote/pi.lo
 
 Electron’s **Start command** picker (desktop 0.118.0+, pi-note 0.113.0+)
 overrides the last-line command, autostart and draft on every fresh **Start in
-Kitty**, including **Add and start in Kitty**, unless you change the [Start priority](#start-priority). A start command set in the task's own launch options always wins. It runs the selected personal prompt template without arguments
+Kitty**, including tasks started with **Enter adds and starts in Kitty**, unless you change the [Start priority](#start-priority). A start command set in the task's own launch options always wins. It runs the selected personal prompt template without arguments
 and keeps the full task text. If the template is unavailable or shadowed,
 Pi warns instead of running a different command. Right-click the picker or
 choose **None** to return to the behavior below.

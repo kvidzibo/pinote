@@ -339,9 +339,9 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking'] as const;
 export type LaunchItemId = typeof LAUNCH_ITEMS[number];
 // The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
-export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
-/** Saved toolbars may still hold the removed field pickers. */
-export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
+export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
+/** Saved toolbars may still hold the removed Launch options button and field pickers. */
+export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 1 + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
@@ -355,12 +355,12 @@ export const isNextAction = (id: string): id is NextActionId => id.startsWith('n
 /** `corner` holds the items in the editor's corner, which come first in `order`. `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
 export type ToolbarSettings<Id = ToolbarId> = { order: Id[]; corner: Id[]; hidden: Id[]; compact: Id[]; starts?: Id[]; adds?: Id[]; next?: NextAction[] };
 export type ToolbarShow = 'always' | 'starts' | 'adds' | 'hidden';
-// Older layouts also place the removed field pickers, one by one or as `fields`.
-type SavedToolbar = Omit<ToolbarSettings<ToolbarId | LayoutFieldId | 'fields'>, 'corner'> & { corner?: ToolbarId[] };
+// Older layouts also place the removed Launch options button and field pickers, one by one or as `fields`.
+type SavedToolbar = Omit<ToolbarSettings<ToolbarId | LayoutFieldId | 'fields' | 'launch'>, 'corner'> & { corner?: ToolbarId[] };
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], corner: [...LAUNCH_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
-// The default before Launch options, with it hidden beside Add and start.
-const PREVIOUS_TOOLBAR: Omit<ToolbarSettings, 'corner'> = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
-  hidden: ['launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
+// The default before Launch options.
+const PREVIOUS_TOOLBAR: Omit<ToolbarSettings, 'corner'> = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
+  hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
   const next = (value.next ?? []).map(action => ({ ...action }));
   const current = (id: string): id is ToolbarId => (TOOLBAR_ITEMS as readonly string[]).includes(id) || next.some(action => action.id === id);
@@ -368,12 +368,14 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   // Built-ins added since this layout was saved follow the saved ones, shown or hidden as when they were added.
   const { order: previous, hidden: hiddenBefore } = PREVIOUS_TOOLBAR;
   for (const [index, id] of previous.entries()) if (!order.includes(id)) {
-    // Keep the manager, launch controls, and phone switch beside their predecessor, even on a reordered toolbar.
-    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'phone'].includes(id))
+    // Keep the manager, launch controls and phone switch beside their predecessor, even on a reordered toolbar.
+    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'phone'].includes(id))
       order.splice(order.indexOf(previous[index - 1]) + 1, 0, id);
     else order.push(id);
     if (hiddenBefore.includes(id)) hidden.add(id);
   }
+  // Launch options are now behind the Enter adds and starts button.
+  if (value.order.includes('launch') && !value.hidden.includes('launch')) hidden.delete('addStart');
   // Claude usage follows the manager.
   const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
   // A saved copy of the previous default is not a custom toolbar.
@@ -562,7 +564,10 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 /** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
 export const PIN_PLACES = ['above', 'top'] as const;
 export type PinPlace = typeof PIN_PLACES[number];
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; current: { x: number; y: number; width: number; height: number } };
+/** When the Claude 5h limit shows at the top of the window. The first is the default. */
+export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
+export type LimitStrip = typeof LIMIT_STRIPS[number];
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -613,7 +618,7 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */

@@ -244,14 +244,13 @@ try {
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
   const thinking = page.getByRole('button',{name:/^Launch thinking:/});
-  // Model, thinking and command share one menu beside Start in Kitty.
-  const launchOptions = page.getByRole('button',{name:'Launch options',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
+  // Model, thinking and command share one menu: right-click the cat button.
+  const addStart = page.locator('#toolbar').getByRole('button',{name:'Enter adds and starts in Kitty',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
   assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
-  for (const half of ['#add-start','#launch-options']) {
-    await page.locator(half).hover();
-    assert.deepEqual(await page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).backgroundColor)),['rgb(55, 65, 81)','rgb(55, 65, 81)'],`Hovering ${half} highlights both halves`);
-  }
-  await launchOptions.click();
+  const catIs = async (background,border,message) => assert.deepEqual(await addStart.evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }),[background,border],message);
+  await catIs('rgb(53, 76, 107)','rgb(137, 180, 250)','The button is blue while Enter only adds');
+  await addStart.click({button:'right'});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false','A right-click does not switch Enter');
   await launchModel.click();
   const models = page.getByRole('dialog',{name:'Launch model',exact:true});
   await models.getByRole('searchbox').fill('astra');
@@ -267,9 +266,8 @@ try {
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
   // The composer's corner shows compact global choices over its top edge.
-  const summary = page.locator('#draft-host').getByRole('button',{name:await launchOptions.getAttribute('title'),exact:true});
+  const summary = page.locator('#draft-host').getByRole('button',{name:'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low',exact:true});
   assert.deepEqual(await summary.locator('span > span').allTextContents(),['/review','org/astra','low']);
   const editorBox = await page.locator('#draft-host').boundingBox(), summaryBox = await summary.boundingBox();
   const textBox = await page.locator('#draft .cm-line').first().boundingBox();
@@ -281,10 +279,17 @@ try {
   for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
   assert.ok(await summary.isVisible(),'Restoring the options restores their summary');
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  // Start in Kitty and its options look like one button.
-  const splitColours = () => page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }));
-  const splitIs = async (background,border,message) => assert.deepEqual(await splitColours(),[[background,border],[background,border]],message);
-  await splitIs('rgb(53, 76, 107)','rgb(137, 180, 250)','Chosen options colour both halves');
+  // A typed prompt shows its own text.
+  await summary.click(); await startCommand.click();
+  await commandPicker.getByRole('button',{name:'Prompt…',exact:true}).click();
+  const promptText = page.getByRole('textbox',{name:'Prompt',exact:true});
+  await promptText.fill('Check the\nedge cases'); await promptText.press('Control+Enter');
+  const command = page.locator('.draft-options .kittyStartCommand');
+  assert.equal(await command.textContent(),'Check the edge cases');
+  await page.screenshot({path:join(root,'launch-prompt.png')});
+  await startCommand.click(); await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
+  await until(async()=>(await saved()).kittyStartCommand==='review','The command replaces the prompt');
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   // Launch values can stand in the toolbar instead, as separate pickers.
   const place = async (name,corner) => {
     const inCorner = () => page.locator('.toolbar-settings-list').evaluate((list,label)=>{
@@ -349,8 +354,7 @@ try {
   assert.match(shippedRequest.prompt,/^Ticket T-1; hidden: /);
   assert.equal(current().text,'Run me');
 
-  // Add and start: the draft becomes a task in progress with a Kitty tab; an empty draft adds nothing.
-  const addStart = page.locator('#toolbar').getByRole('button',{name:'Add and start in Kitty',exact:true});
+  // While green, Enter turns the draft into a task in progress with a Kitty tab; an empty draft adds nothing.
   const draft = page.getByRole('textbox',{name:'Add a task…',exact:true});
   const tasks = () => call('snapshot',{view:'active'}).notes;
   const count = tasks().length;
@@ -358,12 +362,15 @@ try {
   await page.locator('#toolbar .creation-tag').click();
   await page.getByRole('dialog').getByRole('button',{name:/work/}).first().click();
   await addStart.click();
+  await page.keyboard.press('Enter');
   await draft.fill('Straight from the editor');
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   assert.ok(await addStart.isDisabled(),'Assigning and starting exclude each other');
+  await addStart.click({button:'right',force:true}); await launchDialog.waitFor();
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   await shot('add-and-start');
-  await addStart.click();
+  await draft.press('Enter');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab from the editor');
   assert.equal(tasks().length,count+1);
   const direct = tasks().find(note=>note.text==='Straight from the editor');
@@ -378,7 +385,7 @@ try {
   };
   withOptions(directLaunch[0],direct.id);
   assert.equal(await draft.textContent(),'Add a task…');
-  // A right-click makes Enter add and start, also after a restart; another returns Enter to only adding.
+  // The button switches whether Enter also starts the task, also after a restart.
   const launches = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(line=>line.includes('"launch"')).length;
   const enter = async text => {
     await draft.fill(text); await page.keyboard.press('Enter');
@@ -388,17 +395,18 @@ try {
   };
   const beforeToggle = tasks().length;
   await writeFile(kittyLog,'');
+  await addStart.click();
   const editorColours = () => page.locator('#draft-host .cm-editor').evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.outlineColor,getComputedStyle(node.querySelector('.cm-content')).outlineColor]; });
   const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   await draft.focus(); assert.deepEqual(await editorColours(),normal);
-  await addStart.click({button:'right'});
+  await addStart.click();
   assert.equal(await addStart.getAttribute('aria-pressed'),'true');
   assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
-  await splitIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours both halves');
+  await catIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours the button');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
-  assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the right-click');
-  assert.equal(tasks().length,beforeToggle,'A right-click adds nothing');
+  assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the click');
+  assert.equal(tasks().length,beforeToggle,'A click adds nothing');
   await shot('enter-starts');
   await draft.fill('Typed'); assert.deepEqual(await editorColours(),green); await shot('enter-starts-typed'); await draft.fill('');
   await until(async()=>(await saved()).enterStarts===true,'The Enter choice is saved');
@@ -414,7 +422,7 @@ try {
   assert.deepEqual(await editorColours(),normal,'The editor is not green while Enter only adds');
   await enter('Assigned with Enter');
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
-  await addStart.click({button:'right'});
+  await addStart.click();
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   // Double-clicking blank editor space switches the mode; on text it selects the word.
   await draft.dblclick();
@@ -431,8 +439,8 @@ try {
   await page.keyboard.type('!');
   assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
   await draft.fill('');
-  // Left-clicking the green button turns the mode off without submitting the draft.
-  await addStart.click({button:'right'});
+  // Clicking the green button turns the mode off without submitting the draft.
+  await addStart.click();
   await draft.fill('Keep this draft');
   const beforeClick = tasks().length;
   await addStart.click();
@@ -453,10 +461,10 @@ try {
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
   // The choice is also in Settings, so it stays while the button is hidden.
-  await addStart.click({button:'right'});
+  await addStart.click();
   const showAddStart = async shown => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-    await page.getByLabel('When to show Add and start in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
+    await page.getByLabel('When to show Enter adds and starts in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
     await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
     await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   };
@@ -495,7 +503,7 @@ try {
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   const max = page.locator('.draft-options .next-action'), hint = page.locator('.composer-hint');
   assert.equal(await max.count(),0,'Hidden while Enter only adds');
-  await addStart.click({button:'right'}); await max.click();
+  await addStart.click(); await max.click();
   assert.equal(await max.getAttribute('aria-pressed'),'true');
   assert.equal(await hint.textContent(),'Enter starts with Max · Shift+Enter newline');
   await shot('next-task-on');
@@ -511,8 +519,8 @@ try {
   assert.equal(await max.getAttribute('aria-pressed'),'false','It is off after one task');
   assert.doesNotMatch(await nextSummary.getAttribute('aria-label'),/other\/mini/);
   // Not shown, so not used, and any added task turns it off.
-  await max.click(); await addStart.click({button:'right'});
-  const plain = await enter('Added in blue'); await addStart.click({button:'right'});
+  await max.click(); await addStart.click();
+  const plain = await enter('Added in blue'); await addStart.click();
   assert.equal(await max.getAttribute('aria-pressed'),'false');
   assert.equal((await saved()).taskLaunch[plain.id],undefined);
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
@@ -526,7 +534,6 @@ try {
   await until(async()=>(await saved()).toolbar.next?.[0].id===nextId && (await saved()).toolbar.starts?.[0]===nextId,'Undo restores it with its place');
   await place('Launch model',false); await until(async()=>(await saved()).toolbar.corner.join()===nextId,'Only the action stays in the corner');
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  await addStart.click({button:'right'});
   // Another client's edit right after the add is not launched.
   const holdAdd = () => app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
@@ -542,7 +549,7 @@ try {
   });
   await holdAdd();
   await writeFile(kittyLog,'');
-  await draft.fill('Retagged while adding'); await addStart.click();
+  await draft.fill('Retagged while adding'); await draft.press('Enter');
   await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
   const raced = tasks().find(note=>note.text==='Retagged while adding');
   call('tag',{id:raced.id,revision:raced.updated_at,tag:'misc'});
@@ -551,6 +558,8 @@ try {
   assert.equal(tasks().find(note=>note.id===raced.id).state,'active');
   assert.equal(await readFile(kittyLog,'utf8'),'');
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+  await addStart.click(); // Later adds must not start by themselves.
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
 
   // One option set on the task wins; the others follow the global ones. The editor opens the same dialog.
   await selectTaskAction(page,task.id,'Edit text…');
@@ -1082,7 +1091,7 @@ try {
   }
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
-  if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click({button:'right'});
+  if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();
   // A failed add gives the action back with the text.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
