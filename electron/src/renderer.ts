@@ -3446,7 +3446,15 @@ async function chainLaunchMenu(chain: Chain, ready: ChainTask[]): Promise<void> 
   // A closed editor may still be saving the options picked there.
   await Promise.all(ready.map(task => closedEdits.get(task.id)));
   const tasks = ready.flatMap(({ id }) => active?.notes.find(note => note.id === id) ?? []);
-  if (tasks.length && !closing) launchMenu(tasks, undefined, async save => { if (save()) await startChain(chain, ready); });
+  if (tasks.length && !closing) launchMenu(tasks, undefined, async save => {
+    // Nothing is saved for a step that is no longer the one shown.
+    const now = startable.get(chain.id) ?? [];
+    if (now.length !== ready.length || !ready.every(task => now.some(({ id }) => id === task.id)) || !tasks.every(sameTask)) {
+      report('Tasks changed while their launch options were open. Reopen them to use the latest version.');
+      return;
+    }
+    if (save()) await startChain(chain, ready);
+  });
 }
 /** Starts the tasks that are next in the chain, each in its own Kitty tab. */
 async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
@@ -4743,15 +4751,16 @@ async function kittyLaunchMenu(task: Task): Promise<void> {
   await closedEdits.get(task.id);
   if (closing) return;
   launchMenu([task], undefined, async save => {
-    // The latest version starts, unless the task is no longer what the dialog was opened for.
-    const now = active?.notes.find(note => note.id === task.id && note.created_at === task.created_at);
-    if (!now || now.state !== task.state || now.agent_status !== task.agent_status || !actionForTag(customAction('kitty')!, now.tag)) {
-      report('Task changed while its launch options were open. Close them and check its current state before starting it.');
-      return;
-    }
+    const now = sameTask(task);
+    if (!now) { report('Task changed while its launch options were open. Reopen them to use the latest version.'); return; }
     if (actionBlocked(now, 'kitty')) { report('Task is busy. Try again in a moment.'); return; }
     if (save()) await startAction(now, 'kitty');
-  });
+  }, customAction('kitty'));
+}
+/** The latest version of a task, unless it is no longer the one a launch dialog was opened for. Its folder follows the tag. */
+function sameTask(task: Task): Task | undefined {
+  const now = active?.notes.find(note => note.id === task.id && note.created_at === task.created_at);
+  return now && now.text === task.text && now.tag === task.tag && now.state === task.state && now.agent_status === task.agent_status ? now : undefined;
 }
 // A resumed Pi takes a moment to select its task. Until then its session still counts as closed, so
 // Resume all would open it again.
@@ -6193,8 +6202,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   return { icon, label, node, badge, sample, compact, set: (used?: TaskLaunch) => !!effective(used) || used?.[key] === null, render, summary, ownSummary, pendingSummary, row };
 }
 /** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global.
- * With `start`, picks wait for its button: `save` keeps them and closes the dialog, or returns false. */
-function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>): void {
+ * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. */
+function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION): void {
   const [task] = tasks, about = tasks.length > 1 ? `these ${tasks.length} tasks` : 'this task';
   const menu = layer(task ? `Launch options for ${about}` : 'Launch options', 'launch');
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
@@ -6259,9 +6268,10 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
       for (const pick of picks) rememberPick(pick);
       menu.close(); return true;
     };
-    dialogButtons(menu.panel, menu.close, 'Start in Kitty', () => start(commit), false, addStartIcon);
+    const name = action.name.replace(/…$/, '');
+    dialogButtons(menu.panel, menu.close, name, () => start(commit), false, { src: customIconUrl(action.icon) });
     const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
-    confirm.classList.add('launch-start'); confirm.title = 'Start in Kitty (Ctrl+Enter)';
+    confirm.classList.add('launch-start'); confirm.title = `${name} (Ctrl+Enter)`;
     menu.panel.addEventListener('keydown', e => { if (!e.isComposing && !e.repeat && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); confirm.click(); } });
   }
   menu.update = () => { for (const row of rows) row.draw(); update?.(); };
