@@ -426,6 +426,7 @@ With note 0.89.0+, agents can also link tasks into [chains](../docs/usage.md#tas
 `pinote add --after ID` creates a task in the step after another, and `pinote chain`
 creates, shows, changes or removes a chain. Neither starts a task. Since pi-note
 0.128.0, the CLI prompt includes `--after` and points to `pinote chain --help`.
+Since 0.143.0, it also tells the agent to offer a chain whenever it suggests several tasks.
 
 In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
 `pinote_add_prs` and `pinote_add_worktrees`.

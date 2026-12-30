@@ -90,7 +90,27 @@ try {
   const finishedRow = id => page.locator(`.task-row.finished[data-id="${id}"]`);
   await finishedRow(first).waitFor();
   assert.equal(await page.locator(`.task-row[data-id="${left}"]`).count(),0,'Tasks that can start wait behind the button');
-  await page.getByRole('button',{name:'Start all 3 in Kitty: Left, Right, No folder'}).click();
+  // Right-click sets options for every task the button starts, and for later steps on request; their other options stay.
+  const startAll = page.getByRole('button',{name:'Start all 3 in Kitty: Left, Right, No folder'}), shared = page.getByRole('dialog',{name:'Launch options for these 3 tasks'});
+  const thinking = async () => { const { taskLaunch } = JSON.parse(await readFile(stateFile,'utf8')); return [left,right,folderless,last].map(id=>taskLaunch[id].options.launchThinking); };
+  const pick = async level => { await shared.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('button',{name:level,exact:true}).click(); };
+  const find = page.getByRole('textbox',{name:'Find in tasks',exact:true});
+  await page.keyboard.press('Control+f'); await find.fill('Right');
+  await selectTaskAction(page,right,/^Launch options…/);
+  await options.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('button',{name:'off',exact:true}).click();
+  await page.keyboard.press('Escape'); await find.press('Escape');
+  await startAll.click({button:'right'});
+  await shared.getByRole('button',{name:/^Launch thinking: Differs between tasks/}).waitFor();
+  await pick('medium');
+  await until(async()=>(await thinking()).join()==='medium,medium,medium,low','The pick reaches only the tasks that start');
+  await shared.getByRole('checkbox',{name:'Also apply to later steps (1 task)'}).check();
+  await pick('high');
+  await until(async()=>(await thinking()).join()==='high,high,high,high','The pick reaches later steps too');
+  assert.deepEqual(JSON.parse(await readFile(stateFile,'utf8')).taskLaunch[right].options.kittyStartCommand,{prompt});
+  await page.keyboard.press('Escape');
+  await shared.waitFor({state:'detached'});
+  assert.deepEqual(await launched(),[],'Choosing options starts nothing');
+  await startAll.click();
   await until(async()=>(await launched()).length===2,'Both tasks with a folder start');
   assert.deepEqual(await launched(),[left,right]);
   for (const request of await requests()) assert.deepEqual([request.startCommand,request.ownStartCommand,request.prompt],[{prompt},true,undefined]);

@@ -92,7 +92,7 @@ Upgrading from older versions:
 
 One separate Pi session, in a Kitty tab named **Pinote alerts**, can fix watcher
 alerts of any task in progress, on its own and usually cheaper model. It needs
-pi-note 0.143.0+ in Pi.
+pi-note 0.144.0+ in Pi.
 
 - **Send one:** select the alert's icon, then **Send to alert session**. The first
   time, Pinote asks for the model. **Send all** in the line above the task editor
@@ -796,10 +796,11 @@ you set.
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
-- **Name** is the tooltip and accessible name. **Icon** is one of 70 shipped
-  icons, found by search (most from [Lucide](https://lucide.dev)), or your own SVG (UTF-8) or PNG
-  file of at most 256 KiB, which is copied into `electron/action-icons` beside
-  the database. A PNG keeps its own colours.
+- **Name** is the tooltip and accessible name. For **Icon**, search the shipped
+  icons (most from [Lucide](https://lucide.dev)) by name, e.g. `north star` or
+  `open book`. You can also choose your own SVG (UTF-8) or PNG file of at most
+  256 KiB. It is copied into `electron/action-icons` beside the database. A PNG
+  keeps its own colours.
 - **Command** is an argument list, one argument per line, at most 64 and 2000
   characters together. The first is the program. Each line is kept as written,
   spaces included; empty lines are skipped. Control and invisible formatting
@@ -1186,6 +1187,9 @@ its usual **Undo**, then with **Undo completion**, **Link tasks…** and **Copy 
 each task of the next step in progress and starts it in its own Kitty tab; the completed
 row then leaves. It uses the Start in Kitty command, its tag limit, tab name and handoff setting, in the tag's folder.
 The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
+Right-click the button to set those options for every task it starts, and with
+**Also apply to later steps** for the tasks after them. **Differs** marks an option
+that is not the same in all of them; picking one replaces it in each.
 
 - A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
@@ -1236,7 +1240,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
-| Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.143.0+. |
+| Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |

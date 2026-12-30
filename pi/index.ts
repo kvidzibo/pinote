@@ -657,7 +657,7 @@ export default function pinote(pi: ExtensionAPI): void {
   /** The same whether or not a task is selected. */
   function cliRule() {
     const command = noteShellCommand();
-    const create = `Pinote: Create tasks only when the user asks. Group related issues into tasks completable within 200k tokens of context. Show drafts (tag, full text) and wait for confirmation before running \`${command} add --tag TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... TEXT\` (first line = title; \`${command} agent tags\` lists tags). Use --after for dependent tasks. Manage existing chains with \`${command} chain --help\`.`;
+    const create = `Pinote: Create tasks only when the user asks. Group related issues into tasks completable within 200k tokens of context. Show drafts (tag, full text) and wait for confirmation before running \`${command} add --tag TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... TEXT\` (first line = title; \`${command} agent tags\` lists tags). Always offer to chain multiple tasks (--after). Manage existing chains with \`${command} chain --help\`.`;
     const fields = (cli && tools?.commands || [])
       .map((field) => `\`${commandUsage(field)}\` – ${field.instructions}`);
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
