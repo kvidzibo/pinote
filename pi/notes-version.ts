@@ -66,6 +66,11 @@ export function notesVersion(path?: string) {
         return `${opened}:${db.prepare('PRAGMA data_version').get()!.data_version}`;
       } catch { close(); return undefined; }
     },
+    /** Whether the next CLI read would activate a scheduled task; undefined means it cannot tell. */
+    reminderDue(): boolean | undefined {
+      if (!db || !supported()) return;
+      return !!db.prepare(`SELECT 1 FROM notes WHERE state='scheduled' AND remind_at<=? LIMIT 1`).get(new Date().toISOString().replace('Z', '000+00:00'));
+    },
     managedDispatches() {
       if (!db || !supported()) return new Map<number, string>();
       return new Map(db.prepare(`SELECT note_id,launch_id FROM agent_dispatches

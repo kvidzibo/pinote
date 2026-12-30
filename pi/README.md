@@ -492,7 +492,8 @@ of the active tools unless a custom `SYSTEM.md` replaces Pi's rules.
 Tool results and context can reach your configured model: do not put secrets
 in tasks.
 
-External edits refresh the footer and open menus within about a second. If the
+External edits refresh the footer and open menus within about a second. A new
+watcher result alone refreshes them without running `note`. If the
 `note` CLI is missing, outdated or failing, the footer shows **Pinote unavailable
 · retrying…** and reads retry after 1 second, doubling up to 30 seconds. Failed
 reads report unavailable context before every run, selected or not; they never

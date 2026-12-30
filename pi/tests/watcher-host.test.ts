@@ -455,3 +455,46 @@ test('a Pi session reads results and alerts saved by a scheduler in another proc
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a watcher result alone starts no CLI process, while task changes and due reminders do', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-marker-reads-'));
+  const names = ['PINOTE_NOTE_COMMAND', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
+  const previous = names.map((name) => process.env[name]);
+  const command = join(dir, 'note'), calls = join(dir, 'calls'), database = join(dir, 'pinote', 'notes.db');
+  await writeFile(command, `#!/bin/sh\necho "$*" >> '${calls}'\nexec '${fileURLToPath(new URL('../../backend/bin/note', import.meta.url))}' "$@"\n`, { mode: 0o700 });
+  Object.assign(process.env, { PINOTE_NOTE_COMMAND: command, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir });
+  const cli = async (...args: string[]) => (await promisify(execFile)(command, ['--no-notify', ...args])).stdout;
+  let changes = 0;
+  const peer = await connectPeer(() => { changes++; });
+  t.after(async () => {
+    await peer.close();
+    names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
+    await rm(dir, { recursive: true, force: true });
+  });
+  const task = JSON.parse(await cli('add', '--json', '--', 'Selected task'));
+  const later = JSON.parse(await cli('add', '--json', '--', 'Scheduled task'));
+  const view = async () => JSON.stringify(await peer.view({ 'native-ui/context': { conversationId: 'reader', state: { selectedId: task.id } } }, new AbortController().signal));
+  const started = async (run: () => Promise<unknown>) => {
+    await writeFile(calls, ''); await run();
+    return (await readFile(calls, 'utf8')).split('\n').filter(Boolean).length;
+  };
+  await view();
+  changes = 0;
+  await writeFile(peer.automation!.changes, `${Date.now()}\n`, { mode: 0o600 });
+  for (const deadline = Date.now() + 10_000; !changes;) {
+    assert.ok(Date.now() < deadline, 'A watcher result must still refresh the session');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(await started(view), 0);
+  await cli('edit', String(task.id), 'Edited task');
+  assert.match(await view(), /Edited task/);
+  // The reminder comes due without a database change.
+  const due = Date.now() + 5000;
+  const db = new DatabaseSync(database);
+  db.prepare("UPDATE notes SET state='scheduled',remind_at=? WHERE id=?").run(new Date(due).toISOString().replace('Z', '000+00:00'), later.id);
+  db.close();
+  assert.doesNotMatch(await view(), /Scheduled task/);
+  assert.equal(await started(view), 0);
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, due - Date.now()) + 50));
+  assert.match(await view(), /Scheduled task/);
+});
