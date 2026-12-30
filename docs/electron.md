@@ -272,8 +272,11 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and is highlighted while one is set. Every Start in Kitty
-  uses them, except for options [set on the task](#launch-options-for-one-task). Adding a task does not copy them to it.
+  below and is highlighted while one is set. The selected options also appear
+  at the top right of the new-task editor. Hover over the summary or focus it
+  to see full names and a preview of any custom prompt. Click it to open **Launch options**.
+  Every Start in Kitty uses them, except for options [set on the task](#launch-options-for-one-task).
+  Adding a task does not copy them to it.
   Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**

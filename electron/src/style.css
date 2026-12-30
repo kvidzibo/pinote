@@ -349,6 +349,30 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 #composer.locked .cm-editor { background: #282d36; border-style: dashed; }
 #composer.locked .cm-content { color: #a1a8b5; cursor: not-allowed; }
 #composer.locked :is(.cm-placeholder, .composer-hint) { visibility: hidden; }
+/* Use the editor's vertical padding for launch options, outside the scrolling text. */
+#draft-host:has(.draft-options) .cm-editor { padding-top: 22px; }
+#draft-host:has(.draft-options) .cm-content { padding: 0 0 2px; outline-style: none; }
+#draft-host:has(.draft-options) .composer-hint { top: calc(50% + 10px); }
+@media (max-width: 409px) { .enter-starts #draft-host:has(.draft-options) .composer-hint { visibility: hidden; } }
+.draft-options { anchor-name: --draft-options; position: absolute; right: 4px; top: 2px; max-width: calc(100% - 8px); font-size: 11px; }
+.draft-options button { display: flex; max-width: 100%; min-height: 20px; padding: 0 5px; gap: 8px; white-space: nowrap; color: #adceff; background: #89b4fa17; }
+.draft-options button:is(:hover,:focus-visible) { background: #354c6b; }
+.draft-options button > span { display: flex; align-items: center; min-width: 0; gap: 4px; }
+.draft-options button > :not([hidden]) ~ span:not(.tag-chevron)::before { content: ''; height: 10px; border-left: 1px solid #8da9ce66; margin-right: 3px; }
+.draft-options button .kittyStartCommand { flex-shrink: 100000; min-width: 7ch; }
+.draft-options .launchThinking { flex-shrink: 0; }
+.draft-options span span { overflow: hidden; text-overflow: ellipsis; }
+.draft-options img { width: 13px; height: 13px; flex: none; }
+/* The composer can also be above the checklist, or fill a collapsed window. */
+.options-tip {
+  display: none; position: fixed; position-anchor: --draft-options; position-area: top span-all; position-try: most-height flip-block;
+  justify-self: end; margin-right: 7px; z-index: 2; max-width: calc(100vw - 14px); max-height: 100%; overflow: auto;
+  padding: 7px 9px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
+  background: #2b313c; border: 1px solid #718096; border-radius: 5px; box-shadow: 0 5px 14px #0006;
+}
+.draft-options:not(.dismissed):is(:hover,:has(:focus-visible)) .options-tip { display: block; }
+.draft-options:hover:not(:focus-within) .options-tip { animation: reveal-options .35s step-end; }
+@keyframes reveal-options { from { visibility: hidden; } to { visibility: visible; } }
 /* The keys of the empty, focused composer. */
 #draft-host { position: relative; }
 .composer-hint { display: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: #8f9bb0; font-size: 11px; pointer-events: none; }
