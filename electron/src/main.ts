@@ -207,7 +207,7 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
     const menu = Menu.buildFromTemplate([
       item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, separator,
       item('later', 'Later', 'preferences-system-notifications'), item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'),
-      item('archive', 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Claude usage', 'claude-usage'), separator,
+      item('archive', 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Usage', 'claude-usage'), separator,
       collapsed ? item('collapse', 'Expand checklist', 'view-expand') : item('collapse', 'Collapse checklist', 'view-collapse'),
       phoneOn ? item('phoneOff', 'Stop phone connection', 'smartphone') : item('phoneOn', 'Allow phone connection', 'smartphone'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
@@ -664,7 +664,7 @@ async function boot() {
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'claude_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -857,7 +857,10 @@ async function boot() {
     'pi-models': () => piModels(),
     // Its own queue: reading session files must not hold up tasks.
     // The default stays unsent: external backends before 0.110.0 refuse it.
-    'claude-usage': () => usage.call('claude_usage', stripContent.minutes === DEFAULT_LIMIT_CONTENT.minutes ? {} : { minutes: stripContent.minutes }),
+    usage: (_event, provider: unknown) => {
+      if (provider !== 'Claude' && provider !== 'Codex') throw new Error('Invalid usage provider.');
+      return usage.call(provider === 'Codex' ? 'codex_usage' : 'claude_usage', stripContent.minutes === DEFAULT_LIMIT_CONTENT.minutes ? {} : { minutes: stripContent.minutes });
+    },
     // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
     summarize: (_event, id: unknown) => {
       const model = summaryModel(state);

@@ -2,7 +2,7 @@ import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
-import type { ClaudeUsage } from '../../backend/src/claude-usage.ts';
+import type { ClaudeUsage, Usage } from '../../backend/src/usage.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -71,6 +71,7 @@ export type Operations = {
   command_history: { params: Record<string, never>; result: CommandHistory };
   /** Only the main process sends it: its first run can take a minute. */
   claude_usage: { params: { minutes?: number }; result: ClaudeUsage };
+  codex_usage: { params: { minutes?: number }; result: Usage };
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
@@ -389,7 +390,7 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   }
   // Launch options are now behind the Enter adds and starts button.
   if (value.order.includes('launch') && !value.hidden.includes('launch')) hidden.delete('addStart');
-  // Claude usage follows the manager.
+  // Usage follows the manager.
   const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
   // A saved copy of the previous default is not a custom toolbar.
   if (!value.order.includes('launch') && order.join() === previous.join() && !compact.length &&
@@ -504,7 +505,7 @@ export const summaryModel = (state: UIState): string | undefined => state.taskSu
 /** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
 export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -585,7 +586,7 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 /** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
 export const PIN_PLACES = ['above', 'top'] as const;
 export type PinPlace = typeof PIN_PLACES[number];
-/** When the Claude 5h limit shows at the top of the window. The first is the default. */
+/** When the selected limit shows at the top of the window. The first is the default. */
 export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
 export type LimitStrip = typeof LIMIT_STRIPS[number];
 /** What it can show besides the used share. */
@@ -630,7 +631,7 @@ export type BackupInfo = {
 export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
-  claudeUsage(): Promise<Result<ClaudeUsage>>;
+  usage(provider: 'Claude' | 'Codex'): Promise<Result<ClaudeUsage | Usage>>;
   promptHistory(): Promise<string[]>;
   /** Records commands just saved in a task, in text order. */
   rememberPrompts(names: string[]): Promise<void>;

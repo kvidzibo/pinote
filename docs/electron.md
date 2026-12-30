@@ -127,7 +127,7 @@ The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **La
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
-[Command history](#command-history), [Claude usage](#claude-usage),
+[Command history](#command-history), [Usage](#usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Task order:** **Settings → Window → Task list** sorts the checklist: **Oldest
@@ -284,7 +284,7 @@ last tabs. Settings reopens on the tab used last.
   Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
   **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
-  controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
+  controls are on the left and **Queue manager**, **Usage**, **Filter**, **Menu** and
   **Settings** on the right. **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
@@ -926,7 +926,7 @@ Electron only.
 
 ### Task page
 
-Every task opens on the same page: from its text or document icon in the list, **Claude usage**,
+Every task opens on the same page: from its text or document icon in the list, **Usage**,
 **Command history** and the phone connection report. The page shows its text as Markdown, saved agent
 fields and full Pi session IDs. A blue dot on the icon marks an unread agent update. A list field's
 entries appear as chips in the field's format, including a value still saved as text.
@@ -1006,43 +1006,53 @@ on the task's last line or set as Start command:
 - Not listed: earlier Start command runs, commands of assigned agents, commands of extensions and commands run
   without a selected task.
 
-### Claude usage
+### Usage
 
-The two tanks in the toolbar show the 5-hour limit (left) and the weekly limit (right). Solid is used, faint is
-the forecast at the reset. Yellow means close to the limit, red with `!` that it runs out before its reset, red
-with a bar that it is reached. A dashed outline means there is no current reading, or that Claude was used after
-the last one.
+Click the toolbar gauge or **Menu → Usage** and select **Claude** or **Codex**. Electron remembers
+the selection. Each available limit has a tank, shortest first. Solid is used, faint is the forecast
+at reset. Yellow means close to the limit, red with `!` that it runs out before reset, red with a bar
+that it is reached. A dashed outline means a reading is missing or stale.
 
-**Settings → Window → Claude 5h limit** shows the 5-hour limit at the top of the window: always, when red (default)
-or never. Collapsed windows and those under 160 pixels high (190 with a filter) leave it out. **5h limit shows**
-sets what follows the used share:
+**Settings → Window → Usage limit** shows the shortest available limit at the top of the window:
+always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with
+a filter) leave it out. **Usage limit shows** sets what follows the used share:
 
-- **Pace**, **Safe pace**, **Forecast and reset**, **Active agents** and **Models**: all on by default. Models, then
-  agents, are left out where they do not fit; the tooltip has them all.
+- **Pace**, **Safe pace**, **Forecast and reset**, **Active agents** and **Models**: all on by default.
+  Models, then agents, are left out where they do not fit; the tooltip has them all.
 - **Models named**: 1 to 5 of the most used models, 2 by default.
-- **Minutes counted**: how far back the 5h pace, active agents and models count, here and on the Claude usage page.
-  5 to 300, 30 by default. Another value needs backend 0.110.0+ if you use an external one, as do the models.
+- **Minutes counted**: how far back short-window pace, active agents and models count, here
+  and on the Usage page. 5 to 300, 30 by default. Another value needs backend 0.110.0+
+  if you use an external one, as do the models.
 
-They are saved as `limitContent` in `window.json` in Electron's data directory.
+These options are saved as `limitContent` in `window.json` in Electron's data directory.
 
-Click the gauge, the 5-hour limit at the top of the window, or **Menu → Claude usage**, for the details:
+**Account limits** come from the provider. The forecast projects the current pace until reset.
+The safe pace would use exactly the remaining allowance. Use on other devices can count against
+a limit but cannot be split up here.
 
-- **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
-  The forecast continues the pace of the last 30 minutes (5h, see **Minutes counted**) or 24 hours (7d). Its range also covers slower and
-  faster paces in the same window.
-- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the
-  counted minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
-- **This week**, **Models**, **Tags** and **Busiest hours** cover the current week or the last seven days.
+- **Claude** uses pi-review's `review-usage-5h.json` and `review-usage-7d.json` in Pi's agent
+  directory. The 5h pace counts the configured minutes; the weekly pace counts 24 hours.
+  Shares and the shape of the weekly curve are estimates from Claude and Pi session tokens,
+  weighted by relative API prices (output 5, cache read 0.1, cache write 1.25).
+  Anthropic does not publish the real formula. External backends need Pinote 0.104.0+.
+- **Codex** uses the windows Codex reports, which may be just a week. With pi-note 0.145.0+
+  and a Pi version with provider event hooks, normal Pi replies can supply readings over
+  WebSocket or HTTP. No separate login, polling or API requests. Only percentages, window
+  durations, resets and observation times are kept in `pinote-codex-limits.db` in Pi's agent
+  directory. The curve uses actual readings. Forecasts need a measurable change between
+  readings in the same window; after 15 minutes without an update, forecasts stop. Expired
+  limits disappear. Neither prices nor local token counts determine quota. External backends
+  need Pinote 0.112.0+.
 
-Limits come from the readings pi-review saves in `review-usage-5h.json` and `review-usage-7d.json` in Pi's agent
-directory; without them only agents and shares are shown. Use on other devices counts in them but cannot be split up.
-Shares and the shape of the curve are estimates from the token counts in Claude's and Pi's session files, weighted by
-relative API prices (output 5, cache read 0.1, cache write 1.25), the same for every model. Anthropic does not publish
-the real formula.
+**Local activity** works even without account readings. Open agents show their current model,
+context (yellow above 200k tokens) and estimated share in the counted minutes. Click an agent
+to open its task. Pi Child use counts toward the parent session. Models, tags, cache reads and
+busiest hours cover the last seven days. Codex shares count tokens in Pi's `openai-codex` sessions,
+including existing sessions, not standalone Codex CLI history.
 
-It updates once a minute while the gauge, the page or the 5-hour limit at the top of the window is on. The first time reads a week of session files, which can take up to a minute. Pinote
-keeps their paths, session and message IDs, token counts, times and models for a week in `claude-usage-*.db` in its
-state directory, never their text; deleting it is safe. An external backend needs Pinote 0.104.0+.
+While visible, the dashboard reads local data once a minute. The first scan can take up to a minute.
+Pinote caches session file paths, session and message IDs, provider, token counts, times and models
+for a week in `usage-*.db` in its state directory, never message text. Deleting the cache is safe.
 
 ### Agent time, cost and summary
 

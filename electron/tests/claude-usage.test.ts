@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { UsageLimit } from '../../backend/src/claude-usage.ts';
+import type { UsageLimit } from '../../backend/src/usage.ts';
 import { limitStatus, modelName, usageSummary, usageVerdict } from '../src/usage-text.ts';
 
 const HOUR = 3_600_000, now = new Date(2026, 0, 6, 12).getTime();

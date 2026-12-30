@@ -1,4 +1,5 @@
-// The Claude usage gauge and page, with canned readings in place of the backend's.
+// The shared usage gauge and page, with live local Codex data and canned Claude readings.
+import { codexStream } from '../../pi/extension/codex-limits.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -27,18 +28,46 @@ let passed = false;
 try {
   const page = await app.firstWindow(), errors = []; page.on('pageerror', error => errors.push(String(error)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
-  const answer = result => app.evaluate(({ ipcMain }, result) => { ipcMain.removeHandler('claude-usage'); ipcMain.handle('claude-usage', () => result); }, result);
-  const gauge = page.locator('#toolbar .usage-control'), dialog = page.getByRole('dialog', { name: 'Claude usage', exact: true });
+  const answer = result => app.evaluate(({ ipcMain }, result) => { ipcMain.removeHandler('usage'); ipcMain.handle('usage', () => result); }, result);
+  const gauge = page.locator('#toolbar .usage-control'), dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
   const says = text => page.waitForFunction(text => document.querySelector('#toolbar .usage-control').getAttribute('aria-label').includes(text), text);
   await page.locator('.task-row').nth(1).waitFor(); await says('no reading yet');
   // The list can appear before the first reading ends. Readings queue, so another one ends after it.
   // The minutes reach the real backend, and its reading comes back.
-  const minutes = () => page.evaluate(async () => { const reading = await window.pinote.claudeUsage(); return reading.ok ? reading.result.recent.minutes : reading.error.message; });
+  const minutes = () => page.evaluate(async () => { const reading = await window.pinote.usage('Claude'); return reading.ok ? reading.result.recent.minutes : reading.error.message; });
   const count = minutes => page.evaluate(minutes => window.pinote.saveWindowSettings({}, 'window', 'above', 'red', { show: ['pace', 'safe', 'forecast', 'agents', 'models'], models: 2, minutes }), minutes);
   assert.equal(await minutes(), 30);
   // Settings cannot be saved until the window is placed.
   for (const end = Date.now() + 5000; ;) try { await count(60); break; } catch (error) { if (Date.now() > end || !String(error).includes('still placing')) throw error; await new Promise(done => setTimeout(done, 50)); }
   assert.equal(await minutes(), 60); await count(30);
+  // A weekly primary is the only tank. The real backend supplies the chart, not local tokens.
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = env.PI_CODING_AGENT_DIR;
+  try {
+    const now = Date.now(), reset_at = Math.floor((now + 2 * HOUR) / 1000);
+    for (const [seen, used_percent] of [[now - HOUR, 65], [now, 80]]) {
+      codexStream({ type: 'codex.rate_limits', rate_limits: { primary: { used_percent, window_minutes: 10080, reset_at } } }, seen);
+    }
+    await mkdir(join(env.PI_CODING_AGENT_DIR, 'sessions'));
+    await writeFile(join(env.PI_CODING_AGENT_DIR, 'sessions', 'test.jsonl'), JSON.stringify({ type: 'message', id: 'a', timestamp: new Date(now).toISOString(),
+      message: { role: 'assistant', provider: 'openai-codex', model: 'gpt-test', usage: { input: 200, cacheRead: 300 } } }) + '\n');
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+  }
+  await gauge.click();
+  const select = name => dialog.getByRole('radio', { name, exact: true }).check();
+  await select('Codex'); await says('Codex usage: 7d 80%, runs out');
+  await dialog.getByText('Read from cache').waitFor();
+  assert.equal(await dialog.locator('.usage-limit').count(), 1);
+  assert.doesNotMatch(await dialog.locator('.usage-body').innerText(), /5h|Claude/);
+  assert.match(await dialog.innerText(), /gpt-test/);
+  assert.match(await dialog.locator('.usage-limit').innerText(), /safe .*%\/day/);
+  await page.locator('.limit-strip').waitFor();
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await says('Codex usage: 7d 80%');
+  await gauge.click(); await select('Claude'); await dialog.getByText('No current Claude usage reading').waitFor();
+  await dialog.getByRole('button', { name: 'Back to tasks' }).click();
+
   await answer(reading(30, [[first, 60], [second, 30]]));
   // Opening the page reads again once the last reading is ten seconds old.
   await page.clock.install(); await page.clock.fastForward(11_000);
@@ -57,7 +86,7 @@ try {
   // The 5h limit at the top of the window: only when red by default, and it opens the same page.
   const strip = page.locator('#app > .limit-strip'), height = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds().height);
   const choose = async name => { await page.locator('#toolbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('tab', { name: 'Window', exact: true }).click();
-    const choice = page.getByRole('radiogroup', { name: 'Claude 5h limit at the top of the window', exact: true }).getByRole('radio', { name, exact: true }); await choice.check(); };
+    const choice = page.getByRole('radiogroup', { name: 'Usage limit at the top of the window', exact: true }).getByRole('radio', { name, exact: true }); await choice.check(); };
   const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
   await dialog.getByRole('button', { name: 'Back to tasks' }).click(); assert.equal(await strip.isVisible(), false); const before = await height();
   await answer(reading(60, [[first, 90]], Date.now() + HOUR)); await page.clock.fastForward(61_000); await strip.waitFor();
@@ -69,7 +98,7 @@ try {
   await choose('Always'); await strip.waitFor(); await back(); assert.match(await strip.innerText(), /^5h 50%/);
   assert.match(await strip.getAttribute('title'), /\nModels, last 30 min: Opus 5\.6 ~80%, Sonnet 5 ~15%, Haiku 4\.5 ~5%\n/);
   // What it shows is configurable, and extras leave a window without room for them, models first.
-  await choose('Always'); const shows = page.getByRole('group', { name: '5h limit shows', exact: true });
+  await choose('Always'); const shows = page.getByRole('group', { name: 'Usage limit shows', exact: true });
   for (const name of ['Safe pace', 'Forecast and reset']) await shows.getByRole('checkbox', { name, exact: true }).uncheck();
   const saved = async () => JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitContent;
   await page.getByRole('spinbutton', { name: 'Models named', exact: true }).fill('1'); await page.getByRole('spinbutton', { name: 'Minutes counted', exact: true }).fill('60');
