@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { decode, validate, respond, MAX_REQUEST } from '../../src/bridge.ts';
+import { decode, validate, respond } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
 import { LocalStore, workerReview } from '../../../pi/extension/local-store.ts';
-import { discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
+import { MAX_REQUEST, discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
 let root: string, paths: Paths, saved: NodeJS.ProcessEnv;
 beforeEach(() => {
   saved = { ...process.env }; root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-bridge-')));
@@ -182,7 +182,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.106.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.106.1', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);

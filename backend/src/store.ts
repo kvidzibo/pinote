@@ -1,7 +1,8 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled, log } from './runtime.ts';
-import { NoteError, strip, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
+import { NoteError, strip, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
+import { timestamp } from './time.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
@@ -33,6 +34,7 @@ export interface PhoneTransfer {
 }
 export type ChainStatus = 'waiting'|'ready'|'started'|'failed';
 export interface Chain { id:Id; steps:{id:Id;title:string;state:NoteState;status:ChainStatus;error?:string}[][] }
+export interface ChainFinished { id:Id; text:string; tag:string|null; updated_at:string; accepted:boolean; progress:boolean }
 /** A task deferred on this desktop without a date, as Electron saves it: see its inLater(). */
 export interface Deferral { id:number; created:string; event:string|null }
 type Row=Record<string,any>;
@@ -373,13 +375,15 @@ export class Store {
     }
     const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
       if(id===null) return {id,step,status:'waiting',error:null};
-      const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
+      const note=this.row('SELECT state,agent_status FROM notes WHERE id=?',id), kept=saved.get(id);
       if(!note) throw new NoteError(`No note with ID ${id}.`);
       if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
       if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
       let status=kept?.status??(note.state==='in_progress'?'started':'waiting');
       // Removal can leave a pending launch first. Otherwise its predecessor must still be done.
       if(status==='ready'&&!(step===0?samePredecessor(id,step):completedBefore(step))) status='waiting';
+      // No completion is left to make it ready where the editor moved it.
+      else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&!samePredecessor(id,step)&&note.state==='active'&&!note.agent_status) status='ready';
       return {id,step,status,error:kept?.error??null};
     }));
     return created=>{
@@ -442,13 +446,22 @@ export class Store {
     }
     return [...chains.values()].map(entry=>entry.chain);
   }
-  /** The next task to start, after clearing ready tasks that must now wait for the user. */
-  ready_task(later:Deferral[]):Note|null {
+  /** For each chain with a step ready to start, the task completed last before it. */
+  chain_finished():Map<Id,ChainFinished> {
+    return new Map(this.query(`SELECT c.chain_id,n.id,n.text,n.tag,n.updated_at,n.agent_accepted,
+      (SELECT previous_state FROM events WHERE note_id=n.id AND action='done' ORDER BY id DESC LIMIT 1) AS previous
+      FROM chain_tasks c JOIN notes n ON n.id=c.note_id
+      WHERE n.state='done' AND c.step<(SELECT MIN(step) FROM chain_tasks WHERE chain_id=c.chain_id AND status='ready')
+      ORDER BY (SELECT MAX(id) FROM events WHERE note_id=n.id AND action='done')`).map(({chain_id,agent_accepted,previous,...task})=>[chain_id,{...task,accepted:!!agent_accepted,progress:previous==='in_progress'} as ChainFinished]));
+  }
+  /** The next task to start, of all or only the given ones, after clearing ready tasks that must now wait for the user. */
+  ready_task(later:Deferral[],only?:Id[]):Note|null {
     const deferred=new Map(later.map(entry=>[BigInt(entry.id),entry]));
     return this.transaction(()=>{
       for(const r of this.query(`SELECT c.*,n.state,n.agent_status,n.created_at,
         (SELECT occurred_at FROM events WHERE note_id=n.id AND action IN ('schedule','remind','done','rm') ORDER BY id DESC LIMIT 1) AS event
         FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.status='ready' ORDER BY c.chain_id,c.step,c.note_id`)) {
+        if(only&&!only.includes(r.note_id)) continue;
         const entry=deferred.get(r.note_id);
         if(r.state==='active'&&!r.agent_status&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
         this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=?",r.note_id);

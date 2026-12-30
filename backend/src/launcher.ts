@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { isMainThread, Worker, workerData } from 'node:worker_threads';
-import { decodeIdentity, installCancellation, nulFields } from './runtime.ts';
+import { extname } from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { decodeIdentity, nulFields } from './runtime.ts';
 
 function standaloneArgs(): string[] {
   const args = process.argv.slice(2);
@@ -16,11 +17,8 @@ function standaloneArgs(): string[] {
 
 // Keep signal handling responsive while node:sqlite, parsing or filesystem calls
 // block the worker. SQLite and display.lock still belong to this one process.
-export async function launch(main: (input?: Uint8Array) => Promise<number>, entry: string, inputLimit?: number): Promise<number> {
-  if (!isMainThread) {
-    installCancellation();
-    return main(workerData.pinoteInput);
-  }
+// Import no command code here: every call would load it twice.
+export async function launch(command: 'cli' | 'bridge', inputLimit?: number): Promise<number> {
   let argv: string[];
   try { argv = standaloneArgs(); }
   catch {
@@ -38,7 +36,8 @@ export async function launch(main: (input?: Uint8Array) => Promise<number>, entr
     input ??= Buffer.concat(chunks);
   }
   const state = new Int32Array(new SharedArrayBuffer(4));
-  const worker = new Worker(new URL(entry), {
+  // The worker is beside this file, as source (.ts) and when bundled (.mjs).
+  const worker = new Worker(new URL(`./${command}-worker${extname(import.meta.url)}`, import.meta.url), {
     workerData: { pinoteCancellation: state.buffer, pinoteInput: input }, argv,
     stdout: true, stderr: true,
   });

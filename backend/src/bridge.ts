@@ -4,10 +4,11 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { claudeUsage } from './claude-usage.ts';
 import { commandHistory } from './command-history.ts';
 import { Store, NoteError, type Note, type PhoneTransfer, type Deferral } from './store.ts';
-import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, timestamp, type AgentNotes, type AgentValue } from './compat.ts';
+import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, type AgentNotes, type AgentValue } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { parse_reminder_time } from './reminders.ts';
-import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonStringify, configureLogging, log, checkCancelled, checkProfileIdentity, checkedEnv, type Paths } from './runtime.ts';
+import { timestamp } from './time.ts';
+import { VERSION, MAX_REQUEST, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonStringify, configureLogging, log, checkCancelled, checkProfileIdentity, checkedEnv, type Paths } from './runtime.ts';
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
@@ -15,8 +16,7 @@ import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty } from './kitty.ts';
-// Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
-export const PROTOCOL = 1, MAX_REQUEST = 12 * 1024 * 1024, MAX_ID = 9007199254740991;
+export const PROTOCOL = 1, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge request.'); };
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
@@ -91,7 +91,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
-  if (op === 'chain_start') allowed = [...allowed, ...['tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (op !== 'chain_start' && Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
@@ -173,10 +173,10 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return note;
 }
 
-// Starts one ready chained task: it is in progress before Kitty opens, so no other request can start it again.
+// Starts one ready chained task, of the named ones if there are any: it is in progress before Kitty opens, so no other request can start it again.
 // A definite failure returns it to not started with the reason; an uncertain launch leaves it in progress.
 async function startChained(store: Store, p: Record<string, any>) {
-  const note = store.ready_task(p.later as Deferral[]);
+  const note = store.ready_task(p.later as Deferral[], p.ids?.map(BigInt));
   if (!note) return { changed: false };
   const [, folder] = store.get_with_folder(note.id);
   try {
@@ -272,10 +272,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks } = await model.snapshot(p.view);
+    const { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }

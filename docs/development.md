@@ -530,7 +530,7 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
 ## Architecture and integration
 
 - `backend/` is the only CLI and backend implementation: Node/TypeScript on
-  `node:sqlite`, bundled into self-contained ES modules. Keep released migrations
+  `node:sqlite`, bundled without runtime dependencies. Keep released migrations
   intact. Schema 9 stores event text and fields by reference; read
   `event_history` for the original snapshot columns. One temporary
   `pending_edits` row per edited task holds its pre-autosave values until
@@ -540,6 +540,10 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
   runs in a worker thread so signals stay responsive during SQLite waits and
   large imports. A cancellation flag is checked before work and commit; no
   uncertain mutation is replayed.
+- Every call starts a new process, so little may load at startup. The launcher
+  (`cli.mjs`, `bridge.mjs`) imports no command code; its worker
+  (`cli-worker.mjs`, `bridge-worker.mjs`) has it all. The Temporal polyfill
+  (`temporal.cjs`) loads only for reminder times and unusual revision times.
 - Electron bundles the Node bridge outside ASAR and uses a separately installed
   Node runtime.
 - `pi/` is the independently versioned `pi-note` npm package. It reads and writes
