@@ -114,7 +114,8 @@ pi-note 0.144.0+ in Pi.
 
 ## Controls
 
-Each row shows the task's first line as its title. **+N** counts the characters
+Each row shows the task's first line as its title. Hover over it to see the list
+right under the title, or the whole text if there is none. **+N** counts the characters
 below the title, excluding leading and trailing whitespace. Counts of 1,000 or
 more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
 the exact number. Click a task's play icon to start it. It becomes an amber ring
