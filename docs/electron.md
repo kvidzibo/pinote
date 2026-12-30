@@ -770,10 +770,11 @@ you set.
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
-- **Name** is the tooltip and accessible name. **Icon** is one of 70 shipped
-  icons, found by search (most from [Lucide](https://lucide.dev)), or your own SVG (UTF-8) or PNG
-  file of at most 256 KiB, which is copied into `electron/action-icons` beside
-  the database. A PNG keeps its own colours.
+- **Name** is the tooltip and accessible name. For **Icon**, search the shipped
+  icons (most from [Lucide](https://lucide.dev)) by name, e.g. `north star` or
+  `open book`. You can also choose your own SVG (UTF-8) or PNG file of at most
+  256 KiB. It is copied into `electron/action-icons` beside the database. A PNG
+  keeps its own colours.
 - **Command** is an argument list, one argument per line, at most 64 and 2000
   characters together. The first is the program. Each line is kept as written,
   spaces included; empty lines are skipped. Control and invisible formatting
