@@ -719,7 +719,6 @@ return {
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
     if (!selectable(target, state.launch) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
     if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
-    if (state.launch && value === 'start-command') next.startCommandId = id;
     const dispatch = state.launch?.dispatch;
     const launchId = state.launch?.launch_id;
     if (dispatch && (!launchId || !caller.piSessionId)) staleAction();

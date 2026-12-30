@@ -462,7 +462,8 @@ export default function pinote(pi: ExtensionAPI): void {
         // assigned and its launch explicitly releasable, never half-started.
         if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!,
           await kitty.workerTab(launchId!, session.signal));
-        await session.action(view, control, command ? 'consume-command' : picked ? 'start-command' : undefined);
+        await session.action(view, control, command ? 'consume-command' : undefined);
+        if (picked) session.startCommandId = launch.task_id;
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (resumed) await kitty.claim(launch.task_id, session.signal);
           else if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
@@ -533,7 +534,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const show = await prepareStartupTask(pi, ctx, owner, id);
     // Give late startup output a second without blocking Pi's remaining discovery handlers.
     setTimeout(() => {
-      if (!current() || owner.view?.state.selectedId !== id) return;
+      if (!current() || owner.view?.state.selectedId !== id) { owner.startCommandId = undefined; return; }
       show?.();
       if (remote) {
         void live.start(database(), id, remote.revision, remote.token, ctx,
@@ -552,12 +553,12 @@ export default function pinote(pi: ExtensionAPI): void {
           // Check after discovery, in Pi's dispatch order: an extension can shadow a prompt.
           const match = pi.getCommands().find(item => item.name === run.text.slice(1));
           if (match?.source !== 'prompt' || match.sourceInfo?.scope !== 'user' || match.sourceInfo.origin !== 'top-level') {
-            owner.dropStartCommand();
+            owner.startCommandId = undefined;
             ctx.ui.notify(`Pinote: personal template ${run.text} is unavailable or shadowed. Nothing was sent.`, 'warning');
             return;
           }
         }
-        launching = run.text;
+        launching = run.text; owner.startCommandSent();
         pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
       } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();

@@ -464,8 +464,8 @@ export function validKittyEndings(value: unknown): value is string[] {
   }
   return true;
 }
-export const MAX_TASK_ADDITIONS = 100;
-export const taskAdditionsFit = (rules: { prepend: string; append: string }[]) => rules.reduce((sum, { prepend, append }) => sum + Array.from(prepend.trim()).length + Array.from(append.trim()).length, 0) <= 10_000;
+export const MAX_TASK_ADDITIONS = 20;
+export const taskAdditionsFit = (rules: { prepend: string; append: string }[]) => rules.reduce((sum, { prepend, append }) => sum + Array.from(prepend.trim()).length + Array.from(append.trim()).length, 0) <= 8000;
 export const validTaskAdditions = (value: unknown): value is TaskAdditions[] => Array.isArray(value) && value.length <= MAX_TASK_ADDITIONS && value.every(validTaskAddition) && taskAdditionsFit(value);
 function validTaskAddition(value: unknown): boolean {
   const { endings, prepend, append } = (value ?? {}) as Record<string, unknown>;

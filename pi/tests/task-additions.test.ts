@@ -39,11 +39,13 @@ test('Every matching rule applies in order, once', () => {
     assert.deepEqual(missingAdditions(expected, rules), []);
   }
   assert.equal(withoutAppended(addToTask('So why?\n/review', rules, '/'), rules, '/'), 'READ READ ONLY So why?\n/review');
+  const overlap = ['Checklist:\n\nRead docs', 'Report findings', 'Read docs\n\nReport findings'].map(append => rule(['?'], '', append));
+  assert.equal(withoutAppended(addToTask('Why?', overlap), overlap), 'Why?');
   assert.deepEqual(missingAdditions('READ What?\n\nA', rules), ['READ ONLY', 'B\n\nA']);
   assert.deepEqual(parseTaskAdditions({ taskAdditions: rules }), rules);
   assert.deepEqual([parseTaskAdditions({}), parseTaskAdditions({ taskAdditions: rules[1] })], [[], [rules[1]]]);
   assert.throws(() => parseTaskAdditions({ taskAdditions: [rules[0], 'x'] }), /object or an array/);
-  assert.throws(() => parseTaskAdditions({ taskAdditions: ['a', 'b', 'c'].map(letter => ({ append: letter.repeat(4000) })) }), /10000 characters/);
+  assert.throws(() => parseTaskAdditions({ taskAdditions: ['a', 'b', 'c'].map(letter => ({ append: letter.repeat(4000) })) }), /8000 characters/);
 });
 
 test('Pi saves additions in the task before the agent gets it, and a restart still autostarts', async (t) => {
@@ -100,8 +102,12 @@ test('A command that starts the task keeps the additions out, following Start pr
     await prompt(client); await prompt(client);
     assert.equal(text(launch.task_id), saved, `${task} ${startPriority}`);
   }
-  // A Start command that turns out to be unavailable sends nothing, so the next prompt gets the text.
+  // One that ran still counts after a reload.
   configure(settings);
+  const ran = request('Why?', 'audit'); const { entries, ctx } = await open(ran);
+  await prompt(await open(undefined, entries, 'reload', '', 'tui', ctx.sessionManager.getSessionId()));
+  assert.equal(text(ran.task_id), 'Why?');
+  // A Start command that turns out to be unavailable sends nothing, so the next prompt gets the text.
   const launch = request('Why?', 'missing'), client = await open(launch);
   assert.deepEqual(client.sent, []);
   await prompt(client);

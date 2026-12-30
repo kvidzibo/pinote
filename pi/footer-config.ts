@@ -53,11 +53,11 @@ export type TaskAdditions = { endings: string[]; prepend: string; append: string
 /** `taskAdditions` is one rule or a list of them; every matching rule applies, in order. */
 export function parseTaskAdditions(root: Record<string, unknown>): TaskAdditions[] {
   const value = Object.hasOwn(root, "taskAdditions") ? root.taskAdditions : [], rules = Array.isArray(value) ? value : [value];
-  if (rules.length > 100 || !rules.every(object)) throw new Error("taskAdditions in pi-note.json must be an object or an array of up to 100 objects.");
+  if (rules.length > 20 || !rules.every(object)) throw new Error("taskAdditions in pi-note.json must be an object or an array of up to 20 objects.");
   const additions = rules.map((rule) => parseTaskAddition(rule, root));
-  // Together they must fit the agent's context when they cannot be saved in the task.
-  if (additions.reduce((sum, { prepend, append }) => sum + [...prepend].length + [...append].length, 0) > 10_000)
-    throw new Error("taskAdditions text in pi-note.json takes at most 10000 characters in all rules together.");
+  // As much as one rule can hold: the agent's context must fit them when they cannot be saved in the task.
+  if (additions.reduce((sum, { prepend, append }) => sum + [...prepend].length + [...append].length, 0) > 8000)
+    throw new Error("taskAdditions text in pi-note.json takes at most 8000 characters in all rules together.");
   return additions;
 }
 function parseTaskAddition(value: Record<string, unknown>, root: Record<string, unknown>): TaskAdditions {

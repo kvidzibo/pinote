@@ -1361,7 +1361,7 @@ function configurePi(modal: Pane): void {
         [endings, !blankRule(rule) && !validKittyEndings(lines(rule.endings)) && `rule ${index + 1} needs 1 to 100 title endings, each up to 100 characters.`],
         ...[prepend, append].map((input): [HTMLElement, string | false] => [input, !validKittyStartPrompt(input.value) ? 'text to add takes at most 4000 characters, without control characters.'
           : !!commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.']),
-        [append, !taskAdditionsFit(titleRules.slice(0, index + 1)) && 'the texts of all rules take at most 10000 characters together.']]),
+        [append, !taskAdditionsFit(titleRules.slice(0, index + 1)) && 'the texts of all rules take at most 8000 characters together.']]),
       [endings, settings && !validKittyEndings(readEndings()) && 'enter 1 to 100 endings, each up to 100 characters.'],
       [commandPrefix, settings && !validKittyCommandPrefix(commandPrefix.value) && 'the command prefix needs 1 to 10 punctuation symbols, without spaces.'],
       [titleWidth, layout?.titleWidth], [fieldWidth, layout?.fieldWidth], [maxFields, layout?.maxFields], [barRows, layout?.bar]];

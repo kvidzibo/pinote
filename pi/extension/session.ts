@@ -41,6 +41,8 @@ export class PinoteSession {
   fullscreen = false;
   acceptingReview = false;
   isCommand?: IsCommand;
+  /** The task whose Start command is about to be sent; not saved, as it may never be. */
+  startCommandId?: number;
   onChange = () => {};
   onCompleted?: (taskId: number, signal: AbortSignal) => Promise<void>;
   onFieldNotification?: (notice: NonNullable<NativeView['fieldNotifications']>[number]) => boolean;
@@ -206,17 +208,19 @@ export class PinoteSession {
       })();
     }, 75);
   }
-  /** The Start command did not run after all, so it no longer keeps text out of the task. */
-  dropStartCommand(): void {
-    if (this.saved?.state.startCommandId === undefined) return;
-    delete this.saved.state.startCommandId; this.persist(structuredClone(this.saved));
+  /** The pending Start command was sent for this task; the saved state remembers it. */
+  startCommandSent(): void {
+    if (!this.saved || this.startCommandId === undefined) return;
+    this.saved.state.startCommandId = this.startCommandId; this.startCommandId = undefined; this.persist(structuredClone(this.saved));
   }
   context(signal?: AbortSignal): Promise<AgentContext> {
     return this.serial(async () => {
       const current = this.current();
       try {
         const peer = await this.connected(true);
-        const context = await peer.context(this.meta(), signal ? AbortSignal.any([this.signal, signal]) : this.signal, this.isCommand);
+        const meta = this.meta(), caller = meta[UI_CONTEXT] as { state: Record<string, unknown> };
+        if (this.startCommandId !== undefined) caller.state = { ...caller.state, startCommandId: this.startCommandId };
+        const context = await peer.context(meta, signal ? AbortSignal.any([this.signal, signal]) : this.signal, this.isCommand);
         if (!current() || this.peer !== peer) throw new PinoteFailure();
         return context;
       } catch (error) { if (current()) this.failed(error, false); throw new PinoteFailure(); }
