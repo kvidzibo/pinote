@@ -423,7 +423,8 @@ export class LocalStore {
   /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
   static takeSentBack(database: string, task: number, file: string): { reason: string; undo(): void } | undefined {
     const waiting = LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
-    if (!waiting || waiting.touched || Date.now() - Number(waiting.sent) > TAKE_MS) return;
+    const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
+    if (!waiting || waiting.touched || !inTime()) return;
     // The desktop may be closed, so nobody else notices that the task was edited or ended.
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
@@ -431,14 +432,18 @@ export class LocalStore {
       if (!row || judgedContent({ started: String(row.started), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== waiting.content) return;
     } finally { notes.close(); }
     const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
+      row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
   }
-  /** Whether the judge may still complete the task; `done` notes that it did. */
-  static finishing(database: string, task: number, run: string, done = false): boolean {
-    if (!done) return LocalStore.actOn(database, run, (_db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched);
+  /** Whether the judge may still complete the task, as it is now. */
+  static finishing(database: string, task: number, run: string, content: string): boolean {
+    return LocalStore.actOn(database, run, (_db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && row.content === content);
+  }
+  /** Notes that the judge completed the task. */
+  static finished(database: string, run: string) {
     const store = LocalStore.open(database);
-    try { return !!store?.write(() => store.db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes); } finally { store?.close(); }
+    try { store?.write(() => store.db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run)); } finally { store?.close(); }
   }
   /** The user typed, or sent, something in a session with this task selected. */
   static recordInput(database: string, task: number, at: number, sent: boolean) {

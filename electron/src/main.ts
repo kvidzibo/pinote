@@ -697,10 +697,11 @@ async function boot() {
   });
   const judgeSettings: JudgeRunner['settings'] = () => {
     const { judgeModel: model, judgeThinking: launchThinking } = durableState;
-    if (!model || !watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 118)) return;
+    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 118)) return;
     // A tag cannot set Judge.
-    return { model, launchThinking, on: task => !!launchSelection(task.id, task.created_at, undefined, durableState).launchJudge };
+    return { model: model ?? '', launchThinking, on: task => !!model && !!launchSelection(task.id, task.created_at, undefined, durableState).launchJudge };
   };
+  const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
   /** Its own agent gets the pull request back from the judge, so no other one may work on it. */
   const judged = (id: number) => {
@@ -726,18 +727,19 @@ async function boot() {
       const response = await judging.call('judge', request);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
-    complete: async request => {
-      const response = await callBackend('judge_done', request) as Result<DoneResult>;
+    complete: async (request, task) => {
+      const response = await callBackend('judge_done', request, undefined, stillJudged(task)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
-    start: async id => { await startChain([id], true); },
-    resume: async ({ id, updated_at: revision }, session) => {
+    start: async task => { await startChain([task.id], stillJudged(task)); },
+    resume: async (task, session) => {
+      const { id, updated_at: revision } = task;
       const settled = await tagFolder(id).catch(() => undefined);
       if (!settled) return { retry: true, failed: 'the task could not be read' };
       const { tag, folder, directory } = settled;
       if (!directory) return { failed: 'its tag has no available folder' };
       const response = await callBackend('kitty', { id, revision, tag, folder, directory, command: ['pi', '--session', session], handoff: true, resume: session, background: true,
-        ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }) as Result<Operations['kitty']['result']>;
+        ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }, undefined, stillJudged(task)) as Result<Operations['kitty']['result']>;
       if (response.ok || response.error.code === 'unknown') return {}; // It may be open: it then takes the reason, or the wait for it ends.
       return response.error.code === 'invalid' ? { failed: response.error.message } : { retry: true, failed: response.error.message };
     },
@@ -765,7 +767,8 @@ async function boot() {
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
-  const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
+  /** `allowed`: asked once the call has its turn, for one that nobody clicked. */
+  const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks, allowed?: () => boolean) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
@@ -793,6 +796,7 @@ async function boot() {
           if (!list.ok) return list;
           chained = (list.result as Snapshot).notes;
         }
+        if (allowed && !allowed()) return { protocol:1 as const,ok:false as const,error:{code:'conflict' as const,message:'Judge was switched off.'} };
         if (journaled) { uncertain = true; await persist(); }
         if (grant && (liveTasks !== grant || closing || exiting)) {
           if (journaled) { uncertain = false; await persist(); }
@@ -826,14 +830,15 @@ async function boot() {
   // The backend's reasons can hold paths, titles or Kitty's output: only these fixed openings are logged.
   const chainCause = (error: string) => /^(?:Its tag has no folder|Its tag folder is unavailable|Start in Kitty (?:is not available|cannot find|on macOS needs TMPDIR)|Kitty remote control failed|Cannot start|The command has no program|A command argument cannot hold|The Kitty (?:tab name|start prompt) must be)/.exec(error)?.[0] ?? 'other';
   // Starts these tasks of a chain, one request each, and no others that became ready meanwhile. The backend marks each one started before it opens Kitty, so none can start twice.
-  const startChain = async (ids: unknown, background = false): Promise<Result<ChainStart>> => {
+  // `allowed`: the judge asks, so the focus stays.
+  const startChain = async (ids: unknown, allowed?: () => boolean): Promise<Result<ChainStart>> => {
     if (!Array.isArray(ids) || !ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) {
       return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid operation.' } };
     }
     const started: number[] = [], failed: ChainStart['failed'] = [];
     let problem: string | undefined;
     for (const target of new Set<number>(ids)) {
-      const response = await callBackend('chain_start', chainParams([target], [], background)) as Result<Operations['chain_start']['result']>;
+      const response = await callBackend('chain_start', chainParams([target], [], !!allowed), undefined, allowed) as Result<Operations['chain_start']['result']>;
       if (!response.ok) {
         failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`);
         problem = response.error.message; break;

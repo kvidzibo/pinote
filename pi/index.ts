@@ -268,22 +268,27 @@ export default function pinote(pi: ExtensionAPI): void {
     run.finished = Date.now();
     try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
     writeRun(run);
-    const { id, task } = run; run = undefined; typing = undefined;
+    const { id, task } = run; run = undefined;
     if (!stopped) return;
     writeLocal(() => LocalStore.recordStop(database(), task, id));
-    noteTyping(ctx, ctx.ui.getEditorText()); // Text already waiting in the editor counts for this stop too.
+    if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
   };
-  /** Tell the desktop that the user is at it: the judge then leaves the task alone. Once per stop is enough for typing. */
-  let typing: number | undefined;
+  /** Tell the desktop that the user is at it: the judge then leaves the task alone. While typing, once a second. */
+  let typing: ReturnType<typeof setTimeout> | undefined, typedMore = false;
   const recordInput = (ctx: ExtensionContext, sent: boolean) => {
     const task = ordinaryTask(ctx), at = Date.now();
     if (task !== undefined) writeLocal(() => LocalStore.recordInput(database(), task, at, sent));
   };
   /** A command such as /quit says nothing to the agent. One that does counts once it is sent. */
+  const saysSomething = (text: string) => !!text.trim() && !text.trimStart().startsWith('/');
   const noteTyping = (ctx: ExtensionContext, text: string) => {
-    const task = ordinaryTask(ctx);
-    if (task === undefined || typing === task || !text.trim() || text.trimStart().startsWith('/')) return;
-    typing = task; recordInput(ctx, false);
+    if (!saysSomething(text)) return;
+    if (typing) { typedMore = true; return; }
+    recordInput(ctx, false);
+    typing = setTimeout(() => {
+      typing = undefined;
+      if (typedMore) try { typedMore = false; noteTyping(ctx, text); } catch { /* The session was replaced. */ }
+    }, 1000).unref();
   };
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {

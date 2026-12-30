@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { decode, validate, respond } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
-import { LocalStore, workerReview } from '../../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore, workerReview } from '../../../pi/extension/local-store.ts';
 import { MAX_REQUEST, discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
 let root: string, paths: Paths, saved: NodeJS.ProcessEnv;
 beforeEach(() => {
@@ -530,7 +530,7 @@ test('a task judged finished is Done once its work is on the main branch, and na
   const finished = (outcome: 'finished' | 'send_back' = 'finished') => {
     const run = 'run' + ++runs, at = Date.now() + runs;
     LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
-    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: outcome, reason: 'x', model: null, thinking: null, usd: null, commits: {} }, 'judged');
+    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: outcome, reason: 'x', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), text: store.get(id).text, agent_notes: store.get(id).agent_notes }));
     return run;
   };
   const complete = async (run: string, merged: string[] = [], revision = store.get(id).updated_at) => (await respond(request('judge_done', { id: Number(id), revision, run, merged }), paths)).result;
@@ -540,12 +540,16 @@ test('a task judged finished is Done once its work is on the main branch, and na
   assert.deepEqual(await complete(finished()), { ...no, problem: `The worktree ${tree} has changes that are not on the main branch.` });
   execFileSync('git', ['-C', tree, 'add', '.']); execFileSync('git', ['-C', tree, '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'a']);
   assert.match((await complete(finished())).problem, /has changes/);
-  rmSync(tree, { recursive: true }); assert.match((await complete(finished())).problem, /is gone, but its commits are not on the main branch/);
+  rmSync(tree, { recursive: true }); worktrees(tree + '/'); assert.match((await complete(finished())).problem, /is gone, but its commits are not on the main branch/);
   git('branch', '-m', 'main', 'trunk'); assert.match((await complete(finished())).problem, /cannot be checked/); git('branch', '-m', 'trunk', 'main');
   worktrees('relative'); assert.match((await complete(finished())).problem, /cannot be checked/);
   worktrees(tree, repo); git('merge', 'fix');
   assert.deepEqual(await complete(finished('send_back')), no, 'Not finished');
   assert.deepEqual(await complete(finished(), [], 'older'), no, 'Edited');
+  const before = finished(); store.edit(id, 'More', { expected_updated_at: store.get(id).updated_at }); assert.deepEqual(await complete(before), no, 'Edited since');
+  const pr = 'https://github.com/a/b/pull/1', link = (...urls: string[]) => store.update_agent(id, { PRs: urls }, [], { expected_updated_at: store.get(id).updated_at });
+  link(pr); assert.deepEqual(await complete(finished()), no, 'Not merged'); link('PR 1'); assert.match((await complete(finished())).problem, /pull request .* cannot be checked/);
+  store.update_agent(id, {}, ['PRs'], { expected_updated_at: store.get(id).updated_at });
   assert.equal((await respond(request('judge_done', { id: Number(other), revision: store.get(other).updated_at, run: finished(), merged: [] }), paths)).result.changed, false, 'Another task');
   const passed = finished(); finished(); assert.deepEqual(await complete(passed), no, 'The agent went on');
   const typed = finished(); LocalStore.recordInput(paths.database, Number(id), Date.now() + 1000, false); assert.deepEqual(await complete(typed), no, 'The user typed');

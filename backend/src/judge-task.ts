@@ -3,11 +3,12 @@ import { execFile } from 'node:child_process';
 import { lstatSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
-import { LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
 import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
+import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension } from './ask-model.ts';
 import { judge, type Work } from './judge.ts';
-import { cancellationSignal, expandHome, withDisplayLock, type Paths } from './runtime.ts';
+import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id } from './store.ts';
 
 /** A linked pull request, with checks only while it is open. They can be pending only beside one with a problem. */
@@ -26,7 +27,7 @@ export type DoneResult = { changed: boolean; id: number; problem?: string; next?
 async function gitIn(path: string) {
   const settings: [string, string][] = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null']];
   const git = async (...args: string[]) => (await promisify(execFile)('git', ['-C', path, '--no-optional-locks', ...args], { timeout: 5000, killSignal: 'SIGKILL', signal: cancellationSignal,
-    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(settings.length),
+    env: { ...process.env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(settings.length),
       ...Object.fromEntries(settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])) } })).stdout.trim();
   const filters = await git('config', '--null', '--name-only', '--get-regexp', '^filter\\.').catch(error => { if (error.code === 1) return ''; throw error; }); // 1: none.
   const names = new Set(filters.split('\0').filter(Boolean).map(key => key.slice(0, key.lastIndexOf('.'))));
@@ -63,8 +64,8 @@ async function lostWorktree(folder: string | null, path: string): Promise<boolea
   try {
     if (!folder) return true;
     const git = await gitIn(folder);
-    if (!await git('rev-parse', '--git-dir').catch(error => { if (error.code === 128) return ''; throw error; })) return true; // Not a repository.
-    const entry = (await git('worktree', 'list', '--porcelain', '-z')).split('\0\0').map(item => item.split('\0')).find(lines => lines[0] === `worktree ${path}`);
+    if (!await git('rev-parse', '--git-dir').catch(error => { if (/not a git repository/.test(error.stderr)) return ''; throw error; })) return true;
+    const entry = (await git('worktree', 'list', '--porcelain', '-z')).split('\0\0').map(item => item.split('\0')).find(([line]) => line.startsWith('worktree ') && resolvePath(line.slice(9)) === resolvePath(path));
     const commit = entry?.find(line => line.startsWith('HEAD '))?.slice(5);
     return commit ? await inDefault(git, commit) : true;
   } catch { cancellationSignal.throwIfAborted(); return; }
@@ -84,21 +85,23 @@ async function openWork(value: FieldValue | undefined, folder: string | null): P
 /** Marks a task Done that the judge found finished, unless its agent went on or the user typed something meanwhile. */
 export async function completeJudged(paths: Paths, { id, revision, run, merged: prs }: DoneRequest): Promise<DoneResult> {
   const { database } = paths;
-  if (!prs.length) {
-    const read = new Store(database, { timeout: 1, readOnly: true });
-    let note, folder: string | null;
-    try { [note, folder] = read.get_with_folder(BigInt(id)); } finally { read.close(); }
-    if (note.updated_at !== revision) return { changed: false, id };
-    const problem = await openWork(note.agent_notes.Worktrees, folder);
-    if (problem) return { changed: false, id, problem };
-  }
+  const read = new Store(database, { timeout: 1, readOnly: true });
+  let note, folder: string | null, content: string;
+  try { [note, folder] = read.get_with_folder(BigInt(id)); content = judgedContent({ started: read.last_start(note.id), text: note.text, agent_notes: note.agent_notes }); }
+  finally { read.close(); }
+  if (note.updated_at !== revision) return { changed: false, id }; // The rest is about this revision.
+  const links = reviewLinks(note.agent_notes);
+  if (!links) return { changed: false, id, problem: 'A pull request saved on the task cannot be checked.' };
+  if (!links.every(url => prs.includes(url))) return { changed: false, id };
+  const problem = links.length ? undefined : await openWork(note.agent_notes.Worktrees, folder);
+  if (problem) return { changed: false, id, problem };
   return withDisplayLock(paths, false, () => {
-    if (!LocalStore.finishing(database, id, run)) return { changed: false, id };
+    if (!LocalStore.finishing(database, id, run, content)) return { changed: false, id };
     const store = new Store(database, { timeout: 0.1 });
     try {
       const done = store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision });
       if (done === null) return { changed: false, id };
-      try { LocalStore.finishing(database, id, run, true); } catch { /* The task is Done: only the note that the judge did it is lost. */ }
+      try { LocalStore.finished(database, run); } catch { /* The task is Done: only the note that the judge did it is lost. */ }
       return { changed: true, id, next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
     } finally { store.close(); }
   });

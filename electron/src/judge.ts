@@ -6,7 +6,7 @@ export type JudgeTask = { editing?: boolean; /** When it was started last. */ st
 export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number };
 export type JudgeRunner = {
   database: string;
-  /** The saved settings, or nothing while no task can be judged. */
+  /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. */
   settings(): { model: string; launchThinking?: string; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
@@ -14,10 +14,10 @@ export type JudgeRunner = {
   /** Asks for another check of the task's pull requests. */
   recheck(task: number): void;
   judge(request: JudgeRequest): Promise<JudgeResult>;
-  /** Marks a task Done; `failure` is safe to log. */
-  complete(request: DoneRequest): Promise<DoneResult | { failure: string }>;
+  /** Marks a task Done; `failure` is safe to log. This and the next two ask again whether Judge is on once it is their turn. */
+  complete(request: DoneRequest, task: JudgeTask): Promise<DoneResult | { failure: string }>;
   /** Starts this task of a chain. */
-  start(task: number): Promise<void>;
+  start(task: Pick<JudgeTask, 'id' | 'created_at'>): Promise<void>;
   /** Opens the closed Pi session of a task. `failed`: why it is not open, for the user; `retry`: nothing was tried yet. */
   resume(task: JudgeTask, session: string): Promise<{ failed?: string; retry?: boolean }>;
   /** Has the open Pi sessions look for a reason left for them. */
@@ -85,14 +85,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       if (typeof found !== 'string' && found.some(bad)) change(item, 'send_back', problems(found), 'its pull requests have a problem');
       return;
     }
-    const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url) });
+    const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url) }, note);
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
     log(`Judge marked task ${id} Done${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
     // The switch may change while an earlier one opens.
     for (const task of result.next ?? []) {
-      if (settings()?.on(task)) await start(task.id); else log(`Task ${task.id} not started: Judge is off`);
+      if (settings()?.on(task)) await start(task); else log(`Task ${task.id} not started: Judge is off`);
     }
   };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
@@ -125,7 +125,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       const { task, run, verdict } = item, note = read().get(task);
       if (!note || note.editing || verdict === 'needs_user' || outdate(new Map([[task, note]]))) continue;
       if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); continue; }
-      if (!wanted(note)) { if (item.sent !== null && settings()) LocalStore.sendBack(database, run, true); continue; } // Switched off: a reason not taken yet is withdrawn.
+      if (!wanted(note)) { if (item.sent !== null) LocalStore.sendBack(database, run, true); continue; } // Switched off: a reason not taken yet is withdrawn.
       if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
       if (verdict === 'send_back') await sendBack(item, note);

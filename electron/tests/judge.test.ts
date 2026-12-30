@@ -69,7 +69,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [];
   const tick = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck() {}, log: line => lines.push(line), now: () => now,
     judge: async ({ id, run, content }) => ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: linked[0]?.state === 'passing' ? { [url]: head } : {} }, content), verdict: answer }),
-    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async id => { did.push(['start', id]); },
+    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); },
     resume: async (_task, session) => { did.push(['resume', session]); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
   /** The agent works and stops, and is judged. */
