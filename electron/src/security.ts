@@ -102,7 +102,7 @@ export function validParams(op: unknown, value: unknown): op is Operation {
   if (op === 'manager') return validManagerParams(value);
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
   if (op === 'agent_action' && (value.action === 'reply' || value.action === 'changes' ? value.message === undefined : Object.hasOwn(value, 'message'))) return false;
-  if (op === 'add' && ((value.tag === undefined) === (value.tags === undefined) || value.link !== undefined && value.tags === undefined)) return false;
+  if (op === 'add' && ((value.tag === undefined) === (value.tags === undefined) || value.link !== undefined && value.tags === undefined || value.link && value.assign)) return false;
   const spec = specs[op as Exclude<Operation, 'manager'>];
   return Object.keys(value).every(k => Object.hasOwn(spec, k)) && Object.entries(spec).every(([k, check]) => check(value[k]));
 }

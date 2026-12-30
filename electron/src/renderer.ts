@@ -647,10 +647,12 @@ async function addTask(start: boolean): Promise<void> {
   // In turn, so the first can open the Kitty window the others join.
   for (const task of added) {
     if (closing) return;
-    const prior = notice.querySelector('span');
+    const prior = notice.querySelector('span'), locked = readonly;
     const ran = await runCustomAction(task, customAction('kitty')!).catch(error => report(message(error)));
     // Copies share a title, so one notice names each that did not start.
     if (ran || picked.length < 2) continue;
+    // An unknown outcome locks Pinote with a warning, which the final notice keeps.
+    if (readonly && !locked) { failures.push(`Task ${task.id} was added and may have started in Kitty. Check its tab first.`); continue; }
     const shown = notice.querySelector('span');
     failures.push(`Task ${task.id} was added but not started in Kitty${shown && shown !== prior ? `: ${shown.textContent}` : '.'}`);
   }

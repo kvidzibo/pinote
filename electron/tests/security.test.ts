@@ -20,8 +20,8 @@ test('delegation accepts only human actions with the appropriate message and a c
   const target = { id: 1, revision: 'rev' }, add = { text: 'do this', tag: null };
   for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
   for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
-  assert.ok(validParams('add', { text: 'do this', tags: ['Work', 'Home'], assign: true, link: true }));
-  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
+  assert.ok(validParams('add', { text: 'do this', tags: ['Work', 'Home'], assign: true }) && validParams('add', { text: 'do this', tags: ['Work', 'Home'], link: true }));
+  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tags: ['Work', 'Home'], link: true, assign: true }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.ok(!validParams('add', { text: 'do this', ...params }));
   assert.ok(mutating('agent_action'));
   const merged = Array.from({ length: 512 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`);

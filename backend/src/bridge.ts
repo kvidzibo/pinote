@@ -139,6 +139,8 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'image_add') imageInfo(decodeImage(p.data));
   if (op === 'image' && !validImageHash(p.hash)) invalid();
   if (Object.hasOwn(p, 'tag')) validate_tag(p.tag);
+  // The queue manager would hand out every linked task at once.
+  if (op === 'add' && p.link && p.assign) throw new BridgeError('invalid', 'Linked tasks cannot be assigned as they are added.');
   if (op === 'add' && p.tags && (!p.tags.length || p.tags.some((tag: string) => validate_tag(tag) === null))) invalid();
   if (op === 'agent') validateAgentPatch(...agentPatch(p.fields));
   if (['create_tag', 'rename_tag', 'tag_usage', 'delete_tag', 'tag_folder'].includes(op)) {

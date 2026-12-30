@@ -331,7 +331,7 @@ test('add saves one task per tag, all or none', async () => {
   assert.deepEqual([after.notes.length, after.tags.map((tag: any) => tag.name).sort()], [2, ['Home', 'Work']]);
   const linked = await call('add', { text: 'linked', tags: ['Home', 'Work'], link: true });
   assert.deepEqual((await active()).chains.map((chain: any) => chain.steps.map((step: any[]) => step.map(task => [task.id, task.status]))), [linked.ids.map((task: bigint) => [[task, 'waiting']])]);
-  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
+  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tags: ['Work', 'Home'], link: true, assign: true }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.throws(() => validate(request('add', { text: 'task', ...params })));
 });
 
