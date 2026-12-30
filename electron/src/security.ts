@@ -89,7 +89,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
-  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, summarize: { id, model: validLaunchModel },
+  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
@@ -178,10 +178,12 @@ function validToolbar(value: unknown): boolean {
   return uniqueList(order, allowed) && order.includes('settings') && uniqueList(value.corner ?? [], [...LAUNCH_ITEMS, ...actions].filter(id => order.includes(id))) && new Set(actions).size === actions.length && actions.every(id => order.includes(id)) &&
     shows.every(list => uniqueList(list, optionalItems)) && uniqueList(shows.flat(), optionalItems) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields, ...actions]);
 }
-const validNextAction = (value: unknown): value is NextAction => record(value) &&
-  exact(value, ['id', 'icon', ...['name', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(value, key))]) &&
-  typeof value.id === 'string' && /^next:[0-9a-f]{12}$/.test(value.id) && typeof value.icon === 'string' && validActionIcon(value.icon) &&
-  (value.name === undefined || str(value.name, CUSTOM_ACTION_LIMITS.name) && !!(value.name as string).trim()) && validLaunchSelection(value);
+function validNextAction(value: unknown): value is NextAction {
+  if (!record(value)) return false;
+  const { id, icon, name, ...options } = value;
+  return typeof id === 'string' && /^next:[0-9a-f]{12}$/.test(id) && typeof icon === 'string' && validActionIcon(icon) &&
+    (name === undefined || str(name, CUSTOM_ACTION_LIMITS.name) && !!(name as string).trim()) && validTaskLaunch(options);
+}
 function validLaunchSelection(value: Record<string, unknown>) {
   return (!Object.hasOwn(value, 'launchModel') || validLaunchModel(value.launchModel)) &&
     (!Object.hasOwn(value, 'launchThinking') || validLaunchThinking(value.launchThinking)) &&
@@ -203,8 +205,8 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   (!Object.hasOwn(value, 'last') || str(value.last, 128)) && record(value.was) && Object.keys(value.was).length <= 1000 &&
   Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
-export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','alertSession','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
+export function validState(value: unknown, saving = false): value is UIState {
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -223,6 +225,13 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'phoneOnce') && typeof value.phoneOnce !== 'boolean') return false;
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
   if (!validLaunchSelection(value)) return false;
+  if (Object.hasOwn(value, 'pinnedPreset') && (typeof value.pinnedPreset !== 'string' || !/^next:[0-9a-f]{12}$/.test(value.pinnedPreset))) return false;
+  if (Object.hasOwn(value, 'summaryThinking') && !validLaunchThinking(value.summaryThinking)) return false;
+  const models = value.modelHistory;
+  if (Object.hasOwn(value, 'modelHistory') && (!Array.isArray(models) || models.length > LAUNCH_HISTORY_LIMIT ||
+    ![...models].every(item => record(item) && Object.keys(item).every(k => k === 'model' || k === 'thinking') &&
+      validLaunchModel(item.model) && launchOptions.launchThinking(item.thinking)) ||
+    new Set(models.map(item => item.model)).size !== models.length)) return false;
   const history = value.launchHistory;
   if (Object.hasOwn(value, 'launchHistory') && (!Array.isArray(history) || history.length > LAUNCH_HISTORY_LIMIT ||
     ![...history].every(item => onlyLaunchSelection(item) && typeof item.kittyStartCommand !== 'object' && (item.kittyStartCommand || item.launchModel)))) return false;
@@ -273,7 +282,7 @@ export function validState(value: unknown): value is UIState {
     /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(reply, ['action','text','about']) && Number.isSafeInteger(reply.about) && ['reply','changes'].includes(reply.action as string) && str(reply.text,65536)))) return false;
   if (!record(value.read) || !Object.entries(value.read).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return false;
   return record(value.edits) && Object.keys(value.edits).length <= 1000 && Object.entries(value.edits).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && record(v) && Object.keys(v).every(x => ['text','revision','pendingTag','pendingTagFolder','pendingTagFolderIfNew','pendingLaunch','pendingLaunchTargets','fields'].includes(x)) &&
-    (!Object.hasOwn(v, 'pendingLaunchTargets') || Object.hasOwn(v, 'pendingLaunch') && validLaunchTargets(v.pendingLaunchTargets)) && (!Object.hasOwn(v, 'pendingLaunch') || validTaskLaunch(v.pendingLaunch)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '' })) <= MAX_STATE_PAYLOAD_BYTES;
+    (!Object.hasOwn(v, 'pendingLaunchTargets') || Object.hasOwn(v, 'pendingLaunch') && validLaunchTargets(v.pendingLaunchTargets)) && (!Object.hasOwn(v, 'pendingLaunch') || validTaskLaunch(v.pendingLaunch)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '', ...(saving && { modelHistory: undefined }) })) <= MAX_STATE_PAYLOAD_BYTES;
 }
 export function safeLink(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 8192 || /[\x00-\x20\x7f]/.test(value)) return false;

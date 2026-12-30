@@ -3,9 +3,10 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 // 0.65.0 supports desktop force completion for every managed status.
-export function supportsDelegation(version: unknown): boolean {
+export const supportsDelegation = (version: unknown) => supportsBackend(version, 65);
+export function supportsBackend(version: unknown, minor: number): boolean {
   const parts = typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  return !!parts && (+parts[1] > 0 || +parts[2] >= 65);
+  return !!parts && (+parts[1] > 0 || +parts[2] >= minor);
 }
 
 export function backendEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

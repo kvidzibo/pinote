@@ -24,7 +24,7 @@ import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, valid
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, validExportNote } from './export.ts';
-import { backendCommand, supportsDelegation } from './backend-command.ts';
+import { backendCommand, supportsBackend, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
@@ -138,19 +138,11 @@ async function atomic(path: string, content: unknown) {
   try { await writeFile(temp, JSON.stringify(content), { mode: 0o600 }); await rename(temp, path); }
   catch (error) { await rm(temp, { force: true }).catch(() => {}); throw error; }
 }
-// Keep the newest use of each command and each model. They can point to different launches.
-function rememberLaunch({ startCommand, launchModel, launchThinking }: Operations['kitty']['params']) {
-  // Only named templates belong in command history, never literal prompt text.
-  const name = typeof startCommand === 'string' ? startCommand : undefined;
-  if (!name && !launchModel) return;
-  const latest = { ...(name && { kittyStartCommand: name }), ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) };
-  const commands = new Set<string>(), models = new Set<string>();
-  state.launchHistory = [latest, ...(state.launchHistory ?? [])].filter(item => {
-    const keep = item.kittyStartCommand && !commands.has(item.kittyStartCommand) || item.launchModel && !models.has(item.launchModel);
-    if (item.kittyStartCommand) commands.add(item.kittyStartCommand);
-    if (item.launchModel) models.add(item.launchModel);
-    return keep;
-  }).slice(0, LAUNCH_HISTORY_LIMIT);
+// Only successful starts determine command order. Literal prompt text never enters history.
+function rememberLaunch({ startCommand }: Operations['kitty']['params']) {
+  if (typeof startCommand !== 'string') return;
+  state.launchHistory = [{ kittyStartCommand: startCommand }, ...(state.launchHistory ?? [])
+    .filter(item => item.kittyStartCommand !== startCommand)].slice(0, LAUNCH_HISTORY_LIMIT);
 }
 // A proposed list joins the saved state only once written, so a write queued meanwhile
 // never carries a rejected list: every write reads the lists when it runs.
@@ -164,7 +156,8 @@ function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
     const fits = () => validState(snapshot) && Buffer.byteLength(JSON.stringify(snapshot)) <= MAX_STATE_FILE_BYTES;
     if (!fits()) {
       // Keep history in memory only while drafts and settings need the space.
-      delete snapshot.launchHistory; delete snapshot.promptHistory;
+      if (snapshot.modelHistory?.length) log('Keeping model history in memory only: drafts and settings need the space.');
+      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory;
       if (!fits()) throw new Error('Draft state exceeds its storage limit');
     }
     return atomic(join(dataDir, 'state.json'), snapshot);
@@ -332,6 +325,16 @@ async function boot() {
     if (value.clearedLaunch && !Object.keys(value.clearedLaunch).length) delete value.clearedLaunch;
     delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
     delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
+    // Migrate the newest use of each model once. Starts no longer reorder model selections.
+    if (value.launchHistory?.some(row => row.launchModel)) {
+      const models = value.modelHistory ??= [], commands = new Set<string>();
+      for (const { kittyStartCommand, launchModel, launchThinking } of value.launchHistory) {
+        if (kittyStartCommand) commands.add(kittyStartCommand);
+        if (launchModel && models.length < LAUNCH_HISTORY_LIMIT && !models.some(item => item.model === launchModel))
+          models.push({ model: launchModel, ...(launchThinking && { thinking: launchThinking }) });
+      }
+      value.launchHistory = [...commands].map(kittyStartCommand => ({ kittyStartCommand }));
+    }
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
@@ -911,9 +914,11 @@ async function boot() {
     },
     // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
     summarize: (_event, id: unknown) => {
-      const model = summaryModel(state);
+      const model = summaryModel(durableState), launchThinking = durableState.summaryThinking;
+      // Older external bridges reject unknown parameters. Preserve their default effort.
+      const effort = launchThinking && supportsBackend(identity.version, 113) ? { launchThinking } : {};
       return !model || readonly || state.warning || closing || exiting
-        ? { protocol: 1, ok: false, error: { code: 'invalid', message: 'Summaries are unavailable.' } } : summaries.call('summarize', { id, model });
+        ? { protocol: 1, ok: false, error: { code: 'invalid', message: 'Summaries are unavailable.' } } : summaries.call('summarize', { id, model, ...effort });
     },
     'launch-history': () => state.launchHistory ?? [],
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
@@ -929,13 +934,13 @@ async function boot() {
     // A new base folder must come from the folder picker: the backend creates tag folders inside it.
     'save-state': async (_event, value: unknown) => {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
-      // Only the main process updates custom actions and the histories. Exclude the page's
+      // Only the main process updates custom actions and command histories. Exclude the page's
       // stale history before checking the size of the proposed drafts and settings.
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         const { customActions: _sent, launchHistory: _launches, promptHistory: _prompts, ...rest } = value as Record<string, unknown>;
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
-      if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
+      if (readonly || !validState(value, true) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
       const next = structuredClone(value), previous = state, { templates, later } = next;
       if (state.later === undefined) delete next.later; else next.later = state.later;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
@@ -944,7 +949,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;

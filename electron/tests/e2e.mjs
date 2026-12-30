@@ -2012,7 +2012,7 @@ try {
       await settingsSaved(page,'Editor'); await closeSettings(page);
     };
     const before = await names();
-    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Enter adds and starts in Kitty','toolbar-space','Start manager','Claude usage','Filter by tag','Menu','Settings']);
+    assert.deepEqual(before,['New-task tag','Insert template','Assign next task to agent','Enter adds and starts in Kitty','Launch options · Default and presets','toolbar-space','Start manager','Claude usage','Filter by tag','Menu','Settings']);
     assert.equal(await page.locator('#toolbar > .toolbar-space').evaluate(node => getComputedStyle(node).getPropertyValue('app-region') || getComputedStyle(node).getPropertyValue('-webkit-app-region')),'drag','The empty space moves the window');
     await openSettingsTab(page,'editor');
     await pane.getByLabel('New-task tag style',{exact:true}).selectOption('compact');

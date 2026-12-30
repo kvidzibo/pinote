@@ -299,6 +299,7 @@ try {
   const keptCreated = pending.edits[source].pendingLaunchTargets.launchThinking.tasks[keptTask];
   pending.edits[source].pendingLaunchTargets.launchModel = { tasks:{ [keptTask]:keptCreated }, value:'example/copied', fill:true };
   pending.taskLaunch = { ...pending.taskLaunch, [keptTask]:{ created:keptCreated, options:{ launchModel:'example/own' } } };
+  pending.edits[keptTask] = { text:'Draft', revision:'old', pendingLaunch:{ launchModel:'example/own', kittyStartCommand:'test' } };
   await writeFile(stateFile,JSON.stringify(pending));
   ({app,page} = await launch());
   await selectTaskAction(page,source,'Edit text…');
@@ -307,6 +308,8 @@ try {
   const applied = (await load()).taskLaunch;
   assert.deepEqual([source,keptTask,moved,replaced].map(id=>applied[id]?.options.launchThinking),['high','low',undefined,undefined]);
   assert.equal(applied[keptTask].options.launchModel,'example/own');
+  assert.deepEqual((await load()).edits[keptTask].pendingLaunch,
+    { launchModel:'example/own', kittyStartCommand:'test', launchThinking:'low' },'Reopening the draft keeps the propagated level and its own command');
   // The switch alone fills in what a later task has not chosen itself.
   await page.keyboard.press('Escape');
   await selectTaskAction(page,source,'Launch options… · Launch thinking: high');
