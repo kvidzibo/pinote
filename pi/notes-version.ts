@@ -97,6 +97,13 @@ export function notesVersion(path?: string) {
         AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
         { id: number; updated_at: string; agent_notes: string }[];
     },
+    /** Started tasks no Manager handles. One being edited waits for the end of that edit. */
+    ownTasks() {
+      if (!db || !supported()) return [];
+      return db.prepare(`SELECT id,created_at,updated_at,text,agent_notes FROM notes WHERE state='in_progress' AND agent_status IS NULL
+        AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=notes.id)`).all().map(row => ({
+        id: Number(row.id), created_at: String(row.created_at), updated_at: String(row.updated_at), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]> }));
+    },
     /** Started tasks whose agent can act on a watcher alert. */
     startedTasks() {
       if (!db || !supported()) return [];

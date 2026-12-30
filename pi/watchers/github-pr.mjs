@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { appendFileSync, lstatSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { watcherPullRequests } from '../pull-requests.js';
-import { CheckError, checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
+import { CheckError, checkPRBatch, headOnly, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 
 const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -103,7 +103,7 @@ export async function handleFieldEvent(event) {
   if (!requests.length && event.value?.trim()) return {};
   const batch = await checkPRBatch(event, requests, (request, signal) => checkPullRequest(request, signal, event), errorResult);
   // The batch helper can carry forward an already confirmed merge on deadline.
-  if (event.managerPR !== true) batch.items = batch.items.map(({ observation, ...result }) => result);
+  if (event.managerPR !== true) batch.items = batch.items.map(headOnly);
   return batch;
 }
 
@@ -173,7 +173,7 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   const checks = validateResponse(pr);
   const summary = `PR #${number}`;
   const metadata = prDiff(pr);
-  if (manager) metadata.observation = observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
+  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase() } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
   if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...metadata, display: { strikethrough: false, color: 'accent' } };
   if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...metadata, display: { strikethrough: false, color: 'muted' } };
   const failed = checks.filter((check) => check.failed);

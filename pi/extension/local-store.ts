@@ -130,6 +130,10 @@ export type CommandUse = { id: string; task: number; command: string; args: stri
 /** `finished`: null while it goes on, undefined when unknown. */
 export type RecordedCommand = CommandUse & { finished?: number | null; usd: number | null };
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
+/** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request it judged. */
+export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string> };
+/** `outdated`: the agent went on, or a pull request got another commit. */
+export type TaskVerdict = Omit<Verdict, 'commits'> & { at: number; outdated: boolean };
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
 // A follow-up invalidates the previous total until the new turn settles.
@@ -140,6 +144,12 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
   if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) return null;
   return row?.pid && existsSync(busyFile(path, String(row.launch_id))) ? null : usd;
 }
+
+// Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
+const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
+  AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
+const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
+  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
 // This launch-specific fence contains only lifecycle metadata, never text.
@@ -220,7 +230,12 @@ export class LocalStore {
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS open_child_runs (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
-      CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_stops (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_verdicts (
+        run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL, verdict TEXT NOT NULL, reason TEXT NOT NULL,
+        model TEXT, thinking TEXT, usd REAL, commits TEXT NOT NULL, outdated INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS verdict_task ON task_verdicts(task_id);`);
   }
 
   /** Undefined when missing; throws for a file that is not safe to open. */
@@ -325,6 +340,63 @@ export class LocalStore {
         ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,usd=excluded.usd`)
         .run(run.id, run.task, run.file, process.pid, processIdentity(process.pid) ?? null, run.started, run.finished, run.usd), true);
     } finally { store.close(); }
+  }
+
+  /** A run ended, and nothing it started can wake its agent. */
+  static recordStop(database: string, task: number, run: string) {
+    const store = LocalStore.open(database, true)!;
+    try { store.write(() => store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now()), true); }
+    finally { store.close(); }
+  }
+
+  private static judged<T>(database: string, read: (db: DatabaseSync) => T): T | undefined {
+    const path = LocalStore.path(database, false);
+    if (!path) return;
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    // Created by the first newer writer.
+    try { return db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_verdicts'").get() ? read(LocalStore.withGone(db)) : undefined; }
+    finally { db.close(); }
+  }
+
+  /** Those of these tasks whose agent stopped and was not judged since. */
+  static stops(database: string, tasks: number[]): { task: number; run: string; at: number }[] {
+    return LocalStore.judged(database, db => db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tasks))
+      .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
+  }
+
+  /** False when the agent has gone on meanwhile, or this stop has its verdict. */
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict): boolean {
+    const store = LocalStore.open(database);
+    try {
+      return !!store?.write(() => LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run) &&
+        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits)));
+    } finally { store?.close(); }
+  }
+
+  /** The commits behind the verdicts on these tasks that still count. */
+  static judgedCommits(database: string, tasks: number[]): { task: number; run: string; commits: Record<string, string> }[] {
+    return LocalStore.judged(database, db => db.prepare(`SELECT v.* FROM task_verdicts v JOIN task_runs r ON r.id=v.run
+      WHERE v.task_id IN (SELECT value FROM json_each(?)) AND v.outdated=0 AND v.commits<>'{}' AND NOT ${PASSED}`).all(JSON.stringify(tasks)).map(row => ({ task: Number(row.task_id), run: String(row.run), commits: JSON.parse(String(row.commits)) }))) ?? [];
+  }
+
+  /** For PASSED. A run cut off by a crash has no end when its session file is gone too. */
+  private static withGone(db: DatabaseSync) {
+    db.function('gone', (pid, identity) => Number(dead(Number(pid), identity)));
+    return db;
+  }
+
+  static outdateVerdict(database: string, run: string) {
+    const store = LocalStore.open(database);
+    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=1 WHERE run=?').run(run)); } finally { store?.close(); }
+  }
+
+  /** The latest verdict of every judged task. */
+  static verdicts(database: string): Record<string, TaskVerdict> {
+    try {
+      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
+        { verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
+          usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }])) ?? []);
+    } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
   }
 
   static recordCommand(database: string, use: CommandUse) {

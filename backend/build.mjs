@@ -14,7 +14,7 @@ const builds = await Promise.all([
 ]);
 // Electron copies dist without the npm bin links. Give queue sessions the
 // matching CLI even when the desktop was launched without a shell profile.
-await copyFile('src/worker_tab.py', 'dist/worker_tab.py');
+for (const name of ['worker_tab.py', 'provider-probe.mjs']) await copyFile(`src/${name}`, `dist/${name}`);
 await mkdir('dist/bin');
 await writeFile('dist/bin/pinote', '#!/usr/bin/env -S node --disable-warning=ExperimentalWarning\nimport("../cli.mjs");\n', { mode: 0o755 });
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));

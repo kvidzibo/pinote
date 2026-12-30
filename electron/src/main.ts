@@ -25,6 +25,8 @@ import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, validExportNote } from './export.ts';
 import { backendCommand, supportsBackend, supportsDelegation } from './backend-command.ts';
+import { judgeRunner } from './judge.ts';
+import type { JudgeResult } from '../../backend/src/judge-task.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
@@ -269,7 +271,7 @@ async function boot() {
   const bundle = join(bundles, 'bridge.mjs');
   const command = backendCommand(bundle);
   const connect = () => new Backend(command.executable, process.env, command.args, timing => perf.record('backend', timing));
-  const backend = connect(), summaries = connect(), usage = connect();
+  const backend = connect(), summaries = connect(), usage = connect(), judging = connect();
   const hello = await backend.call('handshake', {});
   started('handshakeMs');
   if (!hello.ok) throw new Error(hello.error.message);
@@ -619,8 +621,8 @@ async function boot() {
   /** The global launch options with its tag's in their place, then the task's own; null in either means none. `created` tells tasks of different databases apart.
    * An agent's task follows only the global ones: `task` is undefined. */
   const launchSelection = (task: number | undefined, created: string, tag: string | null | undefined, saved = state): LaunchSelection & { ownStartCommand?: true } => {
-    const { kittyStartCommand, launchModel, launchThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
-    const merged = { kittyStartCommand, launchModel, launchThinking, ...(task !== undefined && tagLaunch(saved, tag)), ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
+    const { kittyStartCommand, launchModel, launchThinking, launchJudge } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
+    const merged = { kittyStartCommand, launchModel, launchThinking, launchJudge, ...(task !== undefined && tagLaunch(saved, tag)), ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
     return Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
   };
   /** For the log: which options replace the global ones. */
@@ -702,6 +704,22 @@ async function boot() {
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };
+  const judgeTick = judgeRunner({
+    database, log,
+    settings: () => {
+      const { judgeModel: model, judgeThinking: launchThinking } = durableState;
+      if (!model || !watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 117)) return;
+      // A tag cannot set Judge.
+      return { model, launchThinking, on: task => !!launchSelection(task.id, task.created_at, undefined, durableState).launchJudge };
+    },
+    tasks: () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks(),
+    prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
+    recheck: id => watching?.recheckPRs(id),
+    judge: async request => {
+      const response = await judging.call('judge', request);
+      return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
+    },
+  });
   const waitingAlert = async (id: number) => {
     try { return !watchersStop && !!(await watchers)?.alerts().some(alert => alert.taskId === id && alert.released); }
     catch { return false; }
@@ -724,7 +742,7 @@ async function boot() {
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -969,7 +987,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1323,7 +1341,7 @@ async function boot() {
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
-  setInterval(() => void routeAlerts(), 5000).unref();
+  setInterval(() => { void routeAlerts(); void judgeTick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 let quitFlushed = false, quitting: Promise<void> | undefined;

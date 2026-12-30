@@ -50,14 +50,14 @@ export const FieldResult = SingleFieldResult.extend({ items: resultItems.max(64)
 const PRFieldResult = FieldResult.extend({ items: resultItems.max(256).optional() });
 export type FieldResult = z.infer<typeof FieldResult>;
 type FieldEvent = z.infer<typeof Event>;
-type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; /** Consecutive failed checks, including failed items. */ failures?: number; checkedAt?: string; stale?: boolean };
+type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; /** Consecutive failed checks, including failed items. */ failures?: number; checkedAt?: string; begunAt?: number; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
 export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; causes?: string[]; lastSuccess: string | null; retryAt: string | null };
 /** The scheduler itself failed, rather than one check. `error` comes from describeFailure. */
 export type SchedulerFailureLog = { operation: 'step' | 'task event intake' | 'watcher run'; watcher?: string; watcherId?: string; error: string };
 class FieldHandlerFailure extends Error {}
 class NoteCommandFailure extends Error {}
-export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; stale: boolean };
+export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; /** When that check began: what changed later may be missing from its result. */ begunAt?: number; stale: boolean };
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
 type Task = { id: number; worker_launch_id?: string; waiting_for_prs?: boolean; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
@@ -475,16 +475,18 @@ export class FieldAutomation {
   }
   /** Bring a task's scheduled PR checks forward; the scheduling process runs them. Checks stay at least the
    * shortest interval apart, as some states need two observations. Failed checks keep their retry delay, and
-   * due or running ones and final results stay as they are. */
+   * due or running ones and merged PRs stay as they are. */
   recheckPRs(taskId: number): void {
     this.reconcile();
     for (const watcher of this.enabled.filter(builtinPR)) {
       for (const { job: raw } of this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, taskId) as Row[]) {
         const job = JSON.parse(raw) as Job, now = Date.now();
-        if (job.due === null || job.due <= now || !job.checkedAt || failedChecks(job)) continue;
+        // A closed PR may have been opened again.
+        const planned = job.due ?? ([job.result, ...job.result?.items ?? []].some((item) => item?.state === 'closed') ? Infinity : 0);
+        if (planned <= now || !job.checkedAt || failedChecks(job)) continue;
         const due = Math.max(now, Date.parse(job.checkedAt) + 10_000);
         // Only the job just read: the scheduler may have replaced it meanwhile.
-        if (due < job.due) this.db.prepare('UPDATE fw_jobs SET job=? WHERE watcher_id=? AND task_id=? AND field=? AND job=?')
+        if (due < planned) this.db.prepare('UPDATE fw_jobs SET job=? WHERE watcher_id=? AND task_id=? AND field=? AND job=?')
           .run(JSON.stringify({ ...job, due }), watcher.id, taskId, job.event.field, raw);
       }
     }
@@ -497,7 +499,7 @@ export class FieldAutomation {
     return this.enabled.flatMap((watcher) => (this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=?').all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
       if (unboundGitHub(watcher, job) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
-      return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, stale: job.stale ?? false }];
+      return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, begunAt: job.begunAt, stale: job.stale ?? false }];
     }));
   }
   /** Current results of the bundled PR watchers, oldest first. */
@@ -505,6 +507,15 @@ export class FieldAutomation {
     return statuses.filter((status) => !status.stale).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? '')).flatMap((status) => {
       const watcher = this.enabled.find((w) => w.id === status.watcherId);
       return watcher && builtinPR(watcher) ? [{ watcher, status, items: prResults(watcher, status.field, status.value, status.result) ?? [] }] : [];
+    });
+  }
+  /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. */
+  linkedPRs(task: Pick<Task, 'id' | 'agent_notes'>): { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number }[] {
+    const statuses = this.statuses(task);
+    return [...new Set(['PRs', 'PR'].flatMap((name) => watcherPullRequests(noteText(task, name)).map(({ url }) => url)))].map((url) => {
+      const { status, result } = prObservation(statuses, url);
+      return { url, ...(status && !status.stale && { state: result?.state }), noChecks: !!result?.summary?.includes(' has no checks'),
+        head: result?.observation?.head, begunAt: status?.begunAt ?? 0 };
     });
   }
   /** Opt-in alert once every linked PR is merged. The ID names the set of links, so receipts keep it to one turn per set. */
@@ -1035,6 +1046,7 @@ export class FieldAutomation {
       ? this.notes.managedDispatches().get(task.id) : undefined;
     if (managerLaunch && task.worker_launch_id !== managerLaunch) return;
     job.managerLaunch = managerLaunch;
+    const begunAt = Date.now();
     const run = await this.invoke(watcher, {
       ...(managerLaunch ? { managerPR: true } : {}), ...(builtinPR(watcher) ? { reportCause: true } : {}),
       version: 1, eventId: `${event.id}:${event.field}`, taskId: event.taskId, field: event.field,
@@ -1087,7 +1099,7 @@ export class FieldAutomation {
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
         managerLaunch, githubHost: job.githubHost, fullPRs: builtinPR(watcher) || undefined,
-        attempts: 0, failures: itemsFailed ? failedChecks(job) + 1 : 0, checkedAt: new Date().toISOString(), stale: false });
+        attempts: 0, failures: itemsFailed ? failedChecks(job) + 1 : 0, checkedAt: new Date().toISOString(), begunAt, stale: false });
       return true;
     });
     if (!saved) return;
