@@ -4,6 +4,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
+import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
@@ -2370,7 +2371,7 @@ function foundTitle(task: Task, search = true): HTMLElement {
 function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
   const title = foundTitle(task, !sample);
-  title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
+  title.title = [taskHover(task.text), dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   // A click or Enter opens the task: its agent review, or the editor.
   const openTask = () => openReview(task, '.task-title');
   if (!sample) {
@@ -3516,7 +3517,7 @@ async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
 /** The start of a completed task's row: its state, tag and title. */
 function doneContent(task: Pick<Task, 'text' | 'tag'>, icon: Icon): HTMLElement {
   const content = el('div', undefined, 'task-content'), mark = el('img', undefined, 'undo-state'), title = el('span', compactTitle(task.text), 'task-title');
-  mark.src = iconUrl(icon); mark.alt = ''; title.title = task.text;
+  mark.src = iconUrl(icon); mark.alt = ''; title.title = taskHover(task.text);
   content.append(mark, ...(task.tag ? [tagBadge(task.tag)] : []), title);
   return content;
 }
@@ -7367,7 +7368,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
     if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(done ? 'archived_done' : 'archived_deleted'); image.alt = image.title = status; return image; }
-    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = task.text; return title; }
+    if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = taskHover(task.text); return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
     if (id === 'archived-at') { const time = el('span', (data.dated ? at?.toLocaleDateString() : at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) ?? '', 'archive-time'); time.title = status; return time; }
