@@ -168,6 +168,10 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const launchThinking of [null, false, '', 'highest', 'high\n'])
     assert.ok(!validState({ ...initialState(), launchThinking }));
   assert.ok(validState({ ...initialState(), kittyStartCommand: 'test.私' }));
+  assert.ok(validState({ ...initialState(), summaryThinking: 'off', modelHistory: [{ model: 'a/b', thinking: 'high' }, { model: 'b/c' }] }));
+  for (const patch of [{ summaryThinking: 'default' }, { pinnedPreset: 'free' }, ...[[{ model: 'x' }], [{ model: 'x/y', thinking: 'unknown' }],
+    [{ model: 'a/b', extra: 'field' }], [{ model: 'a/b' }, { model: 'a/b', thinking: 'high' }],
+    Array.from({ length: 101 }, (_, i) => ({ model: 'a/m' + i }))].map(modelHistory => ({ modelHistory }))]) assert.ok(!validState({ ...initialState(), ...patch }));
   const recent = { kittyStartCommand: 'go', launchModel: 'example/org/model', launchThinking: 'off' };
   assert.ok(validState({ ...initialState(), launchHistory: [recent, { kittyStartCommand: 'test' }, { launchModel: 'other/x' }] }));
   for (const launchHistory of [null, {}, [null], [{}], [{ launchThinking: 'high' }], [{ ...recent, launchThinking: 'bad' }],
@@ -742,6 +746,8 @@ test('next-task actions are checked and survive a toolbar reset', () => {
   const layout = defaultToolbar(); addNextAction(layout, { ...action }, false, 'starts');
   assert.deepEqual([layout.order[3], layout.corner[3]], [action.id, action.id]);
   assert.ok(accepts(layout)); assert.deepEqual(normalizeToolbar(layout), layout);
+  for (const kittyStartCommand of ['go', null, { prompt: 'Do this' }]) assert.ok(accepts({ ...layout, next: [{ ...action, kittyStartCommand, launchThinking: null }] }));
+  assert.ok(!accepts({ ...layout, next: [{ ...action, kittyStartCommand: '/invalid' }] }));
   for (const invalid of [
     { ...layout, next: undefined }, { ...layout, next: [action, action] }, { ...layout, order: defaultToolbar().order }, { ...layout, hidden: [...layout.hidden, action.id] },
     { ...layout, adds: ['settings'] }, ...[{ icon: 'nope' }, { name: ' ' }, { launchModel: 'bad' }, { launchThinking: 'huge' }, { id: 'next:x' }, { extra: 1 }].map(change => ({ ...layout, next: [{ ...action, ...change }] })),

@@ -182,7 +182,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.106.1', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.113.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -410,12 +410,14 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   const run = { id: 'one', task: Number(id), file, started: 1000, finished: 2000, usd: 0.1 };
   LocalStore.recordRun(paths.database, run);
   const pending = async () => (await call('snapshot', { view: 'active' })).taskRuns[String(id)].pending;
-  const summarize = () => respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths), revision = store.get(id).updated_at;
+  const summarize = (launchThinking?: string) => respond(request('summarize', { id: Number(id), model: 'hosted/small', ...(launchThinking && { launchThinking }) }), paths), revision = store.get(id).updated_at;
   answer('exit 1');
   assert.equal((await summarize()).ok, false);
   assert.ok(await pending(), 'A failure can be retried');
+  assert.equal((await summarize('invalid')).error.code, 'invalid');
+  answer("case \" $* \" in *' --thinking high '*) printf 'Build fixed.\\n\\nVerification: tests pass\\n';; *) exit 1;; esac");
+  assert.deepEqual((await summarize('high')).result, { changed: true });
   answer("printf 'Build fixed.\\n\\nVerification: tests pass\\n'");
-  assert.deepEqual((await summarize()).result, { changed: true });
   assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')), { task: 'Fix the build', fields: {},
     conversation: [{ from: 'person', text: 'Please fix it' }, { from: 'agent', text: 'Fixed. Tests pass.' }] });
   assert.deepEqual([store.get(id).agent_report, store.get(id).updated_at], ['Build fixed.\n\nVerification: tests pass', revision]);

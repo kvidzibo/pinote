@@ -279,18 +279,18 @@ last tabs. Settings reopens on the tab used last.
   and the items at the editor's top right corner,
   with a live preview for each Enter mode. Drag an item or press **↑** / **↓** on its handle to
   reorder it: top to bottom is left to right. In the toolbar, items after **Flexible space**
-  sit at the right edge. The launch command, model and thinking level and the next-task actions
+  sit at the right edge. The launch command, model and thinking level and presets
   can be in either place; the launch values start in the corner. **Show** keeps an item **Always**, only while
   Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
   **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
+  **Template**, all three launch pickers, presets and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Usage**, **Filter**, **Menu** and
   **Settings** on the right. **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were: a launch
   picker shown there stays in the toolbar and leaves the corner. The reset button
-  beside the heading restores the default, after a confirmation. Next-task actions
+  beside the heading restores the default, after a confirmation. Presets
   keep their settings and move to the end of the corner. The layout is saved on this device.
 - **Row items** opens switches above the toolbar for the task ID, body
   character count, agent origin, slash command, the Actions button and every action icon. Each one shows or hides
@@ -310,40 +310,48 @@ last tabs. Settings reopens on the tab used last.
   This comes from task history, so typing the same title counts too, while
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
-- **Launch options** (right-click **Enter adds and starts in Kitty**, the cat icon) holds
-  the three pickers below. The selected options appear at the top right of the new-task
-  editor, over its edge, or as toolbar buttons if you move them there in Settings; a custom
-  prompt shows as its text. Hover over the summary in the corner or focus it
-  to see full names and a preview of any custom prompt. Click it to open **Launch options**.
-  While a next-task action is on, the summary shows its model and thinking level instead.
-  Every Start in Kitty uses them, except for options [set on the task](#launch-options-for-one-task).
-  Adding a task does not copy them to it.
+- **Launch options** opens from the arrow beside the cat, a right-click on the cat,
+  or the summary in the editor's top right corner. **Default** sets the command,
+  model and thinking level for every Start in Kitty, except for options
+  [set on the task](#launch-options-for-one-task). Adding a task normally leaves
+  those fields linked to Default. Hover over the summary or focus it to see what
+  the next task will get, including full model names and a preview of a custom prompt.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
   (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead
   of leaving it in the editor. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
   the cleared picker to restore its last selection.
-- **Launch model** (CPU) and **Launch thinking** (brain) work the same way:
-  both persist and override the launch without changing
-  task fields, and clear and restore the same way.
-  The command and model lists show the most recent successful Kitty launches
-  first. Choosing a model restores its last thinking level. Choosing
-  a command restores both overrides from its last launch, including **None**.
-  New choices leave the other pickers unchanged.
-  The model button leaves out the provider and `claude-`; its tooltip shows the
-  full ID. The model list comes from `pi --list-models` in your home folder when
-  you open the picker. Project-only providers may not appear.
-  **None** for thinking keeps the model's level; **off** explicitly requests
-  no thinking. Pi limits the selected level to what the model supports.
-- **Next-task actions** are buttons you make in **Settings → Editor → Input corner and
-  toolbar**, shown in either place, each with an icon, an optional name, and a model, a thinking level or both. Click one and the
-  next task you add gets them as its own [launch options](#launch-options-for-one-task);
-  then it turns off. One can be on at a time. It doesn't apply while its button is hidden
-  or **Assign next task to agent** is on, and adding any task turns it off. Right-click one
-  to edit it. In narrow windows only the icon shows.
+  Named commands appear in order of last successful use. Choosing, clearing or
+  restoring a command or prompt never changes the model or thinking level.
+- **Launch model** (CPU) and **Launch thinking** (brain) also persist. Right-click
+  to clear or restore just that field. **Pi default** leaves the model to Pi.
+  **Model default** leaves thinking to the model; **off** explicitly requests no
+  thinking. Pi limits the level to what the model supports. The compact model
+  name omits the provider and `claude-`. The list comes from `pi --list-models`
+  in your home folder; project-only providers may not appear.
+- All model pickers, including **Summary** and **Alert session**, show recently
+  selected models first. Picking a model recalls its last thinking level. With
+  no history, the level stays as shown. Changing Thinking updates that memory
+  without moving the model up or changing another picker's current setting.
+  **Use default** inherits without changing memory. Press **Esc** or **Enter**
+  in an empty search to keep the current selection.
+- **Presets** override any combination of the three fields. Use **New preset**
+  in Launch options or **Settings → Editor**. Right-click a preset or use the
+  pencil to edit it. A preset copies just its overrides to each new task. Later
+  edits or removal don't change those tasks.
+  - **Click** for the next task only (blue), even when Enter only adds. Click
+    again to cancel. A one-time choice takes precedence over a pin for one add.
+  - **Double-click**, press **Shift+Enter** or use the pin button to keep a
+    preset active (green) across adds and restarts and turn on Start in Kitty.
+    Nothing starts until Enter. Click the pinned preset or the cat to return to
+    Default without cancelling a different one-time choice. Turning off Start
+    in Kitty also clears the pin.
+  - **Assign next task to agent** pauses presets. Adding the assigned task
+    clears any one-time choice and resumes the pin. In narrow windows the
+    arrow shows the number of additional toolbar presets in Launch options.
 - **Enter adds and starts in Kitty** (cat icon) switches what **Enter** does in the
-  new-task editor. It is blue while Enter only adds. While the button and editor are
+  new-task editor. It is blue while Enter only adds. When the editor is
   green, Enter adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. Click the button, or
@@ -1071,6 +1079,12 @@ Summaries are off by default. To get them, turn on **Task summaries** and choose
 the task's text, its fields, your messages and the agent's final replies, not tool output.
 For a run cut off by a crash, it also receives the agent's progress messages. Assigned tasks keep the worker's own report.
 
+The Summary and Alert session models each have their own **Thinking** control.
+Choose the model to use the level shown, or click its level (or press **→**)
+to choose both. Launch presets don't apply. Hosted summaries default to **low**;
+changing this requires Pinote 0.113.0+ with an external backend. Local llama.cpp
+summaries always run with thinking off. **None** clears the Summary model.
+
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
 
@@ -1132,12 +1146,14 @@ For wrappers and other custom actions, use `{launch:model}` and
 #### Launch options for one task
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
-start command, model and thinking level for that task alone. Each option you set wins over the global one; the button is
-highlighted while there is one. A [next-task action](#composer-and-editor) sets the model, thinking level or both here.
+start command, model and thinking level for that task alone. Each option you set
+wins over Default; the button is highlighted while there is one. A
+[preset](#composer-and-editor) copies its overrides here.
 
-- **Use global**, the initial choice, follows the global option and shows its current value.
-- **None** ignores the global option for this task, leaving the choice to Pi.
-- Right-click an option to return it to **Use global**.
+- **Use default**, the initial choice, follows Default and shows its current value.
+- **None** (command), **Pi default** (model) or **Model default** (thinking)
+  ignores the corresponding default for this task, leaving the choice to Pi.
+- Right-click an option to return it to **Use default**.
 - In a chain, turn on **Also apply to later steps** to copy this task's options to
   the listed number of active, unassigned tasks in later steps. Options those
   tasks already set stay. While it is on, each option you pick also replaces
@@ -1256,7 +1272,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
-| Summary model | None by default. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
+| Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

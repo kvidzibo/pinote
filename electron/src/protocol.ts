@@ -96,7 +96,7 @@ export type Operations = {
   // Read by the main process for Settings → Data; not exposed to renderers.
   stats: { params: Record<string, never>; result: BackendStats };
   // Asks a model for up to a minute, so the main process runs it beside the task queue.
-  summarize: { params: { id: number; model: string }; result: { changed: boolean } };
+  summarize: { params: { id: number; model: string; launchThinking?: LaunchOptions['launchThinking'] }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
   tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number };
@@ -364,8 +364,8 @@ export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with a style selector. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'filter'];
 export type NextActionId = `next:${string}`;
-/** A button the user makes: the next task added gets its model, thinking level or both. Without either it is not shown. */
-export type NextAction = LaunchOptions & { id: NextActionId; name?: string; icon: string };
+/** A launch preset. Like task overrides, an omitted field inherits, null explicitly skips it. */
+export type NextAction = TaskLaunch & { id: NextActionId; name?: string; icon: string };
 export type ToolbarId = ToolbarItemId | NextActionId;
 export const isNextAction = (id: string): id is NextActionId => id.startsWith('next:');
 /** `corner` holds the items in the editor's corner, which come first in `order`. `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
@@ -447,15 +447,21 @@ export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
-/** Each propagated pick is independent of later edits to the source task. No value means Use global; `fill` keeps a choice the later task has when saving. */
+/** Each propagated pick is independent of later edits to the source task. No value means Use default; `fill` keeps a choice the later task has when saving. */
 export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K]; fill?: true } };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
 export const TASK_LAUNCH_LIMIT = 5000;
 export const LAUNCH_HISTORY_LIMIT = 100;
 export const PROMPT_HISTORY_LIMIT = 100;
+export type ModelChoice = { model: string; thinking?: LaunchOptions['launchThinking'] };
 export type UIState = LaunchSelection & {
+  /** Successful command starts. Older versions also stored models here. */
   launchHistory?: LaunchHistoryEntry[];
+  /** Shared by all Pi model pickers, latest selection first. */
+  modelHistory?: ModelChoice[];
+  pinnedPreset?: NextActionId;
+  summaryThinking?: LaunchOptions['launchThinking'];
   /** Slash commands saved in tasks, latest first. */
   promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */

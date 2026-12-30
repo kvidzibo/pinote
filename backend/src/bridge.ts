@@ -90,6 +90,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
+  if (op === 'summarize' && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
@@ -286,7 +287,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
-  if (op === 'summarize') return { changed: await summarize(paths.database, p.id, p.model) };
+  if (op === 'summarize') return { changed: await summarize(paths.database, p.id, p.model, p.launchThinking) };
   if (op === 'completions') return [...model.completed_ids(new Set(p.ids.map((id: number) => BigInt(id))))].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   if (op === 'focus_kitty') return { found: await focus_task_in_kitty(BigInt(p.id), paths.database) };
   if (op === 'alert_session') {
