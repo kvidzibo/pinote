@@ -197,11 +197,33 @@ try {
   await ownPage.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).waitFor(); await page.keyboard.press('Escape');
   await ownPage.getByRole('button',{name:'Continue editing',exact:true}).waitFor();
   await ownPage.getByRole('button',{name:'Start',exact:true}).click(); await until(() => get(own.id).state === 'in_progress', 'The task starts beside its draft');
+  await until(() => ownPage.getByRole('button',{name:'Change tag: No tag',exact:true}).isEnabled(), 'A task without a tag can get one after a start');
   await ownPage.getByRole('button',{name:'Continue editing',exact:true}).click(); await text.getByText('Own task kept').waitFor();
   await ownPage.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
   await until(() => get(own.id).text === 'Own task kept', 'The draft can still be saved');
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await ownPage.waitFor({state:'detached'});
   assert.ok(await row(own.id).locator('.task-title').evaluate(node => node === document.activeElement), 'Leaving returns to the task');
+
+  // Editing starts at the line being read, and reading goes on at the edited line, also inside one long block.
+  const numbered = Array.from({length:120}, (_, i) => 'Line ' + (i + 1)), fenced = ['~~~', ...numbered, '~~~'];
+  for (const body of [numbered, fenced]) {
+    const long = note('add','--json','--',['# Long', '', ...body].join('\n')); await row(long.id).locator('.task-title').click();
+    const report = page.locator('.review-report'), line = () => page.evaluate(() => {
+      const top = document.querySelector('.review-content').getBoundingClientRect().top, texts = document.createTreeWalker(document.querySelector('.review-task'), NodeFilter.SHOW_TEXT), range = document.createRange();
+      while (texts.nextNode()) for (const match of texts.currentNode.data.matchAll(/Line (\d+)/g)) {
+        range.setStart(texts.currentNode, match.index); range.setEnd(texts.currentNode, match.index + 4);
+        if (range.getBoundingClientRect().top >= top) return Number(match[1]);
+      }
+    });
+    await report.evaluate(node => { node.scrollTop = node.parentElement.scrollTop = 1000; });
+    const reading = await line(); assert.ok(reading > 20, `Scrolled to line ${reading}`);
+    await page.keyboard.press('Control+e'); await page.keyboard.press('Home'); await page.keyboard.type('>');
+    await until(() => get(long.id).text.includes('>'), 'The typed character is saved');
+    const edited = Number(/>Line (\d+)/.exec(get(long.id).text)[1]); assert.ok(Math.abs(edited - reading) <= 2, `Reading line ${reading}, editing line ${edited}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    const back = await line(); assert.ok(Math.abs(back - edited) <= 2, `Edited line ${edited}, reading line ${back}`);
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+  }
 
   // Typing in the task editor leaves its other controls alone.
   await selectTaskAction(page, first.id, 'Edit text…');

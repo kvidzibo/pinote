@@ -150,7 +150,7 @@ function fitWindow(): void {
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
-    : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
+    : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
 type NoticeKind = 'warning' | 'information';
@@ -2688,6 +2688,16 @@ function reviewMetrics(panel: HTMLElement) {
   return { row, update };
 }
 
+/** Where each source line of a rendered block starts on screen. */
+function lineTops(block: HTMLElement): number[] {
+  const tops = [block.getBoundingClientRect().top];
+  if (block.tagName !== 'PRE') return [...tops, ...Array.from(block.querySelectorAll('br'), node => node.getBoundingClientRect().bottom)];
+  const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode() as Text | null, range = document.createRange();
+  for (let at = text?.data.indexOf('\n') ?? -1; at >= 0 && at + 1 < text!.length; at = text!.data.indexOf('\n', at + 1)) {
+    range.setStart(text!, at + 1); range.setEnd(text!, at + 2); tops.push(range.getBoundingClientRect().top);
+  }
+  return tops;
+}
 type EditMount = { open: () => boolean; begin: () => Layer; signal: () => AbortSignal; tag: HTMLElement; bar: HTMLElement; place: (editor: MarkdownEditor, warning: HTMLElement, host: HTMLElement, fields: HTMLElement) => void };
 /** Edits the task on its page. With a row's Edit icon, leaving returns to the list. */
 function editTask(task: Task, trigger: string, afterClose?: () => void): void {
@@ -2740,17 +2750,20 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
   bar.before(reply.box);
   reportBody.append(strip, news, progress, summary, taskText);
-  const scroller = () => getComputedStyle(reportBody).overflowY === 'auto' ? reportBody : content;
+  const scroller = () => reportBody.scrollHeight > reportBody.clientHeight ? reportBody : content;
   /** The first line of the text in sight. */
   const readingLine = () => {
     const top = scroller().getBoundingClientRect().top; if (scroller().scrollTop < 8) return 0;
     const block = [...taskText.querySelectorAll<HTMLElement>('[data-line]')].find(node => node.getBoundingClientRect().bottom > top + 4 && !node.querySelector('[data-line]'));
-    return Number(block?.dataset.line ?? 0);
+    return block ? Number(block.dataset.line) + Math.max(0, lineTops(block).filter(y => y <= top + 4).length - 1) : 0;
   };
-  const showLine = (line: number) => { const block = [...taskText.querySelectorAll<HTMLElement>('[data-line]')].filter(node => Number(node.dataset.line) <= line).at(-1); if (line && block) block.scrollIntoView({ block: 'start' }); else scroller().scrollTop = 0; };
+  const showLine = (line: number) => { const block = [...taskText.querySelectorAll<HTMLElement>('[data-line]')].filter(node => Number(node.dataset.line) <= line).at(-1);
+    if (!line || !block) { scroller().scrollTop = 0; return; }
+    const tops = lineTops(block); scroller().scrollTop += tops[Math.min(line - Number(block.dataset.line), tops.length - 1)] - scroller().getBoundingClientRect().top;
+  };
   let parts: HTMLElement[] = [], editor: MarkdownEditor | undefined;
   const mount: EditMount = {
-    open: () => page.panel.isConnected, tag: tagSlot, bar, signal: () => session.signal,
+    open: () => layers.at(-1) === page, tag: tagSlot, bar, signal: () => session.signal,
     begin: () => {
       place = readingLine(); session = new AbortController();
       const item: Layer = { overlay: page.overlay, panel: page.panel, kind: 'edit', taskId: id, close: () => {
@@ -2787,7 +2800,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const task = taskText.querySelector<HTMLElement>('.review-task'), first = task?.firstElementChild as HTMLElement | null | undefined;
     heading.hidden = !task || !first || !/^H[1-6]$/.test(first.tagName) || !!first.querySelector('img');
     if (!task || !first || heading.hidden) return;
-    first.dataset.line = '0'; heading.replaceChildren(...first.childNodes); first.remove(); task.hidden = !task.childElementCount;
+    heading.replaceChildren(...first.childNodes); first.remove(); task.hidden = !task.childElementCount;
   }
   const seen = new IntersectionObserver(([entry]) => header.classList.toggle('title-in-sight', entry.isIntersecting));
   seen.observe(heading);
@@ -2846,8 +2859,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       for (const [node, top] of scrolled) node.scrollTop = top;
       if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
     }
-    const tag = header.querySelector<HTMLButtonElement>('.badge');
-    if (tag) put(tag, { disabled: actionBlocked(task, 'tag') });
+    put(tagSlot.querySelector('button')!, { disabled: actionBlocked(task, 'tag') });
+    const launch = bar.querySelector<HTMLButtonElement>('.bar-launch'); if (launch) showOwnLaunch(launch, taskLaunch(task));
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? '');
     if (!prs) return;
@@ -2927,7 +2940,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   const about = () => Array.from(task.agent_report ?? '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
   const blocked = () => {
     const kept = state.replies?.[id];
-    return readonly || busyTasks.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
+    return readonly || busyTasks.has(id) || closedEdits.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
   };
   const sync = () => {
     text.readOnly = readonly || busyTasks.has(id);
@@ -5398,6 +5411,7 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   if (count) state.taskLaunch = all;
   else delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
+  for (const item of [...layers]) if (item.kind === 'review') item.update?.();
   return true;
 }
 /** Finished tasks keep their options for a restore. Once many are kept, those of finished tasks go when Pinote starts. */

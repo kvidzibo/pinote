@@ -64,7 +64,8 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   const report = source === 'report', lines = report ? text.split(/\r\n?|\n/) : [];
   if (!options.markdown) {
     if (report) { parent.append(reportText(text, options)); return; }
-    parent.append(el('pre', text, 'literal')); return;
+    const literal = el('pre', text, 'literal'); if (source === 'task') literal.dataset.line = '0';
+    parent.append(literal); return;
   }
   const stack: HTMLElement[] = [parent];
   const code = (value: string) => report ? reportText(value, options, el('code')) : el('code', value);
@@ -99,7 +100,7 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
         top().append(image ? imageElement(image, token.content || 'image', 'note-image') : document.createTextNode(token.content || '(image)')); continue;
       }
       if (token.type === 'code_inline') { top().append(code(token.content)); continue; }
-      if (token.type === 'fence' || token.type === 'code_block') { const pre = el('pre'); if (source === 'task' && token.map) pre.dataset.line = String(token.map[0] + shift); pre.append(code(token.content)); top().append(pre); continue; }
+      if (token.type === 'fence' || token.type === 'code_block') { const pre = el('pre'); if (source === 'task' && token.map) pre.dataset.line = String(token.map[0] + shift + (token.type === 'fence' ? 1 : 0)); pre.append(code(token.content)); top().append(pre); continue; }
       if (token.type === 'hr') { top().append(el('hr')); continue; }
       if (token.type === 'link_open') {
         const url = String(token.attrGet('href') ?? '');
