@@ -86,17 +86,29 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
   .chain-summary { padding-inline: 4px; gap: 4px; }
   .chain-bar { max-width: 12%; gap: 1px; }
   .chain-bar span { width: 7px; }
-  .chain-count { display: none; }
 }
-/* The next step waits for the user: its start is a button beside the line. */
+/* The next step waits for the user: its start button leads the line, in the column of the task rows' buttons. */
 .chain-line.ready { display: flex; flex-wrap: wrap; align-items: center; padding-right: 3px; }
-.ready .chain-summary { flex: 1; width: 0; min-height: 28px; }
+.ready .chain-summary { flex: 1; width: 0; min-height: 28px; gap: 2px; padding: 0 7px 0 0; font-size: 12px; }
+.ready .chain-summary > .badge { min-width: 58px; margin: 0 3px; }
+.ready .chain-summary > .chain-title { line-height: 1.6; }
 .ready ul { flex: 0 0 100%; min-width: 0; }
-.chain-title.several { display: flex; white-space: pre; }
+.chain-title.several { display: flex; padding-left: 3px; white-space: pre; }
 .several > * { flex-shrink: 0; }
 .chain-title.several strong { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
-.chain-start { margin: 2px 0 3px 4px; }
-.chain-start.running::after { left: 11px; }
+.chain-meter { display: flex; flex-shrink: 0; align-items: center; gap: 7px; padding-left: 10px; font-size: 11px; }
+.chain-meter .dense { width: 80px; }
+.chain-count-short { display: none; }
+/* Progress takes the same room in a closed and an open chain. */
+@media (max-width: 380px) {
+  .chain-meter { gap: 4px; padding-left: 6px; }
+  .chain-meter :is(.chain-bar, .chain-count) { display: none; }
+  .chain-count-short { display: inline; }
+}
+.chain-start { gap: 3px; margin: 2px 1px 3px; padding: 4px 5px; border-color: #7096c9; background: #34445c; }
+.chain-start:hover:enabled { border-color: #89b4fa; background: #354c6b; }
+.chain-start span { font-size: 11px; }
+.chain-start.running::after { left: 5px; }
 .chain-line ul { margin: 0; padding: 0 8px 4px 35px; list-style: none; }
 .chain-title .badge { max-width: 50%; margin-right: 4px; vertical-align: bottom; }
 .chain-line li { display: flex; align-items: center; gap: 8px; min-height: 25px; }

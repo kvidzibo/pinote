@@ -3426,14 +3426,15 @@ function chainLine(chain: Chain): HTMLElement {
   const { node } = line, focused = node.contains(document.activeElement), startFocused = focused && document.activeElement!.classList.contains('chain-start');
   line.key = key; node.className = `chain-line${ready.length ? ' ready' : ''}`; node.dataset.chain = String(chain.id);
   const all = chain.steps.flat(), current = currentStep(chain), open = chain.steps[current].filter(task => task.state !== 'done').length;
-  const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
+  const doneCount = all.filter(task => task.state === 'done').length, done = `${doneCount} of ${all.length} done`;
   const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress' && task.status !== 'started';
   const nextStep = ready.length ? current : current + 1;
   const badge = (id: number) => { const tag = tags.get(id); return tag ? [tagBadge(tag)] : []; };
   const upcoming = ready.length ? ready : (chain.steps[nextStep] ?? []).filter(pending);
   const next = upcoming.map(({ id, title }) => compactTitle(title) + (tags.get(id) ? ` (${tags.get(id)})` : '')).join(', ');
   // Several titles leave no room for tags; the tooltip and the open list have them.
-  const titles = upcoming.flatMap(({ id, title }, index) => [...(index ? [el('span', ', ')] : []), ...(upcoming.length > 1 ? [] : badge(id)), el('strong', compactTitle(title))]);
+  const tag = upcoming.length === 1 ? badge(upcoming[0].id) : [];
+  const titles = upcoming.flatMap(({ title }, index) => [...(index ? [el('span', ', ')] : []), el('strong', compactTitle(title))]);
   const lead = ` · next${!ready.length && open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
   const summary = button(null, next ? done + lead + next : done, () => {
     if (expanded) openChains.delete(chain.id); else openChains.add(chain.id);
@@ -3443,17 +3444,24 @@ function chainLine(chain: Chain): HTMLElement {
   const bar = el('span', undefined, 'chain-bar'), text = el('span', done, 'chain-title');
   bar.classList.toggle('dense', all.length > 12);
   bar.append(...all.map(task => el('span', undefined, task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : undefined)));
-  if (ready.length && !expanded) {
+  const chevron = el('span', expanded ? '▾' : '▸', 'tag-chevron');
+  if (ready.length) {
+    // The line stays the same when it opens: with the start button growing or moving, a double-click could start tasks.
     // Each title is cut on its own, so a long one does not hide the others.
-    text.replaceChildren(el('span', `${done} · `, 'chain-count'), el('span', 'next: '), ...titles);
-    text.classList.toggle('several', upcoming.length > 1);
-  } else if (next && !expanded) text.append(lead, ...titles);
-  summary.append(bar, text, el('span', expanded ? '▾' : '▸', 'tag-chevron'));
+    text.replaceChildren(...titles); text.classList.toggle('several', upcoming.length > 1);
+    const meter = el('span', undefined, 'chain-meter');
+    meter.append(bar, el('span', done, 'chain-count'), el('span', `${doneCount}/${all.length}`, 'chain-count-short'), chevron);
+    summary.append(...tag, text, meter);
+  } else {
+    if (next && !expanded) text.append(lead, ...tag, ...titles);
+    summary.append(bar, text, chevron);
+  }
   node.replaceChildren(summary);
   const name = ready.length === 1 ? 'Start next' : ready.length === 2 ? 'Start both' : `Start all ${ready.length}`;
-  const start = ready.length ? labelled(button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain, ready), readonly || starting), name) : undefined;
+  const start = ready.length ? button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain, ready), readonly || starting) : undefined;
   if (start) {
-    start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start);
+    start.classList.add('chain-start'); start.classList.toggle('running', starting); node.prepend(start);
+    if (ready.length > 1) start.append(el('span', `×${ready.length}`));
     start.title += ' · Right-click for launch options';
     start.addEventListener('contextmenu', event => { event.preventDefault(); void track(chainLaunchMenu(chain, ready)); });
   }

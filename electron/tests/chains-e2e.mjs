@@ -228,6 +228,13 @@ try {
   await row(migrate).getByRole('button',{name:/Unpin from top/}).click(); assert.deepEqual(await keptRows(),[]);
   await actions.click(); await row(migrate).getByRole('button',{name:'Pin to top'}).click();
   assert.deepEqual(await keptRows(),[migrate],'A waiting chain can be pinned again');
+  // Opening and closing the chain moves nothing under the pointer, so a double-click never starts the next step.
+  assert.equal(await both.textContent(),'×2');
+  for (const width of [480,320]) {
+    await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,520),width); await page.waitForFunction(width=>innerWidth===width,width);
+    const boxes = async () => [await both.boundingBox(),await summary.boundingBox()].map(({x,width})=>({x,width})), closed = await boxes();
+    await summary.click(); await line.locator('ul').waitFor(); assert.deepEqual(await boxes(),closed,`The line stays the same at ${width} px`); await summary.click();
+  }
   await summary.click();
   assert.deepEqual(await line.locator('li').evaluateAll(nodes=>nodes.map(node=>node.lastElementChild.textContent)),['done','next','next','waiting']);
   await shot('ready-open'); await summary.click();
