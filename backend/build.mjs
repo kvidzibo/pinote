@@ -2,12 +2,16 @@ import { build } from 'esbuild';
 import { copyFile, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
-const builds = await Promise.all(['cli', 'bridge'].map(name => build({
-  metafile: true,
-  entryPoints: [`src/${name}-entry.ts`], outfile: `dist/${name}.mjs`, bundle: true,
-  platform: 'node', format: 'esm', target: 'node22.19',
-  banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
-})));
+const options = { metafile: true, bundle: true, platform: 'node', target: 'node22.19' };
+// Each command is a small launcher and the worker it starts, which has the rest.
+const builds = await Promise.all([
+  build({
+    ...options, format: 'esm', outdir: 'dist', outExtension: { '.js': '.mjs' },
+    entryPoints: { cli: 'src/cli-entry.ts', bridge: 'src/bridge-entry.ts', 'cli-worker': 'src/cli-worker.ts', 'bridge-worker': 'src/bridge-worker.ts' },
+    banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
+  }),
+  build({ ...options, format: 'cjs', entryPoints: ['src/temporal.cjs'], outfile: 'dist/temporal.cjs' }),
+]);
 // Electron copies dist without the npm bin links. Give queue sessions the
 // matching CLI even when the desktop was launched without a shell profile.
 await copyFile('src/worker_tab.py', 'dist/worker_tab.py');

@@ -1,7 +1,6 @@
 import { mkdirSync, statSync } from 'node:fs';
 import { isAbsolute, normalize } from 'node:path';
 import { expandHome, resolvePath } from './runtime.ts';
-import { Temporal } from '@js-temporal/polyfill';
 import { caseFold } from 'unicode-case-folding';
 
 export class NoteError extends Error { constructor(message: string) { super(message); this.name = 'NoteError'; } }
@@ -64,20 +63,6 @@ export function create_folder(path: string): void {
     if((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new NoteError(`Cannot create ${path}: ${(error as Error).message}`);
     if(!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new NoteError(`${path} exists but is not a folder.`);
   }
-}
-export function canonicalInstant(value: Temporal.Instant): string {
-  const result=value.toString({fractionalSecondDigits:6}).replace(/Z$/, '+00:00');
-  if(!/^(?!0000)\d{4}-/.test(result)) throw new RangeError('Date is outside the supported range (years 1–9999).');
-  return result;
-}
-export function timestamp(previous?: string): string {
-  let now=Temporal.Now.instant().round({smallestUnit:'microsecond',roundingMode:'floor'});
-  if(previous) {
-    let old:Temporal.Instant|undefined;
-    try { old=Temporal.Instant.from(previous); } catch {} // Legacy revisions may be arbitrary strings.
-    if(old&&Temporal.Instant.compare(now,old)<=0) now=old.add({microseconds:1});
-  }
-  return canonicalInstant(now);
 }
 /** A field holds Markdown text or a list of single-line items. */
 export type AgentValue = string|string[];

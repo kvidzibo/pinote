@@ -4,10 +4,11 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { claudeUsage } from './claude-usage.ts';
 import { commandHistory } from './command-history.ts';
 import { Store, NoteError, type Note, type PhoneTransfer, type Deferral } from './store.ts';
-import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, timestamp, type AgentNotes, type AgentValue } from './compat.ts';
+import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, type AgentNotes, type AgentValue } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { parse_reminder_time } from './reminders.ts';
-import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonStringify, configureLogging, log, checkCancelled, checkProfileIdentity, checkedEnv, type Paths } from './runtime.ts';
+import { timestamp } from './time.ts';
+import { VERSION, MAX_REQUEST, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonStringify, configureLogging, log, checkCancelled, checkProfileIdentity, checkedEnv, type Paths } from './runtime.ts';
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
@@ -15,8 +16,7 @@ import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty } from './kitty.ts';
-// Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
-export const PROTOCOL = 1, MAX_REQUEST = 12 * 1024 * 1024, MAX_ID = 9007199254740991;
+export const PROTOCOL = 1, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge request.'); };
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };

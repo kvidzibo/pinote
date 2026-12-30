@@ -8,8 +8,9 @@ const reference = (name:string) => readFileSync(new URL('../fixtures/reference/'
 import { DatabaseSync } from 'node:sqlite';
 import { migrateToEight } from '../../src/schema.ts';
 import { Store, NoteError, markdown } from '../../src/store.ts';
-import { timestamp, validate_tag, validate_text, agentJSON, codepointCompare } from '../../src/compat.ts';
+import { validate_tag, validate_text, agentJSON, codepointCompare } from '../../src/compat.ts';
 import { parse_reminder_time, local_reminder_time } from '../../src/reminders.ts';
+import { timestamp } from '../../src/time.ts';
 
 function fixture(t:any) { const dir=mkdtempSync(join(tmpdir(),'pinote-store-')); t.after(()=>rmSync(dir,{recursive:true,force:true})); const path=join(dir,'data','notes.db'); const store=new Store(path); t.after(()=>store.close()); return {store,path,dir}; }
 
