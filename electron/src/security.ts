@@ -167,7 +167,7 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
 function validToolbar(value: unknown): boolean {
   if (!exact(value, ['order', 'hidden', 'compact']) || !Array.isArray(value.order) || value.order.length > MAX_TOOLBAR_ITEMS) return false;
   const fields = value.order.filter(validLayoutField);
-  const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields'])];
+  const allowed = [...TOOLBAR_ITEMS, 'launch', ...(fields.length ? fields : ['fields'])];
   return uniqueList(value.order, allowed) && value.order.includes('settings') &&
     uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields]);
 }

@@ -335,33 +335,35 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
-/** Saved toolbars may still hold the removed field pickers. */
-export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
+/** Saved toolbars may still hold the removed Launch options button and field pickers. */
+export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 1 + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with a style selector. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'filter'];
 export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: Id[] };
-// Older layouts also place the removed field pickers, one by one or as `fields`.
-type SavedToolbar = ToolbarSettings<ToolbarItemId | LayoutFieldId | 'fields'>;
+// Older layouts also place the removed Launch options button and field pickers, one by one or as `fields`.
+type SavedToolbar = ToolbarSettings<ToolbarItemId | LayoutFieldId | 'fields' | 'launch'>;
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
-// The default before Launch options, with it hidden beside Add and start.
-const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
-  hidden: ['launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
+// The default before Launch options.
+const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
+  hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
   const current = (id: string): id is ToolbarItemId => (TOOLBAR_ITEMS as readonly string[]).includes(id);
   const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current)), compact = value.compact.filter(current);
   // Built-ins added since this layout was saved follow the saved ones, shown or hidden as when they were added.
   const { order: previous, hidden: hiddenBefore } = PREVIOUS_TOOLBAR;
   for (const [index, id] of previous.entries()) if (!order.includes(id)) {
-    // Keep the manager, launch controls, and phone switch beside their predecessor, even on a reordered toolbar.
-    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'phone'].includes(id))
+    // Keep the manager, launch controls and phone switch beside their predecessor, even on a reordered toolbar.
+    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'phone'].includes(id))
       order.splice(order.indexOf(previous[index - 1]) + 1, 0, id);
     else order.push(id);
     if (hiddenBefore.includes(id)) hidden.add(id);
   }
+  // Launch options are now behind the Add and start button.
+  if (value.order.includes('launch') && !value.hidden.includes('launch')) hidden.delete('addStart');
   // Claude usage follows the manager.
   const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
   // A saved copy of the previous default is not a custom toolbar.

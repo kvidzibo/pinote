@@ -744,8 +744,6 @@ const launchPickers = {
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
 const launchIcon = { src: 'icons/launch-options.svg' };
-const launchControl = button(null, 'Launch options', () => launchMenu());
-launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
 const draftOptions = el('div', undefined, 'draft-options');
 const optionsButton = button(null, 'Launch options', () => launchMenu());
 optionsButton.removeAttribute('title'); optionsButton.setAttribute('aria-haspopup', 'dialog');
@@ -763,20 +761,18 @@ assignControl.id = 'assign-agent';
 const addStartIcon = { src: customIconUrl('kitty') };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
 const startBlocked = () => assignNext ? 'turn off Assign next task to agent first' : actionForTag(customAction('kitty')!, creationTag) ? '' : 'Start in Kitty is not available for this tag';
+const canToggleStarts = () => !readonly && !adding && !closing && !startBlocked();
 function toggleEnterStarts(): void {
+  if (!canToggleStarts()) return;
   state.enterStarts = !state.enterStarts; saveSoon(); renderToolbar(); composer.focus();
 }
-const addStartControl = button(addStartIcon, 'Add and start in Kitty', () => {
-  if (enterStarts()) return toggleEnterStarts();
-  composer.focus(); return addTask(true);
-});
+const addStartControl = button(addStartIcon, 'Enter adds and starts in Kitty', toggleEnterStarts);
 addStartControl.id = 'add-start';
-/** Enter adds normally while the button is off. */
+/** Enter only adds while starting is blocked. */
 const enterStarts = () => !!state.enterStarts && !startBlocked();
 addStartControl.addEventListener('contextmenu', e => {
   e.preventDefault();
-  if (addStartControl.disabled || closing) return;
-  toggleEnterStarts();
+  if (!closing) launchMenu();
 });
 // The blank strip beside the summary is editor padding, outside CodeMirror's content.
 const editorBox = composerEditor.view.dom;
@@ -790,7 +786,7 @@ editorBox.addEventListener('mousedown', e => {
 });
 // On text, a double click still selects the word.
 editorBox.addEventListener('dblclick', e => {
-  if (e.button !== 0 || addStartControl.disabled || closing) return;
+  if (e.button !== 0 || !canToggleStarts()) return;
   if (e.target !== editorBox) {
     if (!composer.contains(e.target as Node) || !composerEditor.isBlankAt(e)) return;
     // Beside text the editor selected the nearest word; typing must not replace it.
@@ -849,8 +845,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
   ...launchPickers,
-  addStart: { icon: addStartIcon, label: 'Add and start in Kitty', node: addStartControl },
-  launch: { icon: launchIcon, label: 'Launch options', node: launchControl },
+  addStart: { icon: addStartIcon, label: 'Enter adds and starts in Kitty', node: addStartControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   usage: { icon: usageIcon, label: 'Claude usage', node: usage.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
@@ -920,9 +915,8 @@ function renderToolbar(): void {
   for (const picker of pickers) picker.render();
   const chosen = pickers.filter(picker => !picker.badge.hidden);
   const details = ['Launch options', ...chosen.map(picker => picker.summary())];
-  launchControl.classList.toggle('chosen', !!chosen.length);
-  launchControl.title = details.join(' · ');
-  optionsButton.setAttribute('aria-label', launchControl.title);
+  addStartControl.classList.toggle('chosen', !!chosen.length);
+  optionsButton.setAttribute('aria-label', details.join(' · '));
   optionsTip.textContent = details.join('\n');
   // Removing the last option also lets the dialog return focus to the editor.
   if (!chosen.length) draftOptions.remove();
@@ -936,10 +930,12 @@ function renderToolbar(): void {
   assignControl.disabled = readonly || !!adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
-  addStartControl.disabled = readonly || !!adding || !!blocked;
+  addStartControl.disabled = readonly || !!adding;
+  // Blocked, it still opens Launch options.
+  addStartControl.setAttribute('aria-disabled', String(addStartControl.disabled || !!blocked));
   addStartControl.setAttribute('aria-pressed', String(enterStarts()));
-  addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
-    : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click, or double-click blank space in the editor, to make Enter do this'}`;
+  addStartControl.title = `${enterStarts() ? 'Enter adds and starts in Kitty · Click to only add'
+    : `Enter only adds · ${blocked ? `To start in Kitty: ${blocked}` : 'Click to also start in Kitty'}`} · Right-click for launch options`;
   $('composer').classList.toggle('enter-starts', enterStarts());
   composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
   phoneControl.disabled = readonly && !phoneEnabled;
@@ -1444,7 +1440,7 @@ function configurePi(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Draft prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Placed in Pi\'s empty editor when not autostarting, but not sent. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty or double-clicking blank space in the editor switches this too.'),
+    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Clicking the cat button in the toolbar or double-clicking blank space in the editor switches this too.'),
     settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')),
   settingSection('Autostart',
     settingRow('When', autostart, endings, endingsHint),
@@ -5405,12 +5401,16 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   badge.append(compact);
   const toggle = (e: Event) => { e.preventDefault(); setLaunch(key, state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
   node.addEventListener('contextmenu', toggle);
+  const preview = (prompt: string) => {
+    const text = prompt.trim().replace(/\s+/g, ' ');
+    return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  };
   function display(value?: LaunchSelection[LaunchKey]) {
-    if (typeof value === 'object') return `Prompt: ${value.prompt.trim().replace(/\s+/g, ' ').slice(0, 80)}`;
+    if (typeof value === 'object') return `Prompt: ${preview(value.prompt)}`;
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
   }
   const short = (value: NonNullable<LaunchSelection[LaunchKey]>) => {
-    if (typeof value === 'object') return 'Prompt';
+    if (typeof value === 'object') return preview(value.prompt);
     return key.endsWith('Model') ? value.slice(value.indexOf('/') + 1).replace('claude-', '') : display(value);
   };
   function render() {
