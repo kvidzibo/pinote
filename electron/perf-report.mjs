@@ -78,7 +78,7 @@ console.log(`${records.length} entries, ${records[0].time} to ${records.at(-1).t
 for (const version of versions ?? []) if (!found.includes(version)) fail(`No entries of version ${version}.`);
 console.log('\nDurations in ms. Parts of an event are marked with ·');
 if (versions) {
-  const [before, after] = versions.map(collect), change = (a, b) => a && b ? `${b >= a ? '+' : ''}${Math.round((b / a - 1) * 100)}%` : '-';
+  const [before, after] = versions.map(collect), change = (a, b) => a > 0 && b !== undefined ? `${b >= a ? '+' : ''}${Math.round((b / a - 1) * 100)}%` : '-';
   table(['event', ...['count', 'p50', 'p95', 'max', 'total'].flatMap(name => versions.map(version => `${name} ${version}`)), 'p50 change', 'p95 change'],
     [...new Set([...before.keys(), ...after.keys()])].sort().map(key => {
       const a = before.get(key), b = after.get(key);

@@ -14,7 +14,7 @@ test('performance log rotates within its size limit and never writes content', a
     const log = perfLog({ version: '1.2.3', run: 'test-run', names: ['snapshot', 'busy'], limit, failed: error => problems.push(error) });
     log.open(path);
     for (let call = 1; call <= 80; call++) {
-      log.record('backend', { call, ms: 40, op: 'snapshot', result: 'busy', text: 'task body', path: '/private/path' });
+      log.record('backend', { call, ms: 40, queueMs: 5, op: 'snapshot', result: 'busy', text: 'task body', path: '/private/path' });
       log.fromPage([
         { event: 'refresh', time: Date.now(), name: 'task title', fields: { ms: 12, tasks: 1, tag: 'private tag', ok: 'private error' } },
         { event: 'private event', time: Date.now(), fields: { ms: 40 } },
@@ -49,10 +49,11 @@ test('performance log rotates within its size limit and never writes content', a
     assert.match(result, /^draw tasks +2 +9\.\d +80\.0 +80\.0 +90\.0$/m);
     assert.match(result, /Slowest cases\n[\s\S]*80\.0 ms .* draw tasks/);
     const next = perfLog({ version: '1.2.4', run: 'next-run', names: ['snapshot'], limit, failed: error => problems.push(error) });
-    next.open(path); next.record('backend', { op: 'snapshot', ms: 70 });
+    next.open(path); next.record('backend', { op: 'snapshot', ms: 70, queueMs: 0 });
     await next.flush();
     const compare = execFileSync(process.execPath, [report, '--compare', '1.2.3', '1.2.4', path], { encoding: 'utf8' });
     assert.match(compare, /^backend snapshot +\d+ +1 +40\.0 +70\.0 .*\+75% *\+75%$/m);
+    assert.match(compare, /^backend snapshot · queueMs +\d+ +1 .* -100% *-100%$/m);
     assert.deepEqual(problems, []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
