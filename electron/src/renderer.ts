@@ -1630,7 +1630,7 @@ function configureComposer(modal: Pane): void {
     try {
       await persist({ picks });
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); placeToolbar(); applied = true; mark();
+      placeComposer(); placeToolbar(); renderTasks(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] = previous; throw error; }
     finally {
       saving = false; save.disabled = readonly; disable(readonly); modal.busy(false);
@@ -6161,7 +6161,7 @@ function changeLaunch(own: OwnLaunch | undefined, change: TaskLaunch, pick?: Mod
     if (pick) own.picks.push(pick);
   } else {
     if (pick) rememberPick(pick);
-    renderToolbar(); saveSoon();
+    renderTasks(); renderToolbar(); saveSoon();
   }
   return true;
 }
@@ -6472,7 +6472,7 @@ function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings;
     if (remove && pin === id) delete state.pinnedPreset;
     try { await persist({ picks: remove ? undefined : picks }); }
     catch (error) { state.toolbar = previous; state.pinnedPreset = pin; throw error; }
-    modal.close(); placeToolbar(); renderToolbar();
+    modal.close(); placeToolbar(); renderToolbar(); renderTasks();
     const parent = layers.at(-1);
     if (parent?.kind === 'launch') {
       const focus = remove ? '.preset-heading button' : `[data-next="${id}"] ~ button:last-child`;

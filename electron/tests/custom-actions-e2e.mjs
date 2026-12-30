@@ -690,6 +690,17 @@ try {
   await pickAndSave('Use default: low'); await until(async()=>await startIcons.count()===1 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
   await pickAndSave('off'); await until(async()=>await startIcons.count()===2 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
   assert.equal(await readFile(kittyLog,'utf8'),kittyCalls); await shot('preset-icon-row');
+  // A preset that the options match gives its icon as soon as it exists.
+  const launchIconSrc = await startIcons.last().getAttribute('src');
+  await page.locator('#toolbar .launch-drop').click(); await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
+  await card.getByLabel('Name',{exact:true}).fill('No thinking'); await card.getByRole('button',{name:/^Launch thinking:/}).click();
+  await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:'off',exact:true}).click();
+  await card.getByRole('button',{name:'Create preset'}).click(); await card.waitFor({state:'detached'});
+  assert.match(await startButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off; /); assert.notEqual(await startIcons.last().getAttribute('src'),launchIconSrc);
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  await page.locator('#toolbar .next-action').last().click({button:'right'}); await card.getByRole('button',{name:'Remove No thinking',exact:true}).click();
+  await page.getByRole('button',{name:'Remove preset',exact:true}).click(); await card.waitFor({state:'detached'});
+  assert.equal(await startIcons.last().getAttribute('src'),launchIconSrc);
   await showPreset(); await startIcons.first().waitFor({state:'detached'});
   assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
   const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
