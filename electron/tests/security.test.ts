@@ -338,13 +338,13 @@ test('row indicators migrate next to the title and keep independent positions ou
   settings.active.row = ['task-text', 'field:Notes', 'preview', 'task-tag'];
   assert.ok(validState({ ...initialState(), taskActions: settings }));
   assert.deepEqual(normalizeTaskActions(settings).active.row,
-    ['task-text', 'agent-status', 'more-lines', 'field:Notes', 'preview', 'task-tag']);
-  settings.active.row = ['more-lines', 'task-id', 'task-tag', 'task-text', 'preview', 'agent-status'];
+    ['task-text', 'run-state', 'agent-status', 'more-lines', 'field:Notes', 'preview', 'task-tag']);
+  settings.active.row = ['more-lines', 'run-state', 'task-id', 'task-tag', 'task-text', 'preview', 'agent-status'];
   assert.deepEqual(normalizeTaskActions(settings), settings);
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.in_progress.row, settings.active.row);
   assert.ok(validState({ ...initialState(), taskActions: settings }));
-  for (const id of ['agent-status', 'more-lines', 'task-id']) {
+  for (const id of ['run-state', 'agent-status', 'more-lines', 'task-id']) {
     const active = { ...settings.active, order: [...settings.active.order, id] };
     assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
   }
@@ -379,6 +379,19 @@ test('body character count visibility is validated, kept and copied without losi
   applyTaskActions(settings, 'active');
   for (const state of ['assigned', 'in_progress', 'marked'] as const) assert.equal(settings[state].hideBodyCount, true);
   assert.ok(settings.marked.row.includes('more-lines'));
+});
+
+test('whose turn it is shows by default, also in saved layouts, and applying another state keeps the choice', () => {
+  const saved = defaultTaskActions();
+  for (const state of TASK_ACTION_STATES) saved[state].row = saved[state].row.filter(id => id !== 'run-state');
+  const settings = normalizeTaskActions(saved);
+  assert.deepEqual(settings, defaultTaskActions());
+  settings.in_progress.hideRunState = true;
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  for (const state of ['active', 'assigned'] as const) { applyTaskActions(settings, state); assert.equal(settings.in_progress.hideRunState, true); }
+  applyTaskActions(settings, 'in_progress');
+  assert.equal(settings.active.hideRunState, undefined);
 });
 
 test('the preset icon is off by default, validated, and copied only between the states that show it', () => {
@@ -418,8 +431,8 @@ test('row icon conditions are validated, kept and copied to other states', () =>
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
-  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'field:Child', 'preview', 'pin', 'actions']);
-  active.row = ['field:Child', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag'];
+  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'run-state', 'agent-status', 'more-lines', 'field:Notes', 'field:Child', 'preview', 'pin', 'actions']);
+  active.row = ['field:Child', 'start', 'task-text', 'run-state', 'agent-status', 'more-lines', 'field:Notes', 'task-tag'];
   active.styles = { 'field:Child': 'icon', 'field:Notes': 'text', 'task-tag': 'both' };
   const accepts = (patch: object) => validState({ ...initialState(), taskActions: { ...settings, active: { ...active, ...patch } } });
   assert.ok(accepts({}));
@@ -432,9 +445,9 @@ test('row fields are bounded, independently placed and styled, and never become 
   assert.ok(!accepts({ hidden: ['field:Child'] }));
   assert.deepEqual(normalizeTaskActions(settings), settings, 'Inactive slots survive without field definitions');
   const updated = normalizeTaskActions(settings, [], ['field:Child', 'field:New']);
-  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'run-state', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
   applyTaskActions(updated, 'active');
-  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'run-state', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
   assert.deepEqual(updated.in_progress.styles, active.styles);
   assert.notStrictEqual(updated.in_progress.styles, updated.active.styles);
   assert.notStrictEqual(updated.active.styles, active.styles);
@@ -465,7 +478,7 @@ test('task action defaults and normalization migrate both legacy formats without
   for (const state of TASK_ACTION_STATES) {
     const ids: TaskActionId[] = [...(state === 'marked' ? ['unmark'] as const : []), ...TASK_ACTION_IDS];
     assert.deepEqual(taskActionIds(state), ids);
-    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'marked' ? 'unmark' : state === 'in_progress' ? 'done' : 'start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'pin', 'actions'], when: { pin: 'active' } });
+    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'marked' ? 'unmark' : state === 'in_progress' ? 'done' : 'start', 'task-tag', 'task-text', 'run-state', 'agent-status', 'more-lines', 'preview', 'pin', 'actions'], when: { pin: 'active' } });
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
   const previous = defaultTaskActions();
@@ -478,7 +491,7 @@ test('task action defaults and normalization migrate both legacy formats without
     for (const state of TASK_ACTION_STATES) {
       assert.deepEqual(migrated[state].order, migratedOrder([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
-      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'pin', 'actions']);
+      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'run-state', 'agent-status', 'more-lines', 'preview', 'pin', 'actions']);
     }
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
   }
@@ -499,7 +512,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
     const source = old[state === 'assigned' ? 'active' : state];
-    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: [source.primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'pin', 'actions'], when: { pin: 'active' } });
+    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: [source.primary, 'task-tag', 'task-text', 'run-state', 'agent-status', 'more-lines', 'preview', 'pin', 'actions'], when: { pin: 'active' } });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';
@@ -508,7 +521,7 @@ test('task action defaults and normalization migrate both legacy formats without
   assert.equal(normalizeTaskActions(old).marked.row[0], 'unmark');
   defaults.active.order.reverse();
   defaults.in_progress.hidden.push('copy');
-  defaults.marked.row = ['task-text', 'edit', 'more-lines', 'task-tag', 'agent-status'];
+  defaults.marked.row = ['task-text', 'run-state', 'edit', 'more-lines', 'task-tag', 'agent-status'];
   assert.deepEqual(normalizeTaskActions(defaults), defaults);
   const before = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) before[state].order = before[state].order.filter(id => id !== 'duplicate').reverse();

@@ -148,7 +148,7 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
-const UNJUDGED = `SELECT s.task_id,s.run,r.finished,(SELECT MAX(at) FROM task_stops WHERE task_id=s.task_id) AS at FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
+const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
@@ -231,7 +231,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS open_child_runs (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
       CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS task_stops (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER);
+      CREATE TABLE IF NOT EXISTS task_stops (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_verdicts (
         run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL, verdict TEXT NOT NULL, reason TEXT NOT NULL,
         model TEXT, thinking TEXT, usd REAL, commits TEXT NOT NULL, outdated INTEGER NOT NULL DEFAULT 0);
@@ -342,17 +342,11 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
-  /** A run ended. `waits`: a background job it started can still wake its agent. */
-  static recordStop(database: string, task: number, run: string, waits = false) {
+  /** A run ended, and nothing it started can wake its agent. */
+  static recordStop(database: string, task: number, run: string) {
     const store = LocalStore.open(database, true)!;
-    try { store.write(() => store.db.prepare('INSERT INTO task_stops VALUES(?,?,?) ON CONFLICT(run) DO UPDATE SET at=coalesce(at,excluded.at)').run(run, task, waits ? null : Date.now()), true); }
+    try { store.write(() => store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now()), true); }
     finally { store.close(); }
-  }
-  /** The run no longer waits, and its agent did not stop: it works on the task again, or was aborted. */
-  static dropStop(database: string, run: string) {
-    const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('DELETE FROM task_stops WHERE run=? AND at IS NULL').run(run), true); }
-    finally { store?.close(); }
   }
 
   private static judged<T>(database: string, read: (db: DatabaseSync) => T): T | undefined {
@@ -364,23 +358,17 @@ export class LocalStore {
     finally { db.close(); }
   }
 
-  /** A job of any session on the task holds up its verdict, and may have pushed until it ended. A process that is gone waits for nothing. */
-  private static unjudged(db: DatabaseSync, tasks: number[]): { task: number; run: string; at: number }[] {
-    const ids = JSON.stringify(tasks), waits = (row: Record<string, unknown>) => row.at === null && !dead(Number(row.pid), row.identity);
-    const waiting = new Set(db.prepare('SELECT s.*,r.pid,r.identity FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE s.at IS NULL AND s.task_id IN (SELECT value FROM json_each(?))').all(ids).filter(waits).map(row => row.task_id));
-    return db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(ids).filter(row => !waiting.has(row.task_id))
-      .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at ?? row.finished) }));
-  }
   /** Those of these tasks whose agent stopped and was not judged since. */
   static stops(database: string, tasks: number[]): { task: number; run: string; at: number }[] {
-    return LocalStore.judged(database, db => LocalStore.unjudged(db, tasks)) ?? [];
+    return LocalStore.judged(database, db => db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tasks))
+      .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
 
   /** False when the agent has gone on meanwhile, or this stop has its verdict. */
   static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict): boolean {
     const store = LocalStore.open(database);
     try {
-      return !!store?.write(() => LocalStore.unjudged(store.db, [task]).some(stop => stop.run === run) &&
+      return !!store?.write(() => store.db.prepare(UNJUDGED + ' AND s.run=?').get(run) &&
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits)));
     } finally { store?.close(); }
   }

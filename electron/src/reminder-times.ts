@@ -26,8 +26,13 @@ export function reminderDelay(now: Date, when: Date): string {
     : [`${Math.floor(minutes / 1440)} day${minutes < 2880 ? '' : 's'}`, Math.floor(minutes % 1440 / 60) ? `${Math.floor(minutes % 1440 / 60)} h` : ''];
   return `${day} · in ${parts.filter(Boolean).join(' ')}`;
 }
-/** "5m ago", "17h ago" or "3d ago", rounded down. */
+/** "<1m", "5m", "17h" or "3d", rounded down. */
+export function shortSpan(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  return minutes < 1 ? '<1m' : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+}
+/** "just now", "5m ago", "17h ago" or "3d ago". */
 export function shortAge(now: Date, when: Date): string {
-  const minutes = Math.floor((now.getTime() - when.getTime()) / 60000);
-  return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
+  const ms = now.getTime() - when.getTime();
+  return ms < 60000 ? 'just now' : `${shortSpan(ms)} ago`;
 }

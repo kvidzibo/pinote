@@ -617,6 +617,13 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .window-fields { display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .panel .window-fields label { flex-direction: row; align-items: center; gap: 5px; }
 .window-fields span { color: #b6bfce; }
+/* A menu beside the control that opened it: placeMenu sets where, and how much room there is. */
+.overlay.beside { background: #10151c4d; }
+.beside > .panel { --width: min(420px, 100vw - 14px); position: absolute; top: var(--edge); left: clamp(7px, var(--left), 100vw - var(--width) - 7px); width: var(--width); max-height: min(var(--room), 460px); }
+.beside > .launch-panel { --width: min(470px, 100vw - 14px); max-height: min(var(--room), 620px); }
+.beside.above > .panel { top: auto; bottom: var(--edge); }
+.beside.of-row > .panel { left: auto; right: 7px; }
+.overlay.beside .tag-list { max-height: none; }
 .scroll { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .tag-list { max-height: 45vh; }
 .tag-choice { display: flex; width: 100%; justify-content: flex-start; text-align: left; }
@@ -857,6 +864,9 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 @media (max-width: 370px) {
   .agent-status { padding-inline: 2px; margin-inline: 0; }
 }
+.run-state { gap: 0; white-space: pre; font-variant-numeric: tabular-nums; }
+.run-state::before { margin-right: 5px; }
+@media (max-width: 699px) { .run-words { display: none; } }
 .preview { overflow-wrap: anywhere; line-height: 1.55; user-select: text; }
 .preview h1 { font-size: 1.3em; margin: .3em 0 .8em; }
 .preview h2 { font-size: 1.2em; margin: .8em 0 .3em; }

@@ -75,15 +75,7 @@ export function childReports(entries: SessionEntry[], from: number): ChildReport
   });
 }
 
-/** pi-job and pi-delegate answer synchronously while they still owe Pi a
- * wake-up. Until then the turn has ended, but not the work. */
-export function backgroundWork(pi: ExtensionAPI) {
-  let busy = false;
-  pi.events.emit('delegate:query-busy', { reply: (value: unknown) => { busy ||= value === true; } });
-  return busy;
-}
-
-export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
+export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void, onWaited?: (ctx: ExtensionContext) => void) {
   type Usage = Pick<Link, 'key' | 'database'> & { metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
@@ -473,15 +465,25 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
     finishWake(ctx);
     release();
     const aborted = event.aborted || worker?.final?.reason === 'aborted';
-    if (!aborted && backgroundWork(pi)) hold(ctx);
+    if (!aborted && backgroundWork()) hold(ctx);
     else await settle(aborted);
   });
 
+  // pi-job and pi-delegate answer synchronously while they still owe Pi a
+  // wake-up. Until then the turn has ended, but not the work.
+  function backgroundWork() {
+    let busy = false;
+    pi.events.emit('delegate:query-busy', { reply: (value: unknown) => { busy ||= value === true; } });
+    return busy;
+  }
+
   // Background work can also end without waking Pi.
   function hold(ctx: ExtensionContext, after = 0) {
+    release();
     held = setInterval(() => {
-      if (Date.now() < after || worker?.reconnecting || !ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork(pi)) return;
+      if (Date.now() < after || worker?.reconnecting || !ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork()) return;
       release();
+      onWaited?.(ctx);
       void settle(false).then(() => { if (detached?.afterWatchers) activity(detached.afterWatchers); });
     }, 500).unref();
   }
@@ -603,7 +605,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
             exitOnly: !!restored.view && restored.view.state.selectedId !== key.task_id };
           const pending = store.deferred(key);
           // After /tree the wake-up is still coming.
-          const waiting = backgroundWork(pi);
+          const waiting = backgroundWork();
           if (waiting) hold(ctx);
           if (pending) activity(waiting && pending === 'settled' ? 'busy' : pending);
           const shell = shells.get(key.launch_id);
@@ -684,7 +686,9 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
     }, 1000).unref();
   }
 
-  return { bind, restore, listen, check, busy, observeSubmit,
+  return { bind, restore, listen, check, busy, observeSubmit, hold,
+    /** Whether the turn has ended, but background work will wake Pi again. */
+    get waiting() { return !!held; },
     /** Whether this session is still the assigned worker of a task, not taken over by hand. */
     works: (task: number) => worker?.task === task,
     // The later agent_settled handler may reserve another turn before Pi

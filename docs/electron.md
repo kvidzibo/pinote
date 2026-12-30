@@ -140,12 +140,20 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   the in-progress ones you started. Linked tasks stay together. Later, Archive and
   other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
-  place of the toolbar's new-task items. The list keeps the tasks whose text or
+  place of the toolbar's new-task items; windows at least 700 px wide keep the
+  new-task tag beside it. The list keeps the tasks whose text or
   tag holds the typed text, within the tag filter, and marks the match in each
   title. When only the text below the title matches, the matching line is shown
-  under it. The field counts the tasks. **↓** or **Enter** moves to the first task;
+  under it. The field counts the rows shown, including the last completed step
+  of a [chain](#task-chains). **↓** or **Enter** moves to the first one, on a
+  completed step to its **Actions** button;
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
+- **Menus** for tags, templates, launch options, reminders and alerts open directly above or
+  below the control you clicked, on the side with more room, and scroll when they
+  don't fit. Menus of a task open beside its row, at the right edge. With less than
+  200 px of room, as in a collapsed window, they open in the middle of the window, as do
+  dialogs opened from a menu.
 - **Escape** closes what is open: a page, menu, search or selection. With
   nothing open it hides a notice, then clears the new-task tag; of several
   tags it first keeps one. It never quits;
@@ -304,7 +312,7 @@ last tabs. Settings reopens on the tab used last.
   typing. The free space decides how many show, and the gaps between them still move the
   window. Their places don't change while the pointer is over them, and Find hides them.
 - **Row items** opens switches above the toolbar for the task ID, body
-  character count, agent origin, slash command, the Actions button and every action icon. Each one shows or hides
+  character count, **Your turn** badge, agent origin, slash command, the Actions button and every action icon. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
   to its place in the row. An item never shown before appears in every state that
   supports it. The line above names the switch and says when no listed task has the
@@ -611,6 +619,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   means **Agent complete**. In Progress shows manual tasks first, then these
   three managed statuses together, keeping the chosen task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
+- On a task you started yourself, amber **Your turn · 12m** means its agent stopped that
+  long ago and waits for you. The orbit with a time, such as **4m**, means the
+  agent has been working that long. Click either to go to its Kitty tab. Windows narrower than
+  700 px show only the icon and the time. The badge comes from Pi's
+  recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
+  [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
+  counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
   finished its turn (needs pi-note 0.138.2+). Select it to choose who fixes it: the
@@ -756,6 +771,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     which commands run.
   - Uncheck **Body character count** under the preview, or in **Row items** on
     the toolbar, to hide the **+N** after the title. It keeps its place in the row.
+  - Uncheck **Your turn** under the preview, or in **Row items** on the toolbar, to hide
+    whether the agent of a started task [works or waits for you](#agent-tasks). Only
+    **In progress** has it. It is movable and starts after the title, also in layouts saved
+    before it existed.
   - **Preset icon**, off by default, shows a task's
     [launch preset](#launch-options-for-one-task) beside **Start in Kitty…** or, once
     started, **Complete**. **Assigned** and **Marked** rows never show it.
@@ -772,7 +791,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
-    **Actions**, the pin of a pinned task last.
+    **Actions**. The character count, slash command and number are hidden before the
+    first button moves. The pin of a pinned task goes last.
   - Actions with an active state also offer **Always**, **If active** or
     **If not active** while **Row** is checked. **Launch options** is active when
     the task has its own options, **Open task** when it has an unread agent
@@ -1105,8 +1125,8 @@ for a week in `claude-usage-*.db` in its state directory, never message text. De
 
 For a task you select in Pi yourself, its preview and expanded Archive entry show:
 
-- **Time**: how long the agent worked over all runs, without the time it waited for you, and
-  when it last finished. A run cut off by a crash counts until its last saved message.
+- **Time**: how long the agent worked over all runs, with the time it waited for background jobs but
+  not for you, and when it last finished. A run cut off by a crash counts until its last saved message.
 - **Cost**: the estimated USD price of those runs. `≥` means some had no price,
   such as a run cut off by a crash.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
