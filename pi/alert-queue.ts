@@ -1,0 +1,91 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { dead, processIdentity } from './extension/local-store.ts';
+
+/** The alert session: one Pi session in Kitty that works off watcher alerts of any task, one at a time.
+ * The desktop fills the queue and opens the session; the session takes the jobs and reports how they ended.
+ *
+ * queued → working → needs_you (it asked the user) → working …
+ *                  → unsolved (it stopped without a fix) or fixed (it reported one; the next PR check decides).
+ * closed, missing and removed jobs wait for the user: their session was closed, never started, or they were taken out. */
+export type AlertState = 'queued' | 'working' | 'needs_you' | 'unsolved' | 'fixed' | 'closed' | 'missing' | 'removed';
+export type AlertOutcome = 'needs_you' | 'unsolved' | 'fixed';
+export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; folder?: string; attempts: number; changed: number };
+export type AlertModel = { model?: string; thinking?: string };
+export const ACTIVE: readonly AlertState[] = ['queued', 'working', 'needs_you'];
+/** What 'send all' sends by itself for one task within a day: a fix that fails again must not repeat without end. */
+export const AUTO_ATTEMPTS = 3;
+const DAY = 86_400_000, START_MS = 60_000;
+type Row = Record<string, unknown>;
+
+export class AlertQueue {
+  private db: DatabaseSync;
+  constructor(db: DatabaseSync) { this.db = db; }
+  static schema = `
+    CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, folder TEXT, attempts INTEGER NOT NULL, changed INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, session TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
+    INSERT OR IGNORE INTO fw_alert_session(id) VALUES (1);`;
+  transaction<T>(run: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try { const result = run(); this.db.exec('COMMIT'); return result; }
+    catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+  jobs(): AlertJob[] {
+    return (this.db.prepare('SELECT * FROM fw_alert_jobs ORDER BY seq').all() as Row[]).map(row => ({ taskId: Number(row.task_id), seq: Number(row.seq), state: row.state as AlertState,
+      ids: JSON.parse(String(row.ids)), messages: JSON.parse(String(row.messages)), ...(row.note ? { note: String(row.note) } : {}), ...(row.folder ? { folder: String(row.folder) } : {}),
+      attempts: Number(row.attempts), changed: Number(row.changed) }));
+  }
+  job(taskId: number): AlertJob | undefined { return this.jobs().find(job => job.taskId === taskId); }
+  put(job: Omit<AlertJob, 'seq' | 'changed'>): void {
+    this.db.prepare(`INSERT OR REPLACE INTO fw_alert_jobs(task_id,seq,state,ids,messages,note,folder,attempts,changed)
+      VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM fw_alert_jobs),?,?,?,?,?,?,?)`)
+      .run(job.taskId, job.state, JSON.stringify(job.ids), JSON.stringify(job.messages), job.note ?? null, job.folder ?? null, job.attempts, Date.now());
+  }
+  /** Only from one of the given states: the user or the session may have moved it meanwhile. */
+  move(taskId: number, from: readonly AlertState[], state: AlertState, note?: string): boolean {
+    return this.db.prepare(`UPDATE fw_alert_jobs SET state=?,note=?,changed=? WHERE task_id=? AND state IN (${from.map(() => '?').join()})`)
+      .run(state, note?.slice(0, 1000) || null, Date.now(), taskId, ...from).changes > 0;
+  }
+  take(job: AlertJob, ids: string[], messages: string[]): void {
+    this.db.prepare("UPDATE fw_alert_jobs SET state='working',note=NULL,ids=?,messages=?,changed=? WHERE task_id=?").run(JSON.stringify(ids), JSON.stringify(messages), Date.now(), job.taskId);
+  }
+  drop(taskId: number): void { this.db.prepare('DELETE FROM fw_alert_jobs WHERE task_id=?').run(taskId); }
+  /** Finished jobs count attempts for a day; those of tasks no longer in progress go. */
+  tidy(started: ReadonlySet<number>): void {
+    for (const job of this.jobs()) if (!ACTIVE.includes(job.state) && (!started.has(job.taskId) || job.state === 'fixed' && Date.now() - job.changed > DAY)) this.drop(job.taskId);
+  }
+  attempts(taskId: number): number {
+    const job = this.job(taskId);
+    return job && Date.now() - job.changed < DAY ? job.attempts : 0;
+  }
+  /** Jobs that only wait for the user go back to nobody, so 'send all' takes them again. */
+  forgetReturned(): void { this.db.exec("DELETE FROM fw_alert_jobs WHERE state IN ('closed','missing','removed')"); }
+
+  session(): AlertModel & { state: 'open' | 'starting' | 'closed'; pid?: number; session?: string; file?: string; missing: boolean } {
+    const row = this.db.prepare('SELECT * FROM fw_alert_session').get() as Row;
+    const pid = row.pid === null ? undefined : Number(row.pid), open = pid !== undefined && !dead(pid, row.identity);
+    return { state: open ? 'open' : Number(row.starting) > Date.now() ? 'starting' : 'closed', missing: pid === undefined,
+      ...(pid !== undefined ? { pid } : {}), ...(row.session ? { session: String(row.session) } : {}), ...(row.file ? { file: String(row.file) } : {}),
+      ...(row.model ? { model: String(row.model) } : {}), ...(row.thinking ? { thinking: String(row.thinking) } : {}) };
+  }
+  /** What the next alert runs on. */
+  use({ model, thinking }: AlertModel): void {
+    this.db.prepare('UPDATE fw_alert_session SET model=?,thinking=? WHERE model IS NOT ? OR thinking IS NOT ?').run(model ?? null, thinking ?? null, model ?? null, thinking ?? null);
+  }
+  starting(): void { this.db.prepare('UPDATE fw_alert_session SET pid=NULL,identity=NULL,starting=?').run(Date.now() + START_MS); }
+  notStarted(): void { this.db.prepare('UPDATE fw_alert_session SET starting=0').run(); }
+  /** Whether this process is the alert session: launched as one, or already registered before /reload or /new. */
+  register(launched: boolean, session: string, file: string | undefined, reload: boolean): boolean {
+    if (!launched && !this.mine()) return false;
+    this.db.prepare('UPDATE fw_alert_session SET pid=?,identity=?,session=?,file=?,starting=0').run(process.pid, processIdentity(process.pid) ?? null, session, file ?? null);
+    // Another conversation cannot finish what an earlier one began.
+    if (!reload) this.db.prepare("UPDATE fw_alert_jobs SET state='closed',note=NULL,changed=? WHERE state IN ('working','needs_you')").run(Date.now());
+    return true;
+  }
+  mine(): boolean { const row = this.db.prepare('SELECT pid,identity FROM fw_alert_session').get() as Row; return row.pid === process.pid && !dead(process.pid, row.identity); }
+  /** Without a session nobody works on its jobs. */
+  settle(): void {
+    if (!this.jobs().some(job => ACTIVE.includes(job.state))) return;
+    const { state, missing } = this.session();
+    if (state === 'closed') this.db.prepare("UPDATE fw_alert_jobs SET state=?,note=NULL,changed=? WHERE state IN ('queued','working','needs_you')").run(missing ? 'missing' : 'closed', Date.now());
+  }
+}

@@ -18,7 +18,7 @@ import { sortTasks, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
@@ -72,6 +72,9 @@ window.addEventListener('focus', () => void api.agentFields().then(read => {
 let readonly = false, closing = false, collapsed = false, baseline = false, stateLoaded = false;
 let polling: Promise<void> | undefined;
 let watcherAlerts = new Map<number, WatcherAlert>();
+// Alerts that need the user or are being handled: one line, shown only while there are any.
+const alertBar = el('div', undefined, 'alert-bar'); alertBar.hidden = true; alertBar.setAttribute('role', 'group'); alertBar.setAttribute('aria-label', 'Watcher alerts');
+let alertBarKey = '';
 // While closing, finish requested Settings saves and pending autosaves before checking for unsaved tabs.
 let settingsForClose: { drain: () => Promise<void>; unsaved: Set<SettingsTab> } | undefined;
 let drainingSettings = false;
@@ -94,7 +97,7 @@ function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
-  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
+  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, alertBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned, alertBar); }
   restoreScroll();
 }
 function placePins({ pinPlace }: Pick<WindowSettings, 'pinPlace'>): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); }
@@ -148,7 +151,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden ? 0 : 36) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -828,7 +831,7 @@ const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => sta
   } });
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
-{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); }
+{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); pinned.after(alertBar); }
 async function toggleChecklist(): Promise<void> {
   const next = !collapsed; if (next) closeFind(false);
   // Set before main answers: a fit sent meanwhile must already use the new state's height.
@@ -1321,6 +1324,16 @@ function configurePi(modal: Pane): void {
   // Agent tasks: Electron-only state too, which the CLI reads.
   let summary: string | undefined;
   const summaries = settingSwitch(), summaryName = el('span', undefined, 'launch-value');
+  let alertChoice: string | undefined;
+  const alertAuto = settingSwitch(), alertName = el('span', undefined, 'launch-value'), alertLevel = thinkingSelect('Thinking: '), alertHint = el('p', undefined, 'tag-hint'); alertLevel.setAttribute('aria-label', 'Alert session thinking');
+  const showAlertChoice = () => { alertName.textContent = alertChoice ?? 'Choose a model'; alertRow.title = alertRow.ariaLabel = 'Alert session model: ' + (alertChoice ?? 'not chosen'); alertLevel.hidden = !alertChoice;
+    alertHint.textContent = alertChoice ? `On: every alert of a task in progress, also those waiting now, runs on ${shortModel(alertChoice)} without asking you. This costs money. Off: new alerts wait until you send them; queued ones still run. If you close its Kitty tab, its alerts wait for you, and the next new alert opens it again. An alert that comes back after 3 tries in a day waits for you too.` : 'Choose a model for the alert session first. Then every alert can go there at once, without asking you.'; };
+  const alertRow = button({ src: 'icons/lucide-cpu.svg' }, 'Alert session model', () => modelMenu('Alert session model', alertChoice, 'A small, inexpensive model is enough for most conflicts.', picked => { alertChoice = picked; showAlertChoice(); update(); modal.edited(true); }, false));
+  alertRow.className = 'launch-row'; alertRow.setAttribute('aria-haspopup', 'dialog'); alertRow.append(alertName, el('span', '▾', 'tag-chevron'));
+  for (const control of [alertAuto, alertLevel]) control.addEventListener('change', () => { update(); modal.edited(true); });
+  const alertSaved = () => { const own = state.alertSession ?? {}; return [!!own.auto, own.model, own.thinking || undefined] as const; };
+  const alertDraft = () => [alertAuto.checked, alertChoice, alertLevel.value || undefined] as const;
+  const alertsChanged = () => JSON.stringify(alertDraft()) !== JSON.stringify(alertSaved());
   const showSummary = () => { summaryName.textContent = summary ?? 'None'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent; };
   const summaryRow = button({ src: 'icons/lucide-cpu.svg' }, 'Summary model', () => modelMenu('Summary model', summary, 'A small, inexpensive model is enough.', picked => { summary = picked; showSummary(); update(); modal.edited(true); }));
   summaryRow.className = 'launch-row'; summaryRow.setAttribute('aria-haspopup', 'dialog'); summaryRow.append(summaryName, el('span', '▾', 'tag-chevron'));
@@ -1448,8 +1461,10 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
+    settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
+    settingRow('Send all alerts', alertAuto, alertHint),
+    settingRow('Alert prompt', alertPrompt, 'Sent with every alert, to the alert session or the task’s own agent. Leave empty for the default.'),
     ruleRow,
-    settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
   settingSection('Footer layout',
@@ -1503,7 +1518,8 @@ function configurePi(modal: Pane): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
-    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = !stateLoaded || held || readonly;
+    alertAuto.disabled ||= !alertChoice;
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
     const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
@@ -1512,7 +1528,7 @@ function configurePi(modal: Pane): void {
     modal.note(failed || (settings && footer ? '' : 'Loading…'), !!failed);
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || alertsChanged() || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1521,7 +1537,7 @@ function configurePi(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; summary = state.summaryModel; showSummary(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; summary = state.summaryModel; showSummary(); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1580,6 +1596,10 @@ function configurePi(modal: Pane): void {
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter; state.taskSummaries = nextSummaries; state.summaryModel = nextSummary;
         try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.enterStarts, state.taskSummaries, state.summaryModel] = previous; throw error; }
         finally { renderToolbar(); }
+      }
+      if (alertsChanged()) {
+        const before = state.alertSession, [auto, model, thinking] = alertDraft();
+        try { await saveAlertSession({ auto, model, thinking }); } catch (error) { state.alertSession = before; throw error; }
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
@@ -2072,10 +2092,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   const lost = !sample && active?.lostSessions?.[task.id];
   const alert = sample ? undefined : watcherAlerts.get(task.id);
   if (alert) {
-    const text = alert.messages.join('\n'), waiting = alert.waiting && alert.open && !lost;
-    const wake = button({ src: 'icons/bot-alert.svg' }, waiting ? `${text} — waiting for the agent on task ${task.id}`
-      : `${text} — ${lost ? 'resume Pi session in Kitty and wake agent' : 'wake agent'} on task ${task.id}`, () => wakeAgent(task, lost || undefined), waiting || actionBlocked(task, 'resume'));
-    wake.classList.add('lost-session', 'watcher-alert'); if (waiting) wake.classList.add('running');
+    const text = alert.messages.join('\n'), waiting = alert.waiting && alert.open && !lost, look = alertLook(alert);
+    const wake = button({ src: `icons/${look.icon}.svg` }, waiting ? `${text} — waiting for the agent on task ${task.id}` : `${text} — ${look.text} · task ${task.id}`, () => look.busy ? openAlertSession() : alertMenu(task), waiting);
+    wake.classList.add('lost-session', 'watcher-alert'); wake.dataset.state = look.state; if (!waiting && !look.busy) wake.setAttribute('aria-haspopup', 'dialog');
+    if (waiting) wake.classList.add('running');
     content.insertBefore(wake, content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
   } else if (lost) {
     const plug = button({ src: 'icons/lucide-unplug.svg' }, active?.liveSessions?.includes(lost) ? `Pi session still open without task ${task.id} — resume in Kitty…` : `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
@@ -3082,7 +3102,9 @@ function renderTasks(): void {
     const key = keyOf(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
-    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]), onAlert = !!row && document.activeElement === row.querySelector('.watcher-alert'); row?.replaceWith(next); row = next;
+      if (onAlert) (next.querySelector<HTMLElement>('.watcher-alert:not(:disabled)') ?? next.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
+      rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
@@ -4325,6 +4347,144 @@ async function resumeSession(task: Task, lost?: string, wake?: string[]): Promis
   }
   list.querySelector('button')?.focus();
 }
+const alertModel = () => state.alertSession?.model;
+const alertThinking = () => state.alertSession?.thinking;
+const shortModel = (name = alertModel()) => name?.split('/').pop() ?? '';
+const sendIcon = { src: 'icons/lucide-send.svg' }, kittyIcon = { src: 'icons/lucide-square-terminal.svg' };
+/** How a row, its tooltip and its dialog show who has the alert. */
+function alertLook(alert: WatcherAlert): { state: string; icon: string; text: string; long: string; busy?: boolean } {
+  const session = alert.session;
+  if (!session) return { state: 'new', icon: 'bot-alert', ...alert.returned === 'removed' ? { text: 'you took it out of the queue, choose an agent', long: 'You took this out of the alert session’s queue.' }
+    : alert.returned === 'missing' ? { text: 'the alert session did not start, choose an agent', long: 'The alert session did not start. Check its Kitty tab, and update pi-note in Pi.' } : alert.returned ? { text: 'the alert session was closed, choose an agent', long: 'The alert session was closed before it fixed this.' } : { text: 'nobody works on it, choose an agent', long: 'Nobody works on this yet.' } };
+  if (session.state === 'queued' && alert.agentBusy) return { state: 'queued', icon: 'alert-queued', text: 'queued until the task’s own agent is idle', long: 'Queued. Waits until the task’s own agent is idle.' };
+  const asking = [...watcherAlerts.values()].find(other => other.session?.state === 'needs_you')?.taskId;
+  if (session.state === 'queued' && asking) return { state: 'queued', icon: 'alert-queued', text: `queued until you answer the alert session about task ${asking}`, long: `Queued. The alert session waits for your answer on task ${asking}.` };
+  if (session.state === 'queued') return { state: 'queued', icon: 'alert-queued', text: `${(session.position ?? 1) > 1 ? `number ${session.position}` : 'next'} in the alert session’s queue`, long: (session.position ?? 1) > 1 ? `Number ${session.position} in the alert session’s queue.` : 'Next in the alert session’s queue.' };
+  if (session.state === 'working' && alert.agentBusy) return { state: 'working', icon: 'alert-working', text: 'the task’s own agent works at the same time, stop one', long: 'The alert session and the task’s own agent both work on this task now. Stop one of them in Kitty.' };
+  if (session.state === 'working') return { state: 'working', icon: 'alert-working', busy: true, text: 'the alert session works on it, watch or stop it in Kitty', long: 'The alert session works on this now.' };
+  if (session.state === 'needs_you') return { state: 'needs_you', icon: 'alert-question', text: 'the alert session needs your answer', long: 'The alert session needs your answer:' };
+  return { state: 'unsolved', icon: 'alert-unsolved', text: 'the alert session did not fix it', long: 'The alert session stopped. The PR still has the problem.' };
+}
+async function saveAlertSession(change: AlertSession): Promise<void> {
+  state.alertSession = { ...state.alertSession, ...change }; await persist();
+}
+async function sendAlerts(ids: number[]): Promise<void> {
+  if (!alertModel()) return alertSetup(ids);
+  for (const id of ids) {
+    const alert = watcherAlerts.get(id); if (!alert) continue;
+    try { await api.sendAlerts(id, alert.ids); } catch (error) { throw new Error(ipcMessage(error)); }
+  }
+  await refreshAfterWrite();
+}
+const openAlertSession = async () => { try { await api.openAlertSession(); } catch (error) { throw new Error(ipcMessage(error)); } await refreshAfterWrite(); };
+function thinkingSelect(prefix = ''): HTMLSelectElement {
+  const select = el('select'); select.append(new Option(prefix + 'Pi default', ''), ...THINKING_LEVELS.map(level => new Option(prefix + level, level))); return select;
+}
+/** First use, and later changes: which model the alert session runs. `ids` are sent once it is chosen. */
+function alertSetup(ids: number[] = []): void {
+  const menu = layer('Alert session', 'alert-setup'), value = el('span', undefined, 'launch-value'), thinking = thinkingSelect(), auto = settingSwitch(!!state.alertSession?.auto);
+  let model = alertModel(); thinking.value = alertThinking() ?? '';
+  const row = button({ src: 'icons/lucide-cpu.svg' }, 'Model', () => modelMenu('Alert session model', model, 'A small, inexpensive model is enough for most conflicts.', picked => { model = picked; draw(); }, false));
+  row.className = 'launch-row'; row.setAttribute('aria-haspopup', 'dialog'); row.append(el('span', 'Model'), value, el('span', '▾', 'tag-chevron'));
+  const level = el('label', undefined, 'alert-line'), always = el('label', undefined, 'alert-line'); level.append(el('span', 'Thinking'), thinking); always.append(el('span', 'Send all alerts, now and later'), auto);
+  const cost = el('p', 'New alerts start this agent without asking you, which costs money. Turn it off in Settings → Pi → Agent tasks.', 'tag-hint');
+  menu.panel.append(el('p', 'One separate Pi session in Kitty fixes watcher alerts, one at a time. Your tasks’ own agents are not woken.', 'tag-hint'), row, level, always, cost);
+  const unsent = () => [...watcherAlerts.values()].filter(alert => !alert.session && !alert.waiting).map(alert => alert.taskId);
+  const targets = () => auto.checked ? [...ids, ...unsent().filter(id => !ids.includes(id))] : ids;
+  dialogButtons(menu.panel, menu.close, 'Save', async () => {
+    const send = targets().filter(id => { const alert = watcherAlerts.get(id); return alert && (!alert.session || alert.session.state === 'unsolved' && ids.includes(id)); });
+    await saveAlertSession({ model, thinking: thinking.value || undefined }); menu.close(); await sendAlerts(send); await saveAlertSession({ auto: auto.checked }); await refreshAfterWrite();
+    if (document.activeElement === document.body && ids.length) rowNodes.get(ids[0])?.querySelector<HTMLElement>('.watcher-alert')?.focus({ preventScroll: true });
+  }, false, 'done');
+  const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
+  const draw = () => { cost.hidden = !auto.checked; value.textContent = shortModel(model) || 'Choose a model'; row.classList.toggle('chosen', !!model); row.title = row.ariaLabel = `Alert session model: ${model ?? 'not chosen'}`; confirm.disabled = !model || readonly;
+    const count = targets().length, name = count > 1 ? `Send ${auto.checked ? 'all ' : ''}${count} alerts` : count ? 'Send alert' : 'Save';
+    confirm.querySelector('span')!.textContent = confirm.title = confirm.ariaLabel = name; confirm.querySelector('img')!.src = iconUrl(count ? sendIcon : 'done');
+  };
+  auto.addEventListener('change', draw); draw(); row.focus(); if (!model) row.click();
+}
+/** Who should fix this alert: the alert session or the task's own agent. */
+function alertMenu(task: Task): void {
+  const menu = layer(`Alert on task ${task.id}`, 'alert', task.id), body = el('div', undefined, 'alert-menu'); menu.panel.append(body);
+  let key = '';
+  const choice = (icon: IconSource, label: string, detail: string, action: () => unknown, disabled = false) => {
+    const b = button(icon, `${label}. ${detail}`, async () => { menu.close(); await action(); if (document.activeElement === document.body) (rowNodes.get(task.id)?.querySelector<HTMLElement>('.watcher-alert:not(:disabled)') ?? composer).focus({ preventScroll: true }); }, disabled || readonly), text = el('span', undefined, 'alert-choice-text');
+    text.append(el('strong', label), el('span', detail)); b.className = 'launch-row alert-choice'; b.addEventListener('click', event => { if (event.detail > 1) event.stopImmediatePropagation(); }, true); // The second half of a double-click on the row must not choose.
+    b.append(text); return b;
+  };
+  menu.update = () => {
+    const alert = watcherAlerts.get(task.id), lost = active?.lostSessions?.[task.id], next = JSON.stringify([alert, alert && alertLook(alert).long, lost, alertModel(), alertThinking()]);
+    if (next === key) return; key = next;
+    if (!alert || alert.waiting && alert.open && !lost) { body.replaceChildren(el('p', alert ? 'The task’s own agent gets this alert when it is idle.' : 'This alert is gone. The PR changed or an agent took it.')); menu.panel.focus(); return; }
+    const look = alertLook(alert), status = el('p', look.long, 'alert-status'), had = body.contains(document.activeElement); status.dataset.state = look.state;
+    const problem = el('p', alert.messages.join('\n'), 'alert-problem'), about = el('p', compactTitle(task.text), 'alert-task');
+    const kitty = choice(kittyIcon, look.state === 'needs_you' ? 'Answer in Kitty' : 'Open alert session', 'Goes to its Kitty tab', openAlertSession);
+    const runs = [shortModel(alertModel()), alertThinking() && `thinking ${alertThinking()}`].filter(Boolean).join(' · ');
+    const send = choice(sendIcon, look.state === 'unsolved' ? 'Try again in alert session' : 'Send to alert session', runs || 'Choose a cheaper model first', () => sendAlerts([task.id]));
+    const busy = look.state === 'working', none = !alert.open && !lost && !task.pi_sessions.length;
+    const own = choice({ src: 'icons/lucide-bot.svg' }, none ? 'Start the task’s own agent' : 'Wake the task’s own agent',
+      busy ? 'Stop the alert session in Kitty first' : none ? 'No session yet. Starts one in Kitty' : alert.open ? 'Its session is open in Kitty' : 'Its session is closed. Resumes it in Kitty', () => wakeAgent(task, lost || undefined), busy || actionBlocked(task, 'resume'));
+    const model = labelled(button('settings', 'Change alert session model', () => { menu.close(); alertSetup([task.id]); }), 'Change model…');
+    body.replaceChildren(about, problem, status, ...alert.session?.note ? [el('blockquote', alert.session.note)] : [],
+      ...look.state === 'new' ? [send, own] : look.state === 'unsolved' ? [own, send, kitty] : look.state === 'queued' ? [kitty, own, choice({ src: 'icons/lucide-list-x.svg' }, 'Take out of the queue', 'Waits until you choose an agent', async () => { await api.unqueueAlert(task.id); await refreshAfterWrite(); })] : [kitty, own], ...(look.state === 'new' || look.state === 'unsolved') && alertModel() ? [model] : []);
+    if (had || !body.contains(document.activeElement)) body.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  };
+  menu.update();
+}
+/** One line above the new-task editor while there are alerts: first what waits for the user, otherwise what the alert session has in hand. */
+function drawAlertBar(): void {
+  const all = [...watcherAlerts.values()], of = (name: string) => all.filter(alert => alert.session?.state === name).map(alert => alert.taskId);
+  const unsent = all.filter(alert => !alert.session && !alert.waiting), fresh = unsent.map(alert => alert.taskId), asks = of('needs_you'), failed = of('unsolved'), busy = of('working').length, queued = of('queued').length;
+  const back = fresh.length > 0 && unsent.every(alert => alert.returned), closed = unsent.every(alert => alert.returned === 'closed'), shown = all.some(alert => alert.session) || fresh.length > 0;
+  const key = JSON.stringify([fresh, asks, failed, busy, queued, back, closed, alertModel(), readonly]);
+  if (key === alertBarKey) return; alertBarKey = key;
+  const hidden = alertBar.hidden; alertBar.hidden = !shown;
+  const part = (ids: number[], text: string, kind: string, tip: string) => {
+    if (!ids.length) return [];
+    const one = ids.length === 1, b = button(null, `${tip}: ${ids.map(id => `task ${id}`).join(', ')} · ${one ? 'Open' : 'Show the next one'}`, () => one ? openAlert(ids[0]) : showAlertRow(ids));
+    b.className = 'alert-part'; b.dataset.state = kind; if (one) b.setAttribute('aria-haspopup', 'dialog');
+    const long = /^(Task |Session closed · )(.*)$/.exec(text), label = el('span', long ? long[2] : text); if (long) label.prepend(el('span', long[1], 'alert-word')); else label.textContent = text; b.append(label); return [b];
+  };
+  const summary = el('div', undefined, 'alert-parts'), count = (n: number) => `${n} alert${n === 1 ? '' : 's'}`;
+  summary.append(...part(asks, asks.length === 1 ? `Task ${asks[0]} asks you` : `${asks.length} ask you`, 'needs_you', 'The alert session needs your answer'), ...part(failed, `${failed.length} not fixed`, 'unsolved', 'The alert session stopped'),
+    ...part(asks.length + failed.length ? [] : fresh, back ? `${closed ? 'Session closed · ' : ''}${fresh.length} not sent` : count(fresh.length), 'new', back ? 'The alert session did not finish these alerts' : 'Nobody works on these alerts'));
+  if (busy + queued) {
+    // Beside other states a narrow window shows only the number.
+    const words = [busy && `${busy} in work`, queued && `${queued} queued`].filter(Boolean).join(' · '), open = button(kittyIcon, `${words} · Open the alert session in Kitty`, openAlertSession); open.className = 'alert-part'; open.dataset.state = 'work';
+    open.append(el('span', words, 'alert-long'), el('span', String(busy + queued), 'alert-short')); summary.classList.toggle('shared', asks.length + failed.length + fresh.length > 0); summary.append(open);
+  }
+  const buttons: HTMLElement[] = [];
+  if (asks.length) { const open = labelled(button(kittyIcon, 'Answer the alert session in Kitty', openAlertSession), 'Answer'); open.classList.add('answer'); buttons.push(open); }
+  if (fresh.length) {
+    const model = shortModel(), label = `Send ${fresh.length === 1 ? 'the alert' : `all ${fresh.length} alerts`} to the alert session${model ? ` · ${model}` : '. Choose its model first'}`;
+    const send = button(sendIcon, label, () => sendAlerts(fresh), readonly), text = el('span'), mixed = asks.length + failed.length > 0; send.classList.add('labelled');
+    text.append(el('span', 'Send ', 'alert-more'), ...mixed ? [String(fresh.length)] : fresh.length > 1 ? [el('span', 'all', 'alert-more')] : [], el('span', model ? `${fresh.length > 1 || mixed ? ' ' : ''}to ${model.replace(/^claude-/, '')}` : '…', model ? 'alert-more alert-to' : 'alert-more')); send.append(text); buttons.push(send);
+  }
+  const focused = alertBar.contains(document.activeElement);
+  alertBar.classList.toggle('both', buttons.length > 1);
+  alertBar.replaceChildren(summary, ...buttons);
+  if (focused) (alertBar.hidden ? composer : buttons[0] ?? composer).focus();
+  if (hidden !== alertBar.hidden) fitWindow();
+  fitAlertBar();
+}
+/** What does not fit is out of sight for the keyboard too. */
+function fitAlertBar(): void { const parts = alertBar.querySelector<HTMLElement>('.alert-parts'); if (parts) for (const part of parts.children) (part as HTMLElement).inert = (part as HTMLElement).offsetTop >= parts.offsetTop + parts.offsetHeight; }
+new ResizeObserver(fitAlertBar).observe(alertBar);
+function openAlert(id: number): void {
+  const task = active?.notes.find(note => note.id === id); if (task) alertMenu(task);
+}
+function openAlertSettings(): void {
+  piSection = 'Agent tasks';
+  const tab = document.querySelector<HTMLElement>('#settings-tab-kitty'); if (!tab) { openSettings('kitty'); return; }
+  tab.click(); document.querySelector<HTMLElement>('#pi-tab-3')?.click();
+}
+let alertShown = 0;
+/** Brings the next task with such an alert into view and focuses its icon. */
+function showAlertRow(ids: number[]): void {
+  const id = ids[(ids.indexOf(alertShown) + 1) % ids.length], node = rowNodes.get(id)?.querySelector<HTMLElement>('.watcher-alert'); alertShown = id;
+  if (!node) { report(`Task ${id} is hidden by the filter.`, 'information'); return; }
+  node.scrollIntoView({ block: 'center' }); node.focus({ preventScroll: true });
+}
 /** Hands the task's watcher alerts to its agent: the running Pi, or the resumed session when Pi was closed. */
 async function wakeAgent(task: Task, lost?: string): Promise<void> {
   const alert = watcherAlerts.get(task.id);
@@ -4336,7 +4496,12 @@ async function wakeAgent(task: Task, lost?: string): Promise<void> {
       'Resume in Kitty', () => resumeSession(task, undefined, alert.ids));
     return;
   }
-  if (!alert.open) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
+  if (!alert.open) {
+    // No session yet: Start in Kitty opens one, and the alert waits there for an idle agent.
+    const start = customAction('kitty');
+    if (!start || !actionForTag(start, task.tag)) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
+    if (!await runCustomAction(task, start)) return;
+  }
   try { await api.wakeAgent(task.id, alert.ids); } catch (error) { throw new Error(ipcMessage(error)); }
   await refreshAfterWrite();
 }
@@ -4347,11 +4512,13 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
 }
 /** Runs a saved custom action for the task, or Start in Kitty as shipped. A background command is not waited for: its button is busy until it ends,
  * and a failure is reported then. Closing Pinote stops it. */
-async function runCustomAction(task: Task, action: CustomAction, duplicate = false): Promise<void> {
+/** False when nothing ran, for example because the folder choice was cancelled. */
+async function runCustomAction(task: Task, action: CustomAction, duplicate = false): Promise<boolean> {
   const key = `${customActionId(action)}:${task.id}`;
-  if (runningActions.has(key)) return;
+  let ran = false;
+  if (runningActions.has(key)) return ran;
   await launch(task, action.start, action.name, async launchTask => {
-    const params = target(launchTask);
+    const params = target(launchTask); ran = true;
     if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
     // Like submit() for Kitty, flush picker changes before the main process expands the command.
     await persist();
@@ -4362,6 +4529,7 @@ async function runCustomAction(task: Task, action: CustomAction, duplicate = fal
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
   }, duplicate);
+  return ran;
 }
 /** Settles the task folder, asking for one when the tag has none, continues with a copy of a task open in
  * Pi when `duplicate`, starts the task first when `start`, then runs `run`.
@@ -5560,7 +5728,7 @@ function templatesMenu(): void {
   });
 }
 /** Pi's models with a search; None picks undefined. */
-function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void): void {
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, none = true): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
@@ -5573,10 +5741,10 @@ function modelMenu(title: string, chosen: string | undefined, hint: string, pick
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();
-    list.replaceChildren(); if (!query) add();
+    list.replaceChildren(); if (!query && none) add();
     if (!names) { list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty')); return; }
     const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
-    matches.forEach(add); if (list.childElementCount === (query ? 0 : 1)) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
+    matches.forEach(add); if (list.childElementCount === (query || !none ? 0 : 1)) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
   };
   searchableList(search, list, draw);
   void api.piModels().then(found => { names = found; if (menu.panel.isConnected) draw(); });
@@ -6094,7 +6262,7 @@ function configureWatchers(modal: Pane): void {
       busy = false; draw();
     } catch (reason) { busy = false; error = `Could not reload: ${ipcMessage(reason)}`; update(); }
   };
-  searchBar.append(search, add); sidebar.append(searchBar, count, list, el('p', 'Trusted code, not sandboxed. Runs while Pinote is open.', 'tag-hint'));
+  searchBar.append(search, add); sidebar.append(searchBar, count, list, el('p', 'Trusted code, not sandboxed. Runs while Pinote is open.', 'tag-hint'), labelled(button({ src: 'icons/lucide-bot.svg' }, 'Alert settings: which agent gets the alerts', openAlertSettings), 'Alert settings'));
   // Saving asks for confirmation, so Watchers keeps its Save button with Autosave on.
   layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, true, revert, reload);
   const checks = (title: string, names: readonly string[], chosen: string[], ...hint: string[]) => {
@@ -6710,6 +6878,7 @@ const dataVersion = () => api.dataVersion().catch(() => undefined);
 async function readAlerts(): Promise<void> {
   const alerts = await api.watcherAlerts().catch(() => undefined);
   if (alerts) watcherAlerts = new Map(alerts.map(alert => [alert.taskId, alert]));
+  drawAlertBar(); for (const item of layers) if (item.kind === 'alert') item.update?.();
 }
 /** Starts a backend process only when there may be something new to show. */
 async function tick(): Promise<void> {

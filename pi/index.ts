@@ -18,6 +18,7 @@ import { taskCompleted } from './extension/completion.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
 import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
+import { alertSession } from './extension/alert-session.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
@@ -118,6 +119,7 @@ export default function pinote(pi: ExtensionAPI): void {
     // Pi Child reports only when the whole run settles, so a run taken over halfway is not counted: part of it is private.
     if (running && children) children.task = undefined;
   });
+  const alerts = alertSession(pi);
   let phone: { token: string; revision: string } | undefined;
   let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
   delete process.env.PINOTE_QUEUE_MANAGER;
@@ -316,7 +318,7 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
-    live.stop(); local.stop(); phone = undefined; turnStarted = false;
+    live.stop(); local.stop(); alerts.stop(); phone = undefined; turnStarted = false;
     const manager = queueRequest; queueRequest = undefined;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
@@ -521,6 +523,7 @@ export default function pinote(pi: ExtensionAPI): void {
     ready = true; applyTools(); await selectionChanged(ctx);
     local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
       reason === 'reload' || reason === 'tree' ? session : undefined);
+    if (ctx.mode === 'tui') alerts.start(ctx, session, reason === 'reload' || reason === 'tree');
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
@@ -575,6 +578,7 @@ export default function pinote(pi: ExtensionAPI): void {
     children = undefined;
     // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
     clearTimeout(trackRetry); opened = undefined;
+    alerts.stop();
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
@@ -590,6 +594,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('agent_start', (_event, ctx) => {
     turnStarted = true; watcherDispatchPending = false;
+    if (!running) alerts.begin();
     if (opened) trackTask(ctx, opened, true);
     if (!running) trackChildren(ctx, true); // Retries and queued follow-ups continue the run.
     running = true; trackTurn(ctx); trackRun(ctx);
@@ -612,12 +617,13 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
   // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.
-  pi.on('context_with_system', ({ messages }) => {
+  pi.on('context_with_system', ({ messages: all }) => {
+    const messages = alerts.trim(all);
     const isSnapshot = (message: typeof messages[number]) => message.role === 'custom' && message.customType === CONTEXT;
     let last = messages.length - 1;
     while (last >= 0 && !isSnapshot(messages[last])) last--;
-    if (last === -1 && !messages.some(message => message.role === 'custom' && message.customType === AUTOSTART)) return;
-    let changed = false;
+    if (last === -1 && !messages.some(message => message.role === 'custom' && message.customType === AUTOSTART)) return messages === all ? undefined : { messages };
+    let changed = messages !== all;
     // Keep the current request at its original position, before any user follow-ups.
     const original = latestContextOnly ? lastRequest(messages) : undefined;
     const filtered = messages.flatMap((message, index) => {
@@ -635,6 +641,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
     running = false; trackTurn(ctx); trackRun(ctx); awaitChildren(ctx);
+    alerts.settled(ctx, event.aborted);
     checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);

@@ -88,6 +88,30 @@ Upgrading from older versions:
   running and are listed as **Custom**; after switching entries, still failing
   checks can alert once more.
 
+### Alert session
+
+One separate Pi session, in a Kitty tab named **Pinote alerts**, can fix watcher
+alerts of any task in progress, on its own and usually cheaper model. It needs
+pi-note 0.142.0+ in Pi.
+
+- **Send one:** select the alert's icon, then **Send to alert session**. The first
+  time, Pinote asks for the model. **Send all** in the line above the task editor
+  sends every waiting alert. **Settings → Pi → Agent tasks → Send all alerts**
+  sends new ones too, without asking.
+- **Follow it:** alerts queue and are handled one at a time. The icon shows blue for
+  in work, a clock for queued, solid amber for a question and red for not fixed. The
+  line above the task editor sums this up, and opens the Kitty tab.
+- **Answer it** in Kitty. The queue waits for your answer.
+- **Take an alert back:** choose the task's own agent, or take it out of the queue.
+  Stop the session in Kitty first if it is working on that alert.
+- **Close the tab** to stop it: its unfinished alerts wait for you, and only a new
+  alert opens the session again. A task's alert is sent automatically at most
+  3 times a day.
+- The queue runs on while Pinote is closed, but fixes are checked, and new alerts
+  found, only while it is open.
+- The session starts in your home folder and gets each task's folder, text and
+  fields. Its cost is not added to the tasks' [agent cost](#agent-time-cost-and-summary).
+
 ## Controls
 
 Each row shows the task's first line as its title. **+N** counts the characters
@@ -539,10 +563,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   A grey robot alone marks an agent-created task with no current assignment.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
-  finished its turn (needs pi-note 0.138.2+). Select it to wake the agent. An open
-  Pi gets the alert once idle, and the icon spins until then. A closed Pi session
-  is resumed in Kitty first, so the icon replaces the plug. The icon leaves when
-  the agent gets the alert or the problem is gone, and returns for a new alert.
+  finished its turn (needs pi-note 0.138.2+). Select it to choose who fixes it: the
+  [alert session](#alert-session) or the task's own agent. An open Pi gets the
+  alert once idle, and the icon spins until then. A closed Pi session is resumed
+  in Kitty first, so the icon replaces the plug; a task without one is started.
+  The icon leaves when the agent gets the alert or the problem is gone, and
+  returns for a new alert.
   Hover for the full status. The **Agent status** filter applies to both lists
   and resets on restart.
 - Select the status or title to open the task's [preview](#preview), which adds
@@ -997,7 +1023,7 @@ by ID, most recently linked first. The action runs `pi --session <id>` and
 selects the task there, marking it in progress, if the session no longer has it selected (for example,
 after completing it or switching tasks). This needs pi-note 0.116.2+. An agent task stays with
 its own worker. Resume never sends a prompt and applies no launch pickers. A
-watcher alert starts a turn only when you select its icon.
+watcher alert starts a turn only when you choose the task's own agent for it.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
@@ -1161,7 +1187,9 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
-| Alert prompt | Instructions sent with a watcher alert when you wake the agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
+| Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.142.0+. |
+| Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |
+| Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |

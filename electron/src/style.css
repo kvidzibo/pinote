@@ -651,6 +651,47 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .agent-status:is(.needs_input, .complete)::before { width: 14px; height: 14px; }
 .lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; }
 .lost-session, .resume-all { background: #50402d; }
+/* Who has a watcher alert: amber is nobody, blue the alert session, solid amber a question, red not fixed. */
+.watcher-alert[data-state="working"] { background: #2f4a72; border-color: #89b4fa; }
+.watcher-alert[data-state="queued"] { background: none; border-color: #55739f; }
+.watcher-alert[data-state="needs_you"] { background: #ffd399; border-color: #ffd399; }
+.watcher-alert[data-state="unsolved"] { background: #4d2b37; border-color: #f38ba8; }
+.alert-bar { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-top: 4px; padding: 2px 3px 2px 4px; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
+.alert-bar[hidden] { display: none; }
+@media (max-height: 200px) { .alert-bar { display: none; } }
+.alert-parts { display: flex; flex: 1; align-items: center; gap: 2px; flex-wrap: wrap; height: 26px; min-width: 0; overflow: clip; white-space: nowrap; }
+.alert-parts > * { display: flex; align-items: center; height: 26px; }
+.alert-word { white-space: pre; }
+.setting-row > div > .launch-row { max-width: 100%; }
+.alert-short, .alert-bar.both .shared .alert-long { display: none; }
+.alert-bar.both .shared .alert-short { display: inline; }
+@media (max-width: 340px) { .alert-to { display: none; } }
+@media (max-width: 440px) { .shared .alert-long { display: none; } .shared .alert-short { display: inline; } }
+@media (max-width: 440px) { .alert-word { display: none; } }
+/* Buttons keep their icon, number and tooltip where the words do not fit. */
+.alert-bar button.labelled > span { white-space: pre; }
+@media (max-width: 520px) { .alert-bar.both .alert-to { display: none; } }
+@media (max-width: 380px) { .alert-bar .answer > span { display: none; } }
+.alert-bar button { flex-shrink: 0; min-height: 24px; padding: 2px 6px; white-space: nowrap; }
+.alert-bar button.labelled { gap: 6px; border-color: #4b5563; }
+.alert-bar button.answer { background: #50402d; border-color: #ffd399; }
+.alert-part[data-state="new"] { color: #ffd399; }
+.alert-part[data-state="needs_you"] { color: #ffd399; font-weight: bold; }
+.alert-part[data-state="unsolved"] { color: #f7a8bd; }
+.alert-part[data-state="work"] { gap: 6px; color: #a9c9ff; }
+.alert-menu { display: flex; flex-direction: column; gap: 5px; }
+.alert-menu p, .alert-menu blockquote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.alert-task { color: #b6bfce; }
+.alert-problem { font-weight: bold; }
+.alert-status { color: #b6bfce; }
+.alert-status[data-state="needs_you"] { color: #ffd399; }
+.alert-status[data-state="unsolved"] { color: #f7a8bd; }
+.alert-menu blockquote { padding: 2px 0 2px 9px; border-left: 2px solid #718096; }
+.alert-choice { text-align: left; }
+.alert-choice-text { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.alert-choice-text > span { color: #b6bfce; font-size: 12px; }
+.alert-menu > button.labelled { align-self: flex-start; }
+.panel label.alert-line { display: flex; flex-direction: row; min-height: 34px; padding-inline: 8px; align-items: center; justify-content: space-between; gap: 9px; }
 .task-title[role=button] { cursor: pointer; }
 .agent-review { margin-top: 5px; padding-top: 2px; border-top: 1px solid #4b5563; }
 .agent-review > h3 { color: #a0efda; }

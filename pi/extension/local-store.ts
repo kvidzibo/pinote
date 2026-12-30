@@ -13,7 +13,7 @@ const START_MS = 120_000;
 const HEARTBEAT_MS = 15_000;
 
 // kill(pid, 0) alone cannot distinguish a reused PID after a restart.
-function processIdentity(pid: number) {
+export function processIdentity(pid: number) {
   try {
     if (process.platform === 'linux') {
       // Field 22 is ticks since boot. The parenthesized comm can include
@@ -29,7 +29,7 @@ function processIdentity(pid: number) {
 }
 
 // Uncertainty counts as alive: only a missing or replaced process is proof of death.
-function dead(pid: number, identity: unknown) {
+export function dead(pid: number, identity: unknown) {
   try { process.kill(pid, 0); }
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
   const current = identity && processIdentity(pid);

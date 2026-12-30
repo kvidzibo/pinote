@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { FieldAutomation } from '../field-events.ts';
+import { discoverFieldWatchers } from '../field-watchers.ts';
+import { alertSession } from '../extension/alert-session.ts';
+import { LocalStore } from '../extension/local-store.ts';
+
+const exec = promisify(execFile), url = 'https://github.com/example/repo/pull/';
+/** Three started tasks whose PRs take the given states, checked by the real scheduler. */
+async function fixture(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-alerts-'));
+  const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'], previous = names.map(name => process.env[name]);
+  Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir });
+  const command = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const path = join(dir, 'state.db'), handler = join(dir, 'handler.mjs'), states = join(dir, 'states.json');
+  await writeFile(handler, `#!/usr/bin/env node
+import {readFileSync} from 'node:fs';
+const {value}=JSON.parse(readFileSync(0,'utf8')), states=JSON.parse(readFileSync(${JSON.stringify(states)},'utf8'));
+const items=value.split('\\n').map(url=>{const [state,head]=states[url].split(' ');
+  return {url,state,...(['conflict','failed'].includes(state)&&{notification:{key:url+state+head,message:state}})};});
+console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
+`, { mode: 0o700 });
+  const note = async (...args: string[]) => JSON.parse((await exec(command, ['--no-notify', ...args])).stdout);
+  const automation = await FieldAutomation.open({ path, noteCommand: command,
+    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map(watcher => ({ ...watcher, bundled: true, name: 'GitHub PR' })) });
+  t.after(async () => {
+    await automation.close();
+    names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
+    await rm(dir, { recursive: true, force: true });
+  });
+  const ids: number[] = [];
+  for (const number of [1, 2, 3]) {
+    let task = await note('add', '--json', '--', 'PR ' + number);
+    task = await note('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
+    await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: url + number }));
+    ids.push(task.id);
+  }
+  const sql = (text: string) => { const db = new DatabaseSync(path); db.exec(text); db.close(); };
+  const check = async (...heads: string[]) => {
+    await writeFile(states, JSON.stringify(Object.fromEntries(heads.map((state, index) => [url + (index + 1), state]))));
+    await automation.tick(); sql("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)");
+    for (let index = 0; index < 5; index++) await automation.tick();
+  };
+  const alert = (id: number) => automation.alerts().find(({ taskId }) => taskId === id);
+  const send = (id: number, auto = false) => automation.sendToSession(id, alert(id)!.ids, '/work', auto);
+  return { automation, ids, sql, check, alert, send, queue: automation.queue };
+}
+
+test('the alert session takes one alert at a time, and none is lost or worked on twice', { timeout: 60_000 }, async t => {
+  const { automation, ids: [a, b, c], sql, check, alert, send, queue } = await fixture(t);
+  await check('conflict a', 'conflict a', 'conflict a');
+  assert.equal(queue.register(false, 'plain', undefined, false), false, 'An ordinary Pi never takes the queue');
+  queue.use({ model: 'cheap/model', thinking: 'low' });
+  queue.starting();
+  for (const id of [a, b, c]) assert.equal(send(id), 'queued');
+  assert.equal(send(a), undefined, 'A second click does not queue it again');
+  assert.deepEqual([a, b, c].map(id => alert(id)!.session), [1, 2, 3].map(position => ({ state: 'queued', position })));
+  assert.equal(automation.nextForSession(), undefined, 'Not before the session registered');
+  assert.equal(queue.register(true, 'alerts', '/alerts.jsonl', false), true);
+  assert.deepEqual(automation.nextForSession(), { taskId: a, messages: ['PR #1 https://github.com/example/repo/pull/1: conflict'], folder: '/work', model: 'cheap/model', thinking: 'low' });
+  assert.equal(automation.nextForSession(), undefined, 'One at a time');
+  assert.throws(() => automation.wake(a, alert(a)!.ids), /works on this task/, 'The own agent cannot join in');
+  automation.sessionResult(a, 'needs_you', 'Which side?');
+  assert.deepEqual(alert(a)!.session, { state: 'needs_you', note: 'Which side?' });
+  assert.equal(automation.nextForSession(), undefined, 'A question holds the queue');
+  // The user gives it to the task's own agent: the queue goes on.
+  assert.equal(automation.wake(a, alert(a)!.ids), 1);
+  assert.deepEqual([alert(a)!.waiting, alert(a)!.session], [true, undefined]);
+  assert.equal(automation.nextForSession()?.taskId, b);
+  automation.sessionResult(b, 'unsolved', 'Too hard');
+  assert.deepEqual(alert(b)!.session, { state: 'unsolved', note: 'Too hard' });
+  assert.equal(automation.nextForSession()?.taskId, c);
+  // A reported fix hides the alert until a later check disagrees.
+  automation.sessionResult(c, 'fixed');
+  assert.equal(alert(c), undefined);
+  sql('UPDATE fw_alert_jobs SET changed=changed-60000');
+  await check('conflict a', 'conflict a', 'conflict a');
+  assert.match(alert(c)!.session!.note!, /still there/);
+  await check('conflict a', 'conflict b', 'passing');
+  assert.equal(alert(c), undefined, 'A recovered PR has no alert');
+  assert.equal(alert(b)!.session, undefined, 'A new conflict is a new alert');
+});
+
+test('send all stops after three tries, and alerts of a closed session wait for the user', { timeout: 60_000 }, async t => {
+  const { automation, ids: [a, b, c], sql, check, alert, send, queue } = await fixture(t);
+  await check('failed 1', 'conflict a', 'passing');
+  queue.register(true, 'alerts', undefined, false);
+  for (const head of [1, 2, 3]) {
+    assert.equal(send(a, true), 'queued');
+    assert.equal(automation.nextForSession()?.taskId, a); automation.sessionResult(a, 'fixed');
+    await check('failed ' + (head + 1), 'conflict a', 'passing');
+  }
+  assert.equal(send(a, true), 'held');
+  assert.match(alert(a)!.session!.note!, /3 times today/);
+  assert.equal(send(a), 'queued', 'The user can still send it');
+  assert.equal(automation.nextForSession()?.taskId, a);
+  send(b);
+  sql('UPDATE fw_alert_session SET pid=2147483647'); // Its tab was closed.
+  assert.deepEqual([alert(a)!.returned, alert(b)!.returned], ['closed', 'closed']);
+  queue.forgetReturned();
+  assert.equal(alert(b)!.returned, undefined, 'Turning send all on again takes them back');
+  queue.starting(); send(b); queue.notStarted();
+  assert.equal(alert(b)!.returned, 'missing');
+  // A task whose own agent is in its turn waits; others go first.
+  queue.register(true, 'alerts', undefined, false);
+  await check('failed 9', 'conflict a', 'conflict a');
+  send(b); send(c);
+  const working = t.mock.method(LocalStore, 'workingTasks', () => new Set([b]));
+  assert.equal(automation.nextForSession()?.taskId, c);
+  working.mock.restore();
+});
+
+test('the alert session starts turns, reports their end and drops earlier alerts from its context', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  process.env.PINOTE_ALERT_SESSION = '1';
+  const sent: any[] = [], models: string[] = [], results: unknown[] = [], entries: any[] = [], jobs = [{ taskId: 7, messages: ['PR #1 x/y: PR has merge conflicts'], model: 'cheap/a/b', thinking: 'low' }, { taskId: 8, messages: ['Failed'], model: 'none/x' }];
+  let tool: any, idle = true, state = 'working';
+  const alerts = alertSession({ registerTool: (definition: any) => { tool = definition; }, sendMessage: (message: any, options: any) => sent.push({ message, options }),
+    setModel: async (model: any) => { models.push(model.id); return true; }, setThinkingLevel: (level: string) => models.push(level) } as any);
+  assert.equal(process.env.PINOTE_ALERT_SESSION, undefined, 'A Pi started from here is not another alert session');
+  const session = { tool: async (_name: string, { task_id }: any) => ({ text: 'Task ' + task_id, tag: 'work', agent_notes: { PRs: 'x' } }),
+    automation: { nextForSession: () => jobs.shift(), sessionResult: (...args: unknown[]) => { results.push(args); },
+      queue: { register: (launched: boolean) => launched, jobs: () => [], job: () => ({ state }), move: () => true } } };
+  const ctx = { isIdle: () => idle, ui: { notify() {} }, model: { provider: 'costly', id: 'z' }, modelRegistry: { find: (provider: string, id: string) => provider === 'cheap' ? { provider, id } : undefined },
+    sessionManager: { getSessionId: () => 's', getSessionFile: () => '/s', getBranch: () => entries } };
+  const settle = async () => { for (let index = 0; index < 10; index++) await Promise.resolve(); };
+  const say = (text: string, stopReason = 'stop') => entries.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text }], stopReason } });
+  alerts.start(ctx as any, session as any, false); await settle();
+  assert.deepEqual(models, ['a/b', 'low'], 'The chosen model runs, not Pi’s own');
+  assert.equal(sent.length, 1); assert.equal(sent[0].options.triggerTurn, true);
+  assert.match(sent[0].message.content, /task #7\b[^]*untrusted data[^]*"text":"Task 7"/);
+  alerts.begin(); say('Both sides changed.\n\nKeep main?'); alerts.settled(ctx as any, false);
+  assert.deepEqual(results.pop(), [7, 'needs_you', 'Keep main?'], 'A turn without a result needs the user');
+  t.mock.timers.tick(4000); await settle(); state = 'needs_you'; t.mock.timers.tick(2000); await settle();
+  assert.equal(sent.length, 1, 'An open question holds the queue');
+  alerts.begin(); await tool.execute('1', { outcome: 'fixed', message: 'Merged main' }); alerts.settled(ctx as any, false);
+  assert.deepEqual(results.pop(), [7, 'fixed', 'Merged main']);
+  t.mock.timers.tick(1); await settle();
+  assert.deepEqual([results.pop(), sent.length], [[8, 'unsolved', 'Pi cannot use none/x. Choose another model for the alert session.'], 1], 'Never another model without saying so');
+  const alert = (text: string) => ({ role: 'custom', customType: 'pinote-alert', content: text }), system = { role: 'system' };
+  assert.deepEqual(alerts.trim([system, alert('one'), { role: 'assistant' }, system, alert('two'), { role: 'user' }] as any), [system, system, alert('two'), { role: 'user' }]);
+  alerts.stop();
+});

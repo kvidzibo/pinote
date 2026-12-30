@@ -412,6 +412,15 @@ a minute.
   several PR alerts arrive as one group. Busy workers defer delivery until idle, then
   recheck selection and status. Any open Pi showing the task can take the alert. With
   none open, the last session is resumed in Kitty.
+- Since pi-note 0.142.0, alerts can go to one separate **alert session** instead: a Pi that
+  the desktop opens in Kitty with its own model. It works off a queue, one task at a time,
+  and never selects a task, so it does not become the task's own session. A task whose own
+  agent is in its turn waits. The session gets the task's text and fields with the alert,
+  leaves alerts of earlier tasks out of its model requests, and reports the end with the
+  `pinote_alert_result` tool. Ending a turn without that report counts as a question.
+  After a reported fix the next PR check decides whether the alert is gone.
+- **Send all alerts** fills that queue without a click. It sends one task at most 3 times a
+  day; then, and after you close the session, alerts wait for you.
 - Each alert is delivered once, even if another conversation selects the task later.
   Older pi-note versions still start turns by themselves.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not
