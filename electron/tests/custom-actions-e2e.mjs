@@ -206,8 +206,7 @@ try {
   await editing.getByRole('checkbox',{name:'All supported states',exact:true}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   await editing.waitFor({state:'detached'});
-  const placed = (await saved()).taskActions;
-  assert.deepEqual(['active','assigned','in_progress','marked'].map(state=>placed[state].row.includes(id)),[true,false,true,true]);
+  await until(async()=>{ const placed = (await saved()).taskActions; return ['active','assigned','in_progress','marked'].filter(state=>placed[state].row.includes(id)).join()==='active,in_progress,marked'; },'The row placements are saved in every supported state');
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await retagDuringStart();
