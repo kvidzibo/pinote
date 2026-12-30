@@ -103,6 +103,9 @@ try {
   await taskPage().getByRole('button',{name:/^Edit text/}).click(); await page.locator('.review-page .cm-content').click(); await page.keyboard.type('Unsaved ');
   const ask = page.getByRole('dialog',{name:'Discard changes?',exact:true});
   await title(open[1]).click(); await ask.waitFor(); await page.keyboard.press('Escape'); await ask.waitFor({state:'detached'}); await pageOf(open[3]).waitFor(); assert.match(await page.locator('.review-page .cm-content').innerText(),/Unsaved/);
+  // Escape then stops only the editing again.
+  await draft(page).click(); await page.keyboard.press('Escape'); await ask.getByRole('button',{name:'Discard changes',exact:true}).click(); await page.locator('.review-page.editing').waitFor({state:'detached'}); await pageOf(open[3]).waitFor();
+  await taskPage().getByRole('button',{name:/^Edit text/}).click(); await page.locator('.review-page .cm-content').click(); await page.keyboard.type('Unsaved ');
   await title(open[1]).click(); await ask.getByRole('button',{name:'Discard changes',exact:true}).click(); await pageOf(open[1]).waitFor();
   assert.equal(await above(),1); assert.equal(await bottom(),end); assert.doesNotMatch(task(open[3]).text,/Unsaved/);
 
@@ -110,9 +113,14 @@ try {
   await page.keyboard.press('Control+f'); await page.getByRole('textbox',{name:'Find in tasks',exact:true}).fill('no such task'); await page.locator('#checklist .empty').waitFor();
   await page.keyboard.press('F6'); assert.ok(await focusIn('.review-page')); await page.keyboard.press('F6'); assert.ok(await focusIn('#composer'));
   await page.getByRole('button',{name:'Clear search',exact:true}).click(); await row(open[1]).waitFor();
-  // Edit text… in the row of the open task: one Escape returns to the list.
-  await selectTaskAction(page,open[1],'Edit text…'); await page.locator('.review-page .cm-content').waitFor(); await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'});
+  // The same round while tasks are selected.
+  await row(open[2]).locator('.task-title').click({modifiers:['Control']}); await page.locator('.bulk-bar').waitFor();
+  await page.locator('.review-report').focus(); for (const place of ['#checklist','.bulk-bar','.review-page']) { await page.keyboard.press('F6'); assert.ok(await focusIn(place),`F6 → ${place}`); }
+  await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'}); await page.keyboard.press('Escape'); await page.locator('.bulk-bar').waitFor({state:'hidden'});
   for (const id of [...agents,own]) cli('rm',String(id)); await row(own).waitFor({state:'detached'}); await pointerOut(); await until(async()=>await top(open[3])===before[3],'The list is as before');
+  // Edit text… in the row of the open task, also while it is edited: one Escape returns to the list.
+  await title(open[1]).click(); await taskPage().getByRole('button',{name:/^Edit text/}).click(); await page.locator('.review-page .cm-content').waitFor();
+  await selectTaskAction(page,open[1],'Edit text…'); await page.locator('.review-page .cm-content').waitFor(); await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'});
   await title(open[1]).click(); await pageOf(open[1]).waitFor();
 
   // The button fills the window and brings the task back; a shorter window has no room for it.

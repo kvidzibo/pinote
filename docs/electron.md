@@ -1011,7 +1011,7 @@ entries appear as chips in the field's format, including a value still saved as 
   window, the page covers the window as usual.
   - The open task's row is marked. Opening another task replaces it, saving edits as closing does.
   - The rows stay where they are when tasks are added elsewhere: without room left, new ones wait out of
-    sight, so scroll to see them. A task you add yourself scrolls into view.
+    sight, so scroll to see them. With **Group by tag** a new one joins its group, and the row under the pointer stays. A task you add yourself scrolls into view.
   - **F6** moves between the task, the list and the new-task editor, **Shift+F6** the other way.
   - **Escape** closes a menu or row actions first, then editing, then the task, also from the list or the
     new-task editor, where the focus then stays.
