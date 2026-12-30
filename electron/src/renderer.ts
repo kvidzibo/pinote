@@ -6561,7 +6561,7 @@ function managedList(search: HTMLInputElement, list: HTMLElement, draw: () => vo
 function listArrows(list: HTMLElement): void {
   list.addEventListener('keydown', e => {
     if (e.isComposing || e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const column = ['button.model-level', 'input.check'].find(control => document.activeElement?.matches(control)) ?? 'button:not(.model-level)';
+    const column = ['button.model-level', 'input.check:enabled'].find(control => document.activeElement?.matches(control)) ?? 'button:not(.model-level)';
     const items = Array.from(list.querySelectorAll<HTMLElement>(column));
     const index = items.indexOf(document.activeElement as HTMLElement);
     e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
