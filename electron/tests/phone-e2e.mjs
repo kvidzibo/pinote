@@ -50,7 +50,7 @@ const launch = async () => {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
-  await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.getByText('On the computer').first().waitFor();
+  await page.locator('#draft[aria-readonly="false"]').waitFor({state:'attached'}); await page.getByText('On the computer').first().waitFor();
   return page;
 };
 const openPhone = async page => {
@@ -197,7 +197,7 @@ if (operation !== 'kitty') {
     assert.equal(await composer.getAttribute('aria-readonly'),'true');
     assert.equal(await editor.getAttribute('aria-readonly'),'true');
     await acknowledge.click();
-    await page.locator('#draft[aria-readonly="false"]').waitFor();
+    await page.locator('#draft[aria-readonly="false"]').waitFor({state:'attached'});
     assert.equal(await editor.getAttribute('aria-readonly'),'false');
     const state = JSON.parse(await readFile(join(dataDir,'state.json'),'utf8'));
     assert.equal(state.warning,''); assert.equal(state.draft,'Keep this new draft'); assert.equal(state.edits[id].text,edit);

@@ -1,8 +1,8 @@
 // Opens a task's action bar and clicks one action. A task render that lands after the bar opens (a refresh
 // after a write) closes it, so a bar that closed before the click is opened again; a bar still open that
-// refuses the click is a failure. The bar leaves out Start and Preview while the row shows them.
+// refuses the click is a failure. The bar leaves out Start and Open task while the row shows them.
 export async function selectTaskAction(page, id, label) {
-  const element = { Start: 'start', Preview: 'preview' }[label], inline = page.locator(`.task-row[data-id="${id}"] [data-row-element="${element}"]`);
+  const element = { Start: 'start', 'Open task': 'preview' }[label], inline = page.locator(`.task-row[data-id="${id}"] [data-row-element="${element}"]`);
   if (element && await inline.count() && await inline.isVisible()) return inline.click();
   const bar = page.getByRole('toolbar', { name: new RegExp(`^Actions for task ${id}:`) });
   for (let attempt = 1; ; attempt++) {

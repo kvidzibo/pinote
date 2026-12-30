@@ -288,7 +288,7 @@ try {
   await tags.getByRole('textbox',{name:'Tag name',exact:true}).fill('after-rename'); await hold('rename_tag');
   await page.keyboard.press('Enter'); await held(); await page.keyboard.press('Escape');
   await release(); await settings.waitFor({state:'detached'});
-  const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
+  const edit = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
   const openEditor = async () => {
     await selectTaskAction(page, task.id, 'Edit text…');
     await edit.waitFor();
@@ -386,13 +386,13 @@ try {
   const openTask = async (id, through = false) => {
     if (!through) await selectTaskAction(page, id, 'Edit text…');
     else {
-      await page.getByRole('button',{name:`Actions for task ${id}`,exact:true}).dispatchEvent('click');
-      await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
+      await page.getByRole('button',{name:`Actions for task ${id}`,exact:true,includeHidden:true}).dispatchEvent('click');
+      await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`),includeHidden:true}).getByRole('button',{name:'Edit text…',exact:true,includeHidden:true}).dispatchEvent('click');
     }
-    await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
+    await page.getByRole('dialog',{name:`Task ${id}`,exact:true}).waitFor();
   };
   await openTask(untouched.id);
-  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:`Edit task ${untouched.id}`,exact:true}).waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:`Task ${untouched.id}`,exact:true}).waitFor({state:'detached'});
   await page.waitForTimeout(400);
   assert.deepEqual((await load()).edits[String(untouched.id)], untouchedDraft, 'Closing without Autosave keeps the draft as it was');
   // Even with Autosave on, a Watchers save queued behind Fields needs its own confirmation during quit.
@@ -445,14 +445,14 @@ try {
   // One editor is paused on its recovered draft, the other saves.
   const type = input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); };
   await openTask(paused.id);
-  const pausedEdit = page.getByRole('dialog',{name:`Edit task ${paused.id}`,exact:true});
-  await pausedEdit.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).waitFor();
+  const pausedEdit = page.getByRole('dialog',{name:`Task ${paused.id}`,exact:true});
+  await pausedEdit.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).waitFor();
   await pausedEdit.getByRole('textbox',{name:'Add Links entry',exact:true}).evaluate(type);
   // Rows under an open editor are clicked through it.
   for (const id of [untouched.id, task.id]) await openTask(id, true);
   await adder.evaluate(type);
   assert.equal(await edit.locator('.edit-status[data-pending]').textContent(), '', 'With Autosave, unsaved changes show nothing');
-  await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
+  await page.getByRole('button',{name:'Settings',exact:true,includeHidden:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
   // An unnamed template survives Cancel. Leave it invalid while making other, valid changes.

@@ -662,11 +662,6 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
   .tag-sidebar { border-right: 0; border-bottom: 1px solid #414b5b; padding: 0 0 9px; gap: 5px; }
   .manage-tags .tag-choice { min-height: 32px; padding: 5px 7px; }
 }
-.task-editor { max-width: 800px; height: 100%; padding: 14px; gap: 14px; }
-.task-editor > header { padding-bottom: 10px; border-bottom: 1px solid #414b5b; }
-.task-editor h2 { white-space: nowrap; font-size: 13px; }
-.task-editor > header > button:last-child { margin-left: auto; }
-.task-editor .edit-tag { min-width: 32px; max-width: 45%; gap: 7px; padding: 6px 8px; background: #35445b; border-color: #66758b; }
 .edit-tag > span:first-of-type { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tag-chevron { color: #b6bfce; }
 /* The list and editor scroll between the header and the save bar. */
@@ -693,7 +688,6 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .watcher-dot.on { background: #a6e3a1; border-color: #a6e3a1; }
 .watcher-dot.warn { background: #e5b567; border-color: #e5b567; }
 .edit-text { flex: 1 1 auto; width: 100%; min-height: 80px; overflow: auto; }
-.task-editor > .warning { flex-shrink: 0; font-size: 11px; }
 .edit-fields { display: flex; flex-direction: column; flex-shrink: 0; gap: 6px; max-height: 40%; overflow: auto; }
 .edit-fields h3 { position: sticky; top: 0; margin: 0; color: #b6bfce; background: #232832; font-size: 11px; text-transform: uppercase; }
 .edit-fields label { flex-direction: row; align-items: baseline; gap: 8px; }
@@ -705,15 +699,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .edit-hint { color: #b6bfce; font-size: 11px; }
 .edit-footer .controls { margin-left: auto; }
 .edit-footer button { min-width: 32px; min-height: 32px; }
-@media (max-width: 360px) {
-  .task-editor { padding: 9px; gap: 10px; }
-  .task-editor > header { flex-wrap: wrap; }
-  .task-editor h2 { font-size: 12px; }
-  .task-editor .edit-tag { gap: 4px; padding: 5px; }
-}
 @media (max-height: 350px) {
-  .task-editor { gap: 6px; padding: 7px; }
-  .task-editor > header { padding-bottom: 5px; }
   .edit-hint { display: none; }
 }
 .warning { color: #e8bc78; }
@@ -954,9 +940,9 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-content aside:empty { display: none; }
 .review-content :is(.agent-review, .agent) { margin: 0; padding: 0; border: none; }
 .review-content .agent-review > h3 { margin: 0 0 7px; font-size: 14px; }
-.review-content .agent-review > h3:not(:first-child), .review-report:has(.agent-review) .review-task, .review-content .agent > h4:not(:first-child), .review-content .agent + .sessions { border-top: 1px solid #445166; padding-top: 12px; margin-top: 14px; }
-.review-content :is(.agent h4, .sessions h3, .agent-review .creator) { margin: 0 0 6px; color: #b2bfd3; font-size: 12px; }
-.review-content :is(.agent-review > h3, .sessions h3, .pulls, .worktrees)::before, .review-content [data-pr] a::after {
+.review-content .agent-review > h3:not(:first-child), .review-origin, .review-report:has(.agent-review) .review-task, .review-content .agent > h4:not(:first-child), .review-content .agent + .sessions { border-top: 1px solid #445166; padding-top: 12px; margin-top: 14px; }
+.review-content :is(.agent h4, .sessions h3, .review-origin .creator) { margin: 0 0 6px; color: #b2bfd3; font-size: 12px; }
+.review-content :is(.agent-review > h3, .review-origin > h3, .sessions h3, .pulls, .worktrees)::before, .review-content [data-pr] a::after {
   content: ''; display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px;
   background: currentColor; mask: var(--review-icon, url(icons/lucide-file-text.svg)) center/contain no-repeat;
 }
@@ -1387,3 +1373,30 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 /* The shortest windows have room for the switches and toolbar only. */
 @media (max-height: 199px) { #composer:has(> #row-items) > #draft-host { display: none; } }
 #toolbar > [aria-expanded="true"] { background: #35445b; border-color: #66758b; }
+
+.review-report:focus-visible { outline: 2px solid #89b4fa; outline-offset: -2px; }
+.tag-slot { display: contents; }
+.edit-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 12px; padding: 5px 9px; border: 1px solid #7a6140; border-radius: 5px; background: #3c3428; color: #ffd399; }
+.edit-strip button { margin-left: auto; color: #f3f5f8; }
+.review-content .fields-news { margin: 0 0 10px; color: #9cc7ff; border-color: #6182ae; background: #2e3b50; padding-inline: 8px; }
+.fields-heading { display: flex; align-items: center; margin-bottom: 10px; } .review-content .fields-heading h3 { margin: 0; font-size: 13px; }
+.review-content .agent > .fields-heading + h4 { border-top: 0; padding-top: 0; margin-top: 0; }
+.review-page > .panel > .review-reply { flex-shrink: 0; margin: 0; padding: 8px 18px; border-top: 1px solid #445166; } .review-page > .panel > .review-reply textarea { max-height: 30vh; }
+.review-page .controls .bar-launch { min-width: 32px; }
+.editing .review-report > :is(.edit-strip, .fields-news, .review-title), .editing .review-report > div:last-child:not(.edit-text), .editing aside > .agent, .editing .review-reply { display: none; }
+.editing .edit-text { min-height: 160px; height: auto; overflow: visible; margin-top: 4px; } .editing .edit-text .cm-editor { height: auto; min-height: 160px; } .editing .cm-scroller { min-height: 158px; } .editing .report-body + * { margin-top: 0; }
+.editing .edit-fields { max-height: none; overflow: visible; margin-top: 14px; font-size: 12px; } .editing aside .edit-fields { margin: 0 0 14px; } .editing .edit-fields h3 { position: static; background: none; }
+.editing .edit-fields button { margin-left: 0; }
+.editing .cm-content { min-height: 158px; box-sizing: border-box; } .editing .edit-footer, .editing .edit-footer .controls { border: 0; padding: 0; background: none; }
+.editing .controls .edit-footer { flex: 1; } .editing .agent-review { margin-bottom: 14px; }
+.review-page header .edit-tag { gap: 6px; padding: 4px 7px; min-height: 28px; max-width: 40%; background: #35445b; border-color: #66758b; }
+@media (max-width: 575px) { .review-page > .panel > .review-reply { padding: 8px 12px; } }
+/* In the shortest windows the answer box scrolls, so the question above it stays readable. */
+@media (max-height: 260px) { .review-page > .panel > .review-reply { flex: 0 1 auto; min-height: 30px; padding-block: 4px; overflow-y: auto; } .review-page .review-content { min-height: 30px; } }
+@media (max-width: 390px) { .review-page header .badge { display: inline-flex; max-width: none; } .review-page header .badge > :not(img) { display: none; } .editing header h2 { flex-basis: 40px; } }
+.review-page .review-title { margin: 0 0 10px; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.review-page header.title-in-sight h2 { visibility: hidden; }
+.review-page header h2 { max-width: none; }
+.review-content:not(:has(aside:not(:empty))) > .review-report { min-height: 100%; }
+.review-page > .panel > .warning { flex-shrink: 0; margin: 0; padding: 7px 18px; border-bottom: 1px solid #445166; } .review-page > .panel > .warning:empty { display: none; }
+@media (max-width: 575px) { .review-page > .panel > .warning { padding-inline: 12px; } }

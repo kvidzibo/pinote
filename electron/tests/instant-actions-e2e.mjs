@@ -138,8 +138,8 @@ try {
   await settled(second.id); assert.equal(get(second.id).tag, 'fresh');
   assert.ok(await row(second.id).evaluate(node => node.contains(document.activeElement)), 'Focus returns to the row');
   const third = note('add','--json','--tag','fresh','--','Third task'); await row(third.id).waitFor();
-  await selectTaskAction(page, third.id, 'Preview');
-  const preview = page.getByRole('dialog',{name:'Task preview',exact:true}), badge = preview.locator('header .badge');
+  await selectTaskAction(page, third.id, 'Open task');
+  const preview = page.getByRole('dialog',{name:/^Task \d+$/}), badge = preview.locator('header .badge');
   await hold('transition'); await preview.getByRole('button',{name:'Start',exact:true}).click(); await held();
   assert.ok(await badge.isDisabled()); await release();
   await until(() => badge.isEnabled(), 'The tag can be changed again after a start'); await page.keyboard.press('Escape');
@@ -164,7 +164,7 @@ try {
   // Agent actions: from the row, then in the preview, where a failed one keeps focus on its button.
   await hold('agent_action'); await selectTaskAction(page, second.id, 'Assign to agent'); await held();
   await busy(second.id).waitFor(); await settled(second.id); assert.equal(get(second.id).agent_status, 'assigned');
-  const review = page.getByRole('dialog',{name:'Task preview',exact:true}), saving = review.locator('.controls[aria-busy="true"]');
+  const review = page.getByRole('dialog',{name:/^Task \d+$/}), saving = review.locator('.controls[aria-busy="true"]');
   const button = name => review.getByRole('button',{name,exact:true});
   const worker = (command, message) => execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','agent',command,String(second.id),'--expected-updated-at',get(second.id).updated_at,...(message ? ['--message',message] : [])],{env,encoding:'utf8'});
   worker('work'); await row(second.id).locator('.agent-status.working').waitFor();
@@ -189,9 +189,58 @@ try {
   assert.ok(await accept.evaluate(node => node === document.activeElement), 'A failed action keeps focus on its button');
   await accept.click(); await review.waitFor({state:'detached'}); await until(() => get(second.id).state === 'done', 'The report is accepted');
 
+  // Own tasks open on the same page. Starting one there keeps a draft that failed to save, still editable.
+  const own = note('add','--json','--','Own task'); await row(own.id).locator('.task-title').click();
+  const ownPage = page.getByRole('dialog',{name:`Task ${own.id}`,exact:true}), text = ownPage.getByRole('textbox',{name:'Task text',exact:true});
+  await page.keyboard.press('Control+e'); await text.waitFor(); await page.keyboard.press('Control+End');
+  await hold('edit','invalid'); await page.keyboard.type(' kept'); await held(); await release();
+  await ownPage.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).waitFor(); await page.keyboard.press('Escape');
+  await ownPage.getByRole('button',{name:'Continue editing',exact:true}).waitFor();
+  await ownPage.getByRole('button',{name:'Start',exact:true}).click(); await until(() => get(own.id).state === 'in_progress', 'The task starts beside its draft');
+  await until(() => ownPage.getByRole('button',{name:'Change tag: No tag',exact:true}).isEnabled(), 'A task without a tag can get one after a start');
+  await ownPage.getByRole('button',{name:'Continue editing',exact:true}).click(); await text.getByText('Own task kept').waitFor();
+  await ownPage.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
+  await until(() => get(own.id).text === 'Own task kept', 'The draft can still be saved');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await ownPage.waitFor({state:'detached'});
+  assert.ok(await row(own.id).locator('.task-title').evaluate(node => node === document.activeElement), 'Leaving returns to the task');
+
+  // A tag picked after its save failed in the editor replaces that one, instead of being undone by a later retry.
+  await row(own.id).locator('.task-title').click(); await page.keyboard.press('Control+e'); await text.waitFor();
+  await ownPage.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
+  await hold('tag','invalid'); await tags.locator('[data-tag="fresh"]').click(); await held(); await release();
+  await page.getByText('Not saved — retry',{exact:true}).waitFor(); await page.keyboard.press('Escape'); await tags.waitFor({state:'detached'});
+  await ownPage.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).waitFor(); await page.keyboard.press('Escape');
+  await ownPage.getByRole('button',{name:'Continue editing',exact:true}).waitFor();
+  await ownPage.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
+  await tags.getByRole('searchbox').fill('newer'); await tags.getByRole('button',{name:/^Create tag/}).click(); await create.click();
+  await until(() => get(own.id).tag === 'newer', 'The newer tag is saved');
+  await ownPage.getByRole('button',{name:'Continue editing',exact:true}).waitFor({state:'hidden'});
+  await page.keyboard.press('Escape'); await ownPage.waitFor({state:'detached'});
+
+  // Editing starts at the line being read, and reading goes on at the edited line, also inside one long block.
+  const numbered = Array.from({length:120}, (_, i) => 'Line ' + (i + 1)), fenced = ['~~~', ...numbered, '~~~'];
+  for (const body of [numbered, fenced]) {
+    const long = note('add','--json','--',['# Long', '', ...body].join('\n')); await row(long.id).locator('.task-title').click();
+    const report = page.locator('.review-report'), line = () => page.evaluate(() => {
+      const top = document.querySelector('.review-content').getBoundingClientRect().top, texts = document.createTreeWalker(document.querySelector('.review-task'), NodeFilter.SHOW_TEXT), range = document.createRange();
+      while (texts.nextNode()) for (const match of texts.currentNode.data.matchAll(/Line (\d+)/g)) {
+        range.setStart(texts.currentNode, match.index); range.setEnd(texts.currentNode, match.index + 4);
+        if (range.getBoundingClientRect().top >= top) return Number(match[1]);
+      }
+    });
+    await report.evaluate(node => { node.scrollTop = node.parentElement.scrollTop = 1000; });
+    const reading = await line(); assert.ok(reading > 20, `Scrolled to line ${reading}`);
+    await page.keyboard.press('Control+e'); await page.keyboard.press('Home'); await page.keyboard.type('>');
+    await until(() => get(long.id).text.includes('>'), 'The typed character is saved');
+    const edited = Number(/>Line (\d+)/.exec(get(long.id).text)[1]); assert.ok(Math.abs(edited - reading) <= 2, `Reading line ${reading}, editing line ${edited}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    const back = await line(); assert.ok(Math.abs(back - edited) <= 2, `Edited line ${edited}, reading line ${back}`);
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+  }
+
   // Typing in the task editor leaves its other controls alone.
   await selectTaskAction(page, first.id, 'Edit text…');
-  const editor = page.getByRole('dialog',{name:`Edit task ${first.id}`,exact:true});
+  const editor = page.getByRole('dialog',{name:`Task ${first.id}`,exact:true});
   await editor.locator('.cm-content').click(); await page.keyboard.press('End'); await page.keyboard.type(' a');
   await editor.evaluate(panel => {
     const text = panel.querySelector('.cm-editor'); globalThis.__writes = [];

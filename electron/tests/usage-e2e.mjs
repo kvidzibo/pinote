@@ -64,6 +64,6 @@ try {
   await choose('Never'); await strip.waitFor({ state: 'hidden' }); await back();
   assert.equal(JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitStrip, 'never');
 
-  await gauge.click(); await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Edit task ${first}`, exact: true }).waitFor();
+  await gauge.click(); await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Task ${first}`, exact: true }).waitFor();
   assert.deepEqual(errors, []); passed = true;
 } finally { await closeApp(app); if (passed) await rm(root, { recursive: true, force: true }); else console.log('Kept', root); }
