@@ -231,8 +231,12 @@ last tabs. Settings reopens on the tab used last.
     code fence, `/` stays at the cursor instead of jumping into code.
 - Type `/` at the start of a line outside fenced code to see Pi prompt
   templates, last used first and the rest by name. Saving a task with a new
-  command line counts as use. Keep typing to narrow the list. Use **↑/↓** and **Tab** or click
-  to insert a command like `/go`, or press **Esc** to dismiss. In the composer,
+  command line counts as use. In the composer and task editor, the time beside
+  each command shows when it last ran on the selected tag. `~` marks a queued
+  or estimated run that may not have happened; `—` means no run was recorded.
+  Hover over a time for the date and tag. Keep typing to narrow the list.
+  Use **↑/↓** and **Tab** or click to insert a command like `/go`, or press
+  **Esc** to dismiss. In the composer,
   **Enter** accepts the highlighted suggestion. Press **Enter** again to add
   the task. In the task editor, **Enter** still inserts a newline. Choosing a
   name never runs Pi.

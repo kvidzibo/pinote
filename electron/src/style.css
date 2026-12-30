@@ -693,7 +693,14 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 8px; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete li:hover { background: #374151; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete li[aria-selected] { color: #1c212a; background: #89b4fa; }
-.cm-editor .cm-tooltip-autocomplete li[aria-selected]::after { content: 'Tab'; float: right; margin-left: 1em; opacity: .8; }
+/* Reserve the Tab hint even on unselected rows so moving the selection doesn't shift the times. */
+.cm-tooltip-autocomplete li[aria-selected]::after,
+.cm-tooltip-autocomplete li:has(.template-used)::after { content: 'Tab'; float: right; order: 1; margin-left: 1em; opacity: .8; }
+.cm-tooltip-autocomplete li:has(.template-used) { display: flex; align-items: center; }
+.cm-tooltip-autocomplete li:has(.template-used):not([aria-selected])::after { visibility: hidden; }
+.cm-tooltip-autocomplete .cm-completionLabel { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.cm-tooltip-autocomplete .template-used { order: 2; min-width: calc(17px + 9ch); margin-left: 12px; }
+.cm-tooltip-autocomplete li[aria-selected] .template-used { color: inherit; }
 .edit-text .cm-editor { height: 100%; }
 .source-heading { font-size: 1.25em; font-weight: bold; }
 .source-strong { font-weight: bold; }
