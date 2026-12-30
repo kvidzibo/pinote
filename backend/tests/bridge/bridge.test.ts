@@ -512,6 +512,9 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   LocalStore.recordStop(paths.database, id, 'four'); assert.deepEqual(LocalStore.stops(paths.database, [id]), []);
   run('three', 5000, 9000); LocalStore.recordStop(paths.database, id, 'three');
   assert.deepEqual(LocalStore.stops(paths.database, [id]).map(stop => stop.run), ['three']);
+  run('lost', 9500, null); assert.deepEqual(LocalStore.stops(paths.database, [id]), []);
+  const db = new DatabaseSync(paths.database + '.local.db'); db.prepare("UPDATE task_runs SET pid=?,file='gone' WHERE id='lost'").run(spawnSync('true').pid); db.close();
+  assert.equal(LocalStore.stops(paths.database, [id]).length, 1, 'A crash without a session file holds nothing up');
   revision = 'older'; assert.deepEqual(await judge('three'), { changed: false });
 });
 

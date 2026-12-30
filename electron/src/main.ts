@@ -706,6 +706,7 @@ async function boot() {
     },
     tasks: () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks(),
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
+    recheck: id => watching?.recheckPRs(id),
     judge: async request => {
       const response = await judging.call('judge', request);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };

@@ -33,7 +33,7 @@ Reply with only this JSON: {"reason": "one or two sentences: what is left to do,
 
 /** What Pinote knows about the work without asking the agent. It never asks about failed or running checks. */
 export interface Work {
-  pull_requests: { url: string; state: 'open' | 'merged' | 'closed'; checks: 'passed' | 'none' }[];
+  pull_requests: { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none' }[];
   worktrees: { path: string; merged: boolean }[];
 }
 export interface Verdict { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string }

@@ -147,7 +147,7 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
-  AND (n.finished IS NULL OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
+  AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
 
@@ -354,7 +354,7 @@ export class LocalStore {
     if (!path) return;
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
     // Created by the first newer writer.
-    try { return db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_verdicts'").get() ? read(db) : undefined; }
+    try { return db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_verdicts'").get() ? read(LocalStore.withGone(db)) : undefined; }
     finally { db.close(); }
   }
 
@@ -368,7 +368,7 @@ export class LocalStore {
   static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict): boolean {
     const store = LocalStore.open(database);
     try {
-      return !!store?.write(() => store.db.prepare(UNJUDGED + ' AND s.run=?').get(run) &&
+      return !!store?.write(() => LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run) &&
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits)));
     } finally { store?.close(); }
   }
@@ -377,6 +377,12 @@ export class LocalStore {
   static judgedCommits(database: string, tasks: number[]): { task: number; run: string; commits: Record<string, string> }[] {
     return LocalStore.judged(database, db => db.prepare(`SELECT v.* FROM task_verdicts v JOIN task_runs r ON r.id=v.run
       WHERE v.task_id IN (SELECT value FROM json_each(?)) AND v.outdated=0 AND v.commits<>'{}' AND NOT ${PASSED}`).all(JSON.stringify(tasks)).map(row => ({ task: Number(row.task_id), run: String(row.run), commits: JSON.parse(String(row.commits)) }))) ?? [];
+  }
+
+  /** For PASSED. A run cut off by a crash has no end when its session file is gone too. */
+  private static withGone(db: DatabaseSync) {
+    db.function('gone', (pid, identity) => Number(dead(Number(pid), identity)));
+    return db;
   }
 
   static outdateVerdict(database: string, run: string) {

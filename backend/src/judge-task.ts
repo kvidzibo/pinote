@@ -10,8 +10,8 @@ import { judge, type Work } from './judge.ts';
 import { cancellationSignal } from './runtime.ts';
 import { NoteError, Store } from './store.ts';
 
-/** A linked pull request. Checks can be pending only beside one with a problem. */
-export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks: 'passed' | 'none' | 'failed' | 'conflict' | 'pending'; head?: string }
+/** A linked pull request, with checks only while it is open. They can be pending only beside one with a problem. */
+export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none' | 'failed' | 'conflict' | 'pending'; head?: string }
 export interface JudgeRequest { id: number; revision: string; run: string; model: string; launchThinking?: string; prs: JudgedPR[] }
 /** Nothing is saved when the task changed or its agent went on meanwhile, or with a `failure`, whose text is safe to log. */
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; model?: string | null; thinking?: string | null; usd?: number | null; failure?: string; retryAt?: number };
@@ -32,7 +32,7 @@ async function merged(path: string, heads: string[]): Promise<boolean | undefine
   try {
     if (!statSync(path).isDirectory()) return;
     const git = await gitIn(path);
-    if (await git('status', '--porcelain', '--ignore-submodules=all')) return false;
+    if (await git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty')) return false;
     const inside = async (targets: string[]) => {
       for (const target of targets) if (await git('merge-base', '--is-ancestor', 'HEAD', target).then(() => true, () => false)) return true;
       return false;
@@ -70,7 +70,7 @@ export async function judgeTask(database: string, { id, revision, run, model, la
   if (prs.some(({ checks }) => checks === 'pending')) return { changed: false };
   try {
     const { runs } = LocalStore.settledRuns(database, id);
-    const work: Work = { pull_requests: prs.map(({ url, state, checks }) => ({ url, state, checks: checks as 'passed' | 'none' })), worktrees: await worktrees(note.agent_notes.Worktrees, prs) };
+    const work: Work = { pull_requests: prs.map(({ url, state, checks }) => ({ url, state, checks: checks as 'passed' | 'none' | undefined })), worktrees: await worktrees(note.agent_notes.Worktrees, prs) };
     const verdict = await judge(model, { task: note.text, fields: note.agent_notes, work, runs }, { thinking: launchThinking, extension: await providerExtension(model) });
     return save({ ...verdict, model });
   } catch (error) {

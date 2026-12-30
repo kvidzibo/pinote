@@ -11,6 +11,8 @@ export type JudgeRunner = {
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
+  /** Asks for another check of the task's pull requests. */
+  recheck(task: number): void;
   judge(request: JudgeRequest): Promise<JudgeResult>;
   log(line: string): void;
   now?(): number;
@@ -25,10 +27,10 @@ export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | s
   const result: JudgedPR[] = [], waiting: string[] = [], pending: string[] = [];
   for (const { url, state, noChecks, head, begunAt } of linked) {
     const checks = noChecks ? 'none' : 'passed', known = head && { head };
-    if (state === 'merged') result.push({ url, state, checks, ...known }); // Not checked again.
+    if (state === 'merged') result.push({ url, state, ...known }); // Not checked again.
     // An older copy of a watcher names no commit, so its verdict could never become outdated.
     else if (begunAt < stopped || state !== 'closed' && (!head || !['passing', 'pending', 'failed', 'conflict'].includes(state ?? ''))) waiting.push(url);
-    else if (state === 'closed') result.push({ url, state, checks, ...known });
+    else if (state === 'closed') result.push({ url, state, ...known });
     else {
       if (state === 'pending') pending.push(url);
       result.push({ url, state: 'open', checks: state === 'pending' || state === 'failed' || state === 'conflict' ? state : checks, ...known });
@@ -40,7 +42,7 @@ export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | s
 }
 
 const TRIES = 3, RETRY_MS = 60_000;
-export function judgeRunner({ database, settings, tasks, prs, judge, log, now = Date.now }: JudgeRunner): () => Promise<void> {
+export function judgeRunner({ database, settings, tasks, prs, recheck, judge, log, now = Date.now }: JudgeRunner): () => Promise<void> {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   let busy = false, limit: { model: string; until: number } | undefined;
@@ -60,11 +62,15 @@ export function judgeRunner({ database, settings, tasks, prs, judge, log, now = 
       let open = new Map(tasks().map(task => [task.id, task]));
       outdate(open);
       const wanted = (task?: JudgeTask) => !!task && !!settings()?.on(task) && !readOnlyTask(task.text);
-      for (const { task: id, run, at } of LocalStore.stops(database, [...open.values()].filter(wanted).map(task => task.id))) {
+      const stops = LocalStore.stops(database, [...open.values()].filter(wanted).map(task => task.id));
+      for (const known of [tries, waits]) for (const run of known.keys()) if (!stops.some(stop => stop.run === run)) known.delete(run);
+      for (const { task: id, run, at } of stops) {
         const own = settings(), note = open.get(id), tried = tries.get(run);
         if (!own || !note || !wanted(note)) continue;
-        const found = finishedPRs(prs(note), at);
+        const linked = prs(note), found = finishedPRs(linked, at);
         if (typeof found === 'string') {
+          // No check of a closed one is planned, but it may be open again.
+          if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < at)) recheck(id);
           if (waits.get(run) !== found) log(`Judging task ${id} waits for ${found}`);
           waits.set(run, found); continue;
         }

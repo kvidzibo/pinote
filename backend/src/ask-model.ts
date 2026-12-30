@@ -131,6 +131,6 @@ export async function askPriced(model: string, prompt: string, input: string, { 
   if (answer?.stopReason !== 'stop') throw new ModelError(String(answer?.errorMessage ?? 'No complete answer.'));
   const prices: unknown[] = answers.map(({ usage }) => usage?.cost?.total);
   return { text: (Array.isArray(answer.content) ? answer.content : []).filter((part: any) => part?.type === 'text').map((part: any) => part.text).join('\n'),
-    usd: prices.every(price => typeof price === 'number' && Number.isFinite(price)) ? (prices as number[]).reduce((sum, price) => sum + price, 0) : null, thinking };
+    usd: prices.every(price => typeof price === 'number' && Number.isFinite(price) && price >= 0) ? (prices as number[]).reduce((sum, price) => sum + price, 0) : null, thinking };
 }
 export const askModel = async (...request: Parameters<typeof askPriced>): Promise<string> => (await askPriced(...request)).text;
