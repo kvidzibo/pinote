@@ -47,7 +47,7 @@ try {
     });
   });
   const hold = (op, code = '') => app.evaluate((_electron, [op, code]) => { globalThis.__gate.hold.set(op, code); }, [op, code]);
-  const held = () => until(() => app.evaluate(() => globalThis.__gate.held.length === 1), 'The held call was dispatched');
+  const held = (count = 1) => until(() => app.evaluate((_electron, count) => globalThis.__gate.held.length === count, count), 'The held call was dispatched');
   const release = () => app.evaluate(() => { for (const resume of globalThis.__gate.held.splice(0)) resume(); });
   const saved = async () => JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).draft;
   const composer = page.locator('#draft');
@@ -71,6 +71,32 @@ try {
   await page.getByText(/invalid: Injected failure/).waitFor();
   await page.keyboard.type(' text');
   assert.equal(await lines(), 'Typed next\n\nNewer text', 'Typing goes on in the newer text');
+
+  // Overlapping failed adds return in the order they were submitted.
+  const clear = async () => { await page.keyboard.press('Control+A'); await page.keyboard.press('Delete'); };
+  await clear(); await page.keyboard.type('One'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
+  await page.keyboard.type('Two'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held(2);
+  await page.keyboard.type('Three'); await release();
+  await until(async () => await lines() === 'One\n\nTwo\n\nThree', 'Failed adds return in order');
+
+  // A text returning while an image is stored leaves the image in its place, and cancels the add waiting for it.
+  await clear(); await page.keyboard.type('Before'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
+  await page.keyboard.type('leftright'); for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  await hold('image_add');
+  await composer.evaluate(async node => {
+    const canvas = new OffscreenCanvas(8,8); canvas.getContext('2d').fillRect(0,0,8,8);
+    const data = new DataTransfer(); data.items.add(new File([await canvas.convertToBlob({type:'image/png'})],'dot.png',{type:'image/png'}));
+    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await held(2); await page.keyboard.press('Enter');
+  await app.evaluate(() => globalThis.__gate.held.shift()());
+  await page.waitForFunction(() => document.querySelector('#draft').textContent.startsWith('Before'));
+  await release();
+  const draft = async () => (await page.evaluate(() => window.pinote.loadState())).draft;
+  await until(async () => /pinote:sha256-/.test(await draft()), 'The image is stored');
+  assert.match(await draft(), /^Before\n\nleft\n+!\[image\]\(pinote:sha256-[0-9a-f]+\)\n+right$/);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.task-row').filter({hasText:'Before'}).count(), 0, 'The waiting add is cancelled');
 
   // A reload while an add is unconfirmed restores its text.
   await page.keyboard.press('Control+A'); await page.keyboard.type('Interrupted');

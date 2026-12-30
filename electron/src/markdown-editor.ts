@@ -370,6 +370,16 @@ export class MarkdownEditor {
   refreshCompletions(): void {
     if (completionStatus(this.view.state) === 'active') startCompletion(this.view);
   }
+  /** Whether pasted images are still being stored. */
+  get imagesPending(): boolean { return this.pasting.size > 0; }
+  /** Puts text above the document; the caret and pending image pastes keep their places in it. */
+  prepend(text: string): void {
+    const { anchor, head } = this.view.state.selection.main;
+    this.settingText = true;
+    try {
+      this.view.dispatch({ changes: { from: 0, insert: text }, selection: { anchor: anchor + text.length, head: head + text.length }, annotations: Transaction.addToHistory.of(false) });
+    } finally { this.settingText = false; }
+  }
   set readOnly(value: boolean) {
     if (this.dom.getAttribute('aria-readonly') === String(value)) return;
     if (value) closeCompletion(this.view);

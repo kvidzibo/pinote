@@ -489,18 +489,21 @@ function setComposerDraft(text: string): void {
   composerEditor.view.dispatch({ selection: { anchor: text.length } });
   fitWindow(); saveSoon();
 }
-/** Texts taken out of the composer whose add is not confirmed yet. Saved drafts keep them. */
-const pendingAdds: string[] = [];
+/** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
+let pendingAdds: { text: string; failed?: boolean }[] = [];
+let restoredDrafts = 0;
 function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(blankDraft(draft) ? [] : [draft])].join('\n\n'); }
-const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds, state.draft) : state.draft;
+const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds.map(add => add.text), state.draft) : state.draft;
 /** Nothing to add: no text, or only the `#` a new Markdown draft starts with. */
 function blankDraft(text: string): boolean { return !text.trim() || (state.composerStartAsMarkdown === true && /^#\s*$/.test(text)); }
-/** Puts a text that was not added back into the composer, above anything typed since. */
-function restoreDraft(text: string): void {
-  if (blankDraft(composerEditor.value)) { setComposerDraft(text); return; }
-  const { anchor, head } = composerEditor.view.state.selection.main, prefix = joinDrafts([text], composerEditor.value).length - composerEditor.value.length;
-  setComposerDraft(joinDrafts([text], composerEditor.value));
-  composerEditor.view.dispatch({ selection: { anchor: anchor + prefix, head: head + prefix } });
+/** Once no add is under way, puts the texts that were not added back into the composer, in order and above anything typed since. */
+function restoreDrafts(): void {
+  if (!pendingAdds.length || pendingAdds.some(add => !add.failed)) return;
+  const text = pendingAdds.map(add => add.text).join('\n\n');
+  pendingAdds = []; restoredDrafts++;
+  if (blankDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
+  composerEditor.prepend(`${text}\n\n`);
+  state.draft = composerEditor.value; fitWindow(); saveSoon();
 }
 /** Puts the commands this save added first in the `/` suggestions. */
 function rememberCommands(before: string, after: string): void {
@@ -510,21 +513,26 @@ function rememberCommands(before: string, after: string): void {
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
 async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
+  const restored = restoredDrafts;
   await composerEditor.imagesSettled();
+  // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
+  if (restored !== restoredDrafts) return;
   // The tag or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (blankDraft(composerEditor.value) || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, assign = assignNext;
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
-  adding++; pendingAdds.push(text); assignNext = false;
+  const pending: typeof pendingAdds[number] = { text };
+  adding++; pendingAdds.push(pending); assignNext = false;
   setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Mutation | null = null, added: Task | undefined;
   try {
     try { result = await call('add', { text, tag, ...(assign && { assign: true }) }); }
     finally {
-      pendingAdds.splice(pendingAdds.indexOf(text), 1);
-      if (!result) { assignNext ||= assign; restoreDraft(text); }
+      if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
+      else { pending.failed = true; assignNext ||= assign; }
+      restoreDrafts();
     }
     if (!result) return;
     saveSoon();
@@ -5048,7 +5056,7 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
         }
         const result = await call('create_tag', { name: typed, folder: chosen, ...(folderIfNew ? { folderIfNew } : {}), ...(attachTask ? target(attachTask) : {}) });
         if (result) { await refresh(); if (attachTask) setBusy([attachTask.id], false); const savedName = result.tag ?? typed.trim(); modal.close(); await after?.(savedName); }
-      } finally { if (attachTask) setBusy([attachTask.id], false); }
+      } finally { if (attachTask && busyTasks.has(attachTask.id)) setBusy([attachTask.id], false); }
     }), readonly), 'Create');
   submit.classList.add('primary'); controls(modal.panel).append(submit);
   name.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); } });
