@@ -194,6 +194,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
   for (const archiveSort of ARCHIVE_SORTS) assert.ok(validState({ ...initialState(), archiveSort }));
+  assert.ok(validState({ ...initialState(), alertSession: { auto: true, model: 'local/cheap', thinking: 'low' } }));
+  for (const alertSession of [null, { auto: 1 }, { model: '--x' }, { thinking: 'huge' }, { other: true }]) assert.ok(!validState({ ...initialState(), alertSession }), JSON.stringify(alertSession));
   for (const extra of [
     ...[null, 'title', 1].map(taskSort => ({ taskSort })), ...[null, 'newest', 1].map(archiveSort => ({ archiveSort })), { groupByTag: 'true' },
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
