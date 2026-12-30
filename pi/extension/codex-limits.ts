@@ -32,6 +32,9 @@ function save(samples: Sample[], seen: number) {
       db.exec(`PRAGMA busy_timeout=100;
         CREATE TABLE IF NOT EXISTS limits(seen INTEGER, duration INTEGER, reset INTEGER, used REAL, PRIMARY KEY(seen,duration));
         BEGIN IMMEDIATE`);
+      // Discard readings from before a clock correction, but not a newer reply
+      // that another process committed while this one was waiting for the lock.
+      db.prepare('DELETE FROM limits WHERE seen > ?').run(Math.max(seen, Date.now()));
       const last = db.prepare('SELECT * FROM limits WHERE seen = (SELECT max(seen) FROM limits)').all() as Sample[];
       if (!last.length || last[0].seen <= seen) {
         // A different reset or a decrease starts a new series, never a negative pace.

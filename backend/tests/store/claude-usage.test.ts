@@ -110,6 +110,7 @@ test('Codex account readings, mixed Pi sessions and children remain independent 
     codexStream({ type: 'codex.rate_limits', rate_limits: { primary: { used_percent, window_minutes: 300, reset_at: reset - 7200 } } }, now - 2 * HOUR - ago * MINUTE);
   }
   assert.equal(accountUsage(paths, 'codex', now - 2 * HOUR, 5).limits[0].forecast!.pace, 240);
+  stream(90, now + HOUR); // Clock ahead, then corrected.
   stream(60, now - HOUR);
   assert.equal(read(now - HOUR).limits[0].forecast, null);
   stream(80, now);
@@ -117,6 +118,7 @@ test('Codex account readings, mixed Pi sessions and children remain independent 
   const [weekly] = read().limits;
   assert.equal(weekly.reset - weekly.start, 7 * 24 * HOUR);
   assert.deepEqual(weekly.points, [[now - HOUR, 60], [now, 80]]);
+  assert.equal(read(now + HOUR).limits[0].used, 80, 'No future sample reappears after the correction');
   assert.deepEqual([weekly.forecast!.pace, weekly.forecast!.safe, weekly.forecast!.runsOut], [20, 10, now + HOUR]);
   const stale = read(now + 16 * MINUTE).limits[0];
   assert.ok(stale.stale && !stale.forecast);
