@@ -21,10 +21,14 @@ export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
 export type { ChildUsage, TaskRun };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
-/** `ready` tasks are about to start; `failed` ones could not and wait for a manual start. */
+/** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+/** The task completed last before a chain's ready step. `accepted`: with its agent's report; `progress`: it was in progress. */
+export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
+/** What starting tasks of a chain came to; `problem` ended it early. */
+export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -70,8 +74,8 @@ export type Operations = {
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
-  // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
-  chain_start: { params: LaunchOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
+  // Starts one ready task of these in its tag's folder; unchanged when none is left. Only the main process sends it.
+  chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
     own?: (LaunchOptions & { id: number; created: string; startCommand?: string; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
@@ -588,8 +592,8 @@ export type PinoteApi = BackendApi & {
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
-  /** The main process started these chained tasks in Kitty; `problem` names those it could not start, or is empty. */
-  onChainLaunched(callback: (started: number[], problem: string) => void): void;
+  /** Starts these tasks of a chain, if they are ready, each in its own Kitty tab. */
+  startChain(ids: number[]): Promise<Result<ChainStart>>;
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;

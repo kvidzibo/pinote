@@ -382,10 +382,10 @@ Electron task preview instead.
 
 A chain is an ordered list of steps, each with one or more tasks; a task is in at
 most one chain. Start the first step as usual. Completing every task of a step,
-from Electron, Pi or the CLI, makes the next step ready, and Electron
-[starts its tasks in Kitty](electron.md#task-chains). A delegated task counts once
-its report is accepted. The CLI alone starts nothing: tasks that become ready
-while Electron is closed start when it next opens.
+from Electron, Pi or the CLI, makes the next step ready to
+[start from Electron](electron.md#task-chains). A delegated task counts once
+its report is accepted. Nothing starts by itself: a step that becomes ready while
+Electron is closed waits there for **Start next**.
 
 Create and manage chains from the CLI (0.89.0+), also from Pi's shell:
 
@@ -422,7 +422,8 @@ Create and edit chains [in Electron](electron.md#task-chains), or through the ba
   `[id,state,status]`. A mismatch cancels the write.
 - `snapshot` lists unfinished chains as `chains`: each step's tasks, done ones
   included, with `id`, `title`, `state` and `status` (`waiting`, `ready`,
-  `started`, or `failed` with an `error`).
+  `started`, or `failed` with an `error`). Since backend 0.107.0, `chainFinished` holds, by
+  chain ID, the task completed last before a `ready` step.
 
 #### Start in Kitty
 

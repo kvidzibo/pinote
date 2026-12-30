@@ -40,6 +40,38 @@ test('schema 16 gains empty task chains and keeps its notes', t => {
   assert.deepEqual(statuses(store), [[['waiting'], ['waiting']]]);
 });
 
+test('only the named tasks start, and a chain names the task completed last before its ready step', t => {
+  const { store, ids: [a, b, c, d, e] } = fixture(t, 5);
+  store.save_chain([[a, b], [c]]); store.save_chain([[d], [e]]);
+  const [first, second] = store.chains().map(chain => chain.id);
+  store.set_tag(a, 'work', { expected_updated_at: store.get(a).updated_at });
+  store.transition(b, 'start'); store.transition(a, 'done'); store.transition(d, 'done');
+  assert.deepEqual([...store.chain_finished()].map(([chain, task]) => [chain, task.id, task.progress]), [[second, d, false]]);
+  store.transition(b, 'done');
+  assert.deepEqual(store.chain_finished().get(first), { id: b, text: 'Task 2\nDetails', tag: null, updated_at: store.get(b).updated_at, accepted: false, progress: true });
+  store.rename_tag('work', 'job');
+  assert.equal(store.chain_finished().get(first)?.id, b, 'A later tag change does not count as a completion');
+  assert.deepEqual([store.ready_task([], [e])?.id, store.ready_task([], [c])?.id], [e, c]);
+  store.transition(e, 'start');
+  assert.deepEqual([store.ready_task([], [e]), [...store.chain_finished().keys()]], [null, [first]]);
+  store.transition(b, 'restore');
+  assert.equal(store.chain_finished().size, 0, 'A restored task holds the next step back');
+});
+
+test('a waiting task moved after a completed step can start', t => {
+  const { store, ids: [a, b, c, d] } = fixture(t, 4);
+  store.save_chain([[a], [b], [c], [d]]);
+  store.transition(a, 'done');
+  const chain = store.chains()[0].id;
+  store.save_chain([[a], [b, c], [d]], chain);
+  assert.deepEqual(statuses(store), [[['started'], ['ready', 'ready'], ['waiting']]]);
+  store.save_chain([[a], [c], [b], [d]], chain);
+  assert.deepEqual(statuses(store), [[['started'], ['ready'], ['waiting'], ['waiting']]]);
+  store.schedule(c, '2099-01-01T00:00:00.000000+00:00'); store.transition(c, 'restore');
+  store.save_chain([[a], [c], [b], [d]], chain);
+  assert.deepEqual(statuses(store)[0][1], ['waiting'], 'Saving unchanged steps offers nothing new');
+});
+
 test('one task leads to many and many to one, each started once by one of several clients', t => {
   const { store, open, ids: [a, b, c, d] } = fixture(t, 4);
   store.save_chain([[a], [b, c], [d]]);
