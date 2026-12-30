@@ -82,6 +82,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   let allowed = fields[op];
   if ((op === 'edit' || op === 'agent') && Object.hasOwn(p, 'autosave')) allowed = [...allowed, 'autosave'];
+  if (op === 'claude_usage' && Object.hasOwn(p, 'minutes')) allowed = [...allowed, 'minutes'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
   if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
   if (op === 'agent_action') {
@@ -112,6 +113,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
+    else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
     else if (key === 'piLaunch' || key === 'ownStartCommand') { if (v !== true) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
@@ -290,7 +292,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
     if (p.action === 'focus') return { found: await focus_pid_in_kitty(p.pid) };
     await start_alerts_in_kitty(p, p.session, paths); return { found: true };
   }
-  if (op === 'claude_usage') return claudeUsage(paths);
+  if (op === 'claude_usage') return claudeUsage(paths, Date.now(), p.minutes);
   if (op === 'command_history') {
     const store = new Store(paths.database, { timeout: 0.1 });
     try { return commandHistory(store, paths.database); } finally { store.close(); }
