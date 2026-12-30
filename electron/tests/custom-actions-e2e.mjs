@@ -202,9 +202,11 @@ try {
   assert.ok(await queued.isEnabled());
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
   assert.ok(await queued.isDisabled());
+  await editing.getByRole('checkbox',{name:'All supported states',exact:true}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   await editing.waitFor({state:'detached'});
-  assert.equal((await saved()).taskActions.assigned.row.includes(id),false);
+  const placed = (await saved()).taskActions;
+  assert.deepEqual(['active','assigned','in_progress','marked'].map(state=>placed[state].row.includes(id)),[true,false,true,true]);
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await retagDuringStart();

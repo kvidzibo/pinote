@@ -3450,7 +3450,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   function drawPreview(focus?: string, from = selected): void {
     const states = !compact ? TASK_ACTION_STATES : [selected, ...TASK_ACTION_STATES.filter(state => every && comparing && state !== selected)];
-    const rows = states.map(previewRow);
+    // Drawing takes the state tabs out and back in, which loses the focus.
+    const rows = states.map(previewRow), tab = stateTabs.find(tab => tab === document.activeElement);
     topLine.replaceChildren(stateTabs[0], ...!compact && !locked() ? [el('span', 'Drag or use ← / → to reorder', 'settings-hint')] : [], ...every ? [] : [applyAll]);
     stateLines.forEach((line, index) => {
       line.classList.toggle('dim', !every && TASK_ACTION_STATES[index] !== selected);
@@ -3467,16 +3468,15 @@ function configureTaskActions(modal: Pane, select?: string): void {
       seen.add(item.dataset.rowElement);
     }
     fitTaskRows();
-    if (focus) rows[states.indexOf(from)]?.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    if (focus) rows[states.indexOf(from)]?.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true }); else tab?.focus({ preventScroll: true });
   }
   function fitRows(): void {
     const next = page.clientWidth <= 500 || innerHeight <= 680;
     if (!page.clientWidth || next === compact) return;
-    // The focus stays on the tab or the row item that is drawn again.
-    const at = page.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, tab = stateTabs.find(tab => tab === at);
+    // The focus stays on the row item that is drawn again.
+    const at = page.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
     compact = next; page.classList.toggle('compact', compact);
     drawPreview(at?.dataset.rowElement, at?.closest<HTMLElement>('.layout-preview')?.dataset.state as TaskActionState | undefined);
-    tab?.focus({ preventScroll: true });
   }
   // Only actions that can be active offer the choice, and only while a row shows them.
   function rowCondition(id: TaskActionId): [HTMLSelectElement, string] | undefined {
@@ -3495,7 +3495,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const order = draft[selected].order.filter(id => listed(id, selected)), shared = (ids: TaskActionId[]) => every ? ids.filter(id => id !== 'unmark') : ids;
     if (every) order.push('unmark');
     const before = [...order], menu = (state: TaskActionState) => draft[state].order.filter(id => visible(id, state));
-    const moved = TASK_ACTION_STATES.map(state => ({ state, ids: every ? strays(menu(state), menu(selected)) : [] })).filter(({ ids }) => ids.length);
+    const moved = TASK_ACTION_STATES.map(state => ({ state, ids: every ? strays(menu(state), order) : [] })).filter(({ ids }) => ids.length);
     menuHeading.replaceChildren('Actions', el('span', ' · drag to reorder the menu', 'menu-hint'));
     if (moved.length) {
       const differ = note(`Order differs in ${names(moved.map(({ state }) => state))}`); differ.classList.add('apart');
@@ -3615,7 +3615,6 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   function draw(): void {
     const tops = [modal.panel.scrollTop, panel.scrollTop];
-    const current = archived ? 'archive' : multi ? 'bulk' : selected;
     const task = !multi && !archived;
     single.hidden = createLine.hidden = scope.hidden = resetAll.hidden = !task; reset.hidden = task && every; archiveBox.hidden = !archived; multiple.hidden = !multi;
     const choose = (tabs: HTMLButtonElement[], chosen: number) => {

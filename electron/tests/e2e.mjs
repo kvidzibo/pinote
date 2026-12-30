@@ -1315,8 +1315,8 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('done'));
-    await page.keyboard.press('End');
-    assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true');
+    await tab('In progress').click(); await page.keyboard.press('ArrowRight');
+    assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','A chosen state keeps the focus');
     assert.deepEqual(await rowOrder(),defaultRow('unmark'));
     await tab('Tasks').click();
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','Tasks chosen again keeps the state');
@@ -1346,6 +1346,7 @@ try {
     if (await page.waitForFunction(()=>innerHeight>680,undefined,{timeout:2000}).catch(()=>false)) {
       await page.waitForFunction(()=>document.querySelectorAll('#settings-pane-actions .state-rows .layout-preview').length===4);
       await page.screenshot({path:join(root,'task-actions-all-states.png')});
+      assert.ok(await settings.locator('.state-rows').evaluate(n=>n.scrollWidth<=n.clientWidth && n.scrollHeight<=n.clientHeight),'Ordinary rows fit without scrolling');
       await settings.locator('.state-line',{has:page.locator('[data-state="marked"]')}).getByRole('tab').click();
       assert.equal(await settings.locator('.layout-preview[data-state]:not([inert])').getAttribute('data-state'),'marked');
     }

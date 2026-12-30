@@ -169,8 +169,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-state-tabs { display: grid; grid-template-columns: repeat(3, 1fr); flex-shrink: 0; gap: 1px; padding: 3px; border: 1px solid #414c5e; border-radius: 8px; background: #1a202a; }
 .action-state-tabs button { min-width: 0; min-height: 26px; overflow-wrap: anywhere; padding: 4px 2px; color: #c1c9d5; font-size: 12px; font-weight: 500; border: 0; border-radius: 5px; }
 .action-state-tabs [aria-selected="true"] { background: #3b4c64; color: white; font-weight: bold; }
-/* The four rows, each beside the tab of its state. */
-.state-rows { display: grid; flex-shrink: 0; gap: 4px; }
+/* The four rows, each beside the tab of its state. Rows with many fields wrap: they scroll, to leave the list room. */
+.state-rows { display: grid; flex-shrink: 0; gap: 4px; max-height: 45vh; overflow-y: auto; }
 .state-rows[hidden] { display: none; }
 .state-line { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 6px; }
 .state-line.top { display: flex; min-height: 28px; gap: 10px; }
@@ -865,7 +865,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
   .settings-title h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .settings-tabs button span { display: none; }
   .settings-pane { padding: 10px 10px 0; }
-  .settings-pane .tag-sidebar .tag-hint, .settings-pane .action-create .settings-hint { font-size: 11px; }
+  .settings-pane .tag-sidebar .tag-hint { font-size: 11px; }
 }
 .settings-footer { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; flex-shrink: 0; min-height: 46px; margin-top: auto; border-top: 1px solid #414b5b; padding: 7px 0 10px; background: #232832; }
 .settings-footer p { flex: 1; min-width: 0; margin: 0; color: #b6bfce; font-size: 12px; }
