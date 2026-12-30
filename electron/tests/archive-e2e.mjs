@@ -124,6 +124,20 @@ try {
   await page.keyboard.press('Control+f'); assert.ok(await focused(),'Ctrl+F'); assert.equal(await page.evaluate(()=>getSelection().toString()),'log');
   await row(login).locator('.archive-state').click(); await row(login).locator('.preview').waitFor({state:'detached'});
   await search().fill(''); await until(async()=>(await listed()).length===4,'All tasks');
+  // Another order shows what it sorts by, and full dates where no day heading gives them.
+  const sorting = () => archive().getByRole('combobox',{name:'Sort archive by',exact:true}), headings = () => archive().locator('.archive-day').allTextContents();
+  const saved = async () => JSON.parse(await readFile(stateFile,'utf8')).archiveSort;
+  for (const [choice, order, days] of [['Created',[login,icons,trip,oldLog],['Today']],['Title',[icons,login,oldLog,trip],[]],['Tag',[login,icons,trip,oldLog],[]],['Agent cost',[login,icons,trip,oldLog],[]],['Agent time',[login,icons,trip,oldLog],[]]]) {
+    await sorting().selectOption({label:choice}); await until(async()=>(await listed()).join()===order.join(),choice);
+    assert.deepEqual(await headings(),days,choice);
+  }
+  assert.ok((await items(login,'.archive-below')).includes('work-time'),'Agent time is hidden in the layout, but sorted by');
+  assert.equal(await row(oldLog).locator('.archive-time').textContent(),await page.evaluate(at=>new Date(at).toLocaleDateString(),old.getTime()));
+  await until(async()=>await saved()==='time','The order is saved'); await shot('archive-sorted');
+  await page.getByRole('button',{name:'Back to tasks',exact:true}).click(); await open(); await row(login).waitFor();
+  assert.equal(await sorting().inputValue(),'time');
+  await sorting().selectOption({label:'Archived'}); await until(async()=>(await headings()).length===3,'Days again');
+  await until(async()=>await saved()===undefined,'The default is not written');
   // In a narrow window the time makes room for the buttons.
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(340,620)); await page.waitForFunction(()=>innerWidth===340);
   assert.equal(await row(login).locator('.archive-time').isVisible(),false);

@@ -25,8 +25,8 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -72,6 +72,7 @@ let startup: WindowStartup = {};
 let imageView: ImageView = 'window';
 // Window settings: where pinned tasks go in a list with empty space.
 let pinPlace: PinPlace = 'above';
+let limitStrip: LimitStrip = 'red';
 // A fixed start-up position keeps its requested top edge through the first content fit.
 let fixedTop: number | undefined;
 const warning = 'A previous operation may have succeeded without confirmation. Check saved tasks or any new Kitty tab before retrying; drafts were preserved.';
@@ -181,13 +182,13 @@ function geometry() {
   return { ...fullSize, x: current.x, y: current.y, manualSize };
 }
 // Settings are added when the write runs, so queued geometry keeps only saved settings.
-const writeGeometry = (content: ReturnType<typeof geometry>, settings: WindowStartup, view: ImageView, place: PinPlace) =>
-  atomic(join(dataDir, 'window.json'), { ...content, ...(settings.position || settings.size ? { startup: settings } : {}), ...(view === 'window' ? {} : { imageView: view }), ...(place === 'above' ? {} : { pinPlace: place }) });
+const writeGeometry = (content: ReturnType<typeof geometry>, settings: WindowStartup, view: ImageView, place: PinPlace, strip: LimitStrip) =>
+  atomic(join(dataDir, 'window.json'), { ...content, ...(settings.position || settings.size ? { startup: settings } : {}), ...(view === 'window' ? {} : { imageView: view }), ...(place === 'above' ? {} : { pinPlace: place }), ...(strip === 'red' ? {} : { limitStrip: strip }) });
 function saveGeometry() {
   if (!window || !geometryReady) return;
   const content = geometry();
   // Geometry is best-effort; it must not poison draft writes or trap a read-only window.
-  geometryWrites = geometryWrites.then(() => writeGeometry(content, startup, imageView, pinPlace))
+  geometryWrites = geometryWrites.then(() => writeGeometry(content, startup, imageView, pinPlace, limitStrip))
     .catch(() => log('Cannot save Electron window geometry.'));
   return geometryWrites;
 }
@@ -291,7 +292,7 @@ async function boot() {
   }
   // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
   if (!readonly) {
-    const directory = join(dataDir, 'action-icons'), used = new Set((state.customActions ?? []).map(action => action.icon));
+    const directory = join(dataDir, 'action-icons'), used = new Set([...state.customActions ?? [], ...state.toolbar?.next ?? []].map(action => action.icon));
     for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
   }
   try {
@@ -387,6 +388,7 @@ async function boot() {
     if (validWindowStartup(saved.startup)) startup = saved.startup;
     if (IMAGE_VIEWS.includes(saved.imageView)) imageView = saved.imageView;
     if (PIN_PLACES.includes(saved.pinPlace)) pinPlace = saved.pinPlace;
+    if (LIMIT_STRIPS.includes(saved.limitStrip)) limitStrip = saved.limitStrip;
     const at = startup.position ?? (Number.isSafeInteger(saved.x) && Number.isSafeInteger(saved.y) ? { x: saved.x, y: saved.y } : undefined);
     if (at) { position = { ...at }; area = screen.getDisplayNearestPoint(position).workArea; fixedTop = startup.position?.y; }
     const size = startup.size ?? (Number.isFinite(saved.width) && Number.isFinite(saved.height) ? saved : undefined);
@@ -559,13 +561,13 @@ async function boot() {
   let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask?: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
   /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart.
    * An agent's task has no options of its own: `task` is undefined. */
-  const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection => {
+  const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection & { ownStartCommand?: true } => {
     const { kittyStartCommand, launchModel, launchThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
-    const merged = { kittyStartCommand, launchModel, launchThinking, ...(own?.created === created && own.options) };
-    return Object.fromEntries(Object.entries(merged).filter(([, value]) => value)) as LaunchSelection;
+    const merged = { kittyStartCommand, launchModel, launchThinking, ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
+    return Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
   };
   // Expansion stays in the backend, with the checked task revision.
-  const actionOptions = (action: CustomAction, launch: LaunchSelection, saved = state) => {
+  const actionOptions = (action: CustomAction, launch: ReturnType<typeof launchSelection>, saved = state) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
     const { kittyStartCommand, launchModel, launchThinking } = launch;
     const startCommand = start && action.mode === 'kitty' && action.handoff ? kittyStartCommand : undefined;
@@ -573,7 +575,7 @@ async function boot() {
     const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? saved.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     return {
-      command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
+      command, ...(startCommand && { startCommand, ...(launch.ownStartCommand && { ownStartCommand: true as const }) }), ...(prompt === undefined ? {} : { prompt }),
       ...(piLaunch && { piLaunch }),
       ...(launchModel && (piLaunch || model) && { launchModel }),
       ...(launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking }),
@@ -604,11 +606,12 @@ async function boot() {
   // Saved settings only: a proposed change that fails to save must not start anything.
   const chainParams = (ids: number[]): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
-    const resolved = (launch: LaunchSelection) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
+    const resolved = (launch: Parameters<typeof actionOptions>[1]) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
     const own = ids.flatMap(id => {
       const created = saved.taskLaunch?.[id]?.created;
       if (created === undefined) return [];
       const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
+      log(`Chained task #${id} uses its own options: ${Object.keys(saved.taskLaunch![id].options).join(', ')}`);
       return [{ id, created, ...options }];
     });
     return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
@@ -1039,16 +1042,16 @@ async function boot() {
     },
     'window-settings': () => {
       const current = window!.getBounds();
-      return { startup: structuredClone(startup), imageView, pinPlace, current: { x: current.x, y: current.y, width: current.width, height: collapsed ? fullSize.height : !manualSize && contentHeight !== undefined ? contentHeight : current.height } };
+      return { startup: structuredClone(startup), imageView, pinPlace, limitStrip, current: { x: current.x, y: current.y, width: current.width, height: collapsed ? fullSize.height : !manualSize && contentHeight !== undefined ? contentHeight : current.height } };
     },
     // Unlike best-effort geometry, a settings save reports failure and keeps the previous settings.
-    'save-window-settings': async (_event, value: unknown, view: unknown, place: unknown) => {
+    'save-window-settings': async (_event, value: unknown, view: unknown, place: unknown, strip: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing window settings.');
-      if (exiting || !validWindowStartup(value) || !IMAGE_VIEWS.includes(view as ImageView) || !PIN_PLACES.includes(place as PinPlace)) throw new Error('Invalid window settings');
+      if (exiting || !validWindowStartup(value) || !IMAGE_VIEWS.includes(view as ImageView) || !PIN_PLACES.includes(place as PinPlace) || !LIMIT_STRIPS.includes(strip as LimitStrip)) throw new Error('Invalid window settings');
       if (!geometryReady) throw new Error('Pinote is still placing its window; try again.');
       const next = structuredClone(value), content = geometry();
       // Committed only once written; later queued geometry then keeps the new settings.
-      const write = geometryWrites.then(async () => { await writeGeometry(content, next, view as ImageView, place as PinPlace); startup = next; imageView = view as ImageView; pinPlace = place as PinPlace; });
+      const write = geometryWrites.then(async () => { await writeGeometry(content, next, view as ImageView, place as PinPlace, strip as LimitStrip); startup = next; imageView = view as ImageView; pinPlace = place as PinPlace; limitStrip = strip as LimitStrip; });
       geometryWrites = write.catch(() => {});
       try { await write; } catch { throw new Error('Cannot save window settings.'); }
     },
