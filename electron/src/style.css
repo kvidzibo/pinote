@@ -98,6 +98,7 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .chain-start { margin: 2px 0 3px 4px; }
 .chain-start.running::after { left: 11px; }
 .chain-line ul { margin: 0; padding: 0 8px 4px 35px; list-style: none; }
+.chain-title .badge { max-width: 50%; margin-right: 4px; vertical-align: bottom; }
 .chain-line li { display: flex; align-items: center; gap: 8px; min-height: 25px; }
 .chain-line li img { width: 14px; height: 14px; flex-shrink: 0; }
 .chain-line li > :last-child { color: #b6bfce; font-size: 11px; }
@@ -632,6 +633,10 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .launch-list .tag-choice small { display: block; color: #d5e6ff; font-size: 11px; }
 .model-group { display: flex; justify-content: space-between; margin: 5px 0 0; padding: 8px 7px 4px; border-top: 1px solid #414b5b; }
 .model-pair .tag-choice { flex: 1; min-width: 0; }
+/* The row beside this box picks only its own tag, so a near miss still counts for the box. */
+.panel .tag-link { flex: 1; min-width: 0; flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
+.tag-link span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+.tag-check { align-self: stretch; justify-content: center; padding-left: 6px; cursor: pointer; }
 .model-level { flex-shrink: 0; font-size: 11px; color: #bedaef; }
 button.model-level { width: 78px; justify-content: space-between; padding: 4px 6px; border-color: #4b5563; background: #1c212a; }
 button.model-level:hover { background: #354c6b; border-color: #89b4fa; }

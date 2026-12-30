@@ -145,7 +145,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
 - **Escape** closes what is open: a page, menu, search or selection. With
-  nothing open it hides a notice, then clears the new-task tag. It never quits;
+  nothing open it hides a notice, then clears the new-task tag; of several
+  tags it first keeps one. It never quits;
   use **Menu → Quit Pinote** or close the window.
 - **Keyboard focus** stays in the row after an action changes the task: on
   **Complete** after Start, and on **Undo** after Complete.
@@ -258,7 +259,7 @@ last tabs. Settings reopens on the tab used last.
 - Type `/` at the start of a line outside fenced code to see Pi prompt
   templates, last used first and the rest by name. Saving a task with a new
   command line counts as use. In the composer and task editor, the time beside
-  each command shows when it last ran on the selected tag. `~` marks a queued
+  each command shows when it last ran on a selected tag. `~` marks a queued
   or estimated run that may not have happened; `—` means no run was recorded.
   Hover over a time for the date and tag. Keep typing to narrow the list.
   Use **↑/↓** and **Tab** or click to insert a command like `/go`, or press
@@ -305,7 +306,7 @@ last tabs. Settings reopens on the tab used last.
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter**.
-  With a new-task tag selected, a template shows how long ago you last added a
+  With one new-task tag selected, a template shows how long ago you last added a
   task with that tag and the template's exact title; its tooltip has the date.
   This comes from task history, so typing the same title counts too, while
   tasks created by agents don't. Renaming the tag or changing the template's
@@ -920,6 +921,17 @@ Electron only.
   A highlighted funnel means a filter is active. While it hides tasks, it shows
   the visible and total number, such as `6/12`. In-progress tasks bypass the tag
   filter and always count as visible. New profiles start with every tag shown.
+- To add the same task to several tags, open the new-task tag and check the box
+  beside each one, up to 32. Every checked tag gets its own separate task, with the same
+  text, launch options and agent assignment. With **Enter adds and starts in
+  Kitty** on, they start one after another. The toolbar shows how many tags are
+  checked; hover over it for their names. An external backend needs 0.114.0+.
+  - **Link** puts the new tasks in a [chain](#task-chains) in the order you
+    checked the tags. Only the first is shown and can start; the others
+    wait for the one before. Linked tasks cannot be assigned to agents as they
+    are added.
+  - Right-click the new-task tag in the toolbar to go back to the first checked
+    tag. Clicking a tag instead of its box picks only that one.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   project folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be
@@ -1204,7 +1216,7 @@ A task can be in one chain only; linking it again is refused with a notice.
 
 The checklist shows the tasks of the current step. One line under them shows the
 chain's progress and what comes next; click it to list every task as **done**,
-**now**, **next** or **waiting**. Waiting tasks have no row of their own, but
+**now**, **next** or **waiting**, with the tag of each open one. Waiting tasks have no row of their own, but
 **Find** still shows them, and they are listed when the tag filter, Later or a
 reminder hides the whole current step. The line disappears with the last task.
 
