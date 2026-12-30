@@ -621,9 +621,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   long ago and waits for you. The orbit with a time, such as **4m**, means the
   agent has been working that long. Click either to go to its Kitty tab. Windows narrower than
   700 px show only the icon and the time. The badge comes from Pi's
-  recorded agent runs, so a task without one shows nothing. A run ends when the agent's turn
-  does: an agent waiting for a background job, which wakes it later, also shows
-  **Your turn**. Hide the badge in **Settings → Actions**.
+  recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
+  [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
+  counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
   finished its turn (needs pi-note 0.138.2+). Select it to choose who fixes it: the
@@ -1123,8 +1123,8 @@ for a week in `claude-usage-*.db` in its state directory, never message text. De
 
 For a task you select in Pi yourself, its preview and expanded Archive entry show:
 
-- **Time**: how long the agent worked over all runs, without the time it waited for you, and
-  when it last finished. A run cut off by a crash counts until its last saved message.
+- **Time**: how long the agent worked over all runs, with the time it waited for background jobs but
+  not for you, and when it last finished. A run cut off by a crash counts until its last saved message.
 - **Cost**: the estimated USD price of those runs. `≥` means some had no price,
   such as a run cut off by a crash.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
