@@ -75,6 +75,7 @@ try {
   // Overlapping failed adds return in the order they were submitted, and only then turn assigning back on.
   const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
   const clear = async () => { await page.keyboard.press('Control+A'); await page.keyboard.press('Delete'); };
+  await page.getByRole('button',{name:'Dismiss notice',exact:true}).click(); await composer.click();
   await clear(); await page.keyboard.type('One'); await assign.click(); await composer.click(); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
   await page.keyboard.type('Two'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held(2);
   await app.evaluate(() => globalThis.__gate.held.shift()()); await page.getByText(/invalid: Injected failure/).waitFor();
@@ -136,6 +137,12 @@ try {
   await busy(second.id).waitFor(); assert.equal(await create.getAttribute('aria-busy'), 'true');
   await settled(second.id); assert.equal(get(second.id).tag, 'fresh');
   assert.ok(await row(second.id).evaluate(node => node.contains(document.activeElement)), 'Focus returns to the row');
+  const third = note('add','--json','--tag','fresh','--','Third task'); await row(third.id).waitFor();
+  await selectTaskAction(page, third.id, 'Preview');
+  const preview = page.getByRole('dialog',{name:'Task preview',exact:true}), badge = preview.locator('header .badge');
+  await hold('transition'); await preview.getByRole('button',{name:'Start',exact:true}).click(); await held();
+  assert.ok(await badge.isDisabled()); await release();
+  await until(() => badge.isEnabled(), 'The tag can be changed again after a start'); await page.keyboard.press('Escape');
   await selectTaskAction(page, second.id, 'Change tag…');
   const none = tags.locator('[data-tag=""]');
   await hold('tag','invalid'); await none.click(); await held(); await busy(second.id).waitFor();

@@ -502,7 +502,8 @@ function blankDraft(text: string): boolean { return !text.trim() || (state.compo
 function restoreDrafts(): void {
   if (!pendingAdds.length || pendingAdds.some(add => !add.failed)) return;
   const text = pendingAdds.map(add => add.text).join('\n\n');
-  assignNext ||= pendingAdds.some(add => add.assign);
+  // A toolbar without the switch never assigns.
+  assignNext ||= toolbar.contains(assignControl) && pendingAdds.some(add => add.assign);
   pendingAdds = []; restoredDrafts++;
   if (untouchedDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
   composerEditor.prepend(`${text}\n\n`);
@@ -2721,6 +2722,8 @@ function openReview(initial: Task, trigger: string): void {
       fitTitle();
       if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) back.focus();
     }
+    const tag = header.querySelector<HTMLButtonElement>('.badge');
+    if (tag) put(tag, { disabled: actionBlocked(task, 'tag') });
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? '');
     if (!prs) return;
