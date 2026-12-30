@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { profileDatabase } from './notes-version.ts';
+import { notesVersion, profileDatabase } from './notes-version.ts';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFileSync, mkdirSync, readFileSync, watchFile, unwatchFile } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, statSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pull-requests.js';
@@ -107,6 +107,41 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
 }
+type NoteReader = Pick<Awaited<ReturnType<typeof prepareNote>>, 'managedFooter' | 'run'>;
+/** Reads tasks for views. A refresh that only shows new watcher results or settings may reuse the last
+ * reads while the task database's files are unchanged: it reaches every open session at once. */
+function viewReads(files: readonly string[]) {
+  const notes = notesVersion(files[0]);
+  const version = () => files.map((path) => {
+    const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
+  }).join('|');
+  // A CLI read also activates due scheduled tasks, which a minimized desktop does not.
+  const reminderDue = () => {
+    try { return notes.read() === undefined || notes.reminderDue() !== false; }
+    catch { return true; }
+    finally { notes.close(); }
+  };
+  let saved: { version: string; managedFooter: boolean; outputs: Map<string, string> } | undefined;
+  return async (signal: AbortSignal, reuse: boolean): Promise<NoteReader> => {
+    // Taken before reading: a change during a read is read again.
+    const current = version();
+    let run = (args: string[]) => note(args, signal);
+    if (!reuse || saved?.version !== current || reminderDue()) {
+      saved = undefined;
+      const cli = await prepareNote(signal);
+      run = cli.run;
+      saved = { version: current, managedFooter: cli.managedFooter, outputs: new Map() };
+    }
+    const { managedFooter, outputs } = saved;
+    return { managedFooter, run: async (args) => {
+      const key = JSON.stringify(args);
+      const output = outputs.get(key) ?? await run(args);
+      outputs.set(key, output);
+      return output;
+    } };
+  };
+}
 // The picker and Kitty pickup both run ordinary Start. A selection is also
 // released if the task is delegated from Electron during the conversation.
 export function selectable(task: { state?: unknown; agent_status?: unknown }, launch?: State['launch']): boolean {
@@ -114,9 +149,9 @@ export function selectable(task: { state?: unknown; agent_status?: unknown }, la
   return !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
 }
 const awaitingWork = (task: Task) => task.agent_status === 'complete' || task.agent_status === 'assigned' && task.state === 'active';
-async function selected(state: State, signal: AbortSignal, includeWaiting = false): Promise<Task | null> {
+async function selected(state: State, signal: AbortSignal, includeWaiting = false, run = (args: string[]) => note(args, signal)): Promise<Task | null> {
   if (!state.selectedId) return null;
-  const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
+  const task: Task | null = JSON.parse(await run(['agent', 'get', String(state.selectedId)]));
   if (state.dispatchedId === state.selectedId) {
     if (!state.worker || !task) return null;
     const launch = state.worker.launch;
@@ -141,13 +176,13 @@ function settings() {
   const handoffPrompt = 'handoffPrompt' in root ? parseHandoffPrompt(root.handoffPrompt) : defaultHandoffPrompt;
   return { ...document, handoffPrompt, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
 }
-async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, receipts: readonly string[] = [], groupReceipts = false) {
-  const cli = await prepareNote(signal);
+async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, receipts: readonly string[] = [], groupReceipts = false, reader?: NoteReader) {
+  const cli = reader ?? await prepareNote(signal);
   const launchTask: Task | null = state.launch ? JSON.parse(await cli.run(['agent', 'get', String(state.launch.task_id)])) : null;
   const tasks: Task[] = state.launch
     ? launchTask && selectable(launchTask, state.launch) ? [launchTask] : []
     : JSON.parse(await cli.run(['list', '--json']));
-  const task = await selected(state, signal, true);
+  const task = await selected(state, signal, true, cli.run);
   const managedFooter = !!task?.agent_status && task.agent_status !== 'assigned' && cli.managedFooter;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null };
@@ -664,17 +699,22 @@ export interface EngineOptions { fieldAutomation?: FieldAutomation; watcherLogPa
 export function createPinoteEngine(options: EngineOptions = {}) {
 // Observe shared storage, including writes by the CLI, desktop and other Pi sessions.
 // Stat polling survives missing files and atomic config replacement.
-const paths = [database(), `${database()}-wal`, join(getAgentDir(), 'pi-note.json'), ...(options.fieldAutomation ? [options.fieldAutomation.changes] : [])];
+const databaseFiles = [database(), `${database()}-wal`];
+const readTasks = viewReads(databaseFiles);
+const paths = [...databaseFiles, join(getAgentDir(), 'pi-note.json'), ...(options.fieldAutomation ? [options.fieldAutomation.changes] : [])];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let closed = false;
-const changed = () => {
+// What changed since the last view. Views without a reported change always read tasks again.
+let tasksChanged = false, othersChanged = false;
+const changed = (tasks = true) => {
+  if (tasks) tasksChanged = true; else othersChanged = true;
   if (closed || timer) return;
   timer = setTimeout(() => { timer = undefined; options.onChanged?.(); }, 100);
   timer.unref();
 };
 const listeners = paths.map((path) => {
   const listener = (current: import('node:fs').Stats, previous: import('node:fs').Stats) => {
-    if (current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs || current.size !== previous.size || current.ino !== previous.ino || current.nlink !== previous.nlink) changed();
+    if (current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs || current.size !== previous.size || current.ino !== previous.ino || current.nlink !== previous.nlink) changed(databaseFiles.includes(path));
   };
   watchFile(path, { persistent: false, interval: 1000 }, listener);
   return listener;
@@ -688,7 +728,9 @@ const features = (meta: Record<string, unknown> | undefined) => [scopedActions(m
 return {
   view: (meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
     const caller = context(meta);
-    const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups);
+    const reuse = othersChanged && !tasksChanged;
+    tasksChanged = othersChanged = false;
+    const data = await snapshot(caller.state, signal, options.fieldAutomation, caller.fieldReceipts, footerFeatures(meta).fieldReceiptGroups, await readTasks(signal, reuse));
     return view(data, ...features(meta), options.watcherLogPath);
   }),
   context: (meta: Record<string, unknown> | undefined, signal: AbortSignal, isCommand?: IsCommand) => sharedSerial(() => agentContext(context(meta).state, signal, options.fieldAutomation, isCommand)),
