@@ -18,7 +18,7 @@ import { agentTime, sortArchive, sortTasks, type ArchiveSort, type TaskSort } fr
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
@@ -99,7 +99,7 @@ function placeComposer(): void {
   if (top) { checklist.before($('composer')); checklist.prepend(filterBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
   restoreScroll();
 }
-function placePins({ pinPlace }: Pick<WindowSettings, 'pinPlace'>): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); }
+function applyWindowSettings({ pinPlace, limitStrip }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); usage.showStrip(limitStrip); }
 function restoreScroll(): void {
   ordinary.scrollTop = state.scroll?.ordinary ?? 0;
   pinned.scrollTop = state.scroll?.pinned ?? 0;
@@ -150,7 +150,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -592,8 +592,9 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     // A poll or the confirmed action may have replaced the control that opened a child dialog.
     const parent = layers.at(-1);
     if (prior?.isConnected) prior.focus();
-    else if (parent) parent.panel.focus();
-    else composer.focus();
+    // A hidden opener takes no focus, but the action may already have moved it on.
+    const lost = prior !== document.body && document.activeElement === document.body;
+    if (!prior?.isConnected || lost) { if (parent) parent.panel.focus(); else composer.focus(); }
     renderSelected();
     if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
     if (kind === 'usage') usage.sync();
@@ -824,7 +825,7 @@ function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enab
 api.onPhoneStatus(showPhoneStatus);
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
-const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => stateLoaded && !closing,
+const usage = claudeUsage({ request: api.claudeUsage, button, resized: fitWindow, enabled: () => stateLoaded && !closing,
   page: () => {
     const open = layers.find(l => l.kind === 'usage'); if (open) { open.panel.focus(); return null; }
     const modal = layer('Claude usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
@@ -836,6 +837,7 @@ const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => sta
     const task = active?.notes.find(note => note.id === id); if (!task) { report('This task is no longer open.'); return; }
     if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else void edit(task);
   } });
+notice.after(usage.strip);
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
 { const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); }
@@ -1781,7 +1783,8 @@ function configureWindow(modal: Pane): void {
     ['Kept on screen. Positions are desktop coordinates. Your window manager may still tile or move the window.']);
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
   const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
-  for (const input of [...views.inputs, ...places.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const strips = segmented<LimitStrip>('Claude 5h limit at the top of the window', 'limit-strip', [['always', 'Always'], ['red', 'When red'], ['never', 'Never']]);
+  for (const input of [...views.inputs, ...places.inputs, ...strips.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch();
   for (const input of [...sorting.inputs, byTag]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const orderChanged = () => sorting.chosen() !== (state.taskSort ?? 'oldest') || byTag.checked !== (state.groupByTag === true);
@@ -1797,13 +1800,16 @@ function configureWindow(modal: Pane): void {
   };
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
+  const stripHint = el('p', 'Use, pace and forecast at the top of the window. Red: the limit is reached or runs out before its reset.', 'tag-hint');
+  stripHint.id = 'limit-strip-hint'; strips.box.setAttribute('aria-describedby', stripHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
-  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace);
+  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip);
   modal.panel.append(
     settingSection('Task list',
       settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
-      settingRow('Pinned tasks', places.box, placeHint)),
+      settingRow('Pinned tasks', places.box, placeHint),
+      settingRow('Claude 5h limit', strips.box, stripHint)),
     settingSection('At startup', position.row, size.row),
     settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
@@ -1811,7 +1817,7 @@ function configureWindow(modal: Pane): void {
     const off = !settings || saving && !autosave() || readonly;
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
-    for (const input of [...views.inputs, ...places.inputs]) input.disabled = off;
+    for (const input of [...views.inputs, ...places.inputs, ...strips.inputs]) input.disabled = off;
     for (const input of [...sorting.inputs, byTag]) input.disabled = readonly || saving && !autosave();
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
@@ -1822,11 +1828,11 @@ function configureWindow(modal: Pane): void {
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
-    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; }
+    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; for (const input of strips.inputs) input.checked = input.value === settings.limitStrip; }
     update();
   };
   // After an autosave the inputs are kept: they hold what was saved, or newer edits.
-  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; placePins(loaded); if (keep) update(); else fill(); },
+  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; applyWindowSettings(loaded); if (keep) update(); else fill(); },
     error => { failure = `Could not load window settings: ${ipcMessage(error)}`; update(); });
   const save = button('save', 'Save window settings', async () => {
     if (saving || stopped()) return;
@@ -1841,7 +1847,7 @@ function configureWindow(modal: Pane): void {
       const fixedPosition = position.value(), fixedSize = size.value();
       if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
       if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!);
+      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!, strips.chosen()!);
       await load(quiet || autosave());
     } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
@@ -7212,7 +7218,7 @@ async function init(): Promise<void> {
   // Without a saved warning, the notice already says why the drafts could not be loaded.
   if (state.warning) recoveryWarning(state.warning); else showLock();
   fitWindow(); renderToolbar();
-  void api.windowSettings().then(placePins, () => undefined);
+  void api.windowSettings().then(applyWindowSettings, () => undefined);
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
   // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.
