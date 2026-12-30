@@ -139,7 +139,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
-**Editor**, **Window** and **Data** for the app, and **Kitty**, **Watchers**
+**Editor**, **Window** and **Data** for the app, and **Pi**, **Watchers**
 and **Phone** for what Pinote connects to. In narrow windows the sidebar
 shows icons with tooltips instead of names. Scroll the sidebar or focus a
 tab and use ↑ / ↓ to switch sections. Home and End go to the first and
