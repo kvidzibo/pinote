@@ -90,14 +90,15 @@ The task text is the user's request for that task, for context only. Watcher obs
 ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n')), folder: job.folder, tag, text, fields })}` }, { triggerTurn: true, deliverAs: 'followUp' });
     } catch (error) {
       if (session !== owner) return;
-      sending = false; task = taken; report('unsolved', (error as Error).message);
+      sending = false; if (taken === undefined) return; // Nothing was taken: an open question stays open.
+      task = taken; report('unsolved', (error as Error).message);
     }
   };
   return {
     /** A Pi opened for alerts, or one that already was before /reload or /new. */
     start(ctx: ExtensionContext, session: PinoteSession | undefined, reload: boolean, resumed = false) {
       clearInterval(timer); timer = undefined; owner = session; sending = false; result = undefined; answered = false;
-      let joined = false, tries = 0;
+      let joined = false, warned = false, tries = 0;
       /** False when this Pi is not the alert session; undefined while that cannot be read or saved. */
       const join = (): boolean | undefined => {
         const queue = owner?.automation?.queue;
@@ -110,12 +111,13 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
         } catch { return; }
       };
       const poll = () => {
+        // Also later: a reconnect may come back without them.
+        if (owner?.automation) tries = 0; else if (tries++ % 15 === 0) owner?.reopenAutomation();
         if (!joined) {
           const now = join();
           if (now === undefined) {
-            if (!tries) ctx.ui.notify('Pinote alert session: watcher results are unavailable. It keeps trying.', 'warning');
-            if (tries++ % 15 === 0) owner?.reopenAutomation();
-            return;
+            if (!warned) ctx.ui.notify('Pinote alert session: watcher results are unavailable. It keeps trying.', 'warning');
+            warned = true; return;
           }
           if (!now) {
             if (member.launched) ctx.ui.notify('Another Pinote alert session is already open. Close this tab.', 'warning');

@@ -607,19 +607,20 @@ async function boot() {
     alertWork = work.catch(() => {}); return work;
   };
   const startAlertSession = async (host: NonNullable<typeof watching>, session?: string) => {
-    const { model, thinking } = state.alertSession ?? {};
+    const { model, thinking } = durableState.alertSession ?? {};
     const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }) });
     log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}: ${started.ok ? 'ok' : started.error.code}`);
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
-    const { model, thinking } = state.alertSession ?? {};
+    const { model, thinking } = durableState.alertSession ?? {};
     if (!model) throw new Error('Choose a model for the alert session first.');
     const queue = host.alertQueue;
     queue.use({ model, thinking });
     // Before queueing, or the new alert would go back to the user with those of the closed session.
     const closed = queue.starting();
-    const result = host.sendToSession(id, ids, auto);
+    let result: ReturnType<typeof host.sendToSession>;
+    try { result = host.sendToSession(id, ids, auto); } catch (error) { if (closed) queue.notStarted(); throw error; }
     log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
     if (!closed) return;
     if (result === 'queued') await startAlertSession(host); else queue.notStarted();
@@ -627,10 +628,10 @@ async function boot() {
   let routing = false;
   /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. */
   const routeAlerts = async () => {
-    if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !state.alertSession?.auto || !state.alertSession.model) return;
+    if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.auto || !durableState.alertSession.model) return;
     routing = true;
     try {
-      for (const alert of watching.alerts()) if (!alert.session && !alert.released && !alert.returned && state.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
+      for (const alert of watching.alerts()) if (!alert.session && !alert.released && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };

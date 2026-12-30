@@ -24,7 +24,7 @@ async function fixture(t: TestContext) {
   await writeFile(handler, `#!/usr/bin/env node
 import {readFileSync} from 'node:fs';
 const {value}=JSON.parse(readFileSync(0,'utf8')), states=JSON.parse(readFileSync(${JSON.stringify(states)},'utf8'));
-const items=value.split('\\n').map(url=>{const [state,head]=states[url].split(' ');
+const items=value.split('\\n').map(url=>{const [state,head]=(states[url]??'passing').split(' ');
   return {url,state,...(['conflict','failed'].includes(state)&&{notification:{key:url+state+head,message:state}})};});
 console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
 `, { mode: 0o700 });
@@ -43,7 +43,7 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
   for (const number of [1, 2, 3]) {
     let task = await note('add', '--json', '--tag', 'work', '--', 'PR ' + number);
     task = await note('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
-    await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: url + number }));
+    await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: number === 3 ? [url + 3, url + 4] : url + number }));
     ids.push(task.id);
   }
   const sql = (text: string) => { const db = new DatabaseSync(path); db.exec(text); db.close(); };
@@ -135,13 +135,17 @@ test('send all stops after three tries, and alerts of a closed session wait for 
   assert.equal(alert(b)!.session?.state, 'queued', 'Kept through an unreadable PR');
   await check('conflict a', 'failed q', 'conflict a');
   assert.equal(automation.nextForSession(), undefined); assert.equal(alert(b)!.session, undefined);
+  send(c); const [first] = alert(c)!.ids; await check('conflict a', 'failed q', 'conflict a', 'failed z');
+  assert.equal(automation.wake(c, ['gone']), 0); assert.equal(alert(c)!.session?.state, 'queued', 'Waking for an alert that is gone leaves it');
+  assert.deepEqual(automation.nextForSession()?.messages.length, 1); automation.sessionResult(c, 'fixed');
+  assert.ok(alert(c)!.ids.some(id => id !== first) && !alert(c)!.session, 'Its other PR waits for the user');
   // A task whose own agent is in its turn waits; others go first.
   queue.register(true, undefined, false);
-  await check('failed 9', 'conflict a', 'conflict a');
+  await check('failed 9', 'conflict a', 'conflict c');
   send(b); send(c);
   const working = t.mock.method(LocalStore, 'workingTasks', () => new Set([b]));
+  assert.equal(automation.nextForSession()?.taskId, c); automation.sessionResult(c, 'unsolved');
   working.mock.mockImplementation(() => undefined);
-  automation.sessionResult(c, 'unsolved');
   assert.equal(automation.nextForSession(), undefined, 'Unknown is not idle');
   working.mock.restore();
   // A Pi that opened late does not take the place of the one opened after it.
@@ -159,13 +163,13 @@ test('the alert session starts turns, reports their end and drops earlier alerts
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   process.env.PINOTE_ALERT_SESSION = '1';
   const sent: any[] = [], models: string[] = [], results: unknown[] = [], entries: any[] = [], jobs = [{ taskId: 7, messages: ['PR #1 x/y: PR has merge conflicts'], model: 'cheap/a/b', thinking: 'low' }, { taskId: 8, messages: ['Failed'], model: 'none/x' }];
-  let tool: any, idle = true, busy = false, ended = false, opened = 0, open = false, connected = true, reading = () => {};
+  let tool: any, idle = true, busy = false, ended = false, opened = 0, open = false, connected = true, locked = false, reading = () => {};
   const alerts = alertSession({ registerTool: (definition: any) => { tool = definition; }, sendMessage: (message: any, options: any) => sent.push({ message, options }),
     setModel: async (model: any) => { models.push(model.id); return true; }, setThinkingLevel: (level: string) => models.push(level) } as any);
   assert.equal(process.env.PINOTE_ALERT_SESSION, undefined, 'A Pi started from here is not another alert session');
   const session = { tool: async (_name: string, { task_id }: any) => { reading(); return { text: 'Task ' + task_id, tag: 'work', state: ended ? 'done' : 'in_progress', agent_notes: { PRs: 'x' } }; },
     get automation() { return connected ? automation : undefined; }, reopenAutomation: () => { opened++; connected = true; } };
-  const automation = { ownAgentBusy: () => busy, nextForSession: () => { if (open || !jobs.length) return; open = true; return jobs.shift(); }, sessionResult: (...args: unknown[]) => { results.push(args); open = args[1] === 'needs_you'; },
+  const automation = { ownAgentBusy: () => busy, nextForSession: () => { if (locked) throw new Error('locked'); if (open || !jobs.length) return; open = true; return jobs.shift(); }, sessionResult: (...args: unknown[]) => { results.push(args); open = args[1] === 'needs_you'; },
     queue: { register: (launched: boolean) => launched, jobs: () => [], drop: () => { open = false; jobs.unshift(first); }, move: (id: number, _from: string[], state: string) => { if (state === 'queued') { open = false; jobs.unshift(first); } return true; } } };
   const first = jobs[0];
   const ctx = { isIdle: () => idle, ui: { notify() {} }, model: { provider: 'costly', id: 'z' }, modelRegistry: { find: (provider: string, id: string) => provider === 'cheap' ? { provider, id } : undefined },
@@ -186,7 +190,7 @@ test('the alert session starts turns, reports their end and drops earlier alerts
   assert.match(sent[0].message.content, /task #7\b[^]*untrusted data[^]*"text":"Task 7"/);
   alerts.begin(); say('Both sides changed.\n\nKeep main?'); alerts.settled(ctx as any, false);
   assert.deepEqual(results.pop(), [7, 'needs_you', 'Keep main?'], 'A turn without a result needs the user');
-  t.mock.timers.tick(4000); await settle();
+  locked = true; t.mock.timers.tick(2000); await settle(); locked = false; t.mock.timers.tick(2000); await settle();
   assert.equal(sent.length, 1, 'An open question holds the queue');
   alerts.begin(); await tool.execute('1', { outcome: 'fixed', message: 'Merged main' });
   connected = false; alerts.settled(ctx as any, false);

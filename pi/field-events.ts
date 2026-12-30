@@ -626,8 +626,8 @@ export class FieldAutomation {
     const result = this.queue.transaction(() => {
       const before = this.queue.job(taskId);
       if (before && ACTIVE.includes(before.state)) return;
-      const released = this.releases(taskId), open = this.openNotices(task, (id) => released.get(id) !== true);
-      if (!open.some(({ id }) => ids.includes(id))) return;
+      const released = this.releases(taskId), open = this.openNotices(task, (id) => ids.includes(id) && released.get(id) !== true);
+      if (!open.length) return;
       // 'Send all' decided earlier: the user may have chosen the own agent, or taken the alert back, meanwhile.
       if (auto && (open.some(({ id }) => released.has(id)) || before && open.every(({ id }) => before.ids.includes(id)))) return;
       const held = auto && !this.queue.allowAuto(taskId);
@@ -653,9 +653,9 @@ export class FieldAutomation {
       const queued = jobs.filter(({ state }) => state === 'queued'), working = LocalStore.workingTasks(this.notes.database, queued.map(({ taskId }) => taskId));
       if (!working) return; // Unknown: the next poll asks again, rather than start beside a busy agent.
       for (const job of queued) {
-        const task = tasks.get(job.taskId), released = this.releases(job.taskId), open = task ? this.openNotices(task, (id) => released.get(id) !== true) : [];
+        const task = tasks.get(job.taskId), released = this.releases(job.taskId), open = task ? this.openNotices(task, (id) => job.ids.includes(id) && released.get(id) !== true) : [];
         // Only what was sent: a later alert of the task is a new decision. After a failed check nobody knows, so it waits.
-        if (!open.some(({ id }) => job.ids.includes(id))) { if (!task || !this.unreadable(task)) this.queue.drop(job.taskId); continue; }
+        if (!open.length) { if (!task || !this.unreadable(task)) this.queue.drop(job.taskId); continue; }
         if (working.has(job.taskId)) continue;
         const messages = open.map(({ message }) => message), { model, thinking } = this.queue.session();
         this.queue.take(job, open.map(({ id }) => id), alertMessages(open));
@@ -689,7 +689,8 @@ export class FieldAutomation {
     // At once with the check: the alert session may take the job or go on with it at any time.
     const count = this.queue.transaction(() => {
       if (this.queue.job(taskId)?.state === 'working') throw new Error('The alert session works on this task.');
-      this.queue.drop(taskId);
+      // Another alert may have been queued since these were shown.
+      if (this.queue.job(taskId)?.ids.some((id) => ids.includes(id))) this.queue.drop(taskId);
       const released = this.releases(taskId);
       return this.openNotices(task, (id) => ids.includes(id) && !released.has(id)).reduce((sum, { id }) => sum + Number(add.run(taskId, id).changes), 0);
     });
