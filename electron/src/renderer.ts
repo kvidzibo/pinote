@@ -7452,11 +7452,11 @@ function commandUses(tags: (string | null)[]) {
     for (const run of history.runs) if (tags.includes(run.tag) && !runs.has(run.command)) runs.set(run.command, run);
     return runs;
   });
-  return (name: string) => {
+  return (name: string, hint = '') => {
     const used = el('span', undefined, 'template-used never');
     void last.then(runs => {
       if (!used.isConnected) return;
-      used.parentElement!.title = '/' + name;
+      used.parentElement!.title = ('/' + name + ' ' + hint).trim();
       if (!runs) return;
       const run = runs.get(name);
       if (!run) {

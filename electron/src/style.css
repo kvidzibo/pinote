@@ -885,18 +885,23 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .cm-editor .cm-cursor { border-left-color: #cdd6f4; }
 .cm-editor .cm-placeholder { color: #a1a8b5; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete { color: #f3f5f8; background: #232832; border: 1px solid #718096; border-radius: 4px; box-shadow: 0 3px 9px #0006; }
-.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { min-width: min(160px, 90vw); font: inherit; }
-.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 8px; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { min-width: min(160px, 90vw); max-width: min(700px, calc(100vw - 32px)); font: inherit; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; align-items: center; padding: 4px 8px; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete li:hover { background: #374151; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete li[aria-selected] { color: #1c212a; background: #89b4fa; }
 /* Reserve the Tab hint even on unselected rows so moving the selection doesn't shift the times. */
-.cm-tooltip-autocomplete li[aria-selected]::after,
-.cm-tooltip-autocomplete li:has(.template-used)::after { content: 'Tab'; float: right; order: 1; margin-left: 1em; opacity: .8; }
-.cm-tooltip-autocomplete li:has(.template-used) { display: flex; align-items: center; }
-.cm-tooltip-autocomplete li:has(.template-used):not([aria-selected])::after { visibility: hidden; }
-.cm-tooltip-autocomplete .cm-completionLabel { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.cm-tooltip-autocomplete li::after { content: 'Tab'; order: 1; margin-left: auto; padding-left: 1em; opacity: .8; }
+.cm-tooltip-autocomplete li:not([aria-selected])::after { visibility: hidden; }
+.cm-tooltip-autocomplete .cm-completionLabel { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.cm-tooltip-autocomplete .cm-completionDetail { min-width: 0; max-width: 44ch; margin-left: 1ch; overflow: hidden; text-overflow: ellipsis; color: #b6bfce; font-size: 11px; font-style: normal; }
 .cm-tooltip-autocomplete .template-used { order: 2; min-width: calc(17px + 9ch); margin-left: 12px; }
-.cm-tooltip-autocomplete li[aria-selected] .template-used { color: inherit; }
+.cm-tooltip-autocomplete li[aria-selected] :is(.template-used, .cm-completionDetail) { color: inherit; }
+/* Too narrow for one line: the selected command's arguments get their own. */
+@media (max-width: 439px) {
+  .cm-tooltip-autocomplete li[aria-selected] { flex-wrap: wrap; }
+  .cm-tooltip-autocomplete li[aria-selected] .cm-completionDetail { order: 3; flex: 0 0 100%; max-width: none; margin: 2px 0 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+}
+.argument-hint { color: #a1a8b5; white-space: pre-wrap; }
 .edit-text .cm-editor { height: 100%; }
 .source-heading { font-size: 1.25em; font-weight: bold; }
 .source-strong { font-weight: bold; }

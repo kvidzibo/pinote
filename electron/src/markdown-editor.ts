@@ -1,5 +1,5 @@
-import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateField, Transaction, type Text } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
+import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction, type Text } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import { IMAGE_REF, imageElement, imageHashes } from './image-refs';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
 import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type Completion, type CompletionContext } from '@codemirror/autocomplete';
@@ -111,8 +111,46 @@ function sourceHeadingDeeper(view: EditorView): boolean {
   return true;
 }
 
-type PromptUsage = (name: string) => HTMLElement;
+type PromptUsage = (name: string, hint?: string) => HTMLElement;
 type PromptOption = Completion & { usage?: PromptUsage };
+
+// Arguments by command name, shared by the editors; unset until first needed.
+let hints: Map<string, string> | undefined, hintsLoading = false;
+const hintsLoaded = StateEffect.define<null>();
+async function loadPrompts() {
+  const prompts = await window.pinote.piPrompts().catch(() => []);
+  hints = new Map(prompts.map(({ name, hint }) => [name, hint]));
+  return prompts;
+}
+
+class ArgumentHint extends WidgetType {
+  constructor(readonly text: string) { super(); }
+  eq(other: ArgumentHint) { return other.text === this.text; }
+  toDOM() {
+    const hint = document.createElement('span'); hint.className = 'argument-hint'; hint.textContent = this.text;
+    hint.setAttribute('aria-hidden', 'true'); return hint;
+  }
+  ignoreEvent() { return false; }
+}
+
+// Shows a command's arguments after the caret until one is typed. Never part of the text.
+const argumentHint = ViewPlugin.fromClass(class {
+  hint: DecorationSet = Decoration.none;
+  constructor(view: EditorView) { this.update({ view }); }
+  update({ view }: { view: EditorView }) {
+    this.hint = Decoration.none;
+    const { state } = view, { main } = state.selection, line = state.doc.lineAt(main.head);
+    const command = /^\/([^\s/]+)([ \t]*)$/.exec(line.text);
+    if (!command || !main.empty || main.head !== line.to || state.readOnly || view.composing || !view.hasFocus
+        || completionStatus(state) || inFencedCode(state, line.to)) return;
+    if (!hints) {
+      if (!hintsLoading) { hintsLoading = true; void loadPrompts().then(() => view.dispatch({ effects: hintsLoaded.of(null) })); }
+      return;
+    }
+    const hint = hints.get(command[1]!);
+    if (hint) this.hint = Decoration.set(Decoration.widget({ widget: new ArgumentHint(command[2] ? hint : ' ' + hint), side: 1 }).range(line.to));
+  }
+}, { decorations: plugin => plugin.hint });
 
 // Pi command names start in column one. Never replace a suffix, path or argument.
 async function promptCompletions({ state, pos, view }: CompletionContext, loadUsage?: () => PromptUsage) {
@@ -120,14 +158,14 @@ async function promptCompletions({ state, pos, view }: CompletionContext, loadUs
   const line = state.doc.lineAt(pos);
   if (!/^\/[^\s/]*$/.test(state.sliceDoc(line.from, pos)) || (pos < line.to && !/\s/.test(line.text[pos - line.from]))
       || inFencedCode(state, line.to)) return null;
-  const [names, history] = await Promise.all([window.pinote.piPromptNames().catch(() => []), window.pinote.promptHistory().catch(() => [])]);
-  if (!view?.hasFocus || !names.length) return null;
+  const [prompts, history] = await Promise.all([loadPrompts(), window.pinote.promptHistory().catch(() => [])]);
+  if (!view?.hasFocus || !prompts.length) return null;
   // The list is independent of the prefix. Strict filtering closes it immediately
   // on a space or another slash, instead of waiting for another lookup.
   // Last used first, then the rest by name.
   const rank = new Map(history.map((name, index) => [name, index]));
   const usage = loadUsage?.();
-  const options: PromptOption[] = names.map(name => ({ usage, label: '/' + name, sortText: String(rank.get(name) ?? 999).padStart(3, '0') + name }));
+  const options: PromptOption[] = prompts.map(({ name, hint }) => ({ usage, label: '/' + name, detail: hint || undefined, sortText: String(rank.get(name) ?? 999).padStart(3, '0') + name }));
   return { from: line.from, options, validFor: () => true };
 }
 
@@ -310,8 +348,10 @@ export class MarkdownEditor {
       ...(composer ? [placeholder(label)] : []),
       autocompletion({
         override: [context => promptCompletions(context, loadUsage)], defaultKeymap: false, icons: false, filterStrict: true, interactionDelay: 0,
-        addToOptions: [{ position: 70, render: ({ label, usage }: PromptOption) => usage?.(label.slice(1)) ?? null }],
+        // After the arguments (80), so it is also read out after them.
+        addToOptions: [{ position: 90, render: ({ label, detail, usage }: PromptOption) => usage?.(label.slice(1), detail) ?? null }],
       }),
+      argumentHint,
       keymap.of([
         { key: 'ArrowDown', run: moveCompletionSelection(true) },
         { key: 'ArrowUp', run: moveCompletionSelection(false) },

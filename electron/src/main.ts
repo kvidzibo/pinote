@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
 import { piModels } from './pi-models.ts';
-import { piPromptNames } from './pi-prompts.ts';
+import { piPromptNames, piPrompts } from './pi-prompts.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { countRepeats, describeFailure } from '../../pi/failure-cause.ts';
 import { notesVersion } from '../../pi/notes-version.ts';
@@ -895,6 +895,7 @@ async function boot() {
     },
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
+    'pi-prompts': () => piPrompts(),
     'prompt-history': () => state.promptHistory ?? [],
     'remember-prompts': async (_event, names: unknown) => {
       if (!Array.isArray(names) || !names.every(name => typeof name === 'string')) throw new Error('Invalid command names');
