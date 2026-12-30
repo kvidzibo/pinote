@@ -6,7 +6,7 @@ import { limitStatus, modelName, usageSummary, usageVerdict } from '../src/usage
 const HOUR = 3_600_000, now = new Date(2026, 0, 6, 12).getTime();
 const limit = (used: number, likely: number | null, change: Partial<UsageLimit> = {}): UsageLimit => ({ used, start: now - 3 * HOUR, reset: now + 2 * HOUR, seen: now, full: false, stale: false, points: [[now, used]],
   forecast: likely === null ? null : { likely, low: used, high: likely, pace: 1, safe: 1, runsOut: likely > 100 ? now + HOUR : null }, ...change });
-const usage = (five: UsageLimit | null, seven: UsageLimit | null) => ({ now, five, seven, agents: [], week: null });
+const usage = (five: UsageLimit | null, seven: UsageLimit | null) => ({ now, five, seven, agents: [], recent: { minutes: 30, models: [] }, week: null });
 
 test('the most urgent limit gives the verdict, and a forecast below the limit never reads as 100%', () => {
   assert.deepEqual([limit(20, 50), limit(20, 92), limit(20, 130), limit(100, null, { full: true }), limit(20, null, { stale: true }), limit(1, null), null].map(limitStatus), ['ok', 'tight', 'out', 'full', 'stale', 'early', 'none']);

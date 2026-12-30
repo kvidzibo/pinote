@@ -1,5 +1,6 @@
 // What the Claude usage gauge and page say.
 import type { ClaudeUsage, UsageLimit } from '../../backend/src/claude-usage.ts';
+import type { LimitContent, LimitPart } from './protocol.ts';
 
 export type Status = 'ok' | 'early' | 'tight' | 'out' | 'full' | 'stale' | 'none';
 const MINUTE = 60_000;
@@ -36,18 +37,27 @@ export const outcome = (limit: UsageLimit, now: number): string => {
   }
 };
 
-/** Words of the 5h limit at the top of the window: what is used, then what follows. Marked parts leave narrower windows, 'wide' ones first. */
-export type StripPart = string | [text: string, hides: 'wide' | 'mid'];
-export function limitWords(limit: UsageLimit | null, now: number): [StripPart[], StripPart[]] {
+export const activeAgents = (usage: ClaudeUsage) => usage.agents.filter(agent => agent.state !== 'idle' || agent.share > 0);
+/** Words of the 5h limit at the top of the window: what is used, then what follows. Marked parts leave narrower windows, 'wide' ones first; 'extra' ones, from the last, when the words do not fit. */
+export type StripPart = string | [text: string, hides: 'wide' | 'mid' | 'extra'];
+export function limitWords(usage: ClaudeUsage, content: LimitContent): [StripPart[], StripPart[]] {
+  const has = (part: LimitPart) => content.show.includes(part), [left, right] = limitParts(usage.five, usage.now, has);
+  if (has('agents')) left.push([` · ${activeAgents(usage).length} active`, 'extra']);
+  // An external backend may predate the models.
+  if (has('models')) for (const model of usage.recent?.models.slice(0, content.models) ?? []) left.push([` · ${modelName(model.name!)} ${share(model.share)}`, 'extra']);
+  return [left, right];
+}
+function limitParts(limit: UsageLimit | null, now: number, has: (part: LimitPart) => boolean): [StripPart[], StripPart[]] {
   if (!limit) return [['5h: no current reading'], []];
   const { forecast } = limit, status = limitStatus(limit), used: StripPart[] = [`5h ${limit.stale ? 'at least ' : ''}${percent(limit.used)}`, [' used', 'wide']];
   // Never more than five hours away, so without the weekday.
-  const time = (at: number) => clock(at, at), left: StripPart = [', in ' + span(limit.reset - now), 'wide'], resets: StripPart[] = ['resets ' + time(limit.reset), left];
+  const time = (at: number) => clock(at, at), left: StripPart = [', in ' + span(limit.reset - now), 'wide'], end = has('forecast'), resets: StripPart[] = end ? ['resets ' + time(limit.reset), left] : [];
   if (status === 'full') return [['5h limit reached'], resets];
-  if (status === 'stale') return [used, [`read ${span(now - limit.seen)} ago`, [' · resets ' + time(limit.reset), 'mid']]];
-  if (!forecast) return [[...used, [' · too early to forecast', 'mid']], resets];
-  return [[...used, ' · ', ['pace ', 'mid'], `${Math.round(forecast.pace)}%/h`, [` · safe ${Math.round(forecast.safe)}%/h`, 'mid']],
-    forecast.runsOut !== null ? ['runs out ~' + time(forecast.runsOut), [' · resets ' + time(limit.reset), 'mid']] : [expected(forecast.likely) + ' at reset', [' ' + time(limit.reset), 'mid'], left]];
+  if (status === 'stale') return [used, [`read ${span(now - limit.seen)} ago`, ...(end ? [[' · resets ' + time(limit.reset), 'mid'] as StripPart] : [])]];
+  if (!forecast) return [[...used, ...(end ? [[' · too early to forecast', 'mid'] as StripPart] : [])], resets];
+  if (has('pace')) used.push(' · ', ['pace ', 'mid'], `${Math.round(forecast.pace)}%/h`);
+  if (has('safe')) used.push([` · safe ${Math.round(forecast.safe)}%/h`, 'mid']);
+  return [used, !end ? [] : forecast.runsOut !== null ? ['runs out ~' + time(forecast.runsOut), [' · resets ' + time(limit.reset), 'mid']] : [expected(forecast.likely) + ' at reset', [' ' + time(limit.reset), 'mid'], left]];
 }
 export function usageSummary(usage: ClaudeUsage | null): string {
   const parts = ([['5h', usage?.five], ['7d', usage?.seven]] as const).flatMap(([name, limit]) => {

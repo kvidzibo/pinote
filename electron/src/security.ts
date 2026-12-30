@@ -1,4 +1,4 @@
-import { LAUNCH_ITEMS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { validLimitMinutes, LAUNCH_ITEMS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -68,7 +68,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
-  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, claude_usage: {}, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
+  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, claude_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
@@ -312,7 +312,9 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     const limit = (v: unknown) => v === null || exact(v, ['used','reset','seen','start','full','stale','forecast','points']) && [v.used, v.reset, v.seen, v.start].every(number) && (v.reset as number) > (v.start as number) && (v.reset as number) - (v.start as number) <= 7 * 86_400_000 && typeof v.full === 'boolean' && typeof v.stale === 'boolean' &&
       (v.forecast === null || exact(v.forecast, ['likely','low','high','pace','safe','runsOut']) && Object.entries(v.forecast).every(([key, value]) => number(value) || key === 'runsOut' && value === null)) &&
       Array.isArray(v.points) && v.points.length > 0 && v.points.every(point => Array.isArray(point) && point.length === 2 && point.every(number));
-    return exact(result, ['now','five','seven','agents','week']) && number(result.now) && limit(result.five) && limit(result.seven) &&
+    // Backends before 0.110.0 have no `recent`.
+    return record(result) && exact(result, ['now','five','seven','agents','week', ...(Object.hasOwn(result, 'recent') ? ['recent'] : [])]) &&
+      (result.recent === undefined || exact(result.recent, ['minutes','models']) && number(result.recent.minutes) && Array.isArray(result.recent.models) && result.recent.models.every(share)) && number(result.now) && limit(result.five) && limit(result.seven) &&
       Array.isArray(result.agents) && result.agents.every(agent => exact(agent, ['task','title','state','model','context','share']) && (agent.task === null || id(agent.task)) && nullable(agent.title) &&
         ['working','needs_input','idle'].includes(String(agent.state)) && str(agent.model) && number(agent.context) && number(agent.share)) &&
       (result.week === null || exact(result.week, ['hits','windowsLeft','cached','models','tags','untagged','untracked','hours']) && count(result.week.hits) && (result.week.windowsLeft === null || number(result.week.windowsLeft)) &&

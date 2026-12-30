@@ -18,8 +18,8 @@ import { agentTime, sortArchive, sortTasks, type ArchiveSort, type TaskSort } fr
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
-import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
@@ -99,7 +99,7 @@ function placeComposer(): void {
   if (top) { checklist.before($('composer')); checklist.prepend(filterBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
   restoreScroll();
 }
-function applyWindowSettings({ pinPlace, limitStrip }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); usage.showStrip(limitStrip); }
+function applyWindowSettings({ pinPlace, limitStrip, limitContent }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); usage.showStrip(limitStrip, limitContent); }
 function restoreScroll(): void {
   ordinary.scrollTop = state.scroll?.ordinary ?? 0;
   pinned.scrollTop = state.scroll?.pinned ?? 0;
@@ -1844,7 +1844,20 @@ function configureWindow(modal: Pane): void {
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
   const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
   const strips = segmented<LimitStrip>('Claude 5h limit at the top of the window', 'limit-strip', [['always', 'Always'], ['red', 'When red'], ['never', 'Never']]);
-  for (const input of [...views.inputs, ...places.inputs, ...strips.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const parts = ([['pace', 'Pace'], ['safe', 'Safe pace'], ['forecast', 'Forecast and reset'], ['agents', 'Active agents'], ['models', 'Models']] as [LimitPart, string][]).map(([part, text]) => {
+    const input = settingCheckbox(), label = el('label', undefined, 'setting-toggle'); input.value = part; label.append(input, el('span', text)); return { input, label };
+  });
+  const partBox = el('div', undefined, 'watcher-events'); partBox.setAttribute('role', 'group'); partBox.setAttribute('aria-label', '5h limit shows'); partBox.append(...parts.map(part => part.label));
+  const partInputs = parts.map(part => part.input);
+  const amount = (text: string, [min, max]: readonly [number, number]) => {
+    const input = el('input'), label = el('label'); input.type = 'number'; input.step = '1'; input.min = String(min); input.max = String(max); input.required = true;
+    label.append(el('span', text), input); return { input, label };
+  };
+  const modelCount = amount('Models named', LIMIT_RANGES.models), minutes = amount('Minutes counted', LIMIT_RANGES.minutes), amounts = [modelCount.input, minutes.input];
+  const amountBox = el('div', undefined, 'window-fields'); amountBox.append(modelCount.label, minutes.label);
+  const content = (): LimitContent => ({ show: partInputs.filter(input => input.checked).map(input => input.value as LimitPart), models: Number(modelCount.input.value), minutes: Number(minutes.input.value) });
+  const contentValid = () => amounts.every(input => input.checkValidity());
+  for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch();
   for (const input of [...sorting.inputs, byTag]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const orderChanged = () => sorting.chosen() !== (state.taskSort ?? 'oldest') || byTag.checked !== (state.groupByTag === true);
@@ -1860,16 +1873,17 @@ function configureWindow(modal: Pane): void {
   };
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
-  const stripHint = el('p', 'Use, pace and forecast at the top of the window. Red: the limit is reached or runs out before its reset.', 'tag-hint');
+  const stripHint = el('p', 'The 5-hour limit at the top of the window. Red: the limit is reached or runs out before its reset.', 'tag-hint');
   stripHint.id = 'limit-strip-hint'; strips.box.setAttribute('aria-describedby', stripHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
-  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip);
+  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
   modal.panel.append(
     settingSection('Task list',
       settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
-      settingRow('Claude 5h limit', strips.box, stripHint)),
+      settingRow('Claude 5h limit', strips.box, stripHint),
+      settingRow('5h limit shows', partBox, amountBox, 'Pace, active agents and models count these last minutes, also on the Claude usage page. Models, then agents, are left out where they do not fit.')),
     settingSection('At startup', position.row, size.row),
     settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
@@ -1877,10 +1891,11 @@ function configureWindow(modal: Pane): void {
     const off = !settings || saving && !autosave() || readonly;
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
-    for (const input of [...views.inputs, ...places.inputs, ...strips.inputs]) input.disabled = off;
+    for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs, ...amounts]) input.disabled = off;
     for (const input of [...sorting.inputs, byTag]) input.disabled = readonly || saving && !autosave();
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
-      : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
+      : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.'
+      : !contentValid() ? `Not saved: the 5h limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.` : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = readonly || saving || !orderChanged() && (off || !!problem);
     modal.busy(saving);
@@ -1888,7 +1903,8 @@ function configureWindow(modal: Pane): void {
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
-    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; for (const input of strips.inputs) input.checked = input.value === settings.limitStrip; }
+    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; for (const input of strips.inputs) input.checked = input.value === settings.limitStrip;
+      for (const input of partInputs) input.checked = settings.limitContent.show.includes(input.value as LimitPart); modelCount.input.value = String(settings.limitContent.models); minutes.input.value = String(settings.limitContent.minutes); }
     update();
   };
   // After an autosave the inputs are kept: they hold what was saved, or newer edits.
@@ -1902,17 +1918,17 @@ function configureWindow(modal: Pane): void {
       if (orderChanged()) await saveOrder();
       // Window settings may have finished loading during the order save.
       if (!settings) { await load(); return; }
-      if (!windowChanged() || !position.valid() || !size.valid()) return;
+      if (!windowChanged() || !position.valid() || !size.valid() || !contentValid()) return;
       const startup: WindowStartup = {};
       const fixedPosition = position.value(), fixedSize = size.value();
       if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
       if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!, strips.chosen()!);
+      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!, strips.chosen()!, content());
       await load(quiet || autosave());
     } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
-  for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [...position.inputs, ...size.inputs, ...amounts]) input.addEventListener('input', () => { update(); modal.edited(); });
   modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillOrder(); fill(); } }));
   fillOrder(); void load();
 }
