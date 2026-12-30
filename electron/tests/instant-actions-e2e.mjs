@@ -72,12 +72,20 @@ try {
   await page.keyboard.type(' text');
   assert.equal(await lines(), 'Typed next\n\nNewer text', 'Typing goes on in the newer text');
 
-  // Overlapping failed adds return in the order they were submitted.
+  // Overlapping failed adds return in the order they were submitted, and only then turn assigning back on.
+  const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
   const clear = async () => { await page.keyboard.press('Control+A'); await page.keyboard.press('Delete'); };
-  await clear(); await page.keyboard.type('One'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
+  await clear(); await page.keyboard.type('One'); await assign.click(); await composer.click(); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
   await page.keyboard.type('Two'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held(2);
+  await app.evaluate(() => globalThis.__gate.held.shift()()); await page.getByText(/invalid: Injected failure/).waitFor();
+  assert.equal(await assign.getAttribute('aria-pressed'), 'false', 'Another task is not assigned in its place');
   await page.keyboard.type('Three'); await release();
   await until(async () => await lines() === 'One\n\nTwo\n\nThree', 'Failed adds return in order');
+  assert.equal(await assign.getAttribute('aria-pressed'), 'true'); await assign.click(); await composer.click();
+  // Indentation typed meanwhile counts as text.
+  await clear(); await page.keyboard.type('Failed'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
+  await page.keyboard.type('    '); await release();
+  await until(async () => await lines() === 'Failed\n\n    ', 'Leading spaces of the next task stay');
 
   // A text returning while an image is stored leaves the image in its place, and cancels the add waiting for it.
   await clear(); await page.keyboard.type('Before'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
@@ -135,6 +143,10 @@ try {
   await settled(second.id); assert.equal(await none.getAttribute('aria-busy'), null);
   await hold('tag'); await none.click(); await held(); await settled(second.id); assert.equal(get(second.id).tag, null);
   assert.ok(await row(second.id).evaluate(node => node.contains(document.activeElement)), 'Focus returns to the row');
+  await selectTaskAction(page, second.id, 'Change tag…');
+  await hold('tag'); await tags.locator('[data-tag="fresh"]').click(); await held();
+  await page.keyboard.press('Escape'); await composer.click(); await settled(second.id);
+  assert.ok(await composer.evaluate(node => node === document.activeElement), 'A dismissed menu leaves focus where it went');
 
   await selectTaskAction(page, second.id, 'Later or reminder…');
   const remind = page.locator('.reminder-footer .primary');

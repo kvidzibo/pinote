@@ -491,18 +491,20 @@ function setComposerDraft(text: string): void {
   fitWindow(); saveSoon();
 }
 /** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
-let pendingAdds: { text: string; failed?: boolean }[] = [];
+let pendingAdds: { text: string; assign: boolean; failed?: boolean }[] = [];
 let restoredDrafts = 0;
-function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(blankDraft(draft) ? [] : [draft])].join('\n\n'); }
+function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(untouchedDraft(draft) ? [] : [draft])].join('\n\n'); }
 const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds.map(add => add.text), state.draft) : state.draft;
+const untouchedDraft = (text: string) => !text || text === newComposerDraft();
 /** Nothing to add: no text, or only the `#` a new Markdown draft starts with. */
 function blankDraft(text: string): boolean { return !text.trim() || (state.composerStartAsMarkdown === true && /^#\s*$/.test(text)); }
 /** Once no add is under way, puts the texts that were not added back into the composer, in order and above anything typed since. */
 function restoreDrafts(): void {
   if (!pendingAdds.length || pendingAdds.some(add => !add.failed)) return;
   const text = pendingAdds.map(add => add.text).join('\n\n');
+  assignNext ||= pendingAdds.some(add => add.assign);
   pendingAdds = []; restoredDrafts++;
-  if (blankDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
+  if (untouchedDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
   composerEditor.prepend(`${text}\n\n`);
   state.draft = composerEditor.value; fitWindow(); saveSoon();
 }
@@ -523,7 +525,7 @@ async function addTask(start: boolean): Promise<void> {
   if (blankDraft(composerEditor.value) || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, assign = assignNext;
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
-  const pending: typeof pendingAdds[number] = { text };
+  const pending: typeof pendingAdds[number] = { text, assign };
   adding++; pendingAdds.push(pending); assignNext = false;
   setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
@@ -532,7 +534,7 @@ async function addTask(start: boolean): Promise<void> {
     try { result = await call('add', { text, tag, ...(assign && { assign: true }) }); }
     finally {
       if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
-      else { pending.failed = true; assignNext ||= assign; }
+      else pending.failed = true;
       restoreDrafts();
     }
     if (!result) return;
@@ -4941,8 +4943,9 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       setBusy([task.id], true);
       try {
         if (!await call('tag', { ...target(task), tag: name || null })) return;
-        // The row is already redrawn, so closing focused the composer.
-        menu.close(); restoreFocus?.(true); await refreshAfterWrite();
+        // The row is already redrawn, so closing focused the composer. A menu dismissed meanwhile leaves focus alone.
+        if (menu.panel.isConnected) { menu.close(); restoreFocus?.(true); }
+        await refreshAfterWrite();
       } finally { setBusy([task.id], false); restoreFocus?.(); }
     });
   };
