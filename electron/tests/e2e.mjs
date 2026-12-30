@@ -2887,11 +2887,14 @@ try {
       if (width===760) {
         // The lists and the template editor fill the height: only their hints are between them and the footer.
         const templates = page.locator('#settings-pane-templates');
-        const below = (pane,part) => pane.evaluate((n,part)=>n.querySelector('.settings-footer').getBoundingClientRect().top-n.querySelector(part).getBoundingClientRect().bottom,part);
-        assert.ok(await below(manage,'.tag-list')<50,'The tag list fills the height');
+        const fills = (pane,part,most) => pane.evaluate((n,{part,most})=>{
+          const below = n.querySelector('.settings-footer').getBoundingClientRect().top-n.querySelector(part).getBoundingClientRect().bottom;
+          return below>=0 && below<most;
+        },{part,most});
+        assert.ok(await fills(manage,'.tag-list',50),'The tag list fills the height');
         await page.locator('#settings-tab-templates').click(); await templates.getByRole('button',{name:'New template',exact:true}).click();
-        assert.ok(await below(templates,'.tag-list')<20,'The template list fills the height');
-        assert.ok(await below(templates,'.cm-editor')<80,'The template editor fills the height');
+        assert.ok(await fills(templates,'.tag-list',20),'The template list fills the height');
+        assert.ok(await fills(templates,'.cm-editor',80),'The template editor fills the height');
         await page.locator('#settings-tab-tags').click();
       }
       assert.equal(await list.evaluate(n=>{
