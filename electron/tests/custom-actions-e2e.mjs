@@ -1215,7 +1215,25 @@ try {
     await until(async()=>await launches()===1,'The other task starts');
     assert.ok((await readFile(kittyLog,'utf8')).includes(`"--cwd=${elsewhereProject}"`),'It starts in the folder of its own tag');
     for (const {id} of each) assert.deepEqual((await saved()).taskLaunch[id].options,{launchModel:'other/mini',launchThinking:'max'});
-    await openPicker(); await picker.locator('[data-tag="work"]').click();
+    // Linked tasks follow each other in the checked order: only the first starts.
+    await openPicker(); await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).check(); await shot('new-task-tags-linked');
+    await page.keyboard.press('Escape'); await page.getByRole('button',{name:'New-task tags, linked: work → misc',exact:true}).waitFor();
+    const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
+    await assign.click(); await draft.fill('Linked tasks'); await page.keyboard.press('Enter');
+    await page.locator('#notice').getByText(/^Not added: linked tasks wait for each other/).waitFor(); await assign.click();
+    await writeFile(kittyLog,''); await enter('Linked tasks');
+    const links = tasks().filter(note=>note.text==='Linked tasks').sort((a,b)=>a.id-b.id);
+    assert.deepEqual(links.map(note=>note.tag),['work','misc']);
+    await until(async()=>await launches()===1 && tasks().find(note=>note.id===links[0].id).state==='in_progress','The first linked task starts');
+    assert.equal(tasks().find(note=>note.id===links[1].id).state,'active');
+    assert.ok(call('snapshot',{view:'active'}).chains.some(chain=>JSON.stringify(chain.steps.map(step=>step.map(task=>task.id)))===JSON.stringify(links.map(note=>[note.id]))));
+    await shot('new-task-tags-chain');
+    // One click goes back to a single tag, in the picker or on the toolbar.
+    await openPicker(); await picker.getByRole('button',{name:'Keep only the first tag',exact:true}).click();
+    assert.deepEqual(await picker.getByRole('checkbox',{checked:true}).evaluateAll(nodes=>nodes.map(node=>node.value)),['work']);
+    await picker.getByRole('checkbox',{name:'misc',exact:true}).check();
+    assert.equal(await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).isChecked(),false,'A new selection starts unlinked');
+    await page.keyboard.press('Escape'); await several.click({button:'right'});
     await page.getByRole('button',{name:'New-task tag: work',exact:true}).waitFor();
   }
   // Closing while a task is being added still gives it the model of the next-task action.

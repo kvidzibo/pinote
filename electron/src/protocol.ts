@@ -44,8 +44,8 @@ export type Operations = {
   manager: { params: { action: ManagerAction }; result: ManagerStatus };
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
-  /** `tags` adds the text once per tag, all or none; `ids` has these tasks. */
-  add: { params: { text: string; assign?: boolean } & ({ tag: string | null } | { tags: string[] }); result: Mutation & { ids?: number[] } };
+  /** `tags` adds the text once per tag, all or none; `ids` has these tasks. `link` chains them in that order. */
+  add: { params: { text: string; assign?: boolean } & ({ tag: string | null } | { tags: string[]; link?: boolean }); result: Mutation & { ids?: number[] } };
   pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
   agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
@@ -478,6 +478,8 @@ export type UIState = LaunchSelection & {
   pins?: Record<string, string>;
   /** A list only while several tags are selected. */
   creationTag?: string | string[] | null;
+  /** The tasks added for several tags are linked in a chain. */
+  creationLinked?: boolean;
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;

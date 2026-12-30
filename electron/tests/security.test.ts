@@ -20,8 +20,8 @@ test('delegation accepts only human actions with the appropriate message and a c
   const target = { id: 1, revision: 'rev' }, add = { text: 'do this', tag: null };
   for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
   for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
-  assert.ok(validParams('add', { text: 'do this', tags: ['Work', 'Home'], assign: true }));
-  for (const params of [{}, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
+  assert.ok(validParams('add', { text: 'do this', tags: ['Work', 'Home'], assign: true, link: true }));
+  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.ok(!validParams('add', { text: 'do this', ...params }));
   assert.ok(mutating('agent_action'));
   const merged = Array.from({ length: 512 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`);
@@ -156,7 +156,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const later of [null, [], { 0: entry }, { '1e3': entry }, { 1: {} }, { 1: { ...entry, event: 1 } }, { 1: { ...entry, text: 'copy' } }])
     assert.ok(!validState({ ...initialState(), later }));
   assert.ok(validState({ ...initialState(), creationTag: null, collapsed: false }));
-  assert.ok(validState({ ...initialState(), creationTag: ['Work', 'Home'] }));
+  assert.ok(validState({ ...initialState(), creationTag: ['Work', 'Home'], creationLinked: true }) && !validState({ ...initialState(), creationLinked: 1 }));
   for (const creationTag of [[], [''], [null], Array(2), [['Work']]]) assert.ok(!validState({ ...initialState(), creationTag }));
   assert.ok(validState({ ...initialState(), creationFields: { Model: 'opus:high' } }));
   for (const creationFields of [null, [], { Model: 1 }, { Model: 'x'.repeat(1025) }]) assert.ok(!validState({ ...initialState(), creationFields }));

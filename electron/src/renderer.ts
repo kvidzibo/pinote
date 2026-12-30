@@ -52,8 +52,11 @@ const creationTags = (): string[] => [state.creationTag ?? []].flat();
 const newTaskTags = (): (string | null)[] => state.creationTag ? creationTags() : [null];
 function pickCreationTags(tags: string[]): void {
   state.creationTag = tags.length > 1 ? tags : tags[0] ?? null;
+  if (tags.length < 2) delete state.creationLinked;
   saveSoon(); renderToolbar();
 }
+/** Several tags go back to the first one, which then clears to No tag. */
+function clearCreationTags(): void { const tags = creationTags(); pickCreationTags(tags.length > 1 ? [tags[0]!] : []); }
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [], fieldRevision = 0;
 let rowFields = new Map<LayoutFieldId, FieldDefinition>();
@@ -585,6 +588,9 @@ async function addTask(start: boolean): Promise<void> {
   // The tags or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (blankDraft(composerEditor.value) || readonly || closing) return;
+  const linked = !!state.creationLinked;
+  // The queue manager would hand out every task at once.
+  if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
   const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext, action = nextAction, used = usedNextAction();
   const launch = used && presetOptions(used), launches = launch ? tags.map(() => launch) : [];
   if (launch) {
@@ -604,7 +610,7 @@ async function addTask(start: boolean): Promise<void> {
   let result: Operations['add']['result'] | null = null;
   const added: Task[] = [], failures: string[] = [];
   try {
-    try { result = await call('add', { text, ...(picked.length > 1 ? { tags: picked } : { tag: tags[0] }), ...(assign && { assign: true }) }); }
+    try { result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }), ...(assign && { assign: true }) }); }
     finally {
       if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
       else pending.failed = true;
@@ -613,19 +619,20 @@ async function addTask(start: boolean): Promise<void> {
     if (!result) return;
     saveSoon();
     rememberCommands('', text);
-    const ids = result.ids ?? [result.id!];
+    // Later linked tasks wait in the chain, neither shown nor started yet.
+    const ids = result.ids ?? [result.id!], current = linked ? ids.slice(0, 1) : ids;
     // Each task takes these as its own launch options once a read shows it, before it starts.
     if (launch) for (const id of ids) launchCopies.set(id, launch);
     // From what was sent: the list may not hold the tasks yet when a refresh was already under way.
     if (!tags.every(tag => found({ text, tag }))) closeFind(false);
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
-    scrollToId = ids.at(-1);
+    scrollToId = current.at(-1);
     await refreshAfterWrite();
     // Closing skips that refresh, and a failed one leaves the tasks' launch options waiting: read once more for them.
     if (launch && ids.some(id => launchCopies.has(id))) placeLaunchCopies((await call('snapshot', { view: 'active' }))?.notes);
-    for (const id of ids) showSaved(id);
-    if (start) for (const [i, id] of ids.entries()) {
+    for (const id of current) showSaved(id);
+    if (start) for (const [i, id] of current.entries()) {
       const task = active?.notes.find(task => task.id === id);
       // Never launch what another client changed meanwhile.
       if (!task || task.text.trim() !== text.trim() || task.tag !== tags[i]) failures.push(`Task ${id} was added but not started: it is missing or changed. Check it in the list.`);
@@ -819,7 +826,7 @@ function confirmAction(title: string, description: string | (string | Node)[], c
 const tagControl = button('tag', 'New-task tag', () => tagsMenu('creation'));
 tagControl.className = 'creation-tag';
 const tagLabel = el('span'); tagControl.append(tagLabel, el('span', '▾', 'tag-chevron'));
-tagControl.addEventListener('contextmenu', e => { e.preventDefault(); pickCreationTags([]); });
+tagControl.addEventListener('contextmenu', e => { e.preventDefault(); clearCreationTags(); });
 // An action, not a state: its label never changes.
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
@@ -1225,9 +1232,10 @@ function drawToolbar(): void {
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
   phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
-  const tags = creationTags(), several = tags.length > 1;
-  showTag(tagControl, tagLabel, several ? `${tags.length} tags` : tags[0] ?? null);
-  tagControl.title = several ? `New-task tags: ${tags.join(', ')}` : `New-task tag: ${tags[0] ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
+  const tags = creationTags(), several = tags.length > 1, linked = !!state.creationLinked;
+  showTag(tagControl, tagLabel, several ? `${tags.length} ${linked ? 'linked' : 'tags'}` : tags[0] ?? null);
+  const tagName = several ? `New-task tags${linked ? ', linked' : ''}: ${tags.join(linked ? ' → ' : ', ')}` : `New-task tag: ${tags[0] ?? 'No tag'}`;
+  tagControl.setAttribute('aria-label', tagName); tagControl.title = several ? `${tagName}\nRight-click or Escape: only ${tags[0]}` : tagName;
   const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
   if (hiddenTask && !readonly && !active?.notes.some(t => t.id === Number(hiddenTask) && !visible(t))) notice.hidden = true;
   const current = active?.notes.filter(task => !inLater(task) && !tucked(task)) ?? [], count = current.filter(listed).length, hidden = current.length - count;
@@ -5624,8 +5632,20 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   menu.panel.append(search, list);
   let picked = false;
   const pick = (tags: string[]) => { picked = true; pickCreationTags(tags); };
+  let showSeveral: (() => void) | undefined;
   if (mode === 'creation') {
-    menu.panel.append(el('p', 'Check several tags to add a task for each', 'tag-hint'));
+    const hint = el('p', 'Check several tags to add a task for each', 'tag-hint'), bar = controls(menu.panel); bar.classList.add('filter-footer');
+    const link = settingCheckbox(), order = el('span'), linkField = el('label', undefined, 'tag-link'), linkImage = el('img'); linkImage.src = linkIcon.src; linkImage.alt = '';
+    link.setAttribute('aria-label', 'Link the new tasks');
+    link.addEventListener('change', () => { state.creationLinked = link.checked; saveSoon(); renderToolbar(); });
+    const single = labelled(button('clear', 'Keep only the first tag', () => { search.focus(); pick(creationTags().slice(0, 1)); draw(); }), 'Single');
+    linkField.append(link, linkImage, order); bar.append(linkField, single); menu.panel.append(hint);
+    showSeveral = () => {
+      const tags = creationTags(), several = tags.length > 1;
+      bar.hidden = !several; hint.hidden = several; link.checked = !!state.creationLinked;
+      order.textContent = `Link: ${tags.join(' → ')}`; linkField.title = `${order.textContent}\nEach task waits for the one before it`;
+      single.title = `Keep only ${tags[0]}`;
+    };
     // The draft comes next once tags are picked.
     const close = menu.close; menu.close = () => { close(); if (picked) composer.focus(); };
   }
@@ -5652,6 +5672,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     const query = search.value.trim(), lower = query.toLocaleLowerCase();
     const key = JSON.stringify([query, active?.tags, active?.notes.map(t => [t.tag, t.state, inLater(t)]), state.filters, state.creationTag]);
     if (lastDraw === key) return; lastDraw = key;
+    showSeveral?.();
     const top = list.scrollTop;
     const focused = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, focusedTag = focused && tagOf(focused);
     list.replaceChildren();
@@ -7779,7 +7800,7 @@ document.addEventListener('keydown', e => {
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (finding) { closeFind(); return; }
   if (dismissNotice()) return;
-  if (state.creationTag) pickCreationTags([]);
+  if (state.creationTag) clearCreationTags();
 });
 // Row items: one switch for each optional row item, applied to every task state. Settings → Actions keeps the finer choices.
 type RowItem = 'task-id' | 'more-lines' | 'origin' | 'slash' | 'actions' | TaskActionId;

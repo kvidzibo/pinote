@@ -145,7 +145,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
 - **Escape** closes what is open: a page, menu, search or selection. With
-  nothing open it hides a notice, then clears the new-task tag. It never quits;
+  nothing open it hides a notice, then clears the new-task tag; of several
+  tags it first keeps one. It never quits;
   use **Menu → Quit Pinote** or close the window.
 - **Keyboard focus** stays in the row after an action changes the task: on
   **Complete** after Start, and on **Undo** after Complete.
@@ -924,8 +925,14 @@ Electron only.
   beside each one, up to 32. Every checked tag gets its own separate task, with the same
   text, launch options and agent assignment. With **Enter adds and starts in
   Kitty** on, they start one after another. The toolbar shows how many tags are
-  checked; hover over it for their names. Clicking a tag instead of its box
-  picks only that one. An external backend needs 0.114.0+.
+  checked; hover over it for their names. An external backend needs 0.114.0+.
+  - **Link** puts the new tasks in a [chain](#task-chains) in the order you
+    checked the tags. Only the first is shown and can start; the others
+    wait for the one before. Linked tasks cannot be assigned to agents as they
+    are added.
+  - **Single** goes back to the first checked tag, as does right-clicking the
+    new-task tag in the toolbar. Clicking a tag instead of its box picks only
+    that one.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   project folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be

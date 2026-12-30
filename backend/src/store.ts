@@ -130,11 +130,14 @@ export class Store {
     return id;
   }
   add(text:string, options:{tag?:string|null;assign?:boolean}={}):Id { return this.addEach(text,[options.tag??null],options)[0]; }
-  /** Adds the text once per tag: all of them, or none. */
-  addEach(text:string, tags:(string|null)[], options:{assign?:boolean}={}):Id[] {
+  /** Adds the text once per tag: all of them, or none. `link` chains them in that order. */
+  addEach(text:string, tags:(string|null)[], options:{assign?:boolean;link?:boolean}={}):Id[] {
     text=validate_text(text); const names=tags.map(tag=>validate_tag(tag));
-    return this.transaction(()=>[...new Set(names.map(name=>this.registerTag(name)))]
-      .map(tag=>this.insert(text,'active','add',timestamp(),tag,'{}',options)));
+    return this.transaction(()=>{
+      const ids=[...new Set(names.map(name=>this.registerTag(name)))].map(tag=>this.insert(text,'active','add',timestamp(),tag,'{}',options));
+      if(options.link) this.planChain(ids.map(id=>[id]))();
+      return ids;
+    });
   }
   addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string;after?:Id[]}={}):Note {
     text=validate_text(text);
