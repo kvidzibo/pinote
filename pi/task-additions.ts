@@ -1,34 +1,63 @@
 import { launchDescription } from './extension/task-images.ts';
 import type { TaskAdditions } from './footer-config.ts';
 
-const matches = (description: string, endings: string[]) => {
+const matching = (description: string, rules: TaskAdditions[]) => {
   const title = description.split('\n', 1)[0].trimEnd();
-  return endings.some(ending => title.endsWith(ending));
+  return rules.filter(({ endings }) => endings.some(ending => title.endsWith(ending)));
 };
-/** The task's text with the configured additions, when its title has a configured ending. Text already there is not repeated.
+const texts = (rules: TaskAdditions[], key: 'prepend' | 'append') => [...new Set(rules.map(rule => rule[key]).filter(Boolean))];
+const longest = (found: string[]) => found.sort((a, b) => b.length - a.length)[0];
+/** The heading marker, which of `prepends` already start the title, and the text after both. */
+function splitTitle(body: string, prepends: string[]) {
+  const marker = /^ {0,3}#{1,6}[ \t]+/.exec(body)?.[0] ?? '', rest = body.slice(marker.length), all = prepends.join(' ');
+  if (body.startsWith(all) || rest.startsWith(all)) return { marker, found: prepends, rest };
+  const strip = (text: string) => {
+    const found: string[] = [];
+    for (let next; (next = longest(prepends.filter(prepend => !found.includes(prepend) && text.startsWith(`${prepend} `))));) {
+      found.push(next); text = text.slice(next.length + 1);
+    }
+    return { found, rest: text };
+  };
+  // A prepended text can itself start with a heading marker.
+  const whole = strip(body);
+  return whole.found.length ? { marker: '', ...whole } : { marker, ...strip(rest) };
+}
+const hasBlock = (body: string, block: string) => `\n${body}\n`.includes(`\n${block}\n`);
+/** The task's text with the additions of every rule whose ending its title has, in rule order. Text already there is not repeated.
  * A possible last-line command (starting with `commandPrefix`) and previews appended by the CLI stay last. */
-export function addToTask(text: string, { endings, prepend, append }: TaskAdditions, commandPrefix?: string): string {
-  if (!prepend && !append) return text;
-  const description = launchDescription(text);
-  if (!matches(description, endings)) return text;
+export function addToTask(text: string, rules: TaskAdditions[], commandPrefix?: string): string {
+  const description = launchDescription(text), matched = matching(description, rules), prepends = texts(matched, 'prepend');
   let body = description;
-  if (prepend) {
+  if (prepends.length) {
     // On the title line, so that the task keeps its title.
-    const marker = /^ {0,3}#{1,6}[ \t]+/.exec(body)?.[0] ?? '', rest = body.slice(marker.length);
-    if (!body.startsWith(prepend) && !rest.startsWith(prepend)) body = `${marker}${prepend} ${rest}`;
+    const { marker, found, rest } = splitTitle(body, prepends);
+    if (found.length < prepends.length) body = `${marker}${prepends.join(' ')} ${rest}`;
   }
-  if (append && !`\n${body}\n`.includes(`\n${append}\n`)) {
+  for (const append of texts(matched, 'append')) if (!hasBlock(body, append)) {
     const last = body.lastIndexOf('\n');
     body = commandPrefix && last >= 0 && body.startsWith(commandPrefix, last + 1)
       ? `${body.slice(0, last).trimEnd()}\n\n${append}${body.slice(last)}` : `${body.trimEnd()}\n\n${append}`;
   }
-  return body + text.slice(description.length);
+  return body === description ? text : body + text.slice(description.length);
+}
+/** The additions that `text` still lacks. */
+export function missingAdditions(text: string, rules: TaskAdditions[]): string[] {
+  const body = launchDescription(text), matched = matching(body, rules), prepends = texts(matched, 'prepend');
+  const { found } = splitTitle(body, prepends);
+  return [...prepends.filter(prepend => !found.includes(prepend)), ...texts(matched, 'append').filter(append => !hasBlock(body, append))];
 }
 
-/** The description without the text addToTask appended, so a restarted task still starts the same way. */
-export function withoutAppended(description: string, { endings, append }: TaskAdditions, commandPrefix?: string): string {
-  if (!append || !matches(description, endings)) return description;
-  const added = `\n\n${append}`, last = description.lastIndexOf('\n');
-  if (description.endsWith(added)) return description.slice(0, -added.length);
-  return commandPrefix && description.startsWith(commandPrefix, last + 1) && description.slice(0, last).endsWith(added) ? description.slice(0, last - added.length) + description.slice(last) : description;
+/** The description without the texts addToTask appended, so a restarted task still starts the same way. */
+export function withoutAppended(description: string, rules: TaskAdditions[], commandPrefix?: string): string {
+  const appends = texts(matching(description, rules), 'append');
+  const last = description.lastIndexOf('\n'), command = commandPrefix && last >= 0 && description.startsWith(commandPrefix, last + 1) ? description.slice(last) : '';
+  const strip = (body: string) => {
+    let left = appends;
+    for (let next; (next = longest(left.filter(append => body.endsWith(`\n\n${append}`))));) {
+      const append = next; body = body.slice(0, -append.length - 2); left = left.filter(other => other !== append);
+    }
+    return body;
+  };
+  const whole = strip(description);
+  return whole !== description || !command ? whole : strip(description.slice(0, last)) + command;
 }

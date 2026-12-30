@@ -48,11 +48,15 @@ function parseEndings(value: unknown, key: string): string[] {
   }
   return [...endings];
 }
-/** Text saved into a task whose title has one of the endings, before Pi gives it to the agent. */
+/** One rule: text saved into a task whose title has one of the endings, before Pi gives it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };
-export function parseTaskAdditions(root: Record<string, unknown>): TaskAdditions {
-  const value = Object.hasOwn(root, "taskAdditions") ? root.taskAdditions : {};
-  if (!object(value)) throw new Error("taskAdditions in pi-note.json must be an object.");
+/** `taskAdditions` is one rule or a list of them; every matching rule applies, in order. */
+export function parseTaskAdditions(root: Record<string, unknown>): TaskAdditions[] {
+  const value = Object.hasOwn(root, "taskAdditions") ? root.taskAdditions : [], rules = Array.isArray(value) ? value : [value];
+  if (rules.length > 100 || !rules.every(object)) throw new Error("taskAdditions in pi-note.json must be an object or an array of up to 100 objects.");
+  return rules.map((rule) => parseTaskAddition(rule, root));
+}
+function parseTaskAddition(value: Record<string, unknown>, root: Record<string, unknown>): TaskAdditions {
   const { endings = "?", prepend = "", append = "" } = value;
   for (const text of [prepend, append])
     if (typeof text !== "string" || [...text].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(text))
@@ -285,9 +289,11 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
   const priority = Object.hasOwn(settings, "startPriority") ? { startPriority: parseStartPriority(settings) } : {};
   const watcherPrompt = Object.hasOwn(settings, "watcherPrompt") ? parseWatcherPrompt(settings) : undefined;
-  const additions = Object.hasOwn(settings, "taskAdditions") ? { taskAdditions: parseTaskAdditions(settings) } : {};
+  const rules = Object.hasOwn(settings, "taskAdditions") ? parseTaskAdditions(settings) : undefined;
   return replaceConfigDocument(expectedRaw, (root) => {
-    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority, ...additions };
+    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority };
+    // One rule stays an object, which pi-note before 0.140.0 needs.
+    if (rules && !rules.length) delete next.taskAdditions; else if (rules) next.taskAdditions = rules.length === 1 ? rules[0] : rules;
     if (watcherPrompt === WATCHER_PROMPT) delete next.watcherPrompt; else if (watcherPrompt !== undefined) next.watcherPrompt = watcherPrompt;
     return next;
   });

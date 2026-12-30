@@ -12,11 +12,11 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseTaskAdditions, readConfigDocument, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseStartPriority, parseTaskAdditions, readConfigDocument, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
-import { addToTask } from './task-additions.ts';
+import { addToTask, missingAdditions } from './task-additions.ts';
 import { describeFailure } from './failure-cause.ts';
 import { launchDescription, taskImages } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
@@ -43,6 +43,8 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   dispatchedId: TaskId.optional(),
   worker: z.object({ launch: z.string().uuid(), session: z.string(), reviewFeedbackHash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
   launchCommandHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  // The task this session started with the Start command picker.
+  startCommandId: TaskId.optional(),
   selectedId: z.number().int().positive().safe().nullable().optional(), screen: z.enum(['tasks', 'settings', 'field']).optional(),
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
@@ -151,6 +153,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   state = { ...state, selectedId: task?.id ?? null };
   if (!task?.agent_status || state.dispatchedId !== task.id) { delete state.dispatchedId; delete state.worker; }
   if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
+  if (state.startCommandId !== task?.id) delete state.startCommandId;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
   const fieldStatuses = task ? automation?.statuses(task) ?? [] : [];
@@ -557,20 +560,24 @@ function logAddition(line: string) {
   try { mkdirSync(directory, { recursive: true, mode: 0o700 }); appendFileSync(join(directory, 'pi.log'), `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); }
   catch { /* Logging must not hide the task. */ }
 }
-/** The selected task, first saving the additions its title calls for. If they cannot be saved, the agent still gets them. */
+/** Whether the text's last line is a slash command that Start priority puts above autostart. An absolute path is not a command. */
+function commandFirst(text: string, value: Record<string, unknown>, prefix: string | undefined): boolean {
+  const description = launchDescription(text), line = description.slice(description.lastIndexOf('\n') + 1);
+  if (!prefix || !line.startsWith(prefix) || !/^[^\s/]+(\s|$)/.test(line.slice(prefix.length))) return false;
+  let priority;
+  try { priority = parseStartPriority(value); } catch { priority = parseStartPriority({}); }
+  return priority.indexOf('last-line-command') < priority.indexOf('autostart');
+}
+/** The selected task, first saving the additions its title calls for, unless a command starts it. If they cannot be saved, the agent still gets them. */
 async function selectedWithAdditions(state: State, signal: AbortSignal): Promise<Task | null> {
   const { value } = readConfigDocument(), additions = parseTaskAdditions(value);
   // Not parseAutostart: invalid autostart settings must not hide the task.
   const { commandOnStart, commandPrefix = '/' } = value;
-  let lastLine = commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined;
-  const add = (text: string, parts = additions) => addToTask(text, parts, lastLine);
+  const lastLine = commandOnStart === true && typeof commandPrefix === 'string' ? commandPrefix : undefined;
+  const add = (text: string) => commandFirst(text, value, lastLine) ? text : addToTask(text, additions, lastLine);
   let task = await selected(state, signal);
-  if (task && state.launchCommandHash === launchCommandHash(task)) {
-    // The command this session ran stays last, whatever the settings now. Additions would change a task that is only the command.
-    const description = launchDescription(task.text), last = description.lastIndexOf('\n');
-    if (last < 0) return task;
-    lastLine = description.slice(last + 1);
-  }
+  // A command started this session, whatever the settings now.
+  if (task && (state.startCommandId === task.id || state.launchCommandHash === launchCommandHash(task))) return task;
   // Twice: an edit made meanwhile is kept and gets the additions too.
   for (let attempt = 1; task && attempt <= 2; attempt++) {
     const text = add(task.text);
@@ -586,7 +593,7 @@ async function selectedWithAdditions(state: State, signal: AbortSignal): Promise
   }
   if (!task) return null;
   const { text } = task;
-  const missing = [{ ...additions, append: '' }, { ...additions, prepend: '' }].filter(part => add(text, part) !== text).map(part => part.prepend || part.append);
+  const missing = commandFirst(text, value, lastLine) ? [] : missingAdditions(text, additions);
   if (!missing.length) return task;
   // First, as truncation cuts the end and the saved task lacks them.
   return { ...task, text: [...missing, text].join('\n\n') };
@@ -711,6 +718,7 @@ return {
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
     if (!selectable(target, state.launch) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
     if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
+    if (state.launch && value === 'start-command') next.startCommandId = id;
     const dispatch = state.launch?.dispatch;
     const launchId = state.launch?.launch_id;
     if (dispatch && (!launchId || !caller.piSessionId)) staleAction();

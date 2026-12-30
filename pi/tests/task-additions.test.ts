@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { addToTask, withoutAppended } from '../task-additions.ts';
+import { addToTask, missingAdditions, withoutAppended } from '../task-additions.ts';
 import { parseTaskAdditions } from '../footer-config.ts';
 import { contextTexts, launchFixture } from './kitty-session.ts';
 
 test('Additions keep the title, a last-line command and previews in place, and are not repeated', () => {
-  const both = { endings: ['?', '!!'], prepend: 'READ ONLY:', append: '- Do not edit' };
+  const both = [{ endings: ['?', '!!'], prepend: 'READ ONLY:', append: '- Do not edit' }];
   const preview = `\n\n![a](pinote:sha256-${'a'.repeat(64)} "pinote:preview")`;
   for (const [text, expected] of [
     ['Why?', 'READ ONLY: Why?\n\n- Do not edit'],
@@ -20,8 +20,29 @@ test('Additions keep the title, a last-line command and previews in place, and a
     assert.equal(addToTask(text, both, '/'), expected);
     assert.equal(addToTask(expected, both, '/'), expected);
   }
-  const heading = { endings: ['?'], prepend: '# READ ONLY', append: '' };
+  const heading = [{ endings: ['?'], prepend: '# READ ONLY', append: '' }];
   assert.equal(addToTask('# READ ONLY Why?', heading), addToTask('Why?', heading));
+});
+
+test('Every matching rule applies in order, once', () => {
+  const rule = (endings: string[], prepend: string, append: string) => ({ endings, prepend, append });
+  const rules = [rule(['?'], 'READ', 'A'), rule(['!!'], 'URGENT', 'Fix'), rule(['?', '(research)'], 'READ ONLY', 'B\n\nA'), rule(['why?'], 'READ', 'C')];
+  for (const [text, expected] of [
+    ['So why?', 'READ READ ONLY So why?\n\nA\n\nB\n\nA\n\nC'],
+    ['# What?\n/review', '# READ READ ONLY What?\n\nA\n\nB\n\nA\n/review'],
+    ['READ ONLY What?', 'READ READ ONLY What?\n\nA\n\nB\n\nA'],
+    ['Now!!', 'URGENT Now!!\n\nFix'],
+    ['Plan', 'Plan'],
+  ]) {
+    assert.equal(addToTask(text, rules, '/'), expected);
+    assert.equal(addToTask(expected, rules, '/'), expected);
+    assert.deepEqual(missingAdditions(expected, rules), []);
+  }
+  assert.equal(withoutAppended(addToTask('So why?\n/review', rules, '/'), rules, '/'), 'READ READ ONLY So why?\n/review');
+  assert.deepEqual(missingAdditions('READ What?\n\nA', rules), ['READ ONLY', 'B\n\nA']);
+  assert.deepEqual(parseTaskAdditions({ taskAdditions: rules }), rules);
+  assert.deepEqual([parseTaskAdditions({}), parseTaskAdditions({ taskAdditions: rules[1] })], [[], [rules[1]]]);
+  assert.throws(() => parseTaskAdditions({ taskAdditions: [rules[0], 'x'] }), /object or an array/);
 });
 
 test('Pi saves additions in the task before the agent gets it, and a restart still autostarts', async (t) => {
@@ -40,7 +61,7 @@ test('Pi saves additions in the task before the agent gets it, and a restart sti
 });
 
 test('Additions neither are nor hide a command, and similar user text is kept', async (t) => {
-  const additions = { endings: ['?'], prepend: '', append: 'Notes' };
+  const additions = [{ endings: ['?'], prepend: '', append: 'Notes' }];
   assert.equal(withoutAppended('Why?\n\nNotes\n/review x', additions, '/'), 'Why?\n/review x');
   assert.equal(withoutAppended('Why?\n\nNotes\nDetails', additions, '/'), 'Why?\n\nNotes\nDetails');
   assert.equal(withoutAppended('Plan\nWhy?\n\nNotes', additions), 'Plan\nWhy?\n\nNotes');
@@ -54,7 +75,29 @@ test('Additions neither are nor hide a command, and similar user text is kept', 
   const ran = await open(request('Why?\n/review now'));
   configure({ taskAdditions: { append: 'READ ONLY' } });
   await ran.handlers.get('before_agent_start')!({ systemPromptOptions: {} }, ran.ctx);
-  assert.deepEqual(contextTexts(ran), ['Why?', 'Why?\n\nREAD ONLY']);
+  assert.deepEqual(contextTexts(ran).at(-1), 'Why?');
+});
+
+test('A command that starts the task keeps the additions out, following Start priority', async (t) => {
+  const { open, request, configure, cli } = launchFixture(t);
+  const text = (id: number) => cli('agent', 'get', String(id)).text;
+  const settings = { commandOnStart: true, autostartPrompt: 'Go', autostart: 'title-ends-with', taskAdditions: [{ endings: ['?', '!'], append: 'READ ONLY' }] };
+  const prompt = (client: Awaited<ReturnType<typeof open>>) => client.handlers.get('before_agent_start')!({ systemPromptOptions: {} }, client.ctx);
+  const cases: [string[], string, string | undefined, string, string][] = [
+    [['last-line-command', 'autostart', 'start-command'], 'Why?\n/review x', undefined, '/review x', 'Why?\n/review x'],
+    [['autostart', 'last-line-command', 'start-command'], 'Why?\n/review x', undefined, 'Go', 'Why?\n\nREAD ONLY\n/review x'],
+    [['last-line-command', 'autostart', 'start-command'], 'Why?', 'audit', 'Go', 'Why?\n\nREAD ONLY'],
+    [['last-line-command', 'autostart', 'start-command'], 'Now!', 'audit', '/audit', 'Now!'],
+    [['start-command', 'last-line-command', 'autostart'], 'Why?', 'audit', '/audit', 'Why?'],
+    [['last-line-command', 'autostart', 'start-command'], 'Why?\n/etc/hosts', undefined, 'Go', 'Why?\n\nREAD ONLY\n/etc/hosts'],
+  ];
+  for (const [startPriority, task, startCommand, sent, saved] of cases) {
+    configure({ ...settings, startPriority });
+    const launch = request(task, startCommand), client = await open(launch);
+    assert.equal(client.sent[0]?.split(' after ')[0], sent, task);
+    await prompt(client); await prompt(client);
+    assert.equal(text(launch.task_id), saved, `${task} ${startPriority}`);
+  }
 });
 
 test('Text that cannot be saved still reaches the agent, and invalid autostart settings do not hide the task', async (t) => {

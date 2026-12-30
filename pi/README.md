@@ -277,18 +277,26 @@ disable autostart. A handoff that omits `prompt` only selects the task.
 ### Text added to tasks
 
 `taskAdditions` in `pi-note.json` (Electron: **Settings → Pi → Agent tasks**)
-adds text to tasks whose title ends with any of the `endings` (default `"?"`):
+is a list of rules. Each adds text to tasks whose title ends with any of its
+`endings` (default `"?"`):
 
 ```json
-{ "taskAdditions": { "endings": ["?"], "prepend": "", "append": "- READ ONLY" } }
+{ "taskAdditions": [
+  { "endings": ["?"], "prepend": "READ ONLY" },
+  { "endings": ["?", "(research)"], "append": "Report findings only." }
+] }
 ```
 
-Pi adds it just before giving the selected task to the agent, and saves it in the
+Every matching rule applies, in order; several can share an ending. A list needs
+pi-note 0.140.0+; a single rule can be an object instead, which 0.139.0 also reads.
+
+Pi adds the text just before giving the selected task to the agent, and saves it in the
 task. Text already there is not repeated; if you remove it, the next prompt adds
 it again. `prepend` is one line, placed at the start of the title after a heading
-marker. `append` goes at the end, before a last-line command (when enabled) and
-CLI-appended previews. A task that is only a last-line command gets no additions
-in the session that runs it. Neither `prepend` nor the last line of `append` can start with `commandPrefix`.
+marker. `append` goes at the end, before CLI-appended previews. A task started by a slash
+command gets no additions: a last-line command (when enabled) that `startPriority`
+puts above autostart, or a Start command that ran. If autostart wins over the
+last-line command, the text goes before that line. Neither `prepend` nor the last line of `append` can start with `commandPrefix`.
 Autostart ignores appended text while the title still matches.
 If the text cannot be saved (backends before 0.106.0 cannot save it), only the agent
 gets it, above the task text. Results are logged to `~/.local/state/pinote/pi.log`, without task text.
