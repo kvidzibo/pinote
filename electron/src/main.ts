@@ -617,9 +617,8 @@ async function boot() {
     if (!model) throw new Error('Choose a model for the alert session first.');
     const queue = host.alertQueue;
     queue.use({ model, thinking });
-    const closed = queue.session().state === 'closed';
     // Before queueing, or the new alert would go back to the user with those of the closed session.
-    if (closed) queue.starting();
+    const closed = queue.starting();
     const result = host.sendToSession(id, ids, auto);
     log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
     if (!closed) return;
@@ -1066,8 +1065,7 @@ async function boot() {
         if (!(focused.result as { found: boolean }).found) throw new Error('The alert session’s Kitty tab was not found.');
         return;
       }
-      host.alertQueue.starting();
-      await startAlertSession(host, file && existsSync(file) ? file : undefined);
+      if (host.alertQueue.starting()) await startAlertSession(host, file && existsSync(file) ? file : undefined);
     }),
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {

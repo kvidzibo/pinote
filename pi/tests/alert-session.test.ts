@@ -141,19 +141,23 @@ test('send all stops after three tries, and alerts of a closed session wait for 
   sql('UPDATE fw_alert_session SET pid=' + process.ppid + ',identity=NULL');
   assert.equal(queue.register(true, undefined, false), false);
   assert.equal(alert(b)!.session?.state, 'working');
+  assert.equal(queue.starting(), false, 'Nor does the desktop open a second one');
+  sql('UPDATE fw_alert_session SET pid=NULL'); queue.register(true, '/alerts', true);
+  assert.equal(queue.register(false, '/other', false, true), false, 'Another conversation resumed in its tab');
+  assert.equal(queue.session().state, 'closed');
 });
 
 test('the alert session starts turns, reports their end and drops earlier alerts from its context', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   process.env.PINOTE_ALERT_SESSION = '1';
   const sent: any[] = [], models: string[] = [], results: unknown[] = [], entries: any[] = [], jobs = [{ taskId: 7, messages: ['PR #1 x/y: PR has merge conflicts'], model: 'cheap/a/b', thinking: 'low' }, { taskId: 8, messages: ['Failed'], model: 'none/x' }];
-  let tool: any, idle = true, open = false, connected = true, reading = () => {};
+  let tool: any, idle = true, busy = false, open = false, connected = true, reading = () => {};
   const alerts = alertSession({ registerTool: (definition: any) => { tool = definition; }, sendMessage: (message: any, options: any) => sent.push({ message, options }),
     setModel: async (model: any) => { models.push(model.id); return true; }, setThinkingLevel: (level: string) => models.push(level) } as any);
   assert.equal(process.env.PINOTE_ALERT_SESSION, undefined, 'A Pi started from here is not another alert session');
   const session = { tool: async (_name: string, { task_id }: any) => { reading(); return { text: 'Task ' + task_id, tag: 'work', agent_notes: { PRs: 'x' } }; },
     get automation() { return connected ? automation : undefined; } };
-  const automation = { nextForSession: () => { if (open || !jobs.length) return; open = true; return jobs.shift(); }, sessionResult: (...args: unknown[]) => { results.push(args); open = args[1] === 'needs_you'; },
+  const automation = { ownAgentBusy: () => busy, nextForSession: () => { if (open || !jobs.length) return; open = true; return jobs.shift(); }, sessionResult: (...args: unknown[]) => { results.push(args); open = args[1] === 'needs_you'; },
     queue: { register: (launched: boolean) => launched, jobs: () => [], move: (id: number, _from: string[], state: string) => { if (state === 'queued') { open = false; jobs.unshift(first); } return true; } } };
   const first = jobs[0];
   const ctx = { isIdle: () => idle, ui: { notify() {} }, model: { provider: 'costly', id: 'z' }, modelRegistry: { find: (provider: string, id: string) => provider === 'cheap' ? { provider, id } : undefined },
@@ -163,7 +167,9 @@ test('the alert session starts turns, reports their end and drops earlier alerts
   reading = () => { idle = false; alerts.begin(); alerts.settled(ctx as any, true); }; // The user's own turn, begun and stopped while the alert was prepared.
   alerts.start(ctx as any, session as any, false); await settle();
   assert.deepEqual([sent.length, results.length], [0, 0], 'The alert waits for the end of that turn');
-  reading = () => {}; idle = true; models.length = 0; t.mock.timers.tick(2000); await settle();
+  reading = () => { busy = true; }; idle = true; t.mock.timers.tick(2000); await settle();
+  assert.equal(sent.length, 0, 'So it does for the task’s own agent');
+  reading = () => {}; busy = false; models.length = 0; t.mock.timers.tick(2000); await settle();
   assert.deepEqual(models, ['a/b', 'low'], 'The chosen model runs, not Pi’s own');
   assert.equal(sent.length, 1); assert.equal(sent[0].options.triggerTurn, true);
   assert.match(sent[0].message.content, /task #7\b[^]*untrusted data[^]*"text":"Task 7"/);

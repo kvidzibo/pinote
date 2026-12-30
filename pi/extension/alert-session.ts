@@ -73,8 +73,8 @@ export function alertSession(pi: ExtensionAPI) {
       let prompt = WATCHER_PROMPT;
       try { prompt = parseWatcherPrompt(readConfigDocument().value); } catch { /* The default applies. */ }
       if (session !== owner) return; // Restarted meanwhile, which gave the alert back.
-      // The user began a turn of their own meanwhile: the alert waits for its end.
-      if (!ctx.isIdle()) { automation.queue.move(taken, ['working'], 'queued'); sending = false; return; }
+      // The user, or the task's own agent, began a turn meanwhile: the alert waits for its end.
+      if (!ctx.isIdle() || automation.ownAgentBusy(taken)) { automation.queue.move(taken, ['working'], 'queued'); sending = false; return; }
       task = taken; told = undefined;
       pi.sendMessage({ customType: ALERT, display: true, content: `Pinote handed you a field watcher alert for task #${job.taskId}. You handle alerts of many tasks, one at a time: work on this one only. The task below takes the place of the latest Pinote context message. ${prompt}
 
@@ -90,11 +90,11 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
   };
   return {
     /** A Pi opened for alerts, or one that already was before /reload or /new. */
-    start(ctx: ExtensionContext, session: PinoteSession | undefined, reload: boolean) {
+    start(ctx: ExtensionContext, session: PinoteSession | undefined, reload: boolean, resumed = false) {
       clearInterval(timer); owner = session; sending = false; result = undefined; answered = false;
       const queue = session?.automation?.queue;
       try {
-        if (!queue?.register(launched, ctx.sessionManager.getSessionFile(), reload)) {
+        if (!queue?.register(launched, ctx.sessionManager.getSessionFile(), reload, resumed)) {
           if (launched) ctx.ui.notify(queue ? 'Another Pinote alert session is already open. Close this tab.' : 'Pinote alert session: watcher results are unavailable. Close this tab and send the alert again.', 'warning');
           return;
         }

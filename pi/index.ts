@@ -523,7 +523,7 @@ export default function pinote(pi: ExtensionAPI): void {
     ready = true; applyTools(); await selectionChanged(ctx);
     local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
       reason === 'reload' || reason === 'tree' ? session : undefined);
-    if (ctx.mode === 'tui') alerts.start(ctx, session, reason === 'reload' || reason === 'tree');
+    if (ctx.mode === 'tui') alerts.start(ctx, session, reason === 'reload' || reason === 'tree', reason === 'resume');
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));

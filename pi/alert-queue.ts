@@ -74,13 +74,24 @@ export class AlertQueue {
   use({ model, thinking }: AlertModel): void {
     this.db.prepare('UPDATE fw_alert_session SET model=?,thinking=? WHERE model IS NOT ? OR thinking IS NOT ?').run(model ?? null, thinking ?? null, model ?? null, thinking ?? null);
   }
-  /** Jobs of the session before this one go back to the user first. */
-  starting(): void { this.settle(); this.db.prepare('UPDATE fw_alert_session SET pid=NULL,identity=NULL,starting=?').run(Date.now() + START_MS); }
+  /** False when one is open or opening already. Jobs of the session before this one go back to the user first. */
+  starting(): boolean {
+    return this.transaction(() => {
+      if (this.session().state !== 'closed') return false;
+      this.settle(); this.db.prepare('UPDATE fw_alert_session SET pid=NULL,identity=NULL,starting=?').run(Date.now() + START_MS);
+      return true;
+    });
+  }
   notStarted(): void { this.db.prepare('UPDATE fw_alert_session SET starting=0').run(); }
   /** Whether this process is the alert session: launched as one, or already registered before /reload or /new.
-   * A Pi that opened late does not replace the one that was opened after it. */
-  register(launched: boolean, file: string | undefined, reload: boolean): boolean {
-    return this.transaction(() => this.claim(launched, file, reload));
+   * A Pi that opened late does not replace the one that was opened after it. After /resume of another conversation it is one no more. */
+  register(launched: boolean, file: string | undefined, reload: boolean, resumed = false): boolean {
+    return this.transaction(() => {
+      if (!resumed || !this.mine() || this.session().file === file) return this.claim(launched, file, reload);
+      this.db.prepare("UPDATE fw_alert_jobs SET state='closed',note=NULL,changed=? WHERE state IN ('queued','working','needs_you')").run(Date.now());
+      this.db.exec('UPDATE fw_alert_session SET pid=NULL,identity=NULL,file=NULL');
+      return false;
+    });
   }
   private claim(launched: boolean, file: string | undefined, reload: boolean): boolean {
     if (!this.mine() && (!launched || this.session().state === 'open')) return false;

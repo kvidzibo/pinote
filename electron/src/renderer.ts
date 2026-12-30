@@ -4363,7 +4363,7 @@ function alertLook(alert: WatcherAlert): { state: string; icon: string; text: st
   if (session.state === 'working' && alert.agentBusy) return { state: 'working', icon: 'alert-working', text: 'the task’s own agent works at the same time, stop one', long: 'The alert session and the task’s own agent both work on this task now. Stop one of them in Kitty.' };
   if (session.state === 'working') return { state: 'working', icon: 'alert-working', busy: true, text: 'the alert session works on it, watch or stop it in Kitty', long: 'The alert session works on this now.' };
   if (session.state === 'needs_you') return { state: 'needs_you', icon: 'alert-question', text: 'the alert session needs your answer', long: 'The alert session needs your answer:' };
-  return { state: 'unsolved', icon: 'alert-unsolved', text: 'the alert session did not fix it', long: 'The alert session stopped. The PR still has the problem.' };
+  return { state: 'unsolved', icon: 'alert-unsolved', text: 'the alert session did not fix it', long: 'The alert session stopped without a fix.' };
 }
 async function saveAlertSession(change: AlertSession): Promise<void> {
   state.alertSession = { ...state.alertSession, ...change }; await persist();
@@ -4393,7 +4393,8 @@ function alertSetup(ids: number[] = []): void {
   const targets = () => auto.checked ? [...ids, ...unsent().filter(id => !ids.includes(id))] : ids;
   dialogButtons(menu.panel, menu.close, 'Save', async () => {
     const send = targets().filter(id => { const alert = watcherAlerts.get(id); return alert && (!alert.session || alert.session.state === 'unsolved' && ids.includes(id)); });
-    await saveAlertSession({ model, thinking: thinking.value || undefined }); menu.close(); await sendAlerts(send); await saveAlertSession({ auto: auto.checked }); await refreshAfterWrite();
+    // Turned off at once: a saved change of model sends new alerts while it is on.
+    await saveAlertSession({ model, thinking: thinking.value || undefined, ...(!auto.checked && { auto: false }) }); menu.close(); await sendAlerts(send); await saveAlertSession({ auto: auto.checked }); await refreshAfterWrite();
     if (document.activeElement === document.body && ids.length) rowNodes.get(ids[0])?.querySelector<HTMLElement>('.watcher-alert')?.focus({ preventScroll: true });
   }, false, 'done');
   const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
@@ -4475,8 +4476,7 @@ function openAlert(id: number): void {
 }
 function openAlertSettings(): void {
   piSection = 'Agent tasks';
-  const tab = document.querySelector<HTMLElement>('#settings-tab-kitty'); if (!tab) { openSettings('kitty'); return; }
-  tab.click(); document.querySelector<HTMLElement>('#pi-tab-3')?.click();
+  document.querySelector<HTMLElement>('#settings-tab-kitty')?.click(); document.querySelector<HTMLElement>('#pi-tab-3')?.click();
 }
 let alertShown = 0;
 /** Brings the next task with such an alert into view and focuses its icon. */
