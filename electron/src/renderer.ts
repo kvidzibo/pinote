@@ -21,7 +21,7 @@ import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-mer
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
-import { claudeUsage } from './claude-usage.ts';
+import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
@@ -844,10 +844,11 @@ function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enab
 api.onPhoneStatus(showPhoneStatus);
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
-const usage = claudeUsage({ request: api.claudeUsage, button, resized: fitWindow, enabled: () => stateLoaded && !closing,
+const usage = usageDashboard({ request: api.usage, button,
+  selector: segmented('Usage provider', 'usage-provider', [['Claude', 'Claude'], ['Codex', 'Codex']] as const), resized: fitWindow, enabled: () => stateLoaded && !closing,
   page: () => {
     const open = layers.find(l => l.kind === 'usage'); if (open) { open.panel.focus(); return null; }
-    const modal = layer('Claude usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
+    const modal = layer('Usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
     header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
     fitWindow();
     return { panel: modal.panel, isOpen: () => layers.includes(modal) };
@@ -882,7 +883,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   ...launchPickers,
   addStart: { icon: addStartIcon, label: 'Enter adds and starts in Kitty', node: addStartControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
-  usage: { icon: usageIcon, label: 'Claude usage', node: usage.control },
+  usage: { icon: usageIcon, label: 'Usage', node: usage.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
@@ -1497,7 +1498,7 @@ function configureComposer(modal: Pane, select?: string): void {
     'Items return to their default place, order, style and Show setting. Next-task actions keep their settings and move to the end of the input corner.', 'Reset layout',
     async () => { if (readonly || holding) return; changed(resetToolbar(normalizeToolbar(draft))); }, { danger: true }), readonly);
   const toolbar = settingSection('Input corner and toolbar', modes, createLine, headings, list, position,
-    el('p', 'Show: Always, only while Enter starts tasks (green editor), only while it just adds them (blue), or Hidden. Drag or use ↑ / ↓: top to bottom is left to right. Launch values and next-task actions can move between the input corner and the toolbar. In the toolbar, items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Claude usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Show: Always, only while Enter starts tasks (green editor), only while it just adds them (blue), or Hidden. Drag or use ↑ / ↓: top to bottom is left to right. Launch values and next-task actions can move between the input corner and the toolbar. In the toolbar, items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw(); if (editing) reveal(editing, '.next-action-card input');
   // A changed start is ready to type into once the page closes.
@@ -1868,11 +1869,11 @@ function configureWindow(modal: Pane): void {
     ['Kept on screen. Positions are desktop coordinates. Your window manager may still tile or move the window.']);
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
   const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
-  const strips = segmented<LimitStrip>('Claude 5h limit at the top of the window', 'limit-strip', [['always', 'Always'], ['red', 'When red'], ['never', 'Never']]);
+  const strips = segmented<LimitStrip>('Usage limit at the top of the window', 'limit-strip', [['always', 'Always'], ['red', 'When red'], ['never', 'Never']]);
   const parts = ([['pace', 'Pace'], ['safe', 'Safe pace'], ['forecast', 'Forecast and reset'], ['agents', 'Active agents'], ['models', 'Models']] as [LimitPart, string][]).map(([part, text]) => {
     const input = settingCheckbox(), label = el('label', undefined, 'setting-toggle'); input.value = part; label.append(input, el('span', text)); return { input, label };
   });
-  const partBox = el('div', undefined, 'watcher-events'); partBox.setAttribute('role', 'group'); partBox.setAttribute('aria-label', '5h limit shows'); partBox.append(...parts.map(part => part.label));
+  const partBox = el('div', undefined, 'watcher-events'); partBox.setAttribute('role', 'group'); partBox.setAttribute('aria-label', 'Usage limit shows'); partBox.append(...parts.map(part => part.label));
   const partInputs = parts.map(part => part.input);
   const amount = (text: string, [min, max]: readonly [number, number]) => {
     const input = el('input'), label = el('label'); input.type = 'number'; input.step = '1'; input.min = String(min); input.max = String(max); input.required = true;
@@ -1898,7 +1899,7 @@ function configureWindow(modal: Pane): void {
   };
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
-  const stripHint = el('p', 'The 5-hour limit at the top of the window. Red: the limit is reached or runs out before its reset.', 'tag-hint');
+  const stripHint = el('p', 'The shortest available limit for the provider selected in Usage. Red: the limit is reached or runs out before its reset.', 'tag-hint');
   stripHint.id = 'limit-strip-hint'; strips.box.setAttribute('aria-describedby', stripHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
   const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
@@ -1907,8 +1908,8 @@ function configureWindow(modal: Pane): void {
       settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
-      settingRow('Claude 5h limit', strips.box, stripHint),
-      settingRow('5h limit shows', partBox, amountBox, 'Pace, active agents and models count these last minutes, also on the Claude usage page. Models, then agents, are left out where they do not fit.')),
+      settingRow('Usage limit', strips.box, stripHint),
+      settingRow('Usage limit shows', partBox, amountBox, 'Short-window pace, active agents and models count these last minutes, also on the Usage page. Models, then agents, are left out where they do not fit.')),
     settingSection('At startup', position.row, size.row),
     settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
@@ -1920,7 +1921,7 @@ function configureWindow(modal: Pane): void {
     for (const input of [...sorting.inputs, byTag]) input.disabled = readonly || saving && !autosave();
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.'
-      : !contentValid() ? `Not saved: the 5h limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.` : '';
+      : !contentValid() ? `Not saved: the usage limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.` : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = readonly || saving || !orderChanged() && (off || !!problem);
     modal.busy(saving);

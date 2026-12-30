@@ -10,6 +10,7 @@ import { commandUsage, CONTEXT, RULES, latestContext, registerTools } from './ex
 import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskAdditions, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT, type AgentInterface, type StartSource, type TaskAdditions } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
+import { codexHeaders, codexStream } from './extension/codex-limits.ts';
 import { registerExit } from './extension/exit.ts';
 import { launchDescription } from './extension/task-images.ts';
 import { withoutAppended } from './task-additions.ts';
@@ -528,6 +529,12 @@ export default function pinote(pi: ExtensionAPI): void {
     if (ctx.mode === 'tui') alerts.start(ctx, session, reason === 'reload' || reason === 'tree', reason === 'resume');
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
+  pi.on('provider_stream_event', event => {
+    if (event.provider === 'openai-codex') codexStream(event.data);
+  });
+  pi.on('after_provider_response', (event, ctx) => {
+    if (ctx.model?.provider === 'openai-codex') codexHeaders(event.headers);
+  });
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
   pi.on('session_tree', (_event, ctx) => start(ctx, 'tree'));
   // Follows session_start, so the card lands below other extensions' startup output.

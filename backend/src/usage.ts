@@ -1,5 +1,5 @@
-// How fast the Claude limits are being used, by which agents and on which models. Pi stores the latest limit readings;
-// the token counts in Claude's and Pi's own session files give the curve between them. Message text is never kept.
+// Provider readings determine account limits. Session metadata explains local use.
+import { codexHistories } from '../../pi/extension/codex-limits.ts';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -20,17 +20,18 @@ const FRESH = 15 * MINUTE;
 export type Forecast = { likely: number; low: number; high: number; pace: number; safe: number; runsOut: number | null };
 export type UsageLimit = { used: number; reset: number; seen: number; start: number; full: boolean; stale: boolean;
   forecast: Forecast | null; points: [at: number, used: number][] };
-/** `share` is a percent of the recent Claude use. */
+/** `share` is a percent of the recent local use. */
 export type UsageAgent = { task: number | null; title: string | null; state: 'working' | 'needs_input' | 'idle'; model: string; context: number; share: number };
 export type UsageShare = { name: string | null; share: number };
-export type ClaudeUsage = {
-  now: number; five: UsageLimit | null; seven: UsageLimit | null;
+export type Usage = {
+  now: number; limits: UsageLimit[];
   agents: UsageAgent[];
   /** Use in the last `minutes`, which the agents' shares and the 5h pace count too. */
   recent: { minutes: number; models: UsageShare[] };
   /** The last seven days; null without any recorded use. */
-  week: { hits: number; windowsLeft: number | null; cached: number; models: UsageShare[]; tags: UsageShare[]; untagged: number; untracked: number; hours: number[] } | null;
+  week: { hits: number; windowsLeft: number | null; children?: number; cached: number; models: UsageShare[]; tags: UsageShare[]; untagged: number; untracked: number; hours: number[] } | null;
 };
+export type ClaudeUsage = Omit<Usage, 'limits'> & { five: UsageLimit | null; seven: UsageLimit | null };
 type Reading = { used: number; reset: number; seen: number };
 type Use = { at: number; weight: number };
 
@@ -58,9 +59,33 @@ export function forecast(used: number, start: number, reset: number, now: number
     const length = Math.min(span, elapsed);
     return used * total(uses, now - length) / whole / (length / HOUR);
   }) : [];
-  const pace = paces[0] ?? average, at = [...paces, average].map(value => used + value * left);
+  return projection(used, now, reset, [...paces, average]);
+}
+
+function projection(used: number, now: number, reset: number, paces: number[]): Forecast {
+  const pace = paces[0], left = (reset - now) / HOUR, at = paces.map(value => used + value * left);
   return { likely: used + pace * left, low: Math.min(...at), high: Math.max(...at), pace, safe: (100 - used) / left,
     runsOut: pace * left > 100 - used ? now + (100 - used) / pace * HOUR : null };
+}
+
+/** Codex pace is a delta between readings, never a conversion from local tokens or prices. */
+function codexLimits(now: number, span: number): UsageLimit[] {
+  return codexHistories(now).map(history => {
+    const { duration, reset, seen, used } = history.at(-1)!, full = used >= 100, stale = !full && now - seen > FRESH;
+    const lookback = duration > DAY ? DAY : span;
+    // Allow irregular replies even at the shortest (five-minute) setting.
+    const minimum = Math.min(5 * MINUTE, lookback / 2, duration / 10);
+    const recent = history.find(row => row.seen >= seen - lookback && seen - row.seen >= minimum);
+    const first = history[0];
+    let forecast: Forecast | null = null;
+    if (!full && !stale && seen - first.seen >= minimum && used - first.used >= 1) {
+      const pace = (row: Reading) => (used - row.used) * HOUR / (seen - row.seen);
+      forecast = projection(used, now, reset, [pace(recent ?? first), pace(first)]);
+    }
+    const stride = Math.ceil(history.length / 100);
+    const points: [number, number][] = history.filter((_, i) => i % stride === 0 || i === history.length - 1).map(row => [row.seen, row.used]);
+    return { start: reset - duration, reset, used, seen, full, stale, points, forecast };
+  });
 }
 
 function limit(value: Reading | null, duration: number, now: number, uses: Use[], spans: number[], refused: number[]): UsageLimit | null {
@@ -104,7 +129,7 @@ function readLines(path: string, from: number, marks: Buffer[], each: (line: Buf
     }
   } finally { closeSync(fd); }
 }
-const usageMark = Buffer.from('"usage"'), quotaMark = Buffer.from('"quotaLimits"'), claudeMark = Buffer.from('claude');
+const usageMark = Buffer.from('"usage"'), quotaMark = Buffer.from('"quotaLimits"'), modelMark = Buffer.from('"model_change"');
 function parse(line: Buffer): any { try { return JSON.parse(line.toString('utf8')); } catch { return null; } }
 
 const claudeLogs = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
@@ -112,21 +137,24 @@ const claudeLogs = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '
 function openCache(paths: Paths): DatabaseSync {
   mkdirSync(paths.state, { recursive: true, mode: 0o700 });
   // Another Claude or Pi configuration can be another account, and both can be in use at once.
+  // Reuse the old database to keep aging out Claude metadata. Pi needs its own
+  // offsets: the old scanner skipped Codex and older backends still use files/pi.
   const source = createHash('sha256').update(JSON.stringify([claudeLogs(), getAgentDir()])).digest('hex').slice(0, 8);
   const db = new DatabaseSync(join(paths.state, `claude-usage-${source}.db`));
   try {
     db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
       CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS claude (id TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS pi (id TEXT PRIMARY KEY, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS pi_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, provider TEXT NOT NULL, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;`);
     return db;
   } catch (error) { db.close(); throw error; }
 }
 
-function scan(db: DatabaseSync, now: number): void {
+function scan(db: DatabaseSync, now: number, codex: boolean): void {
   const started = Date.now(), agent = getAgentDir(), since = now - WEEK - HOUR;
-  const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO pi VALUES(?,?,?,?,?,?,?,?,?,?)');
+  const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO activity VALUES(?,?,?,?,?,?,?,?,?,?,?)');
   const refused = db.prepare('INSERT OR IGNORE INTO refused VALUES(?,?,?)');
   const claudeLine = (line: Buffer) => {
     const entry = parse(line), at = Date.parse(entry?.timestamp), quota = entry?.quotaLimits;
@@ -143,21 +171,41 @@ function scan(db: DatabaseSync, now: number): void {
     const child = path.startsWith(children + sep);
     const session = child ? path.slice(children.length + 1).split(sep, 1)[0] : basename(path, '.jsonl').replace(/^.*_/, '');
     return (line: Buffer) => {
-      if (!line.includes(claudeMark)) return;
-      const entry = parse(line), at = Date.parse(entry?.timestamp), source = entry?.type === 'usage' ? entry : entry?.message;
-      if (!(at >= since) || typeof source?.model !== 'string' || !source.model.startsWith('claude') || !source.usage) return;
-      const [input, output, read, write] = [source.usage.input, source.usage.output, source.usage.cacheRead, source.usage.cacheWrite].map(amount);
-      // A forked session repeats earlier entries with their ids and times. A separate usage entry has no context of its own.
-      pi.run(`${entry.id} ${entry.timestamp}`, session, Number(child), at, source.model.replace(/\[.*$/, ''), weigh(input, output, read, write), entry.type === 'usage' ? 0 : input + output + read + write, read, input + write,
-        // This provider runs Claude Code, whose own session files hold the same replies.
+      const entry = parse(line), at = Date.parse(entry?.timestamp);
+      if (!(at >= since) || typeof entry.id !== 'string') return;
+      const change = entry.type === 'model_change', separate = entry.type === 'usage';
+      if (!change && !separate && !(entry.type === 'message' && entry.message?.role === 'assistant')) return;
+      const source = change || separate ? entry : entry.message, model = change ? source.modelId : source.model;
+      if (typeof model !== 'string' || (!change && !source.usage)) return;
+      const provider = source.provider === 'openai-codex' ? 'codex' : model.startsWith('claude') ? 'claude' : 'other';
+      // Other providers still end a session's previous model, but have no statistics here.
+      if (provider === 'other' && (child || separate)) return;
+      const usage = change || provider === 'other' ? {} : source.usage;
+      const [input, output, read, write] = [usage.input, usage.output, usage.cacheRead, usage.cacheWrite].map(amount);
+      const tokens = input + output + read + write;
+      // Forks repeat earlier entries with their IDs and times. A usage entry has no context of its own.
+      pi.run(`${entry.id} ${at}`, provider, session, Number(child), at, provider === 'other' ? '' : model.replace(/\[.*$/, ''),
+        provider === 'codex' ? tokens : weigh(input, output, read, write), separate ? -1 : tokens, read, input + write,
         Number(source.provider === 'claude-bridge'));
     };
   };
-  const known = new Map(db.prepare('SELECT path,size FROM files').all().map(row => [String(row.path), Number(row.size)]));
-  const save = db.prepare('INSERT OR REPLACE INTO files VALUES(?,?)');
+  const offsets = (table: 'files' | 'pi_files') => ({
+    known: new Map(db.prepare(`SELECT path,size FROM ${table}`).all().map(row => [String(row.path), Number(row.size)])),
+    save: db.prepare(`INSERT OR REPLACE INTO ${table} VALUES(?,?)`),
+    forget: db.prepare(`DELETE FROM ${table} WHERE path=?`),
+  });
+  const logs = offsets('files'), sessions = offsets('pi_files');
   const current = new Set<string>();
   let files = 0, bytes = 0, failed = 0;
-  for (const [root, marks, reader] of [[claudeLogs(), [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark], piLine], [children, [usageMark], piLine]] as const) {
+  for (const [root, marks, reader] of [[claudeLogs(), [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark, modelMark], piLine], [children, [usageMark, modelMark], piLine]] as const) {
+    const index = root === claudeLogs() ? logs : sessions, { known, save } = index;
+    // Codex only needs to expire paths already cached for Claude.
+    if (codex && index === logs) {
+      for (const path of known.keys()) {
+        try { if (statSync(path).mtimeMs >= since) current.add(path); } catch { /* Gone. */ }
+      }
+      continue;
+    }
     let names: string[];
     try { names = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.jsonl')); } catch { continue; }
     // Pi names start with the time: an original is read before its forks.
@@ -174,34 +222,45 @@ function scan(db: DatabaseSync, now: number): void {
         try { save.run(path, readLines(path, size < from ? 0 : from, [...marks], reader(path))); db.exec('COMMIT'); }
         catch (error) { db.exec('ROLLBACK'); throw error; }
         files++; bytes += size < from ? size : size - from;
-      } catch (error) { checkCancelled(); failed++; if (failed === 1) log('warning', `Claude usage: cannot read a session file (${(error as NodeJS.ErrnoException).code ?? (error as Error).name}).`); }
+      } catch (error) { checkCancelled(); failed++; if (failed === 1) log('warning', `Usage: cannot read a session file (${(error as NodeJS.ErrnoException).code ?? (error as Error).name}).`); }
     }
   }
   // Deleted files and those a week old leave no path behind.
-  const forget = db.prepare('DELETE FROM files WHERE path=?');
-  for (const path of known.keys()) if (!current.has(path)) forget.run(path);
-  db.prepare('DELETE FROM claude WHERE at<?').run(since); db.prepare('DELETE FROM pi WHERE at<?').run(since); db.prepare('DELETE FROM refused WHERE at<?').run(since);
-  if (failed || Date.now() - started > 2000) log('info', `Claude usage: read ${files} files, ${bytes} bytes in ${Date.now() - started} ms; ${failed} failed.`);
+  for (const { known, forget } of [logs, sessions]) for (const path of known.keys()) if (!current.has(path)) forget.run(path);
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pi'").get()) db.prepare('DELETE FROM pi WHERE at<?').run(since);
+  db.prepare('DELETE FROM claude WHERE at<?').run(since); db.prepare('DELETE FROM activity WHERE at<?').run(since); db.prepare('DELETE FROM refused WHERE at<?').run(since);
+  if (failed || Date.now() - started > 2000) log('info', `Usage: read ${files} files, ${bytes} bytes in ${Date.now() - started} ms; ${failed} failed.`);
 }
 
 const shares = (weights: Map<string | null, number>, whole: number): UsageShare[] =>
   [...weights].map(([name, weight]) => ({ name, share: weight / whole * 100 })).sort((a, b) => b.share - a.share);
 const add = <K>(map: Map<K, number>, key: K, weight: number) => map.set(key, (map.get(key) ?? 0) + weight);
 
+/** Keep the original bridge response for older Electron versions. */
 export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): ClaudeUsage {
+  const { limits, ...usage } = accountUsage(paths, 'claude', now, minutes);
+  const window = (duration: number) => limits.find(limit => limit.reset - limit.start === duration) ?? null;
+  return { ...usage, five: window(5 * HOUR), seven: window(WEEK) };
+}
+
+export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = Date.now(), minutes = RECENT): Usage {
+  const codex = provider === 'codex';
   const span = minutes * MINUTE;
   const db = openCache(paths);
   try {
-    scan(db, now);
-    const claude = db.prepare('SELECT at,model,weight,read,input FROM claude WHERE at<=? ORDER BY at').all(now) as { at: number; model: string; weight: number; read: number; input: number }[];
-    const pi = db.prepare('SELECT session,child,at,model,weight,context,read,input,logged FROM pi WHERE at<=? ORDER BY at').all(now) as { session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
-    const refused = (kind: string) => db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
+    scan(db, now, codex);
+    const claude = codex ? [] : db.prepare('SELECT at,model,weight,read,input FROM claude WHERE at<=? ORDER BY at').all(now) as { at: number; model: string; weight: number; read: number; input: number }[];
+    const sessions = db.prepare('SELECT * FROM activity WHERE at<=? ORDER BY at').all(now) as { provider: string; session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
+    const pi = sessions.filter(use => use.provider === provider && use.weight);
+    const refused = (kind: string) => codex ? [] : db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
     const hits = refused('five_hour');
     // Claude's session files hold most of Pi's replies too, with the same token counts. They can be missing, though.
     const tokens = (use: { weight: number; read: number; input: number }) => `${use.weight} ${use.read} ${use.input}`, logged = new Set(claude.map(tokens));
     const all = [...claude, ...pi.filter(use => !use.logged || !logged.has(tokens(use)))].sort((a, b) => a.at - b.at);
-    const five = limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [span], hits);
-    const seven = limit(reading('7d', WEEK, now), WEEK, now, all, [DAY, 2 * DAY], refused('seven_day'));
+    const five = codex ? null : limit(reading('5h', 5 * HOUR, now), 5 * HOUR, now, all, [span], hits);
+    const seven = codex ? null : limit(reading('7d', WEEK, now), WEEK, now, all, [DAY, 2 * DAY], refused('seven_day'));
+
+    const limits = codex ? codexLimits(now, span) : [five, seven].filter(value => value !== null);
 
     const { open, runs, assigned } = LocalStore.sessionTasks(paths.database, now - WEEK);
     const store = new Store(paths.database, { timeout: 0.1 });
@@ -209,9 +268,12 @@ export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): C
     try { notes = new Map(store.query('SELECT id,text,tag,agent_status FROM notes').map(row => [Number(row.id), row])); } finally { store.close(); }
 
     const recent = new Map<string, number>(), last = new Map<string, typeof pi[number]>();
-    for (const use of pi) {
-      if (use.at >= now - span) add(recent, use.session, use.weight);
-      if (!use.child && use.context) last.set(use.session, use);
+    for (const use of pi) if (use.at >= now - span) add(recent, use.session, use.weight);
+    // Decide which dashboard owns an open agent before filtering by provider.
+    for (const use of sessions) {
+      if (use.child || use.context < 0) continue;
+      const prior = last.get(use.session);
+      if (use.context || prior?.provider !== use.provider || prior.model !== use.model) last.set(use.session, use);
     }
     const recentTotal = Math.max(total(all, now - span), total(pi, now - span));
     const recentModels = new Map<string | null, number>();
@@ -219,7 +281,7 @@ export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): C
     const lately = { minutes, models: shares(recentModels, total(all, now - span)) };
     const agents = open.flatMap(({ session, task, working }): UsageAgent[] => {
       const use = last.get(session), note = task === null ? undefined : notes.get(task);
-      if (!use) return [];
+      if (use?.provider !== provider) return [];
       return [{ task: note ? task : null, title: note ? note.text.split('\n', 1)[0].slice(0, 1000) : null, model: use.model, context: use.context,
         state: note?.agent_status === 'needs_input' ? 'needs_input' : working || note?.agent_status === 'working' ? 'working' : 'idle',
         share: recentTotal ? (recent.get(session) ?? 0) / recentTotal * 100 : 0 }];
@@ -228,11 +290,12 @@ export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): C
     const week = all.filter(use => use.at >= now - WEEK), piWeek = pi.filter(use => use.at >= now - WEEK);
     const whole = Math.max(total(week, 0), total(piWeek, 0));
     const modelTotal = total(week, 0);
-    if (!modelTotal) return { now, five, seven, agents, recent: lately, week: null };
+    if (!modelTotal) return { now, limits, agents, recent: lately, week: null };
     const models = new Map<string | null, number>(), tags = new Map<string | null, number>(), hours = Array<number>(24).fill(0);
     for (const use of week) { add(models, use.model, use.weight); hours[new Date(use.at).getHours()] += use.weight; }
-    let untagged = 0, tracked = 0;
+    let untagged = 0, tracked = 0, children = 0;
     for (const use of piWeek) {
+      if (use.child) children += use.weight;
       // An assigned agent has one task throughout; other sessions count for a task only while they worked on it.
       const task = assigned.get(use.session) ?? runs.get(use.session)?.filter(run => run.started <= use.at && use.at <= run.finished).at(-1)?.task, note = task === undefined ? undefined : notes.get(task);
       if (!note) continue;
@@ -242,8 +305,8 @@ export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): C
     const read = week.reduce((sum, use) => sum + use.read, 0), fed = week.reduce((sum, use) => sum + use.read + use.input, 0);
     // How much one full 5h window takes from the week, by tokens. Too coarse until both limits show some use.
     const window = five && five.used >= 10 && !five.stale ? total(all, five.start) / five.used : 0, weekly = seven && seven.used >= 5 && !seven.stale ? total(all, seven.start) / seven.used : 0;
-    return { now, five, seven, agents, recent: lately, week: { hits: hits.length, windowsLeft: window && weekly && seven ? (100 - seven.used) * weekly / (window * 100) : null,
-      cached: fed ? read / fed * 100 : 0, models: shares(models, modelTotal), tags: shares(tags, whole), untagged: untagged / whole * 100, untracked: (whole - tracked) / whole * 100,
+    return { now, limits, agents, recent: lately, week: { hits: hits.length, windowsLeft: window && weekly && seven ? (100 - seven.used) * weekly / (window * 100) : null,
+      ...(codex && { children: children / whole * 100 }), cached: fed ? read / fed * 100 : 0, models: shares(models, modelTotal), tags: shares(tags, whole), untagged: untagged / whole * 100, untracked: (whole - tracked) / whole * 100,
       hours: hours.map(weight => weight / modelTotal * 100) } };
   } finally { db.close(); }
 }

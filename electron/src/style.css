@@ -1221,7 +1221,7 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .aux-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
 .aux-page h2 { margin-right: auto; font-size: 14px; }
 .aux-page .aux-list { flex: 1; min-height: 0; }
-/* The 5h limit at the top of the window, above the filter, the tasks and an editor at the top. */
+/* The usage limit at the top of the window, above the filter, the tasks and an editor at the top. */
 .limit-strip { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 3px 7px; align-items: center; justify-content: stretch; flex-shrink: 0; width: 100%; min-height: 34px; padding: 4px 8px 5px; border: 1px solid #4b5563; background: #262c37; text-align: left; font-variant-numeric: tabular-nums; }
 .limit-strip.red { border-color: var(--usage); background: color-mix(in srgb, var(--usage) 9%, #232832); }
 .limit-strip:hover { background: #374151; border-color: #66758b; }
@@ -1237,10 +1237,13 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 @media (max-width: 599px) { .limit-strip .wide { display: none; } }
 @media (max-width: 519px) { .limit-strip .mid { display: none; } }
 
-/* Claude usage: the toolbar gauge and its page. */
+/* Usage: the toolbar gauge and its page. */
 .usage-control svg { width: 16px; height: 16px; }
 .usage-page { overflow: hidden; }
 .usage-page > header { gap: 6px; }
+.usage-page .segmented { flex-shrink: 0; }
+.usage-page .segmented label { padding: 3px 7px; font-size: 12px; }
+.usage-control.codex svg { color: #73e6ba; }
 .usage-body { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 8px 0; font-variant-numeric: tabular-nums; }
 .usage-quiet { color: #b6bfce; font-size: 11px; }
 .usage-age { flex-shrink: 0; }

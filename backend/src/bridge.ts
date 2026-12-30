@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { LocalStore } from '../../pi/extension/local-store.ts';
-import { claudeUsage } from './claude-usage.ts';
+import { accountUsage, claudeUsage } from './usage.ts';
 import { commandHistory } from './command-history.ts';
 import { Store, NoteError, type Note, type PhoneTransfer, type Deferral } from './store.ts';
 import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, type AgentNotes, type AgentValue } from './compat.ts';
@@ -23,7 +23,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -83,7 +83,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   let allowed = fields[op];
   if ((op === 'edit' || op === 'agent') && Object.hasOwn(p, 'autosave')) allowed = [...allowed, 'autosave'];
-  if (op === 'claude_usage' && Object.hasOwn(p, 'minutes')) allowed = [...allowed, 'minutes'];
+  if ((op === 'claude_usage' || op === 'codex_usage') && Object.hasOwn(p, 'minutes')) allowed = [...allowed, 'minutes'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
   if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
   if (op === 'agent_action') {
@@ -293,6 +293,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
     if (p.action === 'focus') return { found: await focus_pid_in_kitty(p.pid) };
     await start_alerts_in_kitty(p, p.session, paths); return { found: true };
   }
+  if (op === 'codex_usage') return accountUsage(paths, 'codex', Date.now(), p.minutes);
   if (op === 'claude_usage') return claudeUsage(paths, Date.now(), p.minutes);
   if (op === 'command_history') {
     const store = new Store(paths.database, { timeout: 0.1 });

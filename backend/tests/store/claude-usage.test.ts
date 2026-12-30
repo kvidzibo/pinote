@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { codexHeaders, codexStream } from '../../../pi/extension/codex-limits.ts';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
-import { claudeUsage, forecast } from '../../src/claude-usage.ts';
+import { accountUsage, claudeUsage, forecast } from '../../src/usage.ts';
 import { Store } from '../../src/store.ts';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -61,6 +62,81 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   process.env.CLAUDE_CONFIG_DIR = join(root, 'none');
   const other = claudeUsage(paths, now);
   assert.deepEqual([other.week!.hits, other.week!.untracked, other.agents[0].share], [0, 0, 100]);
+});
+
+test('Codex account readings, mixed Pi sessions and children remain independent of Claude', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-codex-')), saved = { ...process.env };
+  t.after(() => {
+    for (const name of ['PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR', 'XDG_STATE_HOME']) {
+      if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    }
+    rmSync(root, { recursive: true });
+  });
+  process.env.PI_CODING_AGENT_DIR = root; process.env.CLAUDE_CONFIG_DIR = join(root, 'claude'); process.env.XDG_STATE_HOME = root;
+  const paths = { data: root, state: join(root, 'state'), database: join(root, 'notes.db'), log: join(root, 'app.log') };
+  const store = new Store(paths.database); store.create_tag('app'); const task = Number(store.add('Test', { tag: 'app' })); store.close();
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const sessions = join(root, 'sessions'), children = join(root, 'pi-child/sessions/one');
+  for (const path of [sessions, children]) mkdirSync(path, { recursive: true });
+  const file = join(sessions, '2026_one.jsonl');
+  const reply = (id: string, ago: number, provider: string, model: string, input: number, cacheRead = 0) =>
+    JSON.stringify({ type: 'message', id, timestamp: new Date(now - ago * MINUTE).toISOString(),
+      message: { role: 'assistant', model, provider, content: 'private', usage: { input, cacheRead, cost: { total: 999 } } } }) + '\n';
+  writeFileSync(file, reply('a', 9, 'anthropic', 'claude-sonnet-5', 100) + reply('b', 8, 'openai-codex', 'gpt-a', 25, 25));
+  writeFileSync(join(children, 'child.jsonl'), reply('c', 7, 'openai-codex', 'gpt-b', 50));
+  writeFileSync(join(sessions, 'two.jsonl'), reply('d', 6, 'openai', 'gpt-a', 500) + reply('e', 5, 'openai-codex', 'gpt-a', 100));
+  LocalStore.openTask(paths.database, 'one', file, task);
+  LocalStore.recordRun(paths.database, { id: 'r', task, file, started: now - 10 * MINUTE, finished: now, usd: null });
+  const claude = claudeUsage(paths, now);
+  assert.equal(claude.agents.length, 0);
+  assert.deepEqual(claude.recent.models, [{ name: 'claude-sonnet-5', share: 100 }]);
+  const read = (at = now) => accountUsage(paths, 'codex', at);
+  const local = read();
+  assert.deepEqual(local.limits, [], 'Even priced local tokens cannot imply a quota');
+  assert.deepEqual(local.agents, [{ task, title: 'Test', state: 'idle', model: 'gpt-a', context: 50, share: 50 }]);
+  assert.deepEqual(local.week!.models, [{ name: 'gpt-a', share: 75 }, { name: 'gpt-b', share: 25 }]);
+  assert.deepEqual(local.week!.tags, [{ name: 'app', share: 50 }]);
+  assert.equal(local.week!.cached, 12.5);
+  assert.equal(local.week!.children, 25);
+  appendFileSync(file, JSON.stringify({ type: 'model_change', id: 'f', timestamp: new Date(now).toISOString(), provider: 'anthropic', modelId: 'claude-opus-5' }) + '\n');
+  assert.equal(read().agents.length, 0);
+  assert.equal(claudeUsage(paths, now).agents[0].model, 'claude-opus-5');
+
+  const reset = (now + 2 * HOUR) / 1000;
+  const stream = (used_percent: number, seen: number) => codexStream({ type: 'codex.rate_limits', rate_limits: {
+    primary: { used_percent, window_minutes: 10080, reset_at: reset } } }, seen);
+  // Replies rarely land exactly five minutes apart. Prefer the recent surge to the full history.
+  for (const [ago, used_percent] of [[120, 10], [6, 20], [4, 24], [0, 40]]) {
+    codexStream({ type: 'codex.rate_limits', rate_limits: { primary: { used_percent, window_minutes: 300, reset_at: reset - 7200 } } }, now - 2 * HOUR - ago * MINUTE);
+  }
+  assert.equal(accountUsage(paths, 'codex', now - 2 * HOUR, 5).limits[0].forecast!.pace, 240);
+  stream(90, now + HOUR); // Clock ahead, then corrected.
+  stream(60, now - HOUR);
+  assert.equal(read(now - HOUR).limits[0].forecast, null);
+  stream(80, now);
+  stream(101, now);
+  const [weekly] = read().limits;
+  assert.equal(weekly.reset - weekly.start, 7 * 24 * HOUR);
+  assert.deepEqual(weekly.points, [[now - HOUR, 60], [now, 80]]);
+  assert.equal(read(now + HOUR).limits[0].used, 80, 'No future sample reappears after the correction');
+  assert.deepEqual([weekly.forecast!.pace, weekly.forecast!.safe, weekly.forecast!.runsOut], [20, 10, now + HOUR]);
+  const stale = read(now + 16 * MINUTE).limits[0];
+  assert.ok(stale.stale && !stale.forecast);
+  assert.deepEqual(read(now + 2 * HOUR).limits, []);
+
+  codexHeaders({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '120', 'x-codex-primary-reset-at': String(reset - 3600),
+    'x-codex-secondary-used-percent': '81', 'x-codex-secondary-window-minutes': '10080', 'x-codex-secondary-reset-at': String(reset),
+    authorization: 'private' }, now + MINUTE);
+  const dual = read(now + MINUTE).limits;
+  assert.deepEqual(dual.map(limit => [limit.reset - limit.start, limit.full]), [[2 * HOUR, true], [168 * HOUR, false]]);
+  assert.equal(dual[1].points.length, 3);
+  stream(82, now + 2 * MINUTE);
+  assert.deepEqual(read(now + 2 * MINUTE).limits.map(limit => limit.used), [82]);
+  stream(5, now + 3 * MINUTE);
+  assert.deepEqual(read(now + 3 * MINUTE).limits[0].points, [[now + 3 * MINUTE, 5]]);
+  for (const path of [join(root, 'pinote-codex-limits.db'), ...readdirSync(paths.state).map(name => join(paths.state, name))]) {
+    assert.ok(!readFileSync(path).includes('private'), 'Neither message content nor raw headers enter usage storage');
+  }
 });
 
 test('A forecast follows the recent pace and says when a limit runs out', () => {
