@@ -177,6 +177,9 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--local` | `eval/judge.local.json`, the cases |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
+A model on your own computer or network cannot be measured, because Pinote asks it
+without Pi.
+
 There are no committed cases: they hold real tasks, and Git ignores the file.
 The task, its fields and its conversation are sent to every chosen model.
 

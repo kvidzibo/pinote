@@ -41,6 +41,7 @@ async function run(root: string, version: string, bin: string, { model, thinking
   const sessions = join(root, 'session');
   const reply = await askChild<Reply>(import.meta.filename, version, bin, sessions, { model, thinking, extension: extensions[model.split('/')[0]], item }, env);
   const session = inspect(sessions), cause = session.messages.at(-1)?.errorMessage;
+  if (reply.verdict && !session.messages.length) throw new Error(model + ' was asked without Pi. This eval cannot measure local models.');
   // Pi lowers a level that the model lacks.
   if (session.messages.length && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
   // Pinote hides why the model failed.
@@ -71,10 +72,10 @@ const spent = (out: string) => globSync('{runs,interrupted}/*/session', { cwd: o
 /** Mistakes in the cases themselves. */
 function mistakes(cases: Case[]) {
   return cases.flatMap(({ name, task, work, runs, next, expected }, i) => [
-    ...typeof name !== 'string' || !/^[\w-]+$/.test(name) || cases.findIndex(item => item.name === name) !== i ? [name + ': invalid or repeated name'] : [],
+    ...typeof name !== 'string' || !/^[\w-]+$/.test(name) || cases.findIndex(item => String(item.name).toLowerCase() === name.toLowerCase()) !== i ? [name + ': invalid or repeated name'] : [],
     ...!task?.trim() || !next || !work?.pull_requests || !work.worktrees ? [name + ': no task, work or next'] : [],
     ...!expected?.length || !expected.every(answer => ANSWERS.includes(answer)) ? [name + ': invalid expected verdict'] : [],
-    ...!runs?.length || !runs.every(({ file, started, finished }) => file && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
+    ...!runs?.length || !runs.every(({ file, started, finished }) => file && Number.isFinite(started) && Number.isFinite(finished) && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
   ]);
 }
 async function live(out: string, options: LiveOptions, file: string, extensions: Record<string, string>) {
