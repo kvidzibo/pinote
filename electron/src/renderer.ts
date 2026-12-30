@@ -3287,7 +3287,11 @@ function chainLine(chain: Chain): HTMLElement {
   node.replaceChildren(summary);
   const name = ready.length === 1 ? 'Start next' : ready.length === 2 ? 'Start both' : `Start all ${ready.length}`;
   const start = ready.length ? labelled(button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain, ready), readonly || starting), name) : undefined;
-  if (start) { start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start); }
+  if (start) {
+    start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start);
+    start.title += ' · Right-click for launch options';
+    start.addEventListener('contextmenu', event => { event.preventDefault(); void track(chainLaunchMenu(ready)); });
+  }
   if (expanded) {
     const list = el('ul');
     for (const [at, step] of chain.steps.entries()) for (const task of step) {
@@ -3303,6 +3307,14 @@ function chainLine(chain: Chain): HTMLElement {
   return node;
 }
 const startingChains = new Set<number>();
+/** Launch options for the tasks that the chain's start button opens. */
+async function chainLaunchMenu(ready: ChainTask[]): Promise<void> {
+  if (closing) return;
+  // A closed editor may still be saving the options picked there.
+  await Promise.all(ready.map(task => closedEdits.get(task.id)));
+  const tasks = ready.flatMap(({ id }) => active?.notes.find(note => note.id === id) ?? []);
+  if (tasks.length && !closing) launchMenu(tasks);
+}
 /** Starts the tasks that are next in the chain, each in its own Kitty tab. */
 async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
   if (startingChains.has(chain.id)) return;
@@ -4549,7 +4561,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'resume': await resumeSession(task); break;
     case 'focus': await focusKitty(task); break;
     // A closed editor may still be saving the options picked there.
-    case 'launch': await closedEdits.get(task.id); launchMenu(task); break;
+    case 'launch': await closedEdits.get(task.id); launchMenu([task]); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
@@ -4925,7 +4937,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   tagControl.className = 'edit-tag'; tagControl.setAttribute('aria-haspopup', 'dialog');
   const tagName = el('span'); tagControl.append(tagName, el('span', '▾', 'tag-chevron'));
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
+  const launchButton = button(launchIcon, 'Launch options', () => launchMenu([task], { values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
     const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
     const pending = editDraft(options, targets);
@@ -5022,7 +5034,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
         // Last, once the task itself is saved: a rejected text must not start with the options meant for it.
         if (queuedLaunch !== undefined && editor.value === savedText && !detailsDirty()) {
           delete state.edits[id]; // The saved options replace this draft, including in the storage limit check.
-          if (!setTaskLaunch(task, queuedLaunch, queuedTargets)) { retain(); paused = true; break; }
+          if (!setTaskLaunch([[task, queuedLaunch]], queuedTargets)) { retain(); paused = true; break; }
           queuedLaunch = queuedTargets = undefined; check(); continue;
         }
         const text = editor.value, textChanged = text !== savedText && !cleared(), nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
@@ -5589,8 +5601,8 @@ function insertTemplate(template: Template): void {
 }
 // Unlike creation fields, launch preferences apply to existing tasks too.
 type LaunchKey = keyof LaunchSelection;
-/** One task's launch options, as a dialog reads and changes them. */
-type OwnLaunch = { values: () => TaskLaunch; set: (options: TaskLaunch, key: LaunchKey) => void };
+/** The launch options of one task, or those that several share, as a dialog reads and changes them. */
+type OwnLaunch = { about: string; values: () => TaskLaunch; differs: (key: LaunchKey) => boolean; set: (options: TaskLaunch, key: LaunchKey) => void };
 type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void; targets: () => LaunchTargets | undefined };
 function laterLaunchTasks(task: Task): Task[] {
   const chain = chainOf(task.id);
@@ -5610,16 +5622,16 @@ function launchFits(proposed: UIState): boolean {
   report('Not enough draft storage to save these launch options.');
   return false;
 }
-/** Commit together, including only the later tasks still in the chain at Save. */
-function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets): boolean {
-  const before = taskLaunch(task);
+/** Commit together, including only the later tasks still in the chain at Save. Several tasks are of one chain step. */
+function setTaskLaunch(picks: [Task, TaskLaunch][], targets?: LaunchTargets): boolean {
+  const changed = picks.map(([task, options]) => ({ task, options, before: taskLaunch(task) }));
   const all = { ...state.taskLaunch };
   const put = (note: Task, values: TaskLaunch) => {
     if (!Object.keys(values).length) delete all[note.id];
     else all[note.id] = { created: note.created_at, options: values };
   };
-  put(task, options);
-  if (targets) for (const note of laterLaunchTasks(task)) {
+  for (const [task, options] of picks) put(task, options);
+  if (targets) for (const note of laterLaunchTasks(picks[0][0])) {
     const next = { ...taskLaunch(note) };
     const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at && !(targets[key].fill && next[key] !== undefined));
     if (!keys.length) continue;
@@ -5632,19 +5644,24 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   }
   const count = Object.keys(all).length;
   if (count > TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: at most ${TASK_LAUNCH_LIMIT} tasks can have their own.`); return false; }
-  if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
-  if (count) state.taskLaunch = all;
-  else delete state.taskLaunch;
   // A kept draft takes over the options changed here and keeps its other ones.
-  const draft = state.edits[task.id];
-  if (draft?.pendingLaunch) {
+  const edits = { ...state.edits };
+  for (const { task, options, before } of changed) {
+    const draft = edits[task.id];
+    if (!draft?.pendingLaunch) continue;
+    const launch = { ...draft.pendingLaunch }, waiting = { ...draft.pendingLaunchTargets };
     for (const key of new Set([...Object.keys(before), ...Object.keys(options)] as LaunchKey[])) {
       if (JSON.stringify(before[key]) === JSON.stringify(options[key])) continue;
-      if (options[key] === undefined) delete draft.pendingLaunch[key]; else Object.assign(draft.pendingLaunch, { [key]: options[key] });
-      delete draft.pendingLaunchTargets?.[key];
+      if (options[key] === undefined) delete launch[key]; else Object.assign(launch, { [key]: options[key] });
+      delete waiting[key];
     }
-    if (!Object.keys(draft.pendingLaunchTargets ?? {}).length) delete draft.pendingLaunchTargets;
+    const { pendingLaunchTargets: _old, ...rest } = draft;
+    edits[task.id] = { ...rest, pendingLaunch: launch, ...(Object.keys(waiting).length && { pendingLaunchTargets: waiting }) };
   }
+  if (!launchFits({ ...state, edits, taskLaunch: count ? all : undefined })) return false;
+  state.edits = edits;
+  if (count) state.taskLaunch = all;
+  else delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
   for (const item of [...layers]) if (item.kind === 'review') item.update?.();
   return true;
@@ -5669,7 +5686,7 @@ function copyTaskLaunch(from: Task, to: number): void {
 function placeLaunchCopies(notes = active?.notes): void {
   for (const [id, options] of [...launchCopies]) {
     const copy = notes?.find(task => task.id === id);
-    if (copy) { launchCopies.delete(id); setTaskLaunch(copy, options); }
+    if (copy) { launchCopies.delete(id); setTaskLaunch([[copy, options]]); }
   }
 }
 const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
@@ -5784,12 +5801,12 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     line.append(value, el('span', '▾', 'tag-chevron'));
     const unset = key === 'kittyStartCommand' ? 'None' : 'Default';
     const drawOwn = (own: OwnLaunch) => {
-      const picked = own.values()[key], global = state[key];
+      const picked = own.values()[key], global = state[key], differs = own.differs(key);
       line.disabled = readonly;
-      line.classList.toggle('chosen', picked !== undefined);
-      line.title = `${label}: ${picked === undefined ? `Use global (${display(global)})` : `${display(picked ?? undefined)} · Right-click to use global`}`;
+      line.classList.toggle('chosen', differs || picked !== undefined);
+      line.title = `${label}: ${differs ? 'Differs between tasks · Right-click to use global' : picked === undefined ? `Use global (${display(global)})` : `${display(picked ?? undefined)} · Right-click to use global`}`;
       line.setAttribute('aria-label', line.title);
-      value.textContent = picked === undefined ? `Global: ${global ? short(global) : unset}` : picked ? display(picked) : unset;
+      value.textContent = differs ? 'Differs' : picked === undefined ? `Global: ${global ? short(global) : unset}` : picked ? display(picked) : unset;
     };
     const draw = () => {
       if (own) { drawOwn(own); return; }
@@ -5804,7 +5821,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const search = el('input'); search.type = 'search'; search.placeholder = `Search ${searchFor}…`; search.setAttribute('aria-label', `Search ${searchFor}`);
     const list = el('div', undefined, 'tag-list scroll');
     list.setAttribute('role', 'group'); list.setAttribute('aria-label', searchFor);
-    menu.panel.append(search, list, el('p', own ? `Overrides the global choice for this task. ${hint.replace(/^Overrides [^.]*\. /, '')}` : hint, 'tag-hint'));
+    menu.panel.append(search, list, el('p', own ? `Overrides the global choice for ${own.about}. ${hint.replace(/^Overrides [^.]*\. /, '')}` : hint, 'tag-hint'));
     const recent = new Map<string, { selection: LaunchSelection; rank: number }>();
     const choice = (label: string, chosen: boolean, choose: () => void) => {
       const b = button(icon, label, () => { menu.close(); choose(); });
@@ -5821,7 +5838,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const draw = () => {
       const query = search.value.trim().replace(/^\//, '').toLocaleLowerCase();
       list.replaceChildren();
-      if (!query && own) choice(`Use global: ${display(state[key])}`, own.values()[key] === undefined, () => pickOwn(own, key));
+      if (!query && own) choice(`Use global: ${display(state[key])}`, own.values()[key] === undefined && !own.differs(key), () => pickOwn(own, key));
       if (!query) add();
       const offerPrompt = key === 'kittyStartCommand' && (!query || search.value.trim().toLocaleLowerCase() === 'prompt');
       if (offerPrompt) {
@@ -5852,9 +5869,10 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   }
   return { icon, label, node, badge, sample, set: (used?: LaunchSelection) => !!effective(used), replaced, render, summary, ownSummary, pendingSummary, row };
 }
-/** Task actions save immediately; the editor queues the same changes until Save. */
-function launchMenu(task?: Task, edit?: LaunchEdit): void {
-  const menu = layer(task ? 'Launch options for this task' : 'Launch options', 'launch');
+/** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global. */
+function launchMenu(tasks: Task[] = [], edit?: LaunchEdit): void {
+  const [task] = tasks, about = tasks.length > 1 ? `these ${tasks.length} tasks` : 'this task';
+  const menu = layer(task ? `Launch options for ${about}` : 'Launch options', 'launch');
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
   if (later.length) {
     const label = el('label', undefined, 'setting-toggle');
@@ -5862,10 +5880,20 @@ function launchMenu(task?: Task, edit?: LaunchEdit): void {
     menu.panel.append(label);
   }
   const target = (options: TaskLaunch, key: LaunchKey, tasks: Task[], fill = false) => ({ [key]: { tasks: Object.fromEntries(tasks.map(note => [note.id, note.created_at])), value: options[key], ...(fill && { fill: true }) } });
-  const save = (options: TaskLaunch, changes?: LaunchTargets) => { if (edit) edit.set(options, changes); else if (task) setTaskLaunch(task, options, changes); };
+  const differs = (key: LaunchKey) => new Set(tasks.map(note => JSON.stringify(taskLaunch(note)[key]))).size > 1;
+  // Only the picked option changes, so several tasks keep their other ones.
+  const save = (options: TaskLaunch, changes?: LaunchTargets, key?: LaunchKey) => {
+    if (edit) { edit.set(options, changes); return; }
+    setTaskLaunch(tasks.map(note => {
+      const next = { ...taskLaunch(note) };
+      if (key) { if (options[key] === undefined) delete next[key]; else Object.assign(next, { [key]: options[key] }); }
+      return [note, next];
+    }), changes);
+  };
   const own: OwnLaunch | undefined = task && {
-    values: edit?.values ?? (() => taskLaunch(task)),
-    set: (options, key) => save(options, apply.checked ? target(options, key, later) : undefined),
+    about, differs,
+    values: edit?.values ?? (() => Object.fromEntries(Object.entries(taskLaunch(task)).filter(([key]) => !differs(key as LaunchKey)))),
+    set: (options, key) => save(options, apply.checked ? target(options, key, later) : undefined, key),
   };
   // Turning it on brings what the task already has to later tasks that have no choice of their own.
   apply.addEventListener('change', () => {
@@ -5881,7 +5909,7 @@ function launchMenu(task?: Task, edit?: LaunchEdit): void {
     if (Object.keys(changes).length) save(options, changes);
   });
   const rows = Object.values(launchPickers).map(picker => picker.row(own));
-  menu.panel.append(...rows.map(row => row.line), el('p', own ? 'Used by every Start in Kitty of this task. Unset options use the global ones.' : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
+  menu.panel.append(...rows.map(row => row.line), el('p', own ? `Used by every Start in Kitty of ${about}. Unset options use the global ones.` : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
 }
