@@ -262,6 +262,7 @@ test('an agent waiting for a background job is still working, also after /reload
   await fire('agent_settled', { aborted: false }); pass(60_000);
   assert.deepEqual(run().running, [1_000_000]);
   await fire('session_shutdown', { reason: 'reload' });
+  assert.deepEqual(run().running, [], 'the extension may not return');
   busy = false; // pi-job has not started yet after the reload.
   await fire('session_start', { reason: 'reload' }); pass(1000);
   assert.deepEqual(run().running, [1_000_000]);
@@ -273,6 +274,12 @@ test('an agent waiting for a background job is still working, also after /reload
   assert.deepEqual([run().running, run().worked], [[], 74_000]);
   busy = true; await fire('agent_start'); await fire('agent_settled', { aborted: true });
   assert.deepEqual(run().running, [], 'an interrupted agent waits for the user');
+  await fire('agent_start'); await fire('agent_settled', { aborted: false });
+  assert.equal(run().running.length, 1);
+  await client.choose('Clear');
+  assert.deepEqual(run().running, [], 'later turns without a task are not its work');
+  await client.choose('Build');
+  assert.deepEqual(run().running, [], 'selecting a task does not start its agent');
 });
 
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {

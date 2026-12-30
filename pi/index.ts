@@ -30,7 +30,7 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 type ChildRun = { id: string; session: string; from: number; task?: number; open?: boolean };
 const childRunsKey = Symbol.for('pinote.child-runs.v1');
 const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= new Map());
-/** Runs waiting for background work during /reload, by Pi session. */
+/** Runs that waited for background work at /reload, by Pi session. */
 type TaskWork = OrdinaryRun & { entries: number };
 const waitingRunsKey = Symbol.for('pinote.waiting-runs.v1');
 const waitingRuns: Map<string, TaskWork> = ((globalThis as any)[waitingRunsKey] ??= new Map());
@@ -268,17 +268,16 @@ export default function pinote(pi: ExtensionAPI): void {
     writeRun(run); run = undefined;
   };
   const trackRun = (ctx: ExtensionContext) => {
-    // A run goes on while background work, such as a pi-job command, will wake its agent again.
-    const working = running || local.waiting;
-    if (!working && !run) return;
+    if (!running && !run) return;
     const state = session?.view?.state;
     // Completing or clearing the task does not stop its agent: the run lasts until it settles or takes another task.
-    if (working && run && state?.dispatchedId === undefined && typeof state?.selectedId !== 'number') return;
+    if (running && run && state?.dispatchedId === undefined && typeof state?.selectedId !== 'number') return;
     const file = ctx.sessionManager.getSessionFile();
-    const task = working ? ordinaryTask(ctx) : undefined;
-    if (task === run?.task) return;
+    const task = ordinaryTask(ctx);
+    // While background work, such as a pi-job command, will wake the agent again, its run goes on with the task still selected.
+    if (task === run?.task && (running || local.waiting)) return;
     endRun(ctx);
-    if (task === undefined || !file) return;
+    if (!running || task === undefined || !file) return;
     run = { id: randomUUID(), task, file, started: Date.now(), finished: null, usd: null, entries: ctx.sessionManager.getEntries().length };
     writeRun(run);
   };
@@ -341,7 +340,12 @@ export default function pinote(pi: ExtensionAPI): void {
         const piSession = ctx.sessionManager.getSessionId();
         children = childRuns.get(piSession); childRuns.delete(piSession);
         awaitChildren(ctx);
-        run = waitingRuns.get(piSession); waitingRuns.delete(piSession);
+        const carried = waitingRuns.get(piSession); waitingRuns.delete(piSession);
+        // Not one left by an earlier /reload that disabled this extension.
+        if (carried?.finished && Date.now() - carried.finished < 60_000) {
+          run = Object.assign(carried, { finished: null, usd: null });
+          writeRun(run);
+        }
         waited = Date.now() + 5000; // Other extensions may still be starting.
       }
       if (run && waited !== undefined) local.hold(ctx, waited);
@@ -592,7 +596,8 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
     if (running) { running = false; trackTurn(ctx); }
-    if (event.reason === 'reload' && run && local.waiting) { waitingRuns.set(ctx.sessionManager.getSessionId(), run); run = undefined; }
+    // Ended for now: the extension may be gone after the reload.
+    if (event.reason === 'reload' && run && local.waiting) waitingRuns.set(ctx.sessionManager.getSessionId(), run);
     endRun(ctx); awaitChildren(ctx, 0);
     typed = launching = expanded = undefined;
     // Pi Child can still report after /reload has replaced this extension.
