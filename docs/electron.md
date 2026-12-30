@@ -259,12 +259,20 @@ last tabs. Settings reopens on the tab used last.
   **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
-  **Settings** on the right. The separate launch pickers and **Move window** are
-  hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
+  **Settings** on the right. The separate launch pickers, **Move window** and
+  **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were. The reset button
   beside the heading restores the default, after a confirmation. Next-task actions
   keep their settings and follow **Launch options**. The layout is saved on this device.
+- **Row items** opens switches above the toolbar for the task ID, agent origin,
+  slash command, the Actions button and every action icon. Each one shows or hides
+  that item at once, for every task state that had it. An item shown again returns
+  to its place in the row. An item never shown before appears in every state that
+  supports it. The line above names the switch and says when no listed task has the
+  item or the window is too narrow for it. Right-click the toolbar button to switch
+  the last item again. **Escape** or the same button closes the switches. The gear opens
+  **Settings → Actions** for the order and separate task states.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
@@ -684,7 +692,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     full line. Narrow windows show only the icon. Uncheck it to hide the
     badge, including in multi-select. This does not affect
     which commands run.
-  - Uncheck **Agent origin** under the preview to hide the robot,
+  - Uncheck **Agent origin** under the preview, or in **Row items** on the
+    toolbar, to hide the robot,
     including during multi-select. You can still click the task title
     to open its review. Agent status badges stay visible. **Assigned
     to manager** has no origin checkbox. Its preview clock marks where

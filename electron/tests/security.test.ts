@@ -687,14 +687,14 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
   const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
-  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch']);
-  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch' && id !== 'usage'), order);
+  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch', 'rowItems']);
+  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch' && id !== 'usage' && id !== 'rowItems'), order);
   assert.deepEqual(normalizeToolbar(saved({ compact: ['tag'] })), saved({ compact: ['tag'] }));
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
@@ -722,6 +722,15 @@ test('next-task actions are checked and survive a toolbar reset', () => {
   const moved = { ...layout, order: [action.id, ...defaultToolbar().order], hidden: [] };
   assert.deepEqual(resetToolbar(moved), layout);
   removeNextAction(layout, action.id); assert.deepEqual(layout, defaultToolbar());
+});
+
+test('remembered row items keep deleted custom actions but reject malformed rows', () => {
+  const accepts = (rowToggles: unknown) => validState({ ...initialState(), rowToggles });
+  assert.ok(accepts({ was: {} }));
+  assert.ok(accepts({ last: 'origin', was: { preview: { active: ['task-text', 'custom:gone', 'preview'] } } }));
+  assert.ok(accepts({ was: { preview: { active: ['field:' + '😀'.repeat(64), 'preview'] } } }));
+  for (const invalid of [null, {}, { last: 1, was: {} }, { was: [] }, { was: { preview: null } }, { was: { preview: { other: [] } } },
+    { was: { preview: { active: ['edit', 'edit'] } } }, { was: { preview: { active: [1] } } }, { was: {}, extra: true }]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
 });
 
 test('every shipped icon has a glyph in Pi\'s Pinote Icons font', () => {

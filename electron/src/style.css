@@ -1286,3 +1286,19 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
   .history-cell { grid-row: 2; text-align: left; }
   .history-cell + .history-cell::before { content: "·"; margin-right: 10px; color: #8f9bb0; }
 }
+/* Row items: switches above the toolbar, so the rows they change stay in view. */
+#row-items { flex: none; border: 1px solid #4b5563; border-radius: 4px; background: #2b313c; }
+.row-items-name { display: flex; align-items: center; gap: 8px; min-height: 26px; padding-left: 8px; color: #dbe4f0; font-size: 11px; }
+.row-items-name span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row-items-name button { min-height: 24px; padding-block: 2px; }
+.row-items { display: flex; flex-wrap: wrap; gap: 3px; max-height: max(38px, 100vh - 230px); padding: 3px 5px 5px; overflow-y: auto; border-top: 1px solid #4b5563; background: #343c49; }
+.row-items button { min-width: 30px; }
+.row-items button[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+.row-items button[aria-pressed="false"]:not(:hover, :focus-visible) img { opacity: .6; }
+.row-items .group-start { position: relative; margin-left: 11px; }
+.row-items .group-start::before { content: ''; position: absolute; left: -9px; top: 4px; bottom: 4px; border-left: 1px solid #66758b; }
+/* Two lines are always kept in narrow windows, so naming another item never moves the switches. */
+@media (max-width: 559px) { .row-items-name { min-height: 32px; } .row-items-name span { line-height: 15px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+/* The shortest windows have room for the switches and toolbar only. */
+@media (max-height: 199px) { #composer:has(> #row-items) > #draft-host { display: none; } }
+#toolbar > [aria-expanded="true"] { background: #35445b; border-color: #66758b; }

@@ -850,6 +850,9 @@ const collapseControl = button('collapse', 'Collapse checklist', toggleChecklist
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
 const resumeAllControl = button({ src: 'icons/lucide-unplug.svg' }, 'Resume closed Pi sessions in Kitty', () => resumeAll()); resumeAllControl.className = 'resume-all'; resumeAllControl.hidden = true;
+const rowItemsIcon = { src: 'icons/row-items-symbolic.svg' };
+const rowItemsControl = button(rowItemsIcon, 'Row items', () => rowItemsBar ? closeRowItems() : openRowItems()); rowItemsControl.setAttribute('aria-expanded', 'false');
+rowItemsControl.addEventListener('contextmenu', e => { e.preventDefault(); if (readonly || closing) return; const last = lastRowItem(); if (last) void toggleRowItem(last); else void openRowItems(); });
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
 const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
@@ -871,6 +874,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
   commands: { icon: historyIcon, label: 'Command history', node: button(historyIcon, 'Command history', () => commandHistory()) },
   find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
+  rowItems: { icon: rowItemsIcon, label: 'Row items', node: rowItemsControl },
 };
 // Find tasks: a search field takes the place of the new-task items, and the list shows the tasks holding its text.
 const findField = el('div', undefined, 'find-field'), findInput = el('input'), findCount = el('span', undefined, 'find-count');
@@ -956,6 +960,7 @@ function placeToolbar(fit = true): void {
   if (!resumeAllControl.hidden) nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
+  if (!nodes.includes(rowItemsControl)) closeRowItems(false);
   toolbar.replaceChildren(...nodes); manager.sync(); usage.sync();
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
   renderNextActions();
@@ -988,6 +993,7 @@ function renderToolbar(): void {
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
   resumeAllControl.title = `Resume ${closedCount} closed Pi sessions in Kitty`; resumeAllControl.setAttribute('aria-label', resumeAllControl.title);
+  drawRowItems();
   assignControl.disabled = readonly || !!adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
@@ -1086,6 +1092,9 @@ const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: stri
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
+  // Settings copies the saved rows, and can change the actions Row items lists.
+  if (rowItemsSaving) { void rowItemSave.catch(() => undefined).then(() => openSettings(tab, item, create)); return; }
+  closeRowItems(false);
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
   const sidebar = el('div', undefined, 'settings-tabs');
   sidebar.setAttribute('role', 'tablist'); sidebar.setAttribute('aria-label', 'Settings sections'); sidebar.setAttribute('aria-orientation', 'vertical');
@@ -2290,6 +2299,7 @@ function fitTaskRows(): void {
     }
   }
   taskActions?.syncOverflow();
+  if (rowItemsBar) drawRowItems();
 }
 window.addEventListener('resize', fitTaskRows);
 // Selection follows the displayed order (pinned tasks can be above the list,
@@ -2495,7 +2505,7 @@ function selectionMode(on: boolean, id?: number, linking = false): void {
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on; $('composer').hidden = on;
-  if (on) manager.close();
+  if (on) { manager.close(); closeRowItems(false); }
   manager.sync(); usage.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
@@ -6938,11 +6948,137 @@ document.addEventListener('keydown', e => {
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (optionsTip.checkVisibility({ visibilityProperty: true })) { draftOptions.classList.add('dismissed'); return; }
   if (taskActions) { closeTaskActions(); return; }
+  if (rowItemsBar) { closeRowItems(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (finding) { closeFind(); return; }
   if (dismissNotice()) return;
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
 });
+// Row items: one switch for each optional row item, applied to every task state. Settings → Actions keeps the finer choices.
+type RowItem = 'task-id' | 'origin' | 'slash' | 'actions' | TaskActionId;
+let rowItemsBar: HTMLElement | undefined, rowItemsNamed: RowItem | undefined;
+const rowItemIds = (): RowItem[] => ['task-id', 'origin', 'slash', 'actions', ...actionSettings().active.order, 'unmark'];
+function lastRowItem(): RowItem | undefined { const last = state.rowToggles?.last as RowItem | undefined; return last && rowItemIds().includes(last) ? last : undefined; }
+function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
+  if (id === 'task-id') return { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' };
+  if (id === 'origin') return { icon: bot, label: 'Agent origin' };
+  if (id === 'slash') return { icon: launchPickers.startCommand.icon, label: 'Slash command' };
+  if (id === 'actions') return { icon: 'more', label: 'Actions button' };
+  const { icon, label } = actionChoice(id, 'active'); return { icon, label: customAction(id) ? label : label.replace(/…$/, '') };
+}
+const rowItemStates = (id: RowItem) => TASK_ACTION_STATES.filter(shown => id === 'unmark' ? shown === 'marked' : id === 'focus' && shown === 'active' ? false
+  : shown !== 'assigned' || id !== 'origin' && (id === 'slash' || !unavailableInAssignedLayout(id, state.customActions)));
+function rowItemShown(id: RowItem, settings = actionSettings()): TaskActionState[] {
+  return rowItemStates(id).filter(shown => id === 'origin' ? !settings[shown].hideAgentOrigin : id === 'slash' ? !settings[shown].hideSlashCommand : settings[shown].row.includes(id));
+}
+function rowItemStatus(id: RowItem): string {
+  const settings = actionSettings(), on = rowItemShown(id, settings), all = rowItemStates(id);
+  if (!on.length) return 'hidden';
+  const whens = new Set(id === 'task-id' || id === 'origin' || id === 'slash' || id === 'actions' || !activeMeaning(id) ? [] : on.map(shown => settings[shown].when?.[id])), when = whens.size === 1 ? [...whens][0] : undefined;
+  const off = all.filter(shown => !on.includes(shown)), names = (states: TaskActionState[]) => states.map(shown => actionStateNames[shown]).join(', ');
+  const selector = id === 'origin' ? '.agent-status.origin' : id === 'slash' ? '.command-chip' : `[data-row-element="${id}"]`;
+  const nodes = Array.from(checklist.querySelectorAll<HTMLElement>(`.task-row ${selector}`));
+  const missing = !nodes.length ? ' · no listed task has it' : nodes.every(node => node.hidden) ? ' · no room at this width' : '';
+  const limits = (!off.length ? '' : off.length < on.length ? ` except ${names(off)}` : ` on ${names(on)}`) + (when ? ` if ${when === 'active' ? '' : 'not '}active` : '');
+  return 'shown' + missing + (missing && limits && ' ·') + limits; // The reason nothing appeared comes first, so clipping never hides it.
+}
+/** Puts an item back after the nearest item that preceded it and is still in the row. */
+function restoreInRow(row: TaskRowElementId[], id: TaskRowElementId, before: TaskRowElementId[]): void {
+  let at = before.indexOf(id) - 1; while (at >= 0 && !row.includes(before[at])) at--;
+  row.splice(at < 0 ? 0 : row.indexOf(before[at]) + 1, 0, id);
+}
+// Switches apply before their saves settle, so a failed one returns to the last saved rows.
+let rowItemSave = Promise.resolve(), rowItemsSaving = 0, savedRowItems: Pick<UIState, 'taskActions' | 'rowToggles'> = {};
+/** Hiding keeps where the item was in each state, and showing it again puts it back there. */
+async function toggleRowItem(id: RowItem): Promise<void> {
+  if (readonly || closing) return;
+  const settings = structuredClone(actionSettings()), on = rowItemShown(id, settings), memory = structuredClone(state.rowToggles ?? { was: {} });
+  for (const item of Object.keys(memory.was)) if (!(rowItemIds() as string[]).includes(item)) delete memory.was[item];
+  if (on.length) {
+    // Items hidden earlier belong in the remembered order too, or showing several again would swap them.
+    memory.was[id] = Object.fromEntries(on.map(shown => {
+      const row = [...settings[shown].row];
+      for (const [item, was] of Object.entries(memory.was) as [TaskRowElementId, typeof memory.was[string]][]) if (was[shown]?.includes(item) && !row.includes(item)) restoreInRow(row, item, was[shown]);
+      return [shown, row];
+    }));
+    for (const shown of on) if (id === 'origin') settings[shown].hideAgentOrigin = true; else if (id === 'slash') settings[shown].hideSlashCommand = true;
+      else settings[shown].row = settings[shown].row.filter(item => item !== id);
+  } else {
+    const was = memory.was[id], known = rowItemStates(id).filter(shown => was?.[shown]), states = known.length ? known : rowItemStates(id);
+    for (const shown of states) if (id === 'origin') delete settings[shown].hideAgentOrigin; else if (id === 'slash') delete settings[shown].hideSlashCommand;
+      else {
+        const row = settings[shown].row, before = was?.[shown];
+        if (before) restoreInRow(row, id, before);
+        else if (id === 'task-id') row.splice(row.indexOf('task-tag'), 0, id);
+        else row.splice(id !== 'actions' && row.at(-1) === 'actions' ? -1 : row.length, 0, id);
+      }
+    delete memory.was[id];
+  }
+  if (!rowItemsSaving++) savedRowItems = { taskActions: state.taskActions, rowToggles: state.rowToggles };
+  const next = { taskActions: settings, rowToggles: { ...memory, last: id } };
+  Object.assign(state, next);
+  closeTaskActions(false); renderTasks(); renderToolbar();
+  try { rowItemSave = persist(); await rowItemSave; savedRowItems = next; } catch (error) {
+    // A later switch holds this one too, and its own save decides both.
+    if (state.taskActions === settings) {
+      Object.assign(state, savedRowItems); renderTasks(); renderToolbar(); report(`Row items were not saved: ${ipcMessage(error)}`);
+      // A write queued meanwhile holds the failed switch: the restored rows follow it.
+      void persist().catch(() => undefined);
+    }
+  } finally { rowItemsSaving--; }
+}
+async function openRowItems(): Promise<void> {
+  if (rowItemsBar || closing) return;
+  if (collapsed) await toggleChecklist();
+  const bar = el('div'), name = el('div', undefined, 'row-items-name'), text = el('span'), items = el('div', undefined, 'row-items');
+  bar.id = 'row-items'; rowItemsBar = bar;
+  text.setAttribute('aria-hidden', 'true');
+  name.append(text, button('settings', 'Order and task states…', () => openSettings('actions')));
+  items.setAttribute('role', 'toolbar'); items.setAttribute('aria-label', 'Row items');
+  let group = '';
+  for (const id of rowItemIds()) {
+    const { icon, label } = rowItemLook(id), b = button(icon, label, () => { show(b); return toggleRowItem(id); }); b.title = ''; b.dataset.item = id;
+    const next = ['task-id', 'origin', 'slash'].includes(id) ? 'info' : 'action'; b.classList.toggle('group-start', !!group && next !== group); group = next;
+    items.append(b);
+  }
+  const buttons = Array.from(items.querySelectorAll('button')), focus = (b: HTMLButtonElement) => { for (const other of buttons) other.tabIndex = other === b ? 0 : -1; };
+  const show = (target: EventTarget | null) => { const b = target instanceof Element ? target.closest<HTMLElement>('[data-item]') : null; rowItemsNamed = b?.dataset.item as RowItem | undefined; drawRowItems(); };
+  const besideRow = (index: number, step: 1 | -1) => {
+    const from = buttons[index].offsetTop, top = buttons.map(b => b.offsetTop).filter(at => (at - from) * step > 0).sort((a, b) => (a - b) * step)[0];
+    const distance = (b: HTMLElement) => Math.abs(b.offsetLeft - buttons[index].offsetLeft);
+    return top === undefined ? index : buttons.indexOf(buttons.filter(b => b.offsetTop === top).reduce((a, b) => distance(b) < distance(a) ? b : a));
+  };
+  items.addEventListener('focusin', e => { focus(e.target as HTMLButtonElement); show(e.target); });
+  items.addEventListener('pointerover', e => { if ((e.target as Element).closest('[data-item]')) show(e.target); });
+  items.addEventListener('pointerleave', () => show(document.activeElement));
+  items.addEventListener('keydown', e => {
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : e.key === 'ArrowRight' ? (index + 1) % buttons.length : e.key === 'ArrowLeft' ? (index + buttons.length - 1) % buttons.length : e.key === 'ArrowDown' || e.key === 'ArrowUp' ? besideRow(index, e.key === 'ArrowDown' ? 1 : -1) : undefined;
+    if (next !== undefined) { e.preventDefault(); buttons[next].focus(); }
+  });
+  bar.append(name, items); toolbar.before(bar); rowItemsControl.setAttribute('aria-expanded', 'true');
+  const last = lastRowItem(), first = buttons.find(b => b.dataset.item === last) ?? buttons[0];
+  focus(first); first.focus(); drawRowItems(); fitWindow();
+}
+function closeRowItems(restoreFocus = true): void {
+  if (!rowItemsBar) return;
+  rowItemsBar.remove(); rowItemsBar = rowItemsNamed = undefined; rowItemsControl.setAttribute('aria-expanded', 'false');
+  fitWindow(); if (restoreFocus) rowItemsControl.focus({ preventScroll: true });
+}
+function drawRowItems(): void {
+  const last = lastRowItem();
+  rowItemsControl.disabled = readonly;
+  rowItemsControl.title = 'Row items' + (last ? ` · Right-click to ${rowItemShown(last).length ? 'hide' : 'show'} ${rowItemLook(last).label}` : '');
+  rowItemsControl.setAttribute('aria-label', rowItemsControl.title);
+  if (!rowItemsBar) return;
+  for (const b of rowItemsBar.querySelectorAll<HTMLButtonElement>('[data-item]')) {
+    const id = b.dataset.item as RowItem; b.disabled = readonly;
+    b.setAttribute('aria-pressed', String(rowItemShown(id).length > 0));
+    b.setAttribute('aria-description', rowItemStatus(id));
+  }
+  const text = rowItemsBar.querySelector<HTMLElement>('.row-items-name span')!;
+  text.textContent = text.title = rowItemsNamed ? `${rowItemLook(rowItemsNamed).label}: ${rowItemStatus(rowItemsNamed)}` : '';
+}
 function dismissOutsideActions(event: Event): void {
   if (taskActions && !rowNodes.get(taskActions.task.id)?.contains(event.target as Node)) closeTaskActions(false);
 }

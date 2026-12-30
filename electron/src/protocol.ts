@@ -335,7 +335,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -375,6 +375,8 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   // A saved copy of the previous default is not a custom toolbar.
   if (!value.order.includes('launch') && order.join() === previous.join() && !compact.length &&
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
+  // Added later: hidden until chosen in Settings.
+  if (!withUsage.includes('rowItems')) { withUsage.push('rowItems'); hidden.add('rowItems'); }
   const starts = (value.starts ?? []).filter(current), adds = (value.adds ?? []).filter(current);
   return { order: withUsage, hidden: [...hidden], compact, ...(starts.length && { starts }), ...(adds.length && { adds }), ...(next.length && { next }) };
 }
@@ -445,6 +447,8 @@ export type UIState = LaunchSelection & {
   /** Unsent answers and change requests, by task. */
   replies?: Record<string, ReplyDraft>; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
+  /** Row items: the last item switched, and the rows each hidden item was in. */
+  rowToggles?: { last?: string; was: Record<string, Partial<Record<TaskActionState, TaskRowElementId[]>>> };
   bulkActions?: BulkActions;
   /** What the Archive's rows show; the default until changed. */
   archiveLayout?: ArchiveLayout;
