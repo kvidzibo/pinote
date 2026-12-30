@@ -6744,6 +6744,11 @@ function configureWatchers(modal: Pane): void {
       input.value = chosen; set(chosen);
     })] : [], ...hint);
   };
+  // Pi can save its own copy of a PR watcher, so use the reserved names rather than the bundled path.
+  const prDescriptions = new Map([
+    ['GitHub PR', 'Tracks checks and merge status for GitHub pull requests linked in task fields. Requires the GitHub CLI (gh) to be signed in on this computer.'],
+    ['Forgejo PR', 'Tracks checks and merge status for Forgejo pull requests linked in task fields. Requires at least one configured Forgejo instance.'],
+  ]);
   const drawEditor = (w?: Watcher) => {
     editor.replaceChildren(); refreshEditor = suggestFields = () => {};
     if (!w) { editor.append(el('p', settings ? 'Select a watcher, or add a script with +.' : '', 'empty')); return; }
@@ -6781,12 +6786,14 @@ function configureWatchers(modal: Pane): void {
       return settingRow(limitLabels[key], input, el('span', key === 'cooldownSeconds' ? 'seconds between two runs · 0 for none' : 'seconds', 'tag-hint'));
     });
     const script = el('span', w.path, 'data-path watcher-path'); script.title = w.path;
-    editor.append(title, ...w.description ? [el('p', w.description)] : [], issue, settingRow('Script', pathField(script), w.bundled ? 'Bundled with Pinote.' : 'Your own script.'),
+    const description = w.description ?? prDescriptions.get(w.name);
+    editor.append(title, ...description ? [el('p', description)] : [], issue, settingRow('Script', pathField(script), w.bundled ? 'Bundled with Pinote.' : 'Your own script.'));
+    if (w.spec.length) editor.append(settingSection('Options', ...w.spec.map(param => parameter(w, param))));
+    editor.append(
       settingSection('Runs on', checks('App', APP_EVENTS, w.appEvents, 'startup: once each time Pinote starts.'),
         checks('Task', TASK_EVENTS, w.taskEvents), checks('Field', FIELD_EVENTS, w.fieldEvents),
         settingRow('Only fields', chips, 'Field events: only these fields. Task events: only tasks that have one. Empty: all.')),
       settingSection('Limits', ...limits, el('p', 'Events that arrive during the cooldown wait.', 'tag-hint')));
-    if (w.spec.length) editor.append(settingSection('Parameters', ...w.spec.map(param => parameter(w, param))));
     if (!w.bundled) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove watcher', 'tag-editor-label'), el('p', 'The script file is kept.', 'tag-hint'));
