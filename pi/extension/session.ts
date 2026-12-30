@@ -41,8 +41,8 @@ export class PinoteSession {
   fullscreen = false;
   acceptingReview = false;
   isCommand?: IsCommand;
-  /** The task whose Start command is about to be sent; not saved, as it may never be. */
-  startCommandId?: number;
+  /** The task whose Start command is about to be sent. The saved state remembers it only once sent, as it may never be. */
+  startCommand?: { id: number; sent?: true };
   onChange = () => {};
   onCompleted?: (taskId: number, signal: AbortSignal) => Promise<void>;
   onFieldNotification?: (notice: NonNullable<NativeView['fieldNotifications']>[number]) => boolean;
@@ -149,6 +149,9 @@ export class PinoteSession {
   }
   private apply(view: NativeView): void {
     clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined; this.reconnectDelay = 1000;
+    if (this.startCommand && this.startCommand.id !== view.state.selectedId) this.startCommand = undefined;
+    // A view requested before the command was sent does not know it.
+    if (this.startCommand?.sent) view.state.startCommandId = this.startCommand.id;
     let changed = JSON.stringify(this.saved?.state) !== JSON.stringify(view.state) || this.saved?.retainOnNew !== view.retainOnNew;
     this.view = view;
     this.saved = { ...this.saved!, state: view.state, retainOnNew: view.retainOnNew };
@@ -208,10 +211,9 @@ export class PinoteSession {
       })();
     }, 75);
   }
-  /** The pending Start command was sent for this task; the saved state remembers it. */
   startCommandSent(): void {
-    if (!this.saved || this.startCommandId === undefined) return;
-    this.saved.state.startCommandId = this.startCommandId; this.startCommandId = undefined; this.persist(structuredClone(this.saved));
+    if (!this.saved || !this.startCommand) return;
+    this.startCommand.sent = true; this.saved.state.startCommandId = this.startCommand.id; this.persist(structuredClone(this.saved));
   }
   context(signal?: AbortSignal): Promise<AgentContext> {
     return this.serial(async () => {
@@ -219,7 +221,7 @@ export class PinoteSession {
       try {
         const peer = await this.connected(true);
         const meta = this.meta(), caller = meta[UI_CONTEXT] as { state: Record<string, unknown> };
-        if (this.startCommandId !== undefined) caller.state = { ...caller.state, startCommandId: this.startCommandId };
+        if (this.startCommand) caller.state = { ...caller.state, startCommandId: this.startCommand.id };
         const context = await peer.context(meta, signal ? AbortSignal.any([this.signal, signal]) : this.signal, this.isCommand);
         if (!current() || this.peer !== peer) throw new PinoteFailure();
         return context;

@@ -67,6 +67,7 @@ test('Additions neither are nor hide a command, and similar user text is kept', 
   const additions = [{ endings: ['?'], prepend: '', append: 'Notes' }];
   assert.equal(withoutAppended('Why?\n\nNotes\n/review x', additions, '/'), 'Why?\n/review x');
   assert.equal(withoutAppended('Why?\n\nNotes\nDetails', additions, '/'), 'Why?\n\nNotes\nDetails');
+  assert.equal(withoutAppended('Why?\n\nNotes\n\nNotes', additions), 'Why?\n\nNotes');
   assert.equal(withoutAppended('Plan\nWhy?\n\nNotes', additions), 'Plan\nWhy?\n\nNotes');
   const { open, request, configure, cli } = launchFixture(t);
   for (const added of [{ append: 'Then\n/review' }, { prepend: '/review' }]) assert.throws(() => parseTaskAdditions({ taskAdditions: added }), /cannot be a command/);
@@ -107,6 +108,10 @@ test('A command that starts the task keeps the additions out, following Start pr
   const ran = request('Why?', 'audit'); const { entries, ctx } = await open(ran);
   await prompt(await open(undefined, entries, 'reload', '', 'tui', ctx.sessionManager.getSessionId()));
   assert.equal(text(ran.task_id), 'Why?');
+  // An ordinary turn that starts before the command gets the text.
+  const beaten = request('Why?', 'missing'), early = open(beaten, [], 'startup', '', 'tui', undefined, 'busy');
+  await prompt(await early);
+  assert.equal(text(beaten.task_id), 'Why?\n\nREAD ONLY');
   // A Start command that turns out to be unavailable sends nothing, so the next prompt gets the text.
   const launch = request('Why?', 'missing'), client = await open(launch);
   assert.deepEqual(client.sent, []);

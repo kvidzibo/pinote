@@ -52,13 +52,13 @@ export function withoutAppended(description: string, rules: TaskAdditions[], com
   const appends = texts(matching(description, rules), 'append');
   const last = description.lastIndexOf('\n'), command = commandPrefix && last >= 0 && description.startsWith(commandPrefix, last + 1) ? description.slice(last) : '';
   const strip = (body: string) => {
-    // Texts can overlap: try every one that ends where another began, and keep the shortest rest.
-    const ends = new Set([body.length]);
-    for (const end of ends) for (const append of appends) {
+    // Texts can overlap: try every one that ends where another began, each once, and keep the shortest rest.
+    const ends = new Map<number, string[]>([[body.length, []]]);
+    for (const [end, used] of ends) for (const append of appends) {
       const added = `\n\n${append}`, start = end - added.length;
-      if (start >= 0 && body.startsWith(added, start)) ends.add(start);
+      if (start >= 0 && !used.includes(append) && !ends.has(start) && body.startsWith(added, start)) ends.set(start, [...used, append]);
     }
-    return body.slice(0, Math.min(...ends));
+    return body.slice(0, Math.min(...ends.keys()));
   };
   const whole = strip(description);
   return whole !== description || !command ? whole : strip(description.slice(0, last)) + command;
