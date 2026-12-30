@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
-import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { access, chmod, constants, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -605,6 +605,45 @@ async function boot() {
     try { log(`Watcher alerts released to the agent of task ${id}: ${host.wake(id, alerts)}`); }
     catch (error) { logFailure(`Watcher alerts of task ${id} were not released`, error); throw new Error('Could not wake the agent. Try again.'); }
   };
+  // The alert session: its queue is in the watchers' database, its tab in Kitty. One request at a time, or two could open two tabs.
+  let alertWork: Promise<unknown> = Promise.resolve();
+  const alertTurn = <T>(run: (host: NonNullable<typeof watching>) => Promise<T>): Promise<T> => {
+    const work = alertWork.then(() => {
+      if (watchersStop || closing || !watching) throw new Error('Field watchers are not running.');
+      return run(watching);
+    });
+    alertWork = work.catch(() => {}); return work;
+  };
+  const startAlertSession = async (host: NonNullable<typeof watching>, session?: string) => {
+    const { model, thinking } = durableState.alertSession ?? {};
+    const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }) });
+    log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}: ${started.ok ? 'ok' : started.error.code}`);
+    if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
+  };
+  const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
+    if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
+    const { model, thinking } = durableState.alertSession ?? {};
+    if (!model) throw new Error('Choose a model for the alert session first.');
+    const queue = host.alertQueue;
+    queue.use({ model, thinking });
+    // Before queueing, or the new alert would go back to the user with those of the closed session.
+    const closed = queue.starting();
+    let result: ReturnType<typeof host.sendToSession>;
+    try { result = host.sendToSession(id, ids, auto); } catch (error) { if (closed) queue.notStarted(); throw error; }
+    log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
+    if (!closed) return;
+    if (result === 'queued') await startAlertSession(host); else queue.notStarted();
+  });
+  let routing = false;
+  /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. */
+  const routeAlerts = async () => {
+    if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.auto || !durableState.alertSession.model) return;
+    routing = true;
+    try {
+      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
+    } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
+    finally { routing = false; }
+  };
   const waitingAlert = async (id: number) => {
     try { return !watchersStop && !!(await watchers)?.alerts().some(alert => alert.taskId === id && alert.released); }
     catch { return false; }
@@ -625,7 +664,7 @@ async function boot() {
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'summarize' || op === 'claude_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'claude_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -854,11 +893,19 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
       }
+      const own = next.alertSession;
+      if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
+        log(`Alert session settings: send all ${own?.auto ? 'on' : 'off'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}`);
+        watching?.alertQueue.use({ model: own?.model, thinking: own?.thinking });
+        // Turning it on also sends the alerts that wait for the user.
+        if (own?.auto && !previous.alertSession?.auto) watching?.alertQueue.forgetReturned();
+        void routeAlerts();
+      } catch (error) { logFailure('Alert session settings did not reach the queue', error); }
     },
     // Only the profile's backend chooses the session and how to launch it. The backend owns
     // manager recovery; an unacknowledged request is reconciled with status, not the draft journal.
@@ -1013,6 +1060,25 @@ async function boot() {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
       await releaseAlerts(id, alerts);
     },
+    'send-alerts': async (_event, id: unknown, alerts: unknown) => {
+      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
+      await sendAlerts(id, alerts);
+    },
+    'unqueue-alert': (_event, id: unknown) => {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !watching) throw new Error('Invalid watcher alerts');
+      log(`Watcher alerts of task ${id} taken out of the alert session's queue: ${watching.alertQueue.move(id, ['queued'], 'removed')}`);
+    },
+    'open-alert-session': () => alertTurn(async host => {
+      const { state: now, pid, file } = host.alertQueue.session();
+      if (now === 'starting') return;
+      if (now === 'open') {
+        const focused = await backend.call('alert_session', { action: 'focus', pid });
+        if (!focused.ok) throw new Error(focused.error.message);
+        if (!(focused.result as { found: boolean }).found) throw new Error('The alert session’s Kitty tab was not found.');
+        return;
+      }
+      if (host.alertQueue.starting()) await startAlertSession(host, file && existsSync(file) ? file : undefined);
+    }),
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {
       const result = await dialog.showOpenDialog(window!, { title: 'Add watcher script', properties: ['openFile'] });
@@ -1170,6 +1236,7 @@ async function boot() {
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
+  setInterval(() => void routeAlerts(), 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', event => {

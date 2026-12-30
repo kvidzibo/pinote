@@ -367,6 +367,28 @@ export async function start_manager_in_kitty(token: string, session: string | nu
   await launchInKitty(kitty, '/', 'Pinote Queue Manager', run, { firstTab: true });
 }
 
+/** Opens the one Pi session for watcher alerts. It takes them from Pinote's queue itself; the command names no task. */
+export async function start_alerts_in_kitty(launch: LaunchOptions, session: string | undefined, paths: { data: string; state: string }): Promise<void> {
+  const kitty = locate('kitty'), pi = locate('pi');
+  if (!kitty || !pi) throw new NoteError('The alert session requires Kitty and Pi on PATH or in their usual install locations.');
+  // An open Kitty may have another environment, and with it another queue.
+  const agentDir = checkedEnv('PI_CODING_AGENT_DIR');
+  const run = custom_command(['/usr/bin/env', ...(agentDir ? [`PI_CODING_AGENT_DIR=${agentDir}`] : ['-u', 'PI_CODING_AGENT_DIR']), 'PINOTE_ALERT_SESSION=1', `XDG_DATA_HOME=${dirname(paths.data)}`, `XDG_STATE_HOME=${dirname(paths.state)}`, pi, ...(session ? ['--session', session] : []),
+    ...(launch.launchModel ? ['--model', launch.launchModel] : []), ...(launch.launchThinking ? ['--thinking', launch.launchThinking] : [])], false);
+  await launchInKitty(kitty, expandHome('~'), 'Pinote alerts', run, {});
+}
+/** Brings the pane of this Pi process to the front. */
+export async function focus_pid_in_kitty(pid: number): Promise<boolean> {
+  const kitty = locate('kitty');
+  if (!kitty) return false;
+  for await (const [target, output] of reachable(kitty, undefined, true)) {
+    const listed = JSON.parse(output) as { tabs: { windows: { id?: number; foreground_processes?: { pid?: number }[] }[] }[] }[];
+    const pane = listed.flatMap(os => os.tabs.flatMap(tab => tab.windows)).find(window => window.foreground_processes?.some(process => process.pid === pid));
+    if (pane) { await remote(kitty, target, 'focus-window', `--match=id:${pane.id}`); return true; }
+  }
+  return false;
+}
+
 export async function focus_manager_in_kitty(token: string): Promise<void> {
   const kitty = locate('kitty');
   // The fixed shell wrapper retains the binding in its argv while Pi runs.

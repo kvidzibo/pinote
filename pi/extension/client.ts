@@ -21,6 +21,8 @@ export interface Peer {
   /** Ask the desktop's scheduler to check this task's PRs soon; absent without watcher results. */
   recheckPRs?(taskId: number): void;
   acceptAlerts?(taskId: number, ids: readonly string[], undo?: boolean): boolean;
+  /** Watcher results and the alert session's queue; absent when they cannot be read. */
+  automation?: FieldAutomation;
   close(): Promise<void>;
 }
 export type PeerFactory = (changed: () => void) => Promise<Peer>;
@@ -30,7 +32,7 @@ export const connectPeer: PeerFactory = async (changed) => {
   try { automation = await FieldAutomation.open(); } catch { /* Tasks stay usable without watcher results. */ }
   const engine = createPinoteEngine({ fieldAutomation: automation, onChanged: changed,
     watcherLogPath: automation && join(dirname(automation.path), 'watchers.log') });
-  return { ...engine, recheckPRs: automation && ((taskId) => automation.recheckPRs(taskId)), acceptAlerts: automation && ((...args) => automation.accept(...args)), async close() { engine.close(); await automation?.close(); } };
+  return { ...engine, automation, recheckPRs: automation && ((taskId) => automation.recheckPRs(taskId)), acceptAlerts: automation && ((...args) => automation.accept(...args)), async close() { engine.close(); await automation?.close(); } };
 };
 /** Stable errors only: CLI output and task data never reach notices. */
 export function failure(error: unknown, mutation: boolean): PinoteFailure {

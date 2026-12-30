@@ -1,6 +1,6 @@
 // Custom actions in the running desktop: defined in Settings, confirmed natively, run in the background and in a Kitty tab.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -1010,25 +1010,60 @@ try {
   // A watcher alert waits on the row. Its icon hands it to the running Pi, or resumes a closed one without a draft.
   {
     const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), settings = await readFile(settingsFile,'utf8'), script = join(root,'build-status.mjs');
-    await writeFile(script,`#!${process.execPath}\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build',message:'Build failed'}}));\n`,{mode:0o700});
+    await writeFile(script,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build'+value,message:'Build failed'}}));\n`,{mode:0o700});
     await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:script,enabled:true,fields:['Build']}]}));
     const flagged = note('agent','get',String(lostTask.id));
     note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
-    const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} on task ${lostTask.id}`,exact:true});
-    await alertIcon('wake agent').waitFor({timeout:45_000}); await shot('watcher-alert');
+    const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} · task ${lostTask.id}`,exact:true}), nobody = alertIcon('nobody works on it, choose an agent');
+    const choose = async (icon,name) => { await icon.click(); await page.locator('.alert-choice',{hasText:name}).click(); };
+    await nobody.waitFor({timeout:45_000}); await shot('watcher-alert');
     // An agent still in its turn may be fixing it already: the alert waits for the turn to end.
     const turn = working => LocalStore.recordTurn(join(env.XDG_DATA_HOME,'pinote/notes.db'),working);
-    turn(true); await alertIcon('wake agent').waitFor({state:'detached'});
-    turn(false); await alertIcon('wake agent').waitFor();
+    turn(true); await nobody.waitFor({state:'detached'});
+    turn(false); await nobody.waitFor();
+    // The first use asks for a model, then opens the alert session once and queues the alert.
     await writeFile(kittyLog,'');
-    await alertIcon('wake agent').click();
-    await alertIcon('waiting for the agent').and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');
+    await choose(nobody,'Send to alert session');
+    await page.getByRole('dialog',{name:'Alert session model',exact:true}).locator('.tag-choice').first().click(); await shot('alert-setup');
+    await page.getByRole('dialog',{name:'Alert session',exact:true}).getByRole('button',{name:'Send alert',exact:true}).click();
+    const queued = alertIcon('next in the alert session’s queue'); await queued.waitFor();
+    const logged = async command => (await readFile(kittyLog,'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes(command));
+    await until(async()=>(await logged('launch')).length===1,'the alert session opened in Kitty');
+    const [session] = await logged('launch');
+    assert.ok(session.includes('--tab-title=Pinote alerts') && session.includes(':PINOTE_ALERT_SESSION=1') && session.includes(`:XDG_STATE_HOME=${env.XDG_STATE_HOME}`) && session.includes(':--model'),session.join(' '));
+    // Its Pi takes the alert and asks: the line above the composer leads to its tab.
+    const states = join(env.XDG_STATE_HOME), store = (await readdir(states,{recursive:true})).find(name=>/field-events\/[^/]+\/state\.db$/.test(name));
+    const db = new DatabaseSync(join(states,store)); db.exec('PRAGMA busy_timeout=5000');
+    db.prepare('UPDATE fw_alert_session SET pid=?,identity=NULL,starting=0').run(process.pid);
+    db.exec("UPDATE fw_alert_jobs SET state='needs_you',note='Keep which side?'"); db.close();
+    const listing = await readFile(env.TEST_KITTY_LS,'utf8').catch(()=>undefined);
+    await writeFile(env.TEST_KITTY_LS,JSON.stringify([{tabs:[{windows:[{id:42,foreground_processes:[{pid:process.pid,cmdline:['pi']}]}]}]}]));
+    await page.locator('.alert-part',{hasText:'asks you'}).waitFor(); await shot('alert-asks');
+    await page.getByRole('button',{name:'Answer the alert session in Kitty',exact:true}).click();
+    await until(async()=>(await logged('focus-window')).some(args=>args.includes('--match=id:42')),'the line opened the session');
+    if (listing === undefined) await rm(env.TEST_KITTY_LS); else await writeFile(env.TEST_KITTY_LS,listing);
+    // The user gives it to the task's own agent instead.
+    await writeFile(kittyLog,'');
+    await choose(alertIcon('the alert session needs your answer'),'Wake the task’s own agent');
+    await lostRow.getByRole('button',{name:`Build failed — waiting for the agent on task ${lostTask.id}`,exact:true}).and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
     openTask(2147483647);
-    await alertIcon('resume Pi session in Kitty and wake agent').click();
+    await choose(nobody,'Wake the task’s own agent');
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
     const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
+    // 'Send all alerts' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
+    const sendAll = async () => {
+      await page.getByRole('button',{name:'Settings',exact:true}).first().click(); await page.locator('#settings-tab-kitty').click(); await page.locator('#pi-tab-3').click();
+      await page.locator('.setting-row',{hasText:'Send all alerts'}).locator('input').first().click({force:true});
+      await page.getByText('Autosave on: all changes saved.').filter({visible:true}).waitFor(); await page.keyboard.press('Escape'); await page.locator('#settings-tab-kitty').waitFor({state:'detached'});
+    };
+    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
+    const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
+    await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
+    build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
+    await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
+    await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
     await writeFile(settingsFile,settings); openTask(process.pid);
     await plug.waitFor({state:'detached'});
   }

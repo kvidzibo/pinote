@@ -52,6 +52,8 @@ export type Operations = {
   duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
   /** Brings the Kitty tab of the running Pi that has the task selected to the front. */
   focus_kitty: { params: { id: number }; result: { found: boolean } };
+  /** Opens the Pi session for watcher alerts, or brings its pane to the front. Only the main process sends it. */
+  alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
@@ -463,7 +465,7 @@ export type UIState = LaunchSelection & {
   /** Desktop-only: the creation time of each task pinned to the top. */
   pins?: Record<string, string>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -535,7 +537,15 @@ export const START_SOURCES = ['start-command', 'last-line-command', 'autostart']
 export type StartSource = typeof START_SOURCES[number];
 export const validStartPriority = (value: unknown): value is StartSource[] => Array.isArray(value) && value.length === START_SOURCES.length && START_SOURCES.every(source => value.includes(source));
 /** 'waiting': all released, not yet received. 'released': at least one is. 'open': a running Pi holds the task. */
-export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean; open: boolean };
+export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean; open: boolean;
+  /** The task's own agent is in a turn. Such an alert is listed only while the alert session has it. */
+  agentBusy: boolean;
+  /** The alert session has it. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
+  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved'; position?: number; note?: string };
+  /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
+  returned?: 'closed' | 'missing' | 'removed' | 'earlier' };
+/** The one Pi session for watcher alerts. `auto`: it gets every alert without a click, once it has a model. */
+export type AlertSession = { auto?: boolean; model?: string; thinking?: string };
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };
 /** Kitty settings shared with Pi in pi-note.json. */
@@ -636,6 +646,11 @@ export type PinoteApi = BackendApi & {
   watcherAlerts(): Promise<WatcherAlert[]>;
   /** Releases the alerts shown on the task to its agent. */
   wakeAgent(id: number, alerts: string[]): Promise<void>;
+  /** Hands the alerts to the alert session, which opens in Kitty when it is closed. */
+  sendAlerts(id: number, alerts: string[]): Promise<void>;
+  unqueueAlert(id: number): Promise<void>;
+  /** Brings the alert session to the front, or reopens it. */
+  openAlertSession(): Promise<void>;
   popupMenu(request: MenuRequest): Promise<MenuAction | null>;
   /** Differs after another process changed the databases; undefined when that cannot be told. */
   dataVersion(): Promise<string | undefined>;
