@@ -1959,10 +1959,11 @@ function configureWindow(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillOrder(); fill(); } }));
   fillOrder(); void load();
 }
-// The link is switched and its pairing code replaced at once, so the tab is never dirty.
+// Phone settings take effect without a separate Save step.
 function configurePhone(modal: Pane): void {
   const toggle = settingSwitch(), shown = el('span', undefined, 'tag-hint'); toggle.setAttribute('aria-label', 'Allow a paired phone to connect');
   const live = settingSwitch(); live.setAttribute('aria-label', 'Allow live tasks');
+  const liveHint = el('span', 'Turn on Allow connection first. ');
   const once = settingSwitch(); once.setAttribute('aria-label', 'Turn off after receiving');
   const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
   const address = el('span', undefined, 'data-path');
@@ -1972,16 +1973,22 @@ function configurePhone(modal: Pane): void {
   const apply = async (enabled: boolean, renew: boolean, sharing = false) => {
     if (busy || stopped()) return;
     busy = true; update();
-    try { status = sharing ? await api.setLiveTasks(enabled) : await api.setPhoneLink(enabled, renew); seen = JSON.stringify([status, readonly]); problem = status.problem ?? ''; }
-    catch (error) { problem = ipcMessage(error); }
+    try {
+      status = sharing ? await api.setLiveTasks(enabled) : await api.setPhoneLink(enabled, renew);
+      seen = JSON.stringify([status, readonly]);
+      problem = renew && !status.enabled ? 'The link turned off. The old code may still work. Turn on Allow connection and try New code again.' : status.problem ?? '';
+    } catch (error) { problem = ipcMessage(error); }
     finally { busy = false; update(); }
   };
-  const renew = labelled(button('refresh', 'New pairing code', () => apply(true, true)), 'New code');
+  const renew = labelled(button('refresh', 'New pairing code', () => confirmAction('Replace pairing code?',
+    'This disconnects all paired phones and turns off Live tasks. Scan the new code on each phone to pair it again.',
+    'Replace code', () => apply(true, true), { danger: true })), 'New code');
   const row = settingRow('Address', pathField(address)), pairing = settingRow('Pairing code', code, renew, 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.');
   row.classList.add('phone-address');
   const update = () => {
     renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
     live.disabled = busy || !status?.listening || (readonly && !status.live);
+    liveHint.hidden = status?.enabled !== false;
     once.disabled = readonly; once.checked = choice ?? !!state.phoneOnce;
     if (!busy) { toggle.checked = !!status?.enabled; live.checked = !!status?.live; }
     modal.note(problem, true);
@@ -2012,6 +2019,7 @@ function configurePhone(modal: Pane): void {
   const access = el('li', 'Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).');
   const liveAccess = el('p', 'Anyone with the pairing code can run Pi with your permissions in configured tag folders, read live output, send prompts and stop active turns. The link stays on without an idle timeout. Turning this off ends sharing, not Pi.', 'tag-hint');
   access.id = 'phone-access'; toggle.setAttribute('aria-describedby', access.id);
+  liveAccess.prepend(liveHint);
   liveAccess.id = 'phone-live-access'; live.setAttribute('aria-describedby', liveAccess.id);
   how.append(access,
     el('li', 'Open Pinote on the phone to receive copies. Edits and deletions stay local.'),
@@ -6738,6 +6746,11 @@ function configureWatchers(modal: Pane): void {
       input.value = chosen; set(chosen);
     })] : [], ...hint);
   };
+  // Pi can save its own copy of a PR watcher, so use the reserved names rather than the bundled path.
+  const prDescriptions = new Map([
+    ['GitHub PR', 'Tracks checks and merge status for GitHub pull requests linked in task fields. Requires the GitHub CLI (gh) to be signed in on this computer.'],
+    ['Forgejo PR', 'Tracks checks and merge status for Forgejo pull requests linked in task fields. Requires at least one configured Forgejo instance.'],
+  ]);
   const drawEditor = (w?: Watcher) => {
     editor.replaceChildren(); refreshEditor = suggestFields = () => {};
     if (!w) { editor.append(el('p', settings ? 'Select a watcher, or add a script with +.' : '', 'empty')); return; }
@@ -6775,12 +6788,14 @@ function configureWatchers(modal: Pane): void {
       return settingRow(limitLabels[key], input, el('span', key === 'cooldownSeconds' ? 'seconds between two runs · 0 for none' : 'seconds', 'tag-hint'));
     });
     const script = el('span', w.path, 'data-path watcher-path'); script.title = w.path;
-    editor.append(title, ...w.description ? [el('p', w.description)] : [], issue, settingRow('Script', pathField(script), w.bundled ? 'Bundled with Pinote.' : 'Your own script.'),
+    const description = w.description ?? prDescriptions.get(w.name);
+    editor.append(title, ...description ? [el('p', description)] : [], issue, settingRow('Script', pathField(script), w.bundled ? 'Bundled with Pinote.' : 'Your own script.'));
+    if (w.spec.length) editor.append(settingSection('Options', ...w.spec.map(param => parameter(w, param))));
+    editor.append(
       settingSection('Runs on', checks('App', APP_EVENTS, w.appEvents, 'startup: once each time Pinote starts.'),
         checks('Task', TASK_EVENTS, w.taskEvents), checks('Field', FIELD_EVENTS, w.fieldEvents),
         settingRow('Only fields', chips, 'Field events: only these fields. Task events: only tasks that have one. Empty: all.')),
       settingSection('Limits', ...limits, el('p', 'Events that arrive during the cooldown wait.', 'tag-hint')));
-    if (w.spec.length) editor.append(settingSection('Parameters', ...w.spec.map(param => parameter(w, param))));
     if (!w.bundled) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove watcher', 'tag-editor-label'), el('p', 'The script file is kept.', 'tag-hint'));

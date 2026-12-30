@@ -92,6 +92,12 @@ try {
     await page.screenshot({path:join(root,`${name}.png`)});
   };
   await resize(760);
+  for (const [name,requirement] of [[/^GitHub PR:/,/gh.*signed in/],[/^Forgejo PR:/,/at least one configured Forgejo instance/]]) {
+    await list.getByRole('button',{name}).click();
+    assert.ok(await dialog.getByText(requirement).isVisible());
+    assert.deepEqual(await dialog.locator('.watcher-editor .settings-heading').allTextContents(),['Options','Runs on','Limits']);
+    assert.ok(await dialog.getByRole('region',{name:'Options'}).getByText('Check interval (seconds)',{exact:true}).isVisible());
+  }
   await list.getByRole('button',{name:/^Worktree cleanup: disabled$/}).click();
   assert.deepEqual(await list.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.textContent)),['Worktree cleanup','Forgejo PR','GitHub PR','Run command']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
