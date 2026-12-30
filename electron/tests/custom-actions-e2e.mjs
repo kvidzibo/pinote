@@ -490,6 +490,8 @@ try {
   assert.equal(tasks().find(note=>note.id===raced.id).state,'active');
   assert.equal(await readFile(kittyLog,'utf8'),'');
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+  await addStart.click(); // Later adds must not start by themselves.
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
 
   // One option set on the task wins; the others follow the global ones. The editor opens the same dialog.
   await selectTaskAction(page,task.id,'Edit text…');
