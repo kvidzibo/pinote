@@ -90,7 +90,7 @@ try {
   const finishedRow = id => page.locator(`.task-row.finished[data-id="${id}"]`);
   await finishedRow(first).waitFor();
   assert.equal(await page.locator(`.task-row[data-id="${left}"]`).count(),0,'Tasks that can start wait behind the button');
-  // Right-click sets options for every task the button starts, and for later steps on request; their other options stay.
+  // Right-click chooses options for every task the button starts, and for later steps on request; they are saved on start, and the other options stay.
   const startAll = page.getByRole('button',{name:'Start all 3 in Kitty: Left (work), Right (work), No folder'}), shared = page.getByRole('dialog',{name:'Launch options for these 3 tasks'});
   const thinking = async () => { const { taskLaunch } = JSON.parse(await readFile(stateFile,'utf8')); return [left,right,folderless,last].map(id=>taskLaunch[id].options.launchThinking); };
   const pick = async level => { await shared.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('button',{name:level,exact:true}).click(); };
@@ -101,17 +101,18 @@ try {
   await page.keyboard.press('Escape'); await find.press('Escape');
   await startAll.click({button:'right'});
   await shared.getByRole('button',{name:/^Launch thinking: Differs between tasks/}).waitFor();
-  await pick('medium');
-  await until(async()=>(await thinking()).join()==='medium,medium,medium,low','The pick reaches only the tasks that start');
-  await shared.getByRole('checkbox',{name:'Also apply to later steps (1 task)'}).check();
-  await pick('high');
-  await until(async()=>(await thinking()).join()==='high,high,high,high','The pick reaches later steps too');
-  assert.deepEqual(JSON.parse(await readFile(stateFile,'utf8')).taskLaunch[right].options.kittyStartCommand,{prompt});
+  await pick('medium'); await shared.getByRole('button',{name:/^Launch thinking: medium/}).waitFor();
   await page.keyboard.press('Escape');
   await shared.waitFor({state:'detached'});
+  await startAll.click({button:'right'});
+  await shared.getByRole('button',{name:/^Launch thinking: Differs between tasks/}).waitFor();
   assert.deepEqual(await launched(),[],'Choosing options starts nothing');
-  await startAll.click();
+  const later = shared.getByRole('checkbox',{name:'Also apply to later steps (1 task)'});
+  await later.check(); await pick('medium'); await later.uncheck(); await later.check(); await pick('high');
+  await shared.getByRole('button',{name:'Start in Kitty',exact:true}).click(); await shared.waitFor({state:'detached'});
   await until(async()=>(await launched()).length===2,'Both tasks with a folder start');
+  await until(async()=>(await thinking()).join()==='high,high,high,high','The pick reaches the tasks that start and later steps');
+  assert.deepEqual(JSON.parse(await readFile(stateFile,'utf8')).taskLaunch[right].options.kittyStartCommand,{prompt});
   assert.deepEqual(await launched(),[left,right]);
   for (const request of await requests()) assert.deepEqual([request.startCommand,request.ownStartCommand,request.prompt],[{prompt},true,undefined]);
   assert.deepEqual([state(left),state(right)],['in_progress','in_progress']);

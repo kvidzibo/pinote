@@ -604,7 +604,27 @@ try {
   await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
   await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
   await page.keyboard.press('Escape'); await taskEditor.waitFor({state:'detached'});
-  await selectTaskAction(page,task.id,'Start in Kitty…');
+  // A right-click on Start in Kitty holds picks until its dialog starts the task.
+  const startWithOptions = async () => {
+    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
+    await rowBar.getByRole('button',{name:'Start in Kitty…',exact:true}).click({button:'right'}); await ownDialog.waitFor();
+  };
+  await startWithOptions(); await pickOwn('Launch thinking','off');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','off']);
+  await shot('task-start-options'); await ownDialog.getByRole('button',{name:'Cancel',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
+  assert.equal(await launches(),0,'Cancel starts nothing');
+  await startWithOptions(); assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high'],'Cancel drops the picks');
+  // A task changed meanwhile, here its title, neither starts nor saves picks.
+  await pickOwn('Launch thinking','off'); const title = current().text;
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),'Run something else'],{env});
+  await page.locator(`.task-row[data-id="${task.id}"] .task-title`,{hasText:'Run something else'}).waitFor();
+  await ownDialog.getByRole('button',{name:'Start in Kitty',exact:true}).click();
+  await page.locator('#notice').getByText('Task changed while its launch options were open.').waitFor();
+  assert.equal(await launches(),0); assert.deepEqual(await own(),{launchThinking:'high'});
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),title],{env});
+  await page.locator(`.task-row[data-id="${task.id}"] .task-title`,{hasText:title}).waitFor(); await startWithOptions();
+  await page.keyboard.press('Control+Enter'); await ownDialog.waitFor({state:'detached'});
   await until(async()=>await launches()===1,'The task starts with its own thinking level');
   const ownLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(ownLaunch.slice(-4),[':--model',':example/org/astra',':--thinking',':high']);

@@ -1506,6 +1506,13 @@ try {
     assert.equal(await app.evaluate(()=>globalThis.__folderCalls),1,'Busy Kitty action must not dispatch twice');
     await app.evaluate(({dialog})=>{globalThis.__cancelFolder(); dialog.showOpenDialog=globalThis.__originalFolderDialog;});
     await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"] [data-row-element="kitty"]`)?.disabled,first);
+    // A right-click opens options for that task instead of marking it for deletion.
+    assert.match(await action('kitty').getAttribute('title'),/; right-click for launch options$/);
+    await action('kitty').click({button:'right'});
+    const startOptions=page.getByRole('dialog',{name:'Launch options for this task'});
+    await startOptions.locator('.launch-task').getByText(`#${first}`).waitFor(); await startOptions.getByRole('button',{name:'Start in Kitty',exact:true}).waitFor();
+    await startOptions.getByRole('button',{name:'Cancel',exact:true}).click(); await startOptions.waitFor({state:'detached'});
+    assert.ok(await action('kitty').isVisible(),'The task is not marked');
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===first).updated_at,expected.updated_at);
     await resize(280);
     const hidden=await row.locator('.row-action').evaluateAll(nodes=>nodes.filter(n=>n.hidden).map(n=>n.dataset.rowElement));

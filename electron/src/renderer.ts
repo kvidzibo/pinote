@@ -2442,7 +2442,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Open task')
-        : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
+        : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
       const b = button(id === 'preview' && unread(task) ? 'unread' : pinnedCheck ? pinnedIcon : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
       b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
@@ -2454,6 +2454,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
         }
         if (!sample) b.addEventListener('contextmenu', e => {
           e.preventDefault();
+          if (id === 'kitty') { void track(kittyLaunchMenu(task)); return; }
           if (readonly || busyTasks.has(task.id)) return;
           if (mark) void track(transition(task, 'rm'));
           else if (isProgress(task)) void track(transition(task, 'reset'));
@@ -3462,7 +3463,7 @@ function chainLine(chain: Chain): HTMLElement {
   if (start) {
     start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start);
     start.title += ' · Right-click for launch options';
-    start.addEventListener('contextmenu', event => { event.preventDefault(); void track(chainLaunchMenu(ready)); });
+    start.addEventListener('contextmenu', event => { event.preventDefault(); void track(chainLaunchMenu(chain, ready)); });
   }
   if (expanded) {
     const list = el('ul');
@@ -3480,12 +3481,20 @@ function chainLine(chain: Chain): HTMLElement {
 }
 const startingChains = new Set<number>();
 /** Launch options for the tasks that the chain's start button opens. */
-async function chainLaunchMenu(ready: ChainTask[]): Promise<void> {
-  if (closing) return;
+async function chainLaunchMenu(chain: Chain, ready: ChainTask[]): Promise<void> {
+  if (closing || readonly || startingChains.has(chain.id)) return;
   // A closed editor may still be saving the options picked there.
   await Promise.all(ready.map(task => closedEdits.get(task.id)));
   const tasks = ready.flatMap(({ id }) => active?.notes.find(note => note.id === id) ?? []);
-  if (tasks.length && !closing) launchMenu(tasks);
+  if (tasks.length && !closing) launchMenu(tasks, undefined, async save => {
+    // Nothing is saved for a step that is no longer the one shown.
+    const now = startable.get(chain.id) ?? [];
+    if (now.length !== ready.length || !ready.every(task => now.some(({ id }) => id === task.id)) || !tasks.every(sameTask)) {
+      report('Tasks changed while their launch options were open. Reopen them to use the latest version.');
+      return;
+    }
+    if (save()) await startChain(chain, ready);
+  });
 }
 /** Starts the tasks that are next in the chain, each in its own Kitty tab. */
 async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
@@ -3812,6 +3821,10 @@ function openTaskActions(task: Task, source: HTMLElement): void {
     if (inline) overflow.set(inline, b);
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
     if (id === 'launch') showOwnLaunch(b, taskLaunch(task));
+    if (id === 'kitty' && !task.agent_status) {
+      b.setAttribute('aria-description', 'Right-click for launch options');
+      b.addEventListener('contextmenu', () => void track(kittyLaunchMenu(task)));
+    }
     b.dataset.group = taskActionGroup(id);
     items.push(b);
   }
@@ -3851,7 +3864,7 @@ function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, i
   };
   syncOverflow();
   taskActions = { task, source, syncOverflow };
-  const show = (target: EventTarget | null) => { const b = target instanceof Element ? target.closest('button') : null; if (b && bar.contains(b)) name.textContent = b.getAttribute('aria-label'); };
+  const show = (target: EventTarget | null) => { const b = target instanceof Element ? target.closest('button') : null; if (b && bar.contains(b)) name.textContent = [b.getAttribute('aria-label'), b.getAttribute('aria-description')?.replace(/^R/, 'r')].filter(Boolean).join('; '); };
   bar.addEventListener('focusin', e => { for (const b of enabled) b.tabIndex = b === e.target ? 0 : -1; show(e.target); });
   bar.addEventListener('pointerover', e => show(e.target));
   bar.addEventListener('pointerleave', () => show(document.activeElement));
@@ -4764,8 +4777,30 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
     case 'pin': if (!actionBlocked(task, action)) togglePin(task); break;
-    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
+    default: await startAction(task, action);
   }
+}
+async function startAction(task: Task, action: TaskActionId): Promise<void> {
+  const custom = customAction(action);
+  if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty');
+}
+/** Launch options that start the task in Kitty once confirmed. */
+async function kittyLaunchMenu(task: Task): Promise<void> {
+  if (closing || actionBlocked(task, 'kitty')) return;
+  // A closed editor may still be saving the options picked there.
+  await closedEdits.get(task.id);
+  if (closing) return;
+  launchMenu([task], undefined, async save => {
+    const now = sameTask(task);
+    if (!now) { report('Task changed while its launch options were open. Reopen them to use the latest version.'); return; }
+    if (actionBlocked(now, 'kitty')) { report('Task is busy. Try again in a moment.'); return; }
+    if (save()) await startAction(now, 'kitty');
+  }, customAction('kitty'));
+}
+/** The latest version of a task, unless it is no longer the one a launch dialog was opened for. Its folder follows the tag. */
+function sameTask(task: Task): Task | undefined {
+  const now = active?.notes.find(note => note.id === task.id && note.created_at === task.created_at);
+  return now && now.text === task.text && now.tag === task.tag && now.state === task.state && now.agent_status === task.agent_status ? now : undefined;
 }
 // A resumed Pi takes a moment to select its task. Until then its session still counts as closed, so
 // Resume all would open it again.
@@ -6064,6 +6099,10 @@ const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flat
 const pendingLaunchSummary = (targets?: LaunchTargets) => targets ? Object.values(launchPickers).flatMap(picker => picker.pendingSummary(targets)) : [];
 function showOwnLaunch(b: HTMLButtonElement, options: TaskLaunch): void { b.classList.toggle('own-launch', !!Object.keys(options).length); }
 function currentLaunch(own?: OwnLaunch): TaskLaunch { return own ? { ...state, ...own.values() } : state; }
+function rememberPick(pick: ModelPick): void {
+  state.modelHistory = modelHistory([pick]);
+  for (const later of savingPicks) later.push(pick);
+}
 /** A model and any remembered thinking are one change, including on chain steps. Commands never change other fields. */
 function changeLaunch(own: OwnLaunch | undefined, change: TaskLaunch, pick?: ModelPick): boolean {
   if (readonly || closing) return false;
@@ -6088,10 +6127,7 @@ function changeLaunch(own: OwnLaunch | undefined, change: TaskLaunch, pick?: Mod
   if (own?.picks) {
     if (pick) own.picks.push(pick);
   } else {
-    if (pick) {
-      state.modelHistory = modelHistory([pick]);
-      for (const later of savingPicks) later.push(pick);
-    }
+    if (pick) rememberPick(pick);
     renderToolbar(); saveSoon();
   }
   return true;
@@ -6234,36 +6270,51 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   };
   return { icon, label, node, badge, sample, compact, set: (used?: TaskLaunch) => !!effective(used) || used?.[key] === null, render, summary, ownSummary, pendingSummary, row };
 }
-/** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global. */
-function launchMenu(tasks: Task[] = [], edit?: LaunchEdit): void {
+/** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global.
+ * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. */
+function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION): void {
   const [task] = tasks, about = tasks.length > 1 ? `these ${tasks.length} tasks` : 'this task';
   const menu = layer(task ? `Launch options for ${about}` : 'Launch options', 'launch');
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
+  // Picks waiting for `start`; an undefined value is a return to the default.
+  const staged: TaskLaunch = {}, picks: ModelPick[] = [];
+  let stagedTargets: LaunchTargets = {};
+  if (start) {
+    const which = el('p', undefined, 'launch-task');
+    if (tasks.length === 1) which.append(el('span', `#${task.id}`));
+    which.append(tasks.map(note => compactTitle(note.text)).join(', ')); which.title = tasks.map(note => `#${note.id} ${compactTitle(note.text)}`).join('\n');
+    menu.panel.append(which);
+  }
   if (later.length) {
     const label = el('label', undefined, 'setting-toggle');
     label.append(apply, el('span', `Also apply to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
     menu.panel.append(label);
   }
   const target = (options: TaskLaunch, key: LaunchKey, tasks: Task[], fill = false) => ({ [key]: { tasks: Object.fromEntries(tasks.map(note => [note.id, note.created_at])), value: options[key], ...(fill && { fill: true }) } });
-  const differs = (key: LaunchKey) => new Set(tasks.map(note => JSON.stringify(taskLaunch(note)[key]))).size > 1;
+  const differs = (key: LaunchKey) => !(key in staged) && new Set(tasks.map(note => JSON.stringify(taskLaunch(note)[key]))).size > 1;
+  const store = (options: TaskLaunch, changes?: LaunchTargets, keys: LaunchKey[] = []) => setTaskLaunch(tasks.map(note => {
+    const next = { ...taskLaunch(note) };
+    for (const key of keys) {
+      if (options[key] === undefined) delete next[key]; else Object.assign(next, { [key]: options[key] });
+    }
+    return [note, next];
+  }), changes);
   const save = (options: TaskLaunch, changes?: LaunchTargets, keys: LaunchKey[] = []) => {
     if (edit) return edit.set(options, changes);
-    return setTaskLaunch(tasks.map(note => {
-      const next = { ...taskLaunch(note) };
-      for (const key of keys) {
-        if (options[key] === undefined) delete next[key]; else Object.assign(next, { [key]: options[key] });
-      }
-      return [note, next];
-    }), changes);
+    if (!start) return store(options, changes, keys);
+    for (const key of keys) Object.assign(staged, { [key]: options[key] });
+    Object.assign(stagedTargets, changes); menu.update?.();
+    return true;
   };
   const own: OwnLaunch | undefined = task && {
     differs,
-    values: edit?.values ?? (() => Object.fromEntries(Object.entries(taskLaunch(task)).filter(([key]) => !differs(key as LaunchKey)))),
+    values: edit?.values ?? (() => Object.fromEntries(Object.entries({ ...taskLaunch(task), ...staged }).filter(([key, value]) => value !== undefined && !differs(key as LaunchKey)))),
     set: (options, keys) => save(options, apply.checked ? Object.assign({}, ...keys.map(key => target(options, key, later))) : undefined, keys),
+    ...(start && { picks }),
   };
   // Turning it on brings what the task already has to later tasks that have no choice of their own.
   apply.addEventListener('change', () => {
-    if (!apply.checked) return;
+    if (!apply.checked) { stagedTargets = {}; return; }
     const options = own!.values(), changes: LaunchTargets = {};
     for (const key of Object.keys(options) as LaunchKey[]) {
       // An unsaved pick for later tasks counts as their choice; an unsaved Use default leaves them all without one.
@@ -6278,7 +6329,20 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit): void {
   launchPanel(menu, launchIcon);
   const update = own ? undefined : presetList(menu.panel, rows.map(row => row.line));
   if (own) menu.panel.append(...rows.map(row => row.line), el('p',
-    (tasks.length > 1 ? 'Applies each time these tasks start in Kitty.' : 'Applies every time this task starts in Kitty.') + ' Right-click a field to use the default.', 'tag-hint'));
+    (start ? tasks.length > 1 ? 'Saved with these tasks when they start.' : 'Saved with this task when it starts.' :
+      'Applies every time this task starts in Kitty.') + ' Right-click a field to use the default.', 'tag-hint'));
+  if (start) {
+    const commit = () => {
+      if (readonly || closing || !menu.panel.isConnected || !store(staged, stagedTargets, Object.keys(staged) as LaunchKey[])) return false;
+      for (const pick of picks) rememberPick(pick);
+      menu.close(); return true;
+    };
+    const name = action.name.replace(/…$/, '');
+    dialogButtons(menu.panel, menu.close, name, () => start(commit), false, { src: customIconUrl(action.icon) });
+    const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
+    confirm.classList.add('launch-start'); confirm.title = `${name} (Ctrl+Enter)`;
+    menu.panel.addEventListener('keydown', e => { if (!e.isComposing && !e.repeat && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); confirm.click(); } });
+  }
   menu.update = () => { for (const row of rows) row.draw(); update?.(); };
   menu.update(); rows[0].line.focus();
 }
