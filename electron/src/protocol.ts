@@ -128,7 +128,7 @@ export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start i
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
-/** Shipped icons not from Lucide, as `icons/<name>.svg`. */
+/** Shipped icons not from Lucide, as `icons/<name>.svg`. Media rules in the triple-plus SVGs adjust the drawings at small sizes. */
 const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural-net','bubble-sparkle','model-badge','pi-child',
   'north-star','open-book','geometric-a','geometric-o','ringed-planet','record','shooting-star','crown',
   'paper-plane','paired-notes','pyramid','diamond','crescent','sun','twin-peaks','arch',
@@ -138,7 +138,18 @@ const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural
   'letters-as','letters-op','letter-a-arrow','letter-o-arrow','letter-a-plus','letter-o-plus','alpha','asterisk',
   'pilcrow','galaxy','bass-clef','ufo','grand-piano','astronaut','classical-column','comet',
   'round-flask','tent','gem-ring','octopus','acorn','oak-tree','orange-slice','barbell',
-  'boosted-rocket','boosted-plane','summit-flag'];
+  'boosted-rocket','boosted-plane','summit-flag',
+  'letter-a-triple-plus-grid','letter-o-triple-plus-grid','letter-a-triple-plus-corner','letter-o-triple-plus-corner',
+  'letter-a-triple-plus-edge','letter-o-triple-plus-edge','letter-a-triple-plus-halo','letter-o-triple-plus-halo',
+  'letter-a-triple-plus-rising','letter-o-triple-plus-rising','letter-a-triple-plus-tile','letter-o-triple-plus-tile',
+  'letter-a-triple-plus-row','letter-o-triple-plus-row','letter-a-triple-plus-column','letter-o-triple-plus-column',
+  'letter-a-triple-plus-frame','letter-o-triple-plus-frame','letter-a-triple-plus-panel','letter-o-triple-plus-panel',
+  'letter-a-triple-plus-varsity','letter-o-triple-plus-varsity','letter-a-triple-plus-energy-label','letter-o-triple-plus-energy-label',
+  'letter-a-triple-plus-stack','letter-o-triple-plus-stack','letter-a-triple-plus-header','letter-o-triple-plus-header',
+  'letter-a-triple-plus-orbit','letter-o-triple-plus-orbit','letter-a-triple-plus-rounded-corner','letter-o-triple-plus-rounded-corner',
+  'letter-a-triple-plus-baseline','letter-o-triple-plus-baseline','letter-a-triple-plus-cluster','letter-o-triple-plus-cluster',
+  'letter-a-triple-plus-crown','letter-o-triple-plus-crown','letter-a-triple-plus-stepped','letter-o-triple-plus-stepped',
+  'letter-a-triple-plus-pulse','letter-o-triple-plus-pulse','letter-a-triple-plus-inline','letter-o-triple-plus-inline'];
 /** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the others as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
 export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
   'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
@@ -152,7 +163,18 @@ export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat'
   'pilcrow','galaxy','bass-clef','telescope','scroll','satellite-dish','guitar','ufo',
   'grand-piano','astronaut','classical-column','comet','round-flask','tent','gem-ring','anchor',
   'octopus','acorn','oak-tree','apple','orange-slice','biceps-flexed','barbell','flame',
-  'boosted-rocket','boosted-plane','summit-flag','trophy'] as const;
+  'boosted-rocket','boosted-plane','summit-flag','trophy',
+  'letter-a-triple-plus-grid','letter-o-triple-plus-grid','letter-a-triple-plus-corner','letter-o-triple-plus-corner',
+  'letter-a-triple-plus-edge','letter-o-triple-plus-edge','letter-a-triple-plus-halo','letter-o-triple-plus-halo',
+  'letter-a-triple-plus-rising','letter-o-triple-plus-rising','letter-a-triple-plus-tile','letter-o-triple-plus-tile',
+  'letter-a-triple-plus-row','letter-o-triple-plus-row','letter-a-triple-plus-column','letter-o-triple-plus-column',
+  'letter-a-triple-plus-frame','letter-o-triple-plus-frame','letter-a-triple-plus-panel','letter-o-triple-plus-panel',
+  'letter-a-triple-plus-varsity','letter-o-triple-plus-varsity','letter-a-triple-plus-energy-label','letter-o-triple-plus-energy-label',
+  'letter-a-triple-plus-stack','letter-o-triple-plus-stack','letter-a-triple-plus-header','letter-o-triple-plus-header',
+  'letter-a-triple-plus-orbit','letter-o-triple-plus-orbit','letter-a-triple-plus-rounded-corner','letter-o-triple-plus-rounded-corner',
+  'letter-a-triple-plus-baseline','letter-o-triple-plus-baseline','letter-a-triple-plus-cluster','letter-o-triple-plus-cluster',
+  'letter-a-triple-plus-crown','letter-o-triple-plus-crown','letter-a-triple-plus-stepped','letter-o-triple-plus-stepped',
+  'letter-a-triple-plus-pulse','letter-o-triple-plus-pulse','letter-a-triple-plus-inline','letter-o-triple-plus-inline'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
 export const validActionIcon = (icon: string) => (CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) || customIconFile(icon);
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${OWN_ICONS.includes(icon) ? '' : 'lucide-'}${icon}.svg`;
