@@ -1198,7 +1198,7 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .row-items-name { display: flex; align-items: center; gap: 8px; min-height: 26px; padding-left: 8px; color: #dbe4f0; font-size: 11px; }
 .row-items-name span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row-items-name button { min-height: 24px; padding-block: 2px; }
-.row-items { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px 5px 5px; border-top: 1px solid #4b5563; background: #343c49; }
+.row-items { display: flex; flex-wrap: wrap; gap: 3px; max-height: max(38px, 100vh - 230px); padding: 3px 5px 5px; overflow-y: auto; border-top: 1px solid #4b5563; background: #343c49; }
 .row-items button { min-width: 30px; }
 .row-items button[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .row-items button[aria-pressed="false"]:not(:hover, :focus-visible) img { opacity: .6; }

@@ -6718,7 +6718,7 @@ function rowItemShown(id: RowItem, settings = actionSettings()): TaskActionState
 function rowItemStatus(id: RowItem): string {
   const settings = actionSettings(), on = rowItemShown(id, settings), all = rowItemStates(id);
   if (!on.length) return 'hidden';
-  const whens = new Set(id === 'task-id' || id === 'origin' || id === 'slash' || id === 'actions' ? [] : on.map(shown => settings[shown].when?.[id])), when = whens.size === 1 ? [...whens][0] : undefined;
+  const whens = new Set(id === 'task-id' || id === 'origin' || id === 'slash' || id === 'actions' || !activeMeaning(id) ? [] : on.map(shown => settings[shown].when?.[id])), when = whens.size === 1 ? [...whens][0] : undefined;
   const off = all.filter(shown => !on.includes(shown)), names = (states: TaskActionState[]) => states.map(shown => actionStateNames[shown]).join(', ');
   const selector = id === 'origin' ? '.agent-status.origin' : id === 'slash' ? '.command-chip' : `[data-row-element="${id}"]`;
   const nodes = Array.from(checklist.querySelectorAll<HTMLElement>(`.task-row ${selector}`));
@@ -6731,11 +6731,10 @@ function restoreInRow(row: TaskRowElementId[], id: TaskRowElementId, before: Tas
   let at = before.indexOf(id) - 1; while (at >= 0 && !row.includes(before[at])) at--;
   row.splice(at < 0 ? 0 : row.indexOf(before[at]) + 1, 0, id);
 }
-// One at a time: a failed save returns to the last saved rows, not to another unsaved switch.
-let rowItemSaves = Promise.resolve();
-function toggleRowItem(id: RowItem): Promise<void> { return rowItemSaves = rowItemSaves.then(() => switchRowItem(id)); }
+// Switches apply before their saves settle, so a failed one returns to the last saved rows.
+let rowItemSave = Promise.resolve(), rowItemsSaving = 0, savedRowItems: Pick<UIState, 'taskActions' | 'rowToggles'> = {};
 /** Hiding keeps where the item was in each state, and showing it again puts it back there. */
-async function switchRowItem(id: RowItem): Promise<void> {
+async function toggleRowItem(id: RowItem): Promise<void> {
   if (readonly || closing) return;
   const settings = structuredClone(actionSettings()), on = rowItemShown(id, settings), memory = structuredClone(state.rowToggles ?? { was: {} });
   for (const item of Object.keys(memory.was)) if (!(rowItemIds() as string[]).includes(item)) delete memory.was[item];
@@ -6759,17 +6758,18 @@ async function switchRowItem(id: RowItem): Promise<void> {
       }
     delete memory.was[id];
   }
-  const previous = [state.taskActions, state.rowToggles] as const;
-  state.taskActions = settings; state.rowToggles = { ...memory, last: id };
+  if (!rowItemsSaving++) savedRowItems = { taskActions: state.taskActions, rowToggles: state.rowToggles };
+  const next = { taskActions: settings, rowToggles: { ...memory, last: id } };
+  Object.assign(state, next);
   closeTaskActions(false); renderTasks(); renderToolbar();
-  try { await persist(); } catch (error) {
+  try { rowItemSave = persist(); await rowItemSave; savedRowItems = next; } catch (error) {
+    // A later switch holds this one too, and its own save decides both.
     if (state.taskActions === settings) {
-      [state.taskActions, state.rowToggles] = previous; renderTasks(); renderToolbar();
+      Object.assign(state, savedRowItems); renderTasks(); renderToolbar(); report(`Row items were not saved: ${ipcMessage(error)}`);
       // A write queued meanwhile holds the failed switch: the restored rows follow it.
       void persist().catch(() => undefined);
     }
-    report(`Row items were not saved: ${ipcMessage(error)}`);
-  }
+  } finally { rowItemsSaving--; }
 }
 async function openRowItems(): Promise<void> {
   if (rowItemsBar || closing) return;
@@ -6777,7 +6777,7 @@ async function openRowItems(): Promise<void> {
   const bar = el('div'), name = el('div', undefined, 'row-items-name'), text = el('span'), items = el('div', undefined, 'row-items');
   bar.id = 'row-items'; rowItemsBar = bar;
   text.setAttribute('aria-hidden', 'true');
-  name.append(text, button('settings', 'Order and task states…', () => { closeRowItems(false); openSettings('actions'); }));
+  name.append(text, button('settings', 'Order and task states…', async () => { await rowItemSave.catch(() => undefined); closeRowItems(false); openSettings('actions'); }));
   items.setAttribute('role', 'toolbar'); items.setAttribute('aria-label', 'Row items');
   let group = '';
   for (const id of rowItemIds()) {
@@ -6802,7 +6802,7 @@ async function openRowItems(): Promise<void> {
   });
   bar.append(name, items); toolbar.before(bar); rowItemsControl.setAttribute('aria-expanded', 'true');
   const last = lastRowItem(), first = buttons.find(b => b.dataset.item === last) ?? buttons[0];
-  focus(first); first.focus({ preventScroll: true }); drawRowItems(); fitWindow();
+  focus(first); first.focus(); drawRowItems(); fitWindow();
 }
 function closeRowItems(restoreFocus = true): void {
   if (!rowItemsBar) return;
