@@ -48,7 +48,8 @@ for (const path of [...bundled].sort()) {
 // `chip-sparkle.svg` and `bubble-sparkle.svg` are Lucide's cpu and message-square outlines with a sparkle.
 // `bot-alert.svg` is Lucide's bot with an exclamation mark for a face.
 // `link-play.svg` joins half of Lucide's link-2 to a play triangle.
+// `boosted-plane.svg`, `oak-tree.svg`, `pilcrow.svg` and `round-flask.svg` follow Lucide's send, tree-deciduous, pilcrow and flask-round.
 // Pinote's own icons and Simple Icons' `kitty-logo.svg` (CC0-1.0) need no notice.
-notices.push(`icons/lucide-*.svg, icons/bot-alert.svg, icons/kitty.svg, icons/chip-sparkle.svg, icons/bubble-sparkle.svg, icons/link-play.svg (Lucide 0.460.0)\n${await readFile('src/licenses/lucide.txt', 'utf8')}`);
+notices.push(`icons/lucide-*.svg, icons/bot-alert.svg, icons/kitty.svg, icons/chip-sparkle.svg, icons/bubble-sparkle.svg, icons/link-play.svg, icons/boosted-plane.svg, icons/oak-tree.svg, icons/pilcrow.svg, icons/round-flask.svg (Lucide 0.460.0)\n${await readFile('src/licenses/lucide.txt', 'utf8')}`);
 notices.push(await readFile('src/licenses/pi-extensions.txt', 'utf8'));
 await writeFile('dist/THIRD_PARTY_NOTICES.txt', notices.join('\n\n---\n\n'));

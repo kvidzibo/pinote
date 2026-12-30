@@ -134,7 +134,11 @@ const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural
   'paper-plane','paired-notes','pyramid','diamond','crescent','sun','twin-peaks','arch',
   'double-rise','waveform','medal','bearing','pen-nib','leaf','petals','beacon',
   'hex-core','constellation','infinity','lambda','omega','radiance','quatrefoil','radio-mast',
-  'headphones','cut-star','cut-octagon','sailboat','feather'];
+  'headphones','cut-star','cut-octagon','sailboat','feather',
+  'letters-as','letters-op','letter-a-arrow','letter-o-arrow','letter-a-plus','letter-o-plus','alpha','asterisk',
+  'pilcrow','galaxy','bass-clef','ufo','grand-piano','astronaut','classical-column','comet',
+  'round-flask','tent','gem-ring','octopus','acorn','oak-tree','orange-slice','barbell',
+  'boosted-rocket','boosted-plane','summit-flag'];
 /** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the others as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
 export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
   'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
@@ -143,7 +147,12 @@ export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat'
   'paper-plane','paired-notes','pyramid','diamond','crescent','sun','twin-peaks','arch',
   'double-rise','waveform','medal','bearing','pen-nib','leaf','petals','beacon',
   'hex-core','constellation','infinity','lambda','omega','radiance','quatrefoil','radio-mast',
-  'headphones','cut-star','cut-octagon','sailboat','feather'] as const;
+  'headphones','cut-star','cut-octagon','sailboat','feather',
+  'letters-as','letters-op','letter-a-arrow','letter-o-arrow','letter-a-plus','letter-o-plus','alpha','asterisk',
+  'pilcrow','galaxy','bass-clef','telescope','scroll','satellite-dish','guitar','ufo',
+  'grand-piano','astronaut','classical-column','comet','round-flask','tent','gem-ring','anchor',
+  'octopus','acorn','oak-tree','apple','orange-slice','biceps-flexed','barbell','flame',
+  'boosted-rocket','boosted-plane','summit-flag','trophy'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
 export const validActionIcon = (icon: string) => (CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) || customIconFile(icon);
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${OWN_ICONS.includes(icon) ? '' : 'lucide-'}${icon}.svg`;
