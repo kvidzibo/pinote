@@ -149,7 +149,7 @@ function fitWindow(): void {
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
-  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
@@ -349,7 +349,7 @@ function call<K extends RendererOperation>(name: K, params: Operations[K]['param
   });
 }
 /** A choice made since replaces the one in a kept draft. A draft with nothing else left goes. */
-function dropPending(id: number, ...keys: ('pendingTag' | 'pendingTagFolder' | 'pendingTagFolderIfNew' | 'pendingLaunch' | 'pendingLaunchTargets')[]): void {
+function dropPending(id: number, ...keys: ('pendingTag' | 'pendingTagFolder' | 'pendingTagFolderIfNew')[]): void {
   const draft = state.edits[String(id)]; if (!draft) return;
   for (const key of keys) delete draft[key];
   if (Object.keys(draft).every(key => key === 'text' || key === 'revision') && draft.text === active?.notes.find(t => t.id === id)?.text) delete state.edits[String(id)];
@@ -601,7 +601,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent) parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
     if (kind === 'usage') usage.sync();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
@@ -5398,6 +5398,7 @@ function launchFits(proposed: UIState): boolean {
 }
 /** Commit together, including only the later tasks still in the chain at Save. */
 function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets): boolean {
+  const before = taskLaunch(task);
   const all = { ...state.taskLaunch };
   const put = (note: Task, values: TaskLaunch) => {
     if (!Object.keys(values).length) delete all[note.id];
@@ -5420,7 +5421,16 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
   if (count) state.taskLaunch = all;
   else delete state.taskLaunch;
-  dropPending(task.id, 'pendingLaunch', 'pendingLaunchTargets');
+  // A kept draft takes over the options changed here and keeps its other ones.
+  const draft = state.edits[task.id];
+  if (draft?.pendingLaunch) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(options)] as LaunchKey[])) {
+      if (JSON.stringify(before[key]) === JSON.stringify(options[key])) continue;
+      if (options[key] === undefined) delete draft.pendingLaunch[key]; else Object.assign(draft.pendingLaunch, { [key]: options[key] });
+      delete draft.pendingLaunchTargets?.[key];
+    }
+    if (!Object.keys(draft.pendingLaunchTargets ?? {}).length) delete draft.pendingLaunchTargets;
+  }
   renderTasks(); renderToolbar(); saveSoon();
   for (const item of [...layers]) if (item.kind === 'review') item.update?.();
   return true;
