@@ -2446,7 +2446,7 @@ try {
     await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Editor tag');
     await page.getByRole('button',{name:'Create tag “Editor tag”…',exact:true}).click();
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},root);
-    await page.getByRole('button',{name:'Choose default Kitty folder',exact:true}).click();
+    await page.getByRole('button',{name:'Choose project folder',exact:true}).click();
     await page.getByText('Folder already exists',{exact:true}).waitFor();
     await writeFile(faultFile,'busy-create-tag');
     await page.getByRole('button',{name:'Create tag',exact:true}).click();
@@ -2490,7 +2490,7 @@ try {
     await page.getByRole('button',{name:'Create tag “Blocked tag”…',exact:true}).click();
     await page.getByRole('button',{name:'Create tag',exact:true}).click();
     await editDialog.getByText('Not saved — retry',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'Clear default folder',exact:true}).click();
+    await page.getByRole('button',{name:'Clear project folder',exact:true}).click();
     await page.getByRole('button',{name:'Create tag',exact:true}).click();
     await editDialog.getByRole('button',{name:'Change tag: Blocked tag',exact:true}).waitFor();
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='Blocked tag').folder,null);
@@ -2874,23 +2874,45 @@ try {
     await manage.getByRole('heading',{name:'pinote-app',exact:true}).waitFor();
     assert.equal(await search.inputValue(),'','The renamed selection must remain visible');
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,'pinote-app');
-    await manage.getByRole('button',{name:'Clear default Kitty folder',exact:true}).click();
-    await manage.locator('.folder-path').filter({hasText:'No default folder'}).waitFor();
+    const chooseFolder = manage.getByRole('button',{name:'Choose project folder',exact:true}), clearFolder = manage.getByRole('button',{name:'Clear project folder',exact:true});
+    await clearFolder.click();
+    await manage.locator('.folder-path').filter({hasText:'No project folder'}).waitFor();
+    await chooseFolder.click({trial:true}); // The change has settled.
+    assert.equal(await clearFolder.isDisabled(),true,'Without a folder there is nothing to clear');
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='pinote-app').folder,null);
     await app.evaluate(({dialog},folder)=>{
       globalThis.__manageFolderDialog=dialog.showOpenDialog;
       dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});
     },root);
     try {
-      await manage.getByRole('button',{name:'Set default Kitty folder',exact:true}).click();
+      await chooseFolder.click();
       await page.waitForFunction(folder=>document.querySelector('.tag-editor .folder-path')?.textContent===folder,root);
     } finally { await app.evaluate(({dialog})=>{dialog.showOpenDialog=globalThis.__manageFolderDialog;}); }
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='pinote-app').folder,root);
+    // A folder deleted while the page is open is reported until another one is set.
+    const gone = join(root,'deleted-project'), missing = manage.getByText('This folder no longer exists or can’t be opened.',{exact:true});
+    assert.equal(await missing.isVisible(),false);
+    await mkdir(gone); call('tag_folder',{name:'pinote-app',folder:gone}); await rmdir(gone);
+    await missing.waitFor();
+    call('tag_folder',{name:'pinote-app',folder:root}); await missing.waitFor({state:'hidden'});
     for (const [width,height] of [[760,560],[420,560],[280,360]]) {
       await app.evaluate(({BrowserWindow},{width,height})=>BrowserWindow.getAllWindows()[0].setSize(width,height),{width,height});
       await page.waitForFunction(width=>innerWidth===width,width);
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       assert.equal(await manage.evaluate(n=>n.scrollWidth<=n.clientWidth),true,`No horizontal overflow at ${width}px`);
+      if (width===760) {
+        // The lists and the template editor fill the height: only their hints are between them and the footer.
+        const templates = page.locator('#settings-pane-templates');
+        const fills = (pane,part,most) => pane.evaluate((n,{part,most})=>{
+          const below = n.querySelector('.settings-footer').getBoundingClientRect().top-n.querySelector(part).getBoundingClientRect().bottom;
+          return below>=0 && below<most;
+        },{part,most});
+        assert.ok(await fills(manage,'.tag-list',50),'The tag list fills the height');
+        await page.locator('#settings-tab-templates').click(); await templates.getByRole('button',{name:'New template',exact:true}).click();
+        assert.ok(await fills(templates,'.tag-list',20),'The template list fills the height');
+        assert.ok(await fills(templates,'.cm-editor',80),'The template editor fills the height');
+        await page.locator('#settings-tab-tags').click();
+      }
       assert.equal(await list.evaluate(n=>{
         const row=n.querySelector('.chosen').getBoundingClientRect(), box=n.getBoundingClientRect();
         return row.top>=box.top-1 && row.bottom<=box.bottom+1;
@@ -3001,7 +3023,7 @@ try {
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='web/app').folder,root);
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     await tagName.fill('x'.repeat(65));
-    assert.equal(await tagFolder.textContent(),'No default folder');
+    assert.equal(await tagFolder.textContent(),'No project folder');
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#notice')?.textContent.includes('cannot exceed 64'));
     assert.deepEqual((await readdir(base)).sort(),['blocked','web-app']);
@@ -3029,9 +3051,11 @@ try {
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#notice')?.textContent.includes('exists but is not a folder'));
     assert.equal(call('snapshot',{view:'active'}).tags.some(t=>t.name==='blocked'),false,'A failed folder must not create the tag');
-    await create.getByRole('button',{name:'Clear default folder',exact:true}).click();
-    await tagFolder.filter({hasText:'No default folder'}).waitFor();
+    await create.getByRole('button',{name:'Clear project folder',exact:true}).click();
+    await tagFolder.filter({hasText:'No project folder'}).waitFor();
     assert.equal(await status.isVisible(),false,'Clearing the path clears its status');
+    assert.equal(await create.getByRole('button',{name:'Clear project folder',exact:true}).isDisabled(),true);
+    assert.ok(await create.getByRole('button',{name:'Choose project folder',exact:true}).evaluate(n=>n===document.activeElement),'Focus stays in the dialog');
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await create.waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='blocked').folder,null);
@@ -3155,7 +3179,7 @@ try {
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Created at app close');
   await page.getByRole('button',{name:'Create tag “Created at app close”…',exact:true}).click();
   await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},root);
-  await page.getByRole('button',{name:'Choose default Kitty folder',exact:true}).click();
+  await page.getByRole('button',{name:'Choose project folder',exact:true}).click();
   await writeFile(faultFile,'slow-create-tag');
   await page.getByRole('button',{name:'Create tag',exact:true}).click();
   let creationCommitted=false;
