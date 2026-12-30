@@ -729,7 +729,7 @@ To restore:
 Work done after the snapshot is not restored. An older snapshot without
 `notes.db.local.db` restores tasks without their local run history. If the
 current history file is left in place by mistake, new tasks skip the IDs it
-already uses. Do not resume Pi sessions of tasks created after the snapshot:
+already uses. Tasks cannot be added while that file is unreadable. Do not resume Pi sessions of tasks created after the snapshot:
 their IDs can belong to new tasks.
 
 Keep personal data out of Git. The checkout ignores `exports/`, `backups/`,

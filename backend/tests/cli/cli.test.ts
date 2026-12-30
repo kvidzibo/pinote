@@ -57,6 +57,9 @@ test('restoring a snapshot never gives a new task the history of a discarded one
   const discarded = add('Discarded'); run('discarded', discarded);
   // Only the tasks restored, with the newer history left in place.
   copyFileSync(join(older, 'notes.db'), database);
+  chmodSync(database + '.local.db', 0o644);
+  assert.throws(() => add('Unchecked'), /chmod 600/);
+  chmodSync(database + '.local.db', 0o600);
   assert.equal(add('New'), discarded + 1);
   assert.equal(add('Next'), discarded + 2);
   // Restored as documented.
@@ -64,6 +67,22 @@ test('restoring a snapshot never gives a new task the history of a discarded one
   for (const name of ['notes.db', 'notes.db.local.db']) copyFileSync(join(snapshot, name), name === 'notes.db' ? database : database + '.local.db');
   assert.equal(add('New'), discarded);
   assert.deepEqual(Object.keys(LocalStore.taskRuns(database)), [String(kept)]);
+});
+test('automatic backups notice a change in only the local history', async t => {
+  const f = fixture(t), task = Number(f.ok('--no-notify', 'add', 'Keep me').match(/\d+/)![0]);
+  const run = (id: string) => LocalStore.recordRun(f.database, { id, task, file: join(f.root, 'session.jsonl'), started: 1000, finished: 2000, usd: 1 });
+  run('one');
+  const local = LocalStore.open(f.database)!; // Keeps later writes in the WAL.
+  t.after(() => local.close());
+  const backups = new Backups(realpathSync(f.database)), settings = await backups.settings();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  assert.ok(await backups.create(settings, true));
+  t.mock.timers.tick(86400000);
+  for (let n = 0; n < 2; n++) assert.equal(await backups.create(settings, true), undefined);
+  run('two');
+  const saved = (await backups.create(settings, true))!;
+  const db = new DatabaseSync(join(saved, 'notes.db.local.db'), { readOnly: true });
+  try { assert.equal(db.prepare('SELECT count(*) AS n FROM task_runs').get()!.n, 2); } finally { db.close(); }
 });
 async function weeklyBackups(t: import('node:test').TestContext) {
   const f = fixture(t);

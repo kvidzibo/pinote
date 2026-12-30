@@ -127,7 +127,7 @@ export class Store {
   private unusedId():number|null {
     if(this.lastUsed===undefined) {
       try { this.lastUsed=LocalStore.lastTask(this.database); }
-      catch(error) { this.lastUsed=0; log('warning',`Local history not checked for used task IDs: ${error}`); }
+      catch(error) { throw new NoteError(`Cannot add a task: ${this.database}.local.db is unreadable, so its task numbers could be reused. Make it readable only by you (chmod 600) or set it aside. ${(error as Error).message}`); }
     }
     const last=Number(this.row("SELECT seq FROM sqlite_sequence WHERE name='notes'")?.seq??0);
     if(this.lastUsed<=last) return null;
