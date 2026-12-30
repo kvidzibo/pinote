@@ -223,6 +223,63 @@ with ten per screen, Xvfb failed to start in local testing.
   `--no-sandbox`, disable security sysctls, or modify a user's machine
   configuration as a test workaround.
 
+### Performance log
+
+Electron records timings by default in
+`~/.local/state/pinote/electron/<database-hash>/perf.log`, beside `app.log`
+(under an absolute `XDG_STATE_HOME` if set). These are local JSON lines with
+UTC `time`, app `version`, a per-launch `run` ID, and `event`. They contain
+no task content, paths, arguments, or error messages. Writes are batched
+asynchronously and flushed on normal quit. Rotation keeps the active file and
+three backups of up to 5 MB each. A process kill or disk failure may lose
+buffered entries.
+
+| Event | What it measures |
+| --- | --- |
+| `startup` | Milliseconds from process creation to backend handshake, Electron ready, window shown, and the first task list drawn. A run that quits before drawing the first list can have only some milestones. The file becomes available after the handshake identifies the database. |
+| `backend` | Each process-backed call: operation, queue wait (including the main process task queue), elapsed runtime, response bytes, and `ok`, a bridge error code, `timeout`, or `oversized`. The `run` and numeric `call` identify one call. |
+| `refresh` | Each task-list refresh: snapshot and version/alert wait, processing, optional completion lookup, drawing (including open dialogs), task count, number of read attempts, and success. |
+| `draw` | Synchronous task-list or toolbar drawing. Slow cases: 50 ms or more. |
+| `ipc` | Elapsed time by handler name. This includes any time waiting for a user decision, a backend call, or another async operation. Slow cases: 500 ms or more. |
+| `longtask` | Chromium Long Tasks entries (50 ms or more) in the task-list renderer. |
+| `input` | Chromium Event Timing entries for interactions taking about 104 ms or more, including input delay before the handler, handler time, and total through the next paint. One interaction can produce multiple entries. |
+| `event-loop` | Main process timer lateness, sampled every 250 ms. Slow samples: 100 ms or more late. |
+| `process` | Every minute: each Electron process's type, PID, CPU percent (100% is one core), and resident memory in KiB. |
+| `live` | LiveStore operations by method: reads such as `page` and `find`, writes such as `reserve`, `enqueue`, and `requestStop`, and lifecycle operations. Time spent inside another measured method counts toward the outer call only. Slow cases: 50 ms or more. |
+
+Drawing, IPC, event-loop, and LiveStore entries have one summary per minute plus
+individual slow cases. A final summary covers the partial minute before quit.
+The summary includes count, p50, p95, max, total, and a compact histogram for
+combining percentiles across minutes. A `dropped` entry flags an overfull write
+buffer.
+
+Protocol 1 request and response JSON are unchanged. The bundled bridge puts its
+timings on a separate, opt-in stderr line matched to the parent's call ID. In a
+`backend` entry, `startupMs` includes spawning, reading the request and loading
+the bridge worker; `spawnMs` is the portion spent inside the parent's spawn
+call. `lockMs` measures acquiring the display lock and the primary SQLite
+store's initial read and write-transaction locks. `dispatchMs` is the remaining
+bridge work before writing, `writeMs` includes serialization and writing from
+the worker, `parseMs` is response decoding and validation in Electron, and
+`exitMs` is the unaccounted remainder (including process shutdown).
+No other stderr content is logged. Older or external backends, and children
+that die before reporting, can omit the internal breakdown.
+
+From the repository root:
+
+```sh
+node electron/perf-report.mjs --since 2h
+node electron/perf-report.mjs --since 2026-12-30T09:00 --until 2026-12-30T10:00 /path/to/perf.log
+node electron/perf-report.mjs --compare 0.191.0 0.192.0 /path/to/perf.log
+```
+
+The report defaults to the most recently written profile's log, includes
+rotations, and shows count, p50, p95, max, total, and the 20 slowest individual
+cases. It groups by operation or handler where available and does not add slow
+cases to counts or totals already covered by summaries. Percentiles combined
+from histograms are approximate. The time filter uses each entry's timestamp,
+so a summary at the boundary can include activity from before the range.
+
 ## Android app
 
 `android/` is [Pinote for Android](android.md), a task editor that keeps its

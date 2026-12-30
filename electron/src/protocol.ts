@@ -108,6 +108,8 @@ export type PhoneReport = { tags: string[]; added: PhoneEntry[] };
 export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
+/** A timing measured by the page, for perf.log. `time` is when it ended. */
+export type PerfRecord = { event: 'first-list' | 'refresh' | 'draw' | 'longtask' | 'input'; time: number; name?: string; fields: Record<string, number | boolean> };
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
 // The default menu order: edit, run and copy actions, then Archive.
 export const TASK_ACTION_IDS = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
@@ -702,6 +704,7 @@ export type PinoteApi = BackendApi & {
   startChain(ids: number[]): Promise<Result<ChainStart>>;
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
+  perf(records: PerfRecord[]): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi } }
