@@ -5628,20 +5628,24 @@ function setTaskLaunch(picks: [Task, TaskLaunch][], targets?: LaunchTargets): bo
   }
   const count = Object.keys(all).length;
   if (count > TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: at most ${TASK_LAUNCH_LIMIT} tasks can have their own.`); return false; }
-  if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
-  if (count) state.taskLaunch = all;
-  else delete state.taskLaunch;
   // A kept draft takes over the options changed here and keeps its other ones.
+  const edits = { ...state.edits };
   for (const { task, options, before } of changed) {
-    const draft = state.edits[task.id];
+    const draft = edits[task.id];
     if (!draft?.pendingLaunch) continue;
+    const launch = { ...draft.pendingLaunch }, waiting = { ...draft.pendingLaunchTargets };
     for (const key of new Set([...Object.keys(before), ...Object.keys(options)] as LaunchKey[])) {
       if (JSON.stringify(before[key]) === JSON.stringify(options[key])) continue;
-      if (options[key] === undefined) delete draft.pendingLaunch[key]; else Object.assign(draft.pendingLaunch, { [key]: options[key] });
-      delete draft.pendingLaunchTargets?.[key];
+      if (options[key] === undefined) delete launch[key]; else Object.assign(launch, { [key]: options[key] });
+      delete waiting[key];
     }
-    if (!Object.keys(draft.pendingLaunchTargets ?? {}).length) delete draft.pendingLaunchTargets;
+    const { pendingLaunchTargets: _old, ...rest } = draft;
+    edits[task.id] = { ...rest, pendingLaunch: launch, ...(Object.keys(waiting).length && { pendingLaunchTargets: waiting }) };
   }
+  if (!launchFits({ ...state, edits, taskLaunch: count ? all : undefined })) return false;
+  state.edits = edits;
+  if (count) state.taskLaunch = all;
+  else delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
   for (const item of [...layers]) if (item.kind === 'review') item.update?.();
   return true;
