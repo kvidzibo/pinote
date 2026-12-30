@@ -3278,7 +3278,8 @@ try {
       await group('Starting size').getByRole('radio',{name:'Fixed',exact:true}).check();
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('100');
       await settings().getByRole('button',{name:'Save window settings',exact:true}).click();
-      await reopened.waitForFunction(async()=>(await window.pinote.loadState()).taskSort==='newest');
+      await reopened.waitForFunction(()=>!document.querySelector('#settings-pane-window [data-key=width]').disabled);
+      assert.equal(await reopened.evaluate(async()=>(await window.pinote.loadState()).taskSort),'newest');
       assert.equal(await settings().getByRole('button',{name:'Save window settings',exact:true}).isDisabled(),true,'Sizes below the window minimum are rejected, but do not hold up the task order');
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('360');
       await settings().getByRole('spinbutton',{name:'Height',exact:true}).fill('300');

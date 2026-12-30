@@ -624,8 +624,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
-  after a state change. In an order other than **Oldest first**, a new task joins
-  where it belongs. Completed, archived and filtered-out tasks still
+  after a state change. With **Group by tag** or a non-default sort order, a new
+  task joins where it belongs. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row. Pinning a task, or
   changing the filter, search or task order, restores the usual order.
 - **Settings → Actions** configures the row and the action menu of

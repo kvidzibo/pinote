@@ -10,8 +10,14 @@ const tagOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 export function sortTasks<T extends Pick<Task, 'id' | 'tag' | 'updated_at'>>(tasks: readonly T[], sort: TaskSort = 'oldest', byTag = false): T[] {
   const list = [...tasks];
   if (sort === 'newest') list.reverse();
-  if (sort === 'changed') list.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
+  // Backend timestamps are fixed-width UTC strings. Date.parse would drop microseconds.
+  if (sort === 'changed') list.sort((a, b) => a.updated_at === b.updated_at ? b.id - a.id : a.updated_at > b.updated_at ? -1 : 1);
   // Sorting is stable: the chosen order stays within each tag.
-  if (byTag) list.sort((a, b) => Number(!a.tag) - Number(!b.tag) || tagOrder.compare(a.tag ?? '', b.tag ?? ''));
+  if (byTag) list.sort(({ tag: a }, { tag: b }) => {
+    if (a === b) return 0;
+    if (!a || !b) return a ? -1 : 1;
+    // Natural ordering can tie distinct tags such as Project1 and Project01.
+    return tagOrder.compare(a, b) || (a < b ? -1 : 1);
+  });
   return list;
 }

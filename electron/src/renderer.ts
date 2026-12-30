@@ -1564,6 +1564,7 @@ function configureWindow(modal: Pane): void {
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
+  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace);
   modal.panel.append(
     settingSection('Task list',
       settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
@@ -1583,7 +1584,7 @@ function configureWindow(modal: Pane): void {
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = readonly || saving || !orderChanged() && (off || !!problem);
     modal.busy(saving);
-    modal.dirty(orderChanged() || !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace));
+    modal.dirty(orderChanged() || windowChanged());
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
@@ -1597,16 +1598,18 @@ function configureWindow(modal: Pane): void {
     if (saving || stopped()) return;
     // Inputs edited during an autosave keep their values, even if Autosave is turned off meanwhile.
     saving = true; failure = ''; update(); const quiet = autosave();
-    const startup: WindowStartup = {};
-    const fixedPosition = position.value(), fixedSize = size.value();
-    if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
-    if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
     try {
       if (orderChanged()) await saveOrder();
-      if (!settings) await load();
-      else if (position.valid() && size.valid()) { await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!); await load(quiet || autosave()); }
-    }
-    catch (error) { failure = ipcMessage(error); }
+      // Window settings may have finished loading during the order save.
+      if (!settings) { await load(); return; }
+      if (!windowChanged() || !position.valid() || !size.valid()) return;
+      const startup: WindowStartup = {};
+      const fixedPosition = position.value(), fixedSize = size.value();
+      if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
+      if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
+      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!);
+      await load(quiet || autosave());
+    } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
