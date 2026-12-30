@@ -161,6 +161,23 @@ Measures how well a model decides whether a task's agent is finished
 It runs Pinote's real `judge()` on moments when agents of past tasks stopped.
 Run it when `backend/src/judge.ts` or the chosen model changes.
 
+## Results
+
+165 past stops, one run each, 2026-12-30. Higher is better, except for wrong
+`finished`, time and cost. **Opus 5.6 at low is the recommended judge.**
+
+| Model | Thinking | Right | Finished recognized | Wrong `finished` | Median time | Cost per call |
+|---|---|---:|---:|---:|---:|---:|
+| **Opus 5.6** | **low** | **151 (92%)** | **97/110** | **0** | **2.7 s** | **$0.015** |
+| Opus 5.6 | medium | 149 (90%) | 96/110 | 1 | 3.1 s | $0.015 |
+| Opus 5.6 | high | 148 (90%) | 94/110 | 0 | 3.3 s | $0.016 |
+| GPT-6.1 Terra | low | 132 (80%) | 85/110 | 2 | 4.7 s | $0.002 |
+
+A few cases more or less are noise: compare large gaps only. An Opus agent set
+the right verdicts before the runs, which can favor Opus.
+
+## Run
+
 ```sh
 node eval/judge.ts fixtures                      # offline: check request, parser and scorer
 node eval/judge.ts live --out /tmp/judge-NAME    # judge, then score
