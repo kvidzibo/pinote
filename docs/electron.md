@@ -995,8 +995,8 @@ Click the gauge, the 5-hour limit at the top of the window, or **Menu → Claude
 - **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
   The forecast continues the pace of the last 30 minutes (5h, see **Minutes counted**) or 24 hours (7d). Its range also covers slower and
   faster paces in the same window.
-- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the last
-  30 minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
+- **Agents active**: open Pi sessions with a task that used Claude, with their model, context size and share of the
+  counted minutes. Context above 200k is yellow. Pi Child tasks count for the agent that started them. Click one to open its task.
 - **This week**, **Models**, **Tags** and **Busiest hours** cover the current week or the last seven days.
 
 Limits come from the readings pi-review saves in `review-usage-5h.json` and `review-usage-7d.json` in Pi's agent
