@@ -512,7 +512,10 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 /** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
 export const PIN_PLACES = ['above', 'top'] as const;
 export type PinPlace = typeof PIN_PLACES[number];
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; current: { x: number; y: number; width: number; height: number } };
+/** When the Claude 5h limit shows at the top of the window. The first is the default. */
+export const LIMIT_STRIPS = ['red', 'always', 'never'] as const;
+export type LimitStrip = typeof LIMIT_STRIPS[number];
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -563,7 +566,7 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace, limitStrip: LimitStrip): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */

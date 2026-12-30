@@ -114,7 +114,7 @@ try {
   await secondClosed; await page.waitForTimeout(300);
   assert.ok(await preview.isVisible(), 'Selecting Pinote keeps the preview open');
   // "This window" shows the image over the preview; Escape closes only the image.
-  await page.evaluate(() => window.pinote.saveWindowSettings({}, 'overlay', 'above'));
+  await page.evaluate(() => window.pinote.saveWindowSettings({}, 'overlay', 'above', 'red'));
   await shown.click();
   const overPreview = page.getByRole('dialog',{name:'Image',exact:true});
   await overPreview.locator('img').waitFor();
@@ -125,12 +125,12 @@ try {
   await overPreview.waitFor({ state:'detached' });
   assert.ok(await preview.isVisible(), 'Escape closes the image, not the preview');
   // "System viewer" opens a private temporary copy of the stored bytes.
-  await page.evaluate(() => window.pinote.saveWindowSettings({}, 'system', 'above'));
+  await page.evaluate(() => window.pinote.saveWindowSettings({}, 'system', 'above', 'red'));
   await shown.click();
   let copyPath; await until(async () => (copyPath = await readFile(join(root,'opened'),'utf8').catch(() => '')), 'The system viewer is asked to open the image');
   assert.match(copyPath, new RegExp(`/pinote-images-[^/]+/${stored.hash}\\.webp$`));
   assert.equal((await readFile(copyPath)).length, stored.size, 'The temporary copy holds the stored image');
-  await page.evaluate(() => window.pinote.saveWindowSettings({}, 'overlay', 'above'));
+  await page.evaluate(() => window.pinote.saveWindowSettings({}, 'overlay', 'above', 'red'));
   await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
 
   // Backspace deletes the whole image; undo restores it while the editor is open; closing prunes it.

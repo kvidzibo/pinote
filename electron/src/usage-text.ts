@@ -36,6 +36,19 @@ export const outcome = (limit: UsageLimit, now: number): string => {
   }
 };
 
+/** Words of the 5h limit at the top of the window: what is used, then what follows. Marked parts leave narrower windows, 'wide' ones first. */
+export type StripPart = string | [text: string, hides: 'wide' | 'mid'];
+export function limitWords(limit: UsageLimit | null, now: number): [StripPart[], StripPart[]] {
+  if (!limit) return [['5h: no current reading'], []];
+  const { forecast } = limit, status = limitStatus(limit), used: StripPart[] = [`5h ${limit.stale ? 'at least ' : ''}${percent(limit.used)}`, [' used', 'wide']];
+  // Never more than five hours away, so without the weekday.
+  const time = (at: number) => clock(at, at), left: StripPart = [', in ' + span(limit.reset - now), 'wide'], resets: StripPart[] = ['resets ' + time(limit.reset), left];
+  if (status === 'full') return [['5h limit reached'], resets];
+  if (status === 'stale') return [used, [`read ${span(now - limit.seen)} ago`, [' · resets ' + time(limit.reset), 'mid']]];
+  if (!forecast) return [[...used, [' · too early to forecast', 'mid']], resets];
+  return [[...used, ' · ', ['pace ', 'mid'], `${Math.round(forecast.pace)}%/h`, [` · safe ${Math.round(forecast.safe)}%/h`, 'mid']],
+    forecast.runsOut !== null ? ['runs out ~' + time(forecast.runsOut), [' · resets ' + time(limit.reset), 'mid']] : [expected(forecast.likely) + ' at reset', [' ' + time(limit.reset), 'mid'], left]];
+}
 export function usageSummary(usage: ClaudeUsage | null): string {
   const parts = ([['5h', usage?.five], ['7d', usage?.seven]] as const).flatMap(([name, limit]) => {
     if (!limit) return [];

@@ -964,7 +964,12 @@ on the task's last line or set as Start command:
 The two tanks in the toolbar show the 5-hour limit (left) and the weekly limit (right). Solid is used, faint is
 the forecast at the reset. Yellow means close to the limit, red with `!` that it runs out before its reset, red
 with a bar that it is reached. A dashed outline means there is no current reading, or that Claude was used after
-the last one. Click it, or **Menu → Claude usage**, for the details:
+the last one.
+
+**Settings → Window → Claude 5h limit** shows use, pace and forecast of the 5-hour limit at the top of the window:
+always, when red (default) or never. Collapsed windows and those under 160 pixels high leave it out.
+
+Click the gauge, the 5-hour limit at the top of the window, or **Menu → Claude usage**, for the details:
 
 - **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
   The forecast continues the pace of the last 30 minutes (5h) or 24 hours (7d). Its range also covers slower and
@@ -979,7 +984,7 @@ Shares and the shape of the curve are estimates from the token counts in Claude'
 relative API prices (output 5, cache read 0.1, cache write 1.25), the same for every model. Anthropic does not publish
 the real formula.
 
-It updates once a minute while visible. The first time reads a week of session files, which can take up to a minute. Pinote
+It updates once a minute while the gauge, the page or the 5-hour limit at the top of the window is on. The first time reads a week of session files, which can take up to a minute. Pinote
 keeps their paths, session and message IDs, token counts, times and models for a week in `claude-usage-*.db` in its
 state directory, never their text; deleting it is safe. An external backend needs Pinote 0.104.0+.
 

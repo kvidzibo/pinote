@@ -925,7 +925,8 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 @media (forced-colors: active) and (prefers-color-scheme: light) {
   .settings-page header img { filter: brightness(0); }
 }
-.settings-pane { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 15px 18px 0; overflow: auto; }
+/* The sticky footer covers the end: a control reached with the keyboard scrolls clear of it. */
+.settings-pane { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 15px 18px 0; overflow: auto; scroll-padding-bottom: 56px; }
 .settings-pane :is(.settings-hint, .tag-hint, .settings-list) { font-size: 12px; }
 .settings-pane :is(.template-form .cm-editor, .watcher-path, .path-field > span, .action-prompt) { font: 12px/1.45 monospace; }
 @media (min-width: 760px) and (max-width: 959px) {
@@ -1117,6 +1118,21 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .aux-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
 .aux-page h2 { margin-right: auto; font-size: 14px; }
 .aux-page .aux-list { flex: 1; min-height: 0; }
+/* The 5h limit at the top of the window, above the filter, the tasks and an editor at the top. */
+.limit-strip { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 3px 7px; align-items: center; justify-content: stretch; flex-shrink: 0; width: 100%; min-height: 34px; padding: 4px 8px 5px; border: 1px solid #4b5563; background: #262c37; text-align: left; font-variant-numeric: tabular-nums; }
+.limit-strip.red { border-color: var(--usage); background: color-mix(in srgb, var(--usage) 9%, #232832); }
+.limit-strip:hover { background: #374151; border-color: #66758b; }
+.limit-strip.red:hover { background: color-mix(in srgb, var(--usage) 18%, #232832); border-color: var(--usage); }
+.limit-strip > svg { width: 14px; height: 14px; justify-self: center; color: var(--usage); }
+.limit-strip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.limit-strip > .usage-bar { grid-column: 1 / -1; height: 5px; }
+.limit-strip .usage-now { box-shadow: 0 0 0 1px #1c212a; }
+/* The collapsed and the shortest windows keep their room for the composer and toolbar. */
+.limit-strip:has(~ #checklist[hidden]) { display: none; }
+@media (max-height: 159px) { .limit-strip { display: none; } }
+@media (max-width: 599px) { .limit-strip .wide { display: none; } }
+@media (max-width: 519px) { .limit-strip .mid { display: none; } }
+
 /* Claude usage: the toolbar gauge and its page. */
 .usage-control svg { width: 16px; height: 16px; }
 .usage-page { overflow: hidden; }
@@ -1136,7 +1152,7 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .usage-bar > i { position: absolute; inset: 0 auto 0 0; background: var(--usage); }
 .usage-bar > .usage-later { opacity: .36; }
 .usage-bar > .usage-now { width: 1px; background: #f3f5f8; }
-.usage-limit.stale .usage-bar > i:not(.usage-now) { opacity: .45; }
+:is(.usage-limit, .limit-strip).stale .usage-bar > i:not(.usage-now) { opacity: .45; }
 .usage-body h3 { display: flex; justify-content: space-between; gap: 8px; margin: 9px 0 3px; padding-bottom: 3px; border-bottom: 1px solid #4b5563; font-size: 12px; }
 .usage-body h3 > span { color: #b6bfce; font-size: 11px; font-weight: 400; }
 .usage-agent { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 46px 34px; align-items: center; justify-content: stretch; gap: 7px; width: 100%; min-height: 26px; padding: 0 3px; text-align: left; }
