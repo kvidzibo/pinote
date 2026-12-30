@@ -41,7 +41,7 @@ async function run(root: string, version: string, bin: string, { model, thinking
   const sessions = join(root, 'session');
   const reply = await askChild<Reply>(import.meta.filename, version, bin, sessions, { model, thinking, extension: extensions[model.split('/')[0]], item }, env);
   const session = inspect(sessions), cause = session.messages.at(-1)?.errorMessage;
-  if (reply.verdict && !session.messages.length) throw new Error(model + ' was asked without Pi. This eval cannot measure local models.');
+  if ((reply.verdict || reply.error?.includes('unusable answer')) && !session.messages.length) throw new Error(model + ' was asked without Pi. This eval cannot measure local models.');
   // Pi lowers a level that the model lacks.
   if (session.messages.length && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
   // Pinote hides why the model failed.
@@ -73,7 +73,8 @@ const spent = (out: string) => globSync('{runs,interrupted}/*/session', { cwd: o
 function mistakes(cases: Case[]) {
   return cases.flatMap(({ name, task, work, runs, next, expected }, i) => [
     ...typeof name !== 'string' || !/^[\w-]+$/.test(name) || cases.findIndex(item => String(item.name).toLowerCase() === name.toLowerCase()) !== i ? [name + ': invalid or repeated name'] : [],
-    ...!task?.trim() || !next || !work?.pull_requests || !work.worktrees ? [name + ': no task, work or next'] : [],
+    ...!work?.pull_requests?.every(({ checks }) => ['passed', 'none'].includes(checks)) ? [name + ': no work, or failed or running checks, which are never judged'] : [],
+    ...!task?.trim() || !next || !work?.worktrees ? [name + ': no task, worktrees or next'] : [],
     ...!expected?.length || !expected.every(answer => ANSWERS.includes(answer)) ? [name + ': invalid expected verdict'] : [],
     ...!runs?.length || !runs.every(({ file, started, finished }) => file && Number.isFinite(started) && Number.isFinite(finished) && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
   ]);
@@ -116,13 +117,14 @@ async function fixtures() {
     const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
     const say = (name: string, text: string, asked = item) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
       return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
-    const [good, unknown, prose, crashed] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
-      say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] })]);
+    const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
+      say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] }),
+      say('silent', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [...item.runs, { file, started: 5500, finished: 5600 }] })]);
     const content = good.entries.find(({ message }) => message?.role === 'user')?.message.content, sent = JSON.parse(typeof content === 'string' ? content : content[0].text);
     check('request', isDeepStrictEqual(sent, { task: item.task, fields: item.fields, work: item.work, conversation: [turns[0], turns[1], turns[3], turns[4]].map(([role, text]) => ({ from: role === 'user' ? 'person' : 'agent', text })) }), sent);
     check('verdict', good.verdict === 'finished' && good.reason === 'Nothing is left.' && good.costKnown, good);
     check('unusable answers', [unknown, prose].every(({ verdict, error }) => !verdict && error?.includes('unusable')), [unknown.error, prose.error]);
-    check('a crash is not judged', !crashed.verdict && !crashed.entries.length && !!crashed.error?.includes('not replied'), crashed);
+    check('a run without a reply is not judged', [crashed, silent].every(({ verdict, error, entries }) => !verdict && !entries.length && error?.includes('not replied')), [crashed, silent]);
     const { settings, differences } = summarize([item], [good, { ...good, verdict: 'needs_user' }, { ...good, verdict: 'send_back' }, prose]), [total] = Object.values(settings);
     check('scores', isDeepStrictEqual([total.runs, total.exact, total.defensible, total.unusable, differences.length], [4, 1, 2, 1, 3]), { total, differences });
     const [missed] = Object.values(summarize([{ ...item, expected: ['needs_user', 'finished'] }, { ...item, name: 'other', expected: ['send_back'] }], [good, { ...good, case: 'other' }]).settings);
