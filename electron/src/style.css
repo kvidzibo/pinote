@@ -178,29 +178,62 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-setting.drop-after { border-bottom-color: #89b4fa; }
 .action-settings [role="tabpanel"] { min-height: 0; overflow-y: auto; padding-right: 5px; }
 .action-layout { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; container-type: inline-size; }
-.action-state-line { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
-.action-state-line > button { color: #bcd4f9; gap: 7px; font-size: 12px; padding-inline: 9px; }
-.action-state-tabs { display: grid; grid-template-columns: 1fr 1.8fr 1fr 1.5fr 1fr 1fr; flex: 1; min-width: 0; gap: 1px; padding: 3px; border: 1px solid #414c5e; border-radius: 8px; background: #1a202a; }
+.action-state-tabs { display: grid; grid-template-columns: repeat(3, 1fr); flex-shrink: 0; gap: 1px; padding: 3px; border: 1px solid #414c5e; border-radius: 8px; background: #1a202a; }
 .action-state-tabs button { min-width: 0; min-height: 26px; overflow-wrap: anywhere; padding: 4px 2px; color: #c1c9d5; font-size: 12px; font-weight: 500; border: 0; border-radius: 5px; }
 .action-state-tabs [aria-selected="true"] { background: #3b4c64; color: white; font-weight: bold; }
+/* The four rows, each beside the tab of its state. Rows with many fields wrap: they scroll, to leave the list room. */
+.state-rows { display: grid; flex-shrink: 0; gap: 4px; max-height: 45vh; overflow-y: auto; }
+.state-line { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 6px; }
+.state-line.top { display: flex; min-height: 28px; gap: 10px; }
+.state-line .settings-hint { margin: 0; }
+.state-rows [role="tab"] { justify-content: flex-start; min-height: 28px; padding: 3px 8px; font-size: 12px; color: #dbe2ee; border: 1px solid transparent; border-radius: 5px; text-align: left; }
+.state-line.top [role="tab"] { flex: 0 0 92px; }
+.state-rows [aria-selected="true"] { background: #3b4c64; color: white; font-weight: bold; }
+.state-line.dim > .layout-preview { opacity: .45; cursor: pointer; }
+.state-line.dim > [role="tab"] { color: #a7b1c0; }
+.state-line > button:not([role]), .compare-toggle { margin-left: auto; min-height: 24px; padding: 2px 8px; font-size: 12px; font-weight: normal; gap: 6px; color: #bcd4f9; }
+/* Narrow or low: the tabs on one line, and one row in the panel. */
+.compact .state-rows:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 0; }
+.compact .state-line { display: contents; }
+.compact .state-rows [role="tab"] { justify-content: center; flex: auto; padding-inline: 4px; }
+.compact .state-line > button:not([role]) { order: 1; }
+.compact .menu-headings:has(.scope-note) .menu-hint { display: none; }
+.compact-rows { margin-bottom: 8px; }
+.compare-name { margin: 6px 0 3px; font-size: 12px; color: #c1c9d5; }
+/* What a setting reaches, or where it differs. */
+.scope-note { color: #b6bfce; font-size: 11px; line-height: 15px; font-weight: normal; text-wrap: balance; }
+.action-name > .scope-note { flex: 1; text-align: right; }
+.menu-headings .scope-note { margin-left: 8px; }
+.action-layout .action-setting.noted { row-gap: 0; padding-block: 4px 5px; }
+.action-layout .action-setting.noted > .scope-note { grid-column: 2 / -1; padding-left: 26px; }
+.panel .row-styles label.noted { flex-wrap: wrap; row-gap: 0; }
+.row-styles label.noted > .scope-note { flex-basis: 100%; padding-left: 26px; }
+.row-styles label.noted > .action-name { flex: 1; }
+.action-drag.apart { position: relative; }
+.action-drag.apart::before, .scope-note.apart::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #9fc3f5; }
+.action-drag.apart::before { position: absolute; left: 0; top: calc(50% - 2.5px); }
+.scope-note.apart::before { display: inline-block; margin-right: 5px; vertical-align: middle; }
+.menu-headings { position: sticky; top: 0; z-index: 2; background: #232832; }
+.action-settings [role="tabpanel"] { scroll-padding-top: 34px; }
+.action-rows .all-rows { flex-basis: 100%; }
 /* The custom action editor can leave the list much narrower than the window. */
 @container (max-width: 740px) {
-  .action-state-line { gap: 4px; }
-  .action-state-line > button { padding: 3px; }
-  .action-state-line > button span { display: none; }
   .action-state-tabs button { font-size: 11px; }
 }
 @container (max-width: 500px) {
-  .action-state-tabs { grid-template-columns: 1fr 1.4fr 1fr; }
+  .menu-headings .menu-hint { display: none; }
+  .action-name:has(> .scope-note, > .row-condition) { flex-wrap: wrap; }
+  .action-name > .scope-note { flex-basis: 100%; order: 1; text-align: left; padding-left: 26px; }
+  .action-layout .action-setting:has(.action-name > .scope-note) { padding-block: 4px 5px; }
+  .action-setting .row-condition { max-width: 104px; }
+  .action-settings [role="tabpanel"] { scroll-padding-top: 52px; }
 }
 @container (max-width: 380px) {
-  .action-state-tabs { grid-template-columns: 1fr 1fr; }
   .action-layout .action-setting { grid-template-columns: 24px minmax(0, 1fr) 39px 39px; }
   .action-layout .bulk-preview .action-setting { grid-template-columns: 24px minmax(0, 1fr) 39px; }
   .action-layout .layout-preview { padding-inline: 2px; font-size: 12px; }
 }
 @container (max-width: 260px) {
-  .action-create .settings-hint { display: none; }
   .action-layout .settings-heading { flex-wrap: wrap; gap: 2px; }
   .action-state-tabs button { font-size: 10px; }
 }
@@ -233,7 +266,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-settings .controls { align-items: center; }
 .action-settings .settings-heading { margin: 0 0 5px; }
 .action-settings .settings-heading span { font-weight: normal; }
-.action-settings .layout-preview + .settings-hint { margin: 6px 0 12px; }
+.action-settings .compact-rows + .settings-hint { margin: 6px 0 12px; }
 :is(.action-settings, #settings-pane-editor) .action-setting { min-height: 34px; padding-inline: 4px; box-shadow: inset 0 -1px #343e4d; }
 :is(.action-settings, #settings-pane-editor) .headings { min-height: 26px; font-size: 12px; box-shadow: inset 0 -1px #465163; }
 .action-drag img { opacity: .55; }
@@ -241,6 +274,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
   .action-setting input[type="checkbox"] { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
   .action-setting input[type="checkbox"]:checked { background: #97bcfa; border-color: #97bcfa; }
   .action-setting input[type="checkbox"]:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+  .action-setting input[type="checkbox"]:indeterminate, .row-styles input:indeterminate { background: #97bcfa; border-color: #97bcfa; }
+  .action-setting input[type="checkbox"]:indeterminate::after { content: ''; width: 8px; height: 2px; background: #222b38; border: 0; transform: none; }
   .action-setting input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
   .action-setting input[type="checkbox"]:focus-visible { outline-offset: 2px; }
 }
@@ -847,7 +882,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
   .settings-title h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .settings-tabs button span { display: none; }
   .settings-pane { padding: 10px 10px 0; }
-  .settings-pane .tag-sidebar .tag-hint, .settings-pane .action-create .settings-hint { font-size: 11px; }
+  .settings-pane .tag-sidebar .tag-hint { font-size: 11px; }
 }
 .settings-footer { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; flex-shrink: 0; min-height: 46px; margin-top: auto; border-top: 1px solid #414b5b; padding: 7px 0 10px; background: #232832; }
 .settings-footer p { flex: 1; min-width: 0; margin: 0; color: #b6bfce; font-size: 12px; }

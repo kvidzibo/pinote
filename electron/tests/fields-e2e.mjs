@@ -301,7 +301,7 @@ try {
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow');
   // An already open Actions pane picks up the field as soon as its definition saves.
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
-  const actions = page.locator('#settings-pane-actions'), previewRow = actions.getByRole('group',{name:'Row order'});
+  const actions = page.locator('#settings-pane-actions'), previewRow = actions.locator('.layout-preview[data-state="active"]');
   const engineStyle = actions.getByRole('combobox',{name:'Engine field style'});
   assert.equal(await engineStyle.count(),0);
   await page.getByRole('tab',{name:'Fields',exact:true}).click();
@@ -396,7 +396,7 @@ try {
   await page.keyboard.press('Escape'); await engineEditor.waitFor({state:'detached'});
   // Place the field before the title and show only icons, independently for this state.
   await page.getByRole('button',{name:'Settings',exact:true}).click();
-  await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
   await engineStyle.selectOption({label:'Text only'});
   assert.equal(await rowEngine.locator('img').count(),0);
   await engineStyle.selectOption({label:'Icon only'});

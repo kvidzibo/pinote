@@ -119,7 +119,7 @@ try {
   await editor.getByRole('button',{name:'Save custom action',exact:true}).click();
   await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,1); assert.match((await confirmations())[0],/Fail loudly \(background\):\n\/bin\/sh -c /);
-  assert.ok(await pane.getByRole('checkbox',{name:'Show Fail loudly in row',exact:true}).isChecked());
+  assert.equal(await pane.getByRole('checkbox',{name:'Show Fail loudly in row',exact:true}).getAttribute('title'),'Show Fail loudly in row · On: Not started · Click to show in every state');
   await shot('actions-page');
   const [action] = (await saved()).customActions; const id = `custom:${action.id}`;
   assert.deepEqual({ ...action, id:'' },{ id:'', name:'Fail loudly', icon:'flask-conical', command:actionCommand, mode:'background', start:false, handoff:false, tags:['work'] });
@@ -202,9 +202,11 @@ try {
   assert.ok(await queued.isEnabled());
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
   assert.ok(await queued.isDisabled());
+  await editing.getByRole('checkbox',{name:'All supported states',exact:true}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   await editing.waitFor({state:'detached'});
-  assert.equal((await saved()).taskActions.assigned.row.includes(id),false);
+  const placed = (await saved()).taskActions;
+  assert.deepEqual(['active','assigned','in_progress','marked'].map(state=>placed[state].row.includes(id)),[true,false,true,true]);
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await retagDuringStart();
@@ -500,7 +502,7 @@ try {
   // The row can show an icon only while its action is active, or only while it is not.
   const rowLaunch = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="launch"]`);
   const showLaunch = async when => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
     const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), inRow = actionsPane.getByRole('checkbox',{name:'Show Launch options… in row',exact:true});
     const condition = actionsPane.getByRole('combobox',{name:'When to show Launch options… in row',exact:true});
     if (when === undefined) { await condition.selectOption(''); await inRow.uncheck(); assert.ok(await condition.isHidden()); }
