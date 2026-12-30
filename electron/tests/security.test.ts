@@ -444,9 +444,13 @@ test('task action defaults and normalization migrate both legacy formats without
   const ungrouped = (state: string): TaskActionId[] => ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag',...(state === 'marked' ? ['unmark'] as const : []),'preview','custom:a1'];
   const shipped = defaultTaskActions(), moved = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) { shipped[state].order = ungrouped(state); moved[state].order = ungrouped(state); moved[state].order.splice(0, 2, 'resume', 'kitty'); }
+  const unpinned = structuredClone(shipped);
+  for (const state of TASK_ACTION_STATES) { unpinned[state].row = unpinned[state].row.filter(id => id !== 'pin'); delete unpinned[state].when; }
   const custom = [{ id: 'a1' }] as CustomAction[];
   for (const state of TASK_ACTION_STATES) {
     assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state).slice(0, -1), 'custom:a1', 'archive'], 'Archive stays last');
+    const { row, when } = normalizeTaskActions(unpinned, custom)[state];
+    assert.deepEqual([row.slice(-2), when], [['pin', 'actions'], { pin: 'active' }], 'A layout from before pinning shows the pin of pinned tasks');
     assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order.flatMap(id => id === 'kitty' ? ['kitty', 'focus', 'launch', 'link'] : id === 'schedule' ? ['schedule', 'pin'] : [id]));
   }
   const old = legacyStates();

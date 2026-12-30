@@ -1117,7 +1117,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Pin to top','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
     const actionName=row.locator('.task-action-name');
     assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');
@@ -1139,7 +1139,7 @@ try {
     await page.keyboard.press('End'); await focusReturns(bar.getByRole('button',{name:'Remove to archive',exact:true}));
     await page.keyboard.press('ArrowRight'); await focusReturns(bar.getByRole('button',{name:'Edit text…',exact:true}));
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Home');
-    for(let i=0;i<8;i++) await page.keyboard.press('ArrowRight');
+    for(let i=0;i<9;i++) await page.keyboard.press('ArrowRight');
     await focusReturns(bar.getByRole('button',{name:'Copy note',exact:true})); await page.keyboard.press('Enter');
     const expectedCopy=call('snapshot',{view:'active'}).notes.find(n=>n.id===first).text;
     await expectClipboard(expectedCopy);
@@ -1375,23 +1375,23 @@ try {
     // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
     for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
     await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});
-    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','agent-status','more-lines','preview','actions']);
+    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','agent-status','more-lines','preview','pin','actions']);
     await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).focus();
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
-    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','actions']);
+    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','pin','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
     const count = settings.getByRole('button',{name:'Reorder Body character count in row'});
     assert.equal(await count.textContent(),'+7');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
-    await remove('Preview'); await remove('Actions');
-    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
+    await remove('Preview'); await remove('Pin to top'); await remove('Actions');
+    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Pin to top']) await add(label);
     await add('Actions');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
-    const customMenu=['edit','schedule','pin','start','tag','done','copy','kitty','launch','link','resume','delegate','duplicate','export','preview','archive'];
+    const customMenu=['edit','schedule','pin','tag','start','done','copy','kitty','launch','link','resume','delegate','duplicate','export','preview','archive'];
     assert.deepEqual(await menuOrder(),customMenu,'Go to Kitty tab is not offered for tasks not started');
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
@@ -1417,13 +1417,13 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
-    assert.deepEqual(persisted.active,{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow});
+    assert.deepEqual(persisted.active,{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow,when});
     assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
-    const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status');
+    const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status' && id!=='pin');
     assert.deepEqual(await liveOrder(),untagged);
     const body = '🚀  launch\n' + 'x'.repeat(2110);
     const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);

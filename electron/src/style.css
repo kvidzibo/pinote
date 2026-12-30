@@ -34,10 +34,10 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 /* Tasks pinned to the top. The spare height goes above them too, unless they sit at the top of the window. */
 #kept { flex: 0 1 auto; border-bottom: 1px solid #4b5563; }
 #kept:empty { display: none; }
-#kept:has(~ #ordinary > *) { max-height: 45%; }
-/* With tasks in progress too, neither group may crowd out the others. */
-#kept:has(~ #ordinary > *):has(~ #pinned:not([hidden])), #kept:not(:empty):has(~ #ordinary > *) ~ #pinned { max-height: 40%; }
-#kept:has(~ #ordinary > *):has(.acting) { max-height: 75%; }
+/* Neither group may crowd out the others, but each may use the height they leave: `--rest` is what they need. */
+#kept:has(~ #ordinary > *) { max-height: max(45%, 100% - var(--rest, 100%)); }
+#kept:has(~ #ordinary > *):has(~ #pinned:not([hidden])), #kept:not(:empty):has(~ #ordinary > *) ~ #pinned { max-height: max(40%, 100% - var(--rest, 100%)); }
+#kept:has(~ #ordinary > *):has(.acting) { max-height: max(75%, 100% - var(--rest, 100%)); }
 #kept > .task-row:last-child::after { display: none; }
 #app:not(.composer-top, .pins-top) #kept { margin-top: auto; }
 /* The other tasks still give way first when the window is too short. */
@@ -626,6 +626,8 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .task-row.undoable button.labelled:hover { background: rgb(0 0 0 / 38%); }
 .leaving { pointer-events: none; animation: leaving .4s ease forwards; }
 @keyframes leaving { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
+/* The default task actions stay on one line at 280px. */
+@media (max-width: 310px) { .task-actions button { min-width: 18px; } .task-actions .group-start { margin-left: 7px; } .task-actions .group-start::before { left: -4px; } }
 @media (max-width: 310px) { .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
 @media (max-height: 400px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }

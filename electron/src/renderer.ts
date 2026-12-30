@@ -124,8 +124,19 @@ function track<T>(promise: Promise<T>): Promise<T> {
   void promise.then(() => pending.delete(promise), () => pending.delete(promise));
   return promise;
 }
+/** Tells the pinned and in-progress groups how much height the rest of the list needs. */
+function shareHeight(): void {
+  if (!kept.childElementCount) return;
+  const [keptRows, others, progress] = [kept, ordinary, pinned].map(list => {
+    const first = list.firstElementChild as HTMLElement | null, last = list.lastElementChild as HTMLElement | null;
+    return first && last ? last.offsetTop + last.offsetHeight - first.offsetTop + 5 : 0;
+  });
+  const rest = others + (filterBar.offsetHeight ? filterBar.offsetHeight + 4 : 0);
+  kept.style.setProperty('--rest', `${rest + progress}px`); pinned.style.setProperty('--rest', `${rest + keptRows}px`);
+}
 function fitWindow(): void {
   if (!active) return;
+  shareHeight();
   const shownNotice = notice.hidden ? 0 : notice.offsetHeight + 5;
   // Collapsed: the composer and toolbar inside the window's padding and border; a dialog gets the height it had before.
   const laterOpen = layers.some(l => l.kind === 'later' || l.kind === 'schedule');
@@ -2952,7 +2963,7 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   exiting.add(task.id);
   const done = action !== 'rm', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
   state.src = iconUrl(done ? 'done' : 'remove'); state.alt = '';
-  const leave = () => { undoable.delete(task.id); leaveRow(task.id, row, 'leaving'); };
+  const leave = () => { undoable.delete(task.id); syncPins(); leaveRow(task.id, row, 'leaving'); };
   const timer = setTimeout(leave, UNDO_MS);
   const undo = labelled(button('undo', `Undo: restore task ${task.id}`, async () => {
     clearTimeout(timer); undo.disabled = true;
@@ -4463,9 +4474,10 @@ function togglePin(task: Task): void {
 /** A task linked to a pinned one is pinned too. Tasks that left the active list are forgotten, unless they can still be undone. */
 function syncPins(): void {
   if (!state.pins) return;
-  const old = state.pins, pinnedChains = (active!.chains ?? []).filter(chain => chain.steps.some(step => step.some(task => old[task.id])));
+  const old = state.pins, own = new Set(active!.notes.filter(isPinned).map(task => task.id));
+  const pinnedChains = (active!.chains ?? []).filter(chain => chain.steps.some(step => step.some(task => own.has(task.id))));
   const linked = new Set(pinnedChains.flatMap(chain => chain.steps.flat().map(task => task.id)));
-  const pins = Object.fromEntries(active!.notes.filter(task => isPinned(task) || linked.has(task.id)).map(task => [task.id, task.created_at]));
+  const pins = Object.fromEntries(active!.notes.filter(task => own.has(task.id) || linked.has(task.id)).map(task => [task.id, task.created_at]));
   for (const id of [...undoable.keys(), ...busyTasks]) if (old[id]) pins[id] ??= old[id];
   if (JSON.stringify(pins) === JSON.stringify(old)) return;
   if (Object.keys(pins).length) state.pins = pins; else delete state.pins;

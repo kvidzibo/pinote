@@ -268,7 +268,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
 export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
-    const order = known(preferences.order);
+    const order = known(preferences.order), unpinned = !order.includes('pin');
     // Insert missing built-ins without moving actions already placed.
     if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
     if (!order.includes('link')) order.splice(order.indexOf('kitty') + 1, 0, 'link');
@@ -298,8 +298,8 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
     // Layouts saved before pinning get it as shipped.
     const conditions = { ...preferences.when };
-    if (!order.includes('pin')) {
-      order.splice(order.indexOf('schedule') + 1, 0, 'pin');
+    if (unpinned) {
+      if (!order.includes('pin')) order.splice(order.indexOf('schedule') + 1, 0, 'pin');
       if (!row.includes('pin')) row.splice(row.includes('actions') ? row.indexOf('actions') : row.length, 0, 'pin');
       Object.assign(conditions, defaultConditions());
     }
