@@ -65,7 +65,7 @@ try {
   cli('done',String(JSON.parse(await readFile(early,'utf8')).id));
   // Turning the switch on brings the options already set to later steps; picks then follow.
   await selectTaskAction(page,first,'Edit text…');
-  const edit = page.getByRole('dialog',{name:`Edit task ${first}`,exact:true}), options = page.getByRole('dialog',{name:'Launch options for this task'});
+  const edit = page.getByRole('dialog',{name:`Task ${first}`,exact:true}), options = page.getByRole('dialog',{name:'Launch options for this task'});
   await edit.getByRole('button',{name:'Launch options',exact:true}).click();
   await options.getByRole('button',{name:/^Launch thinking:/}).click();
   await page.getByRole('button',{name:'low',exact:true}).click();
@@ -259,7 +259,7 @@ try {
   const { chain } = call('save_chain',{steps:[[source],[moved,replaced,keptTask]]});
   await page.locator(`.chain-line[data-chain="${chain}"]`).waitFor();
   await selectTaskAction(page,source,'Edit text…');
-  await page.getByRole('dialog',{name:`Edit task ${source}`}).getByRole('button',{name:'Launch options'}).click();
+  await page.getByRole('dialog',{name:`Task ${source}`}).getByRole('button',{name:'Launch options'}).click();
   const deferred = page.getByRole('dialog',{name:'Launch options for this task'});
   const propagate = deferred.getByRole('checkbox',{name:/later steps/});
   for (const [checked,level] of [[true,'low'],[false,'high']]) {
@@ -282,7 +282,7 @@ try {
   await writeFile(stateFile,JSON.stringify(pending));
   ({app,page} = await launch());
   await selectTaskAction(page,source,'Edit text…');
-  await page.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)'}).click();
+  await page.getByRole('button',{name:'Retry saving changes (Ctrl+S)'}).click();
   await until(async()=>!(await load()).edits[source],'The recovered edit saves');
   const applied = (await load()).taskLaunch;
   assert.deepEqual([source,keptTask,moved,replaced].map(id=>applied[id]?.options.launchThinking),['high','low',undefined,undefined]);

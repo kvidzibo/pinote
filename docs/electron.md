@@ -96,8 +96,8 @@ more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
 the exact number. Click a task's play icon to start it. It becomes an amber ring
 with a dot, which means only that the task is started. Point at the ring, or
 focus it with the keyboard, to see a checkmark; click it to complete the task.
-Click the text, or press **Enter** on it, to open the editor; a managed or
-agent-created task opens its review instead. Dragging selects and copies text,
+Click the text, or press **Enter** on it, to open the task's [page](#task-page),
+whoever wrote it. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
 scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
@@ -338,11 +338,11 @@ last tabs. Settings reopens on the tab used last.
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.
 - With Autosave the editor **saves after a 650 ms typing pause** and shows
-  only a failed or paused save in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
+  only a failed or paused save in the footer. **Ctrl+Enter** saves and stops editing, from the text or an agent
   field. An entry typed in a list's new-entry row is added first by **Ctrl+Enter**,
-  **Ctrl+S**, **Save**, **Escape/Close** and quitting; one that is refused (a repeat, too
+  **Ctrl+S**, **Save**, **Escape** and quitting; one that is refused (a repeat, too
   long) keeps its reason and stops the save (quitting drops it), and without Autosave
-  **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
+  **Escape** then keeps the editor open too. **Escape** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.
 - Autosaves update the task immediately, but **history and watchers** see only
@@ -356,7 +356,7 @@ last tabs. Settings reopens on the tab used last.
   **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). From the
   request until that save has settled (it first waits for images still being
   stored), text, fields and tag are read-only, so it writes exactly what was
-  submitted; **Escape/Close** then lets it finish. Otherwise **Escape/Close** asks before
+  submitted; **Escape** then lets it finish. Otherwise **Escape** asks before
   discarding unsaved changes. Quitting writes nothing new: the changes stay a
   private draft for **Menu → Recover edit drafts…**.
 - The header **tag button** chooses, creates or clears a tag, and **Launch options**
@@ -394,7 +394,7 @@ last tabs. Settings reopens on the tab used last.
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
-  line counts in Pi's footer. The task preview shows available counts
+  line counts in Pi's footer. The task's page shows available counts
   automatically.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Hover to see the field name and full value.
@@ -415,9 +415,9 @@ last tabs. Settings reopens on the tab used last.
   you type new text.
 - **Failed saves** pause autosave and offer an explicit retry; unknown outcomes
   need the [recovery acknowledgement](#shared-tasks-separate-ui-state-and-recovery)
-  first. If another client changed the task, the editor becomes read-only: close
-  it, use **Menu → Recover edit drafts…** to copy or discard your text, then
-  reopen the task. Recovered drafts never autosave merely because they are opened.
+  first. If another client changed the task, the editor becomes read-only: stop
+  editing and choose **Recover draft…**, or use **Menu → Recover edit drafts…**, to
+  copy or discard your text, then edit the task again. Recovered drafts never autosave merely because they are opened.
   Closing an editor with unsaved changes shows where to recover them.
 
 ### Images
@@ -531,7 +531,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   report the Manager can resume verification when that turn settles, without
   receiving your private conversation. Exit frees the slot but leaves the
   task for verification, not automatic acceptance or redispatch.
-- In the task preview, **Task total** estimates USD across runs. Hover or Tab to
+- On the task's page, **Task total** estimates USD across runs. Hover or Tab to
   it for Manager, earlier workers, the latest worker and Pi Child. Escape dismisses
   the breakdown. Pi Child is a separate charge, not part of a worker's own amount, and
   covers every recorded run of the task. **—** means no estimate, **$0.000** a recorded zero
@@ -565,7 +565,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the agent gets the alert or the problem is gone, and returns for a new alert.
   Hover for the full status. The **Agent status** filter applies to both lists
   and resets on restart.
-- Select the status or title to open the task's [preview](#preview), which adds
+- Select the status or title to open the task's [page](#task-page), which adds
   the agent's report, metrics and review actions. Use the copy buttons for
   paths and session IDs.
   Agent summaries and questions display as Markdown when Markdown preview is
@@ -618,7 +618,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   not reopen an exited worker or restore files removed by a handler.
   `pinote restore ID` instead reopens the task as active and unassigned.
 - Unassign before using ordinary Start, completion, archival, duplication,
-  handoff or Later. You can still use Preview. Origin is independent: a task
+  handoff or Later. You can still open it. Origin is independent: a task
   created by an agent shows its creator session and related task number when
   known. Tasks a Pi agent adds stay unstarted and unselected.
 
@@ -629,7 +629,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
   **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and **Remove to archive** in red. The
-  hovered or focused action is named below. **Start** and **Preview** are left out
+  hovered or focused action is named below. **Start** and **Open task** are left out
   while the row shows them. A menu order you changed stays as it was. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with the Actions button, **Escape**, **Tab** or a click outside.
@@ -651,7 +651,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   puts them directly above the other tasks (default) or at the top of the window,
   with the empty space below them. It changes nothing when the list fills the
   window or with **Editor at top**.
-- Right-click a row action (other than Preview): on an unstarted task it marks
+- Right-click a row action (other than **Open task**): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
@@ -711,7 +711,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     **Actions**, the pin of a pinned task last.
   - Actions with an active state also offer **Always**, **If active** or
     **If not active** while **Row** is checked. **Launch options** is active when
-    the task has its own options, **Preview** when it has an unread agent
+    the task has its own options, **Open task** when it has an unread agent
     update, **Later or reminder** when it has a reminder, **Link tasks** when
     it is linked, **Pin to top** when it is pinned (its default), and a background custom
     action while its command runs.
@@ -895,21 +895,27 @@ Electron only.
   creates nothing. If folder creation fails, the tag is not created. Existing
   tags and renames keep their folders.
 
-### Preview
+### Task page
 
-A row's document icon opens the task in the full Pinote window: its text as Markdown, saved agent
+Every task opens on the same page: from its text or document icon in the list, **Claude usage**,
+**Command history** and the phone connection report. The page shows its text as Markdown, saved agent
 fields and full Pi session IDs. A blue dot on the icon marks an unread agent update. A list field's
 entries appear as chips in the field's format, including a value still saved as text.
 
-- **Back** or **Escape** returns to the list. The page stays open when its task stops matching the
-  filters. It closes after a review action, or when the task is completed, archived or otherwise
-  leaves the active list. The header also has **Copy note** and **Edit text…**,
-  which is disabled while an agent's work awaits review.
-- The footer shows the status and the next action: **Start** or **Complete**, and **Assign to
-  agent**. Tasks assigned to an agent show their [review actions](#agent-tasks) instead.
+- **Edit text** (the pencil, **Ctrl/Cmd+E**, or **Enter** on the text) edits the task in place, at the line
+  you were reading. The tag and launch options stay in reach, and the agent fields have their own
+  pencil. **Escape** or the page icon stops editing. It is disabled while an agent's work awaits review.
+- **Back** or **Escape** returns to the task in the list. The page stays open when its task stops matching
+  the filters. It closes after a review action, or when the task is completed, archived or otherwise
+  leaves the active list. **Edit text…** in a row's actions opens the page already editing, and one
+  Escape returns to the list.
+- Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
+  them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
+- The footer shows the status and the next action: **Launch options**, **Assign to agent**, and **Start** or
+  **Complete**. Tasks assigned to an agent show their [review actions](#agent-tasks) instead.
 - Wide windows show the text and any agent report on the left, fields and Pi sessions on the right.
-  In narrower windows they stack.
-- The text leaves out a plain first line that the header already shows in full.
+  In narrower windows they stack. **Created by agent** is below the text.
+- The whole title is at the top of the text. The header shows it after you scroll past it.
 
 Raw HTML and remote images are not loaded, and links open externally only on explicit activation.
 

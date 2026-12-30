@@ -218,8 +218,8 @@ try {
 
   // Before any edit the value is still text; the preview already shows it as the list its type says.
   const openPreview = async () => {
-    await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:/^(Preview full task|Unread agent update — click to view\.)$/}).click();
-    const preview = page.getByRole('dialog',{name:'Task preview',exact:true});
+    await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:/^(Open task|Unread agent update — click to view\.)$/}).click();
+    const preview = page.getByRole('dialog',{name:/^Task \d+$/});
     await preview.locator('.field-chips').first().waitFor();
     return preview;
   };
@@ -231,7 +231,7 @@ try {
   }
   // The task editor: a list is one entry per row and saves as an array.
   await selectTaskAction(page, task.id, 'Edit text…');
-  const editor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
+  const editor = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true});
   const allSaved = () => editor.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   const group = name => editor.getByRole('group',{name:`Agent field ${name}`,exact:true});
   const entries = name => group(name).locator('.field-item:not(.field-add) input').evaluateAll(nodes=>nodes.map(node=>node.value));
@@ -325,7 +325,7 @@ try {
   assert.match(await iconOf(chip),/icons\/lucide-brain-circuit\.svg$/);
   assert.equal(await page.locator('.task-field').count(),1,'Empty values are omitted');
   await selectTaskAction(page, chosen, 'Edit text…');
-  const engineEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), value = engineEditor.getByRole('textbox',{name:'Agent field Engine',exact:true});
+  const engineEditor = page.getByRole('dialog',{name:`Task ${chosen}`,exact:true}), value = engineEditor.getByRole('textbox',{name:'Agent field Engine',exact:true});
   assert.equal(await value.inputValue(),'opus:high');
   await value.fill('haiku:off');
   await until(() => chosenNotes().Engine === 'haiku:off','An edited value saves');
