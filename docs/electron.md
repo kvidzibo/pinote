@@ -1076,11 +1076,14 @@ highlighted while there is one. A [next-task action](#composer-and-editor) sets 
 - **Use global**, the initial choice, follows the global option and shows its current value.
 - **None** ignores the global option for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use global**.
-- In a chain, turn on **Also apply changes to later steps** before picking an
-  option to make the same change on the listed number of active, unassigned
-  tasks in later steps. Other options and tasks in the same step stay as they
-  were. The switch starts off each time. In the editor, changes wait for Save
-  when Autosave is off.
+- In a chain, turn on **Also apply to later steps** to copy this task's options to
+  the listed number of active, unassigned tasks in later steps. Options those
+  tasks already set stay. While it is on, each option you pick also replaces
+  theirs. Tasks in the same step stay as they were. The switch starts off each
+  time. In the editor, changes wait for Save when Autosave is off.
+- A start command set here runs whatever the
+  [Start priority](../pi/README.md#start-priority) is (pi-note 0.142.0+; an external
+  backend needs Pinote 0.109.0+).
 
 They apply to every later Start in Kitty of the task, including **Start next** in a
 [chain](#task-chains), and to `{launch:model}` and
