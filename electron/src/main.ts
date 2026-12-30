@@ -615,12 +615,12 @@ async function boot() {
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
     const { model, thinking } = state.alertSession ?? {};
     if (!model) throw new Error('Choose a model for the alert session first.');
-    const folder = (await tagFolder(id)).directory ?? undefined, queue = host.alertQueue;
+    const queue = host.alertQueue;
     queue.use({ model, thinking });
     const closed = queue.session().state === 'closed';
-    // Before queueing: alerts queued for a closed session go back to the user.
+    // Before queueing, or the new alert would go back to the user with those of the closed session.
     if (closed) queue.starting();
-    const result = host.sendToSession(id, ids, folder, auto);
+    const result = host.sendToSession(id, ids, auto);
     log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
     if (!closed) return;
     if (result === 'queued') await startAlertSession(host); else queue.notStarted();

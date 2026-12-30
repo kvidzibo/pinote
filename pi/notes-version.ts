@@ -97,10 +97,11 @@ export function notesVersion(path?: string) {
       if (!db || !supported()) return [];
       return db.prepare(`SELECT id,state,updated_at,agent_notes,
         (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
+        (SELECT default_folder FROM tags WHERE name=notes.tag) AS folder,
         EXISTS (SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting
         FROM notes WHERE state='in_progress' AND agent_status IS NOT 'complete'`).all().map(row => ({ id: Number(row.id), state: String(row.state), updated_at: String(row.updated_at),
         agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]>, waiting_for_prs: !!row.waiting,
-        ...(row.worker_launch_id ? { worker_launch_id: String(row.worker_launch_id) } : {}) }));
+        ...(row.folder ? { folder: String(row.folder) } : {}), ...(row.worker_launch_id ? { worker_launch_id: String(row.worker_launch_id) } : {}) }));
     },
     close,
   };

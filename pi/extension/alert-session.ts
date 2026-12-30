@@ -15,10 +15,23 @@ export function alertSession(pi: ExtensionAPI) {
   let launched = process.env.PINOTE_ALERT_SESSION === '1', timer: ReturnType<typeof setInterval> | undefined;
   delete process.env.PINOTE_ALERT_SESSION;
   let owner: PinoteSession | undefined, task: number | undefined, sending = false, told: { outcome: AlertOutcome; message: string } | undefined, toolReady = false;
+  // Kept until it is saved, while the store is busy or disconnected: a lost result would hold up the queue.
+  let result: { task: number; outcome: AlertOutcome; note?: string } | undefined, answered = false;
+  const flush = (): boolean => {
+    const automation = owner?.automation;
+    if (!result && !answered) return true;
+    if (!automation) return false;
+    try {
+      if (result) automation.sessionResult(result.task, result.outcome, result.note);
+      else if (task !== undefined) automation.queue.move(task, ['needs_you'], 'working');
+    } catch { return false; }
+    result = undefined; answered = false; return true;
+  };
   const report = (outcome: AlertOutcome, note?: string) => {
     if (task === undefined) return;
-    try { owner?.automation?.sessionResult(task, outcome, note && clean(note)); } catch { setTimeout(() => report(outcome, note), 5000).unref(); return; } // A lost result would hold up the queue.
+    result = { task, outcome, note: note && clean(note) }; answered = false;
     if (outcome !== 'needs_you') task = undefined;
+    flush();
   };
   const registerTool = () => {
     if (toolReady) return; toolReady = true;
@@ -38,7 +51,8 @@ export function alertSession(pi: ExtensionAPI) {
   /** Pi's model for the next alert, as chosen in Pinote. Saved defaults stay. */
   const useModel = async (ctx: ExtensionContext, model?: string, thinking?: string) => {
     const at = model?.indexOf('/') ?? -1;
-    if (model && `${ctx.model?.provider}/${ctx.model?.id}` !== model) {
+    // Setting the model again returns to Pi's own thinking level for it.
+    if (model && (!thinking || `${ctx.model?.provider}/${ctx.model?.id}` !== model)) {
       const found = at > 0 ? ctx.modelRegistry.find(model.slice(0, at), model.slice(at + 1)) : undefined;
       if (!found || !await pi.setModel(found)) throw new Error(`Pi cannot use ${model}. Choose another model for the alert session.`);
     }
@@ -46,13 +60,10 @@ export function alertSession(pi: ExtensionAPI) {
   };
   const next = async (ctx: ExtensionContext) => {
     const session = owner, automation = session?.automation;
-    if (sending || !automation || !ctx.isIdle()) return;
+    if (!flush() || sending || !automation || !ctx.isIdle()) return;
     sending = true;
     try {
-      // The user may have given an open question to the task's own agent instead.
-      const state = task === undefined ? undefined : automation.queue.job(task)?.state;
-      if (state === 'working' || state === 'needs_you') { sending = false; return; }
-      task = undefined;
+      // None while a question is open. The user may give its task to its own agent instead, or end it.
       const job = automation.nextForSession();
       if (!job) { sending = false; return; }
       task = job.taskId; told = undefined;
@@ -73,10 +84,10 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
   return {
     /** A Pi opened for alerts, or one that already was before /reload or /new. */
     start(ctx: ExtensionContext, session: PinoteSession | undefined, reload: boolean) {
-      clearInterval(timer); owner = session; sending = false;
+      clearInterval(timer); owner = session; sending = false; result = undefined; answered = false;
       const queue = session?.automation?.queue;
       try {
-        if (!queue?.register(launched, ctx.sessionManager.getSessionId(), ctx.sessionManager.getSessionFile(), reload)) {
+        if (!queue?.register(launched, ctx.sessionManager.getSessionFile(), reload)) {
           if (launched) ctx.ui.notify('Pinote alert session: watcher results are unavailable. Close this tab and send the alert again.', 'warning');
           return;
         }
@@ -93,8 +104,8 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
     begin() {
       sending = false;
       if (task === undefined) return;
-      told = undefined;
-      try { owner?.automation?.queue.move(task, ['needs_you'], 'working'); } catch { /* The result still counts. */ }
+      told = result = undefined; answered = true;
+      flush();
     },
     settled(ctx: ExtensionContext, aborted: boolean) {
       if (task === undefined) return;

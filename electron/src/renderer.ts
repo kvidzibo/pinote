@@ -4512,18 +4512,18 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
 }
 /** Runs a saved custom action for the task, or Start in Kitty as shipped. A background command is not waited for: its button is busy until it ends,
  * and a failure is reported then. Closing Pinote stops it. */
-/** False when nothing ran, for example because the folder choice was cancelled. */
+/** False when nothing ran: the folder choice was cancelled, or the launch failed. */
 async function runCustomAction(task: Task, action: CustomAction, duplicate = false): Promise<boolean> {
   const key = `${customActionId(action)}:${task.id}`;
   let ran = false;
   if (runningActions.has(key)) return ran;
   await launch(task, action.start, action.name, async launchTask => {
-    const params = target(launchTask); ran = true;
-    if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
+    const params = target(launchTask);
+    if (action.mode === 'kitty') { ran = await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>) !== null; return; }
     // Like submit() for Kitty, flush picker changes before the main process expands the command.
     await persist();
     if (readonly || closing) return;
-    runningActions.add(key);
+    runningActions.add(key); ran = true;
     void api.runAction(action.id, params).then(result => {
       if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);

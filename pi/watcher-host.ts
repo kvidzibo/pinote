@@ -49,7 +49,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     },
     wake: (id: number, ids: string[]) => automation.wake(id, ids),
     alertQueue: automation.queue,
-    sendToSession: (id: number, ids: string[], folder: string | undefined, auto: boolean) => automation.sendToSession(id, ids, folder, auto),
+    sendToSession: (id: number, ids: string[], auto: boolean) => automation.sendToSession(id, ids, auto),
     reviewPRs(id: number, prs: string) {
       const urls = new Set(parsePullRequests(prs).map(({ url }) => url));
       if (!urls.size) return [];
