@@ -412,6 +412,8 @@ try {
   await draft.dblclick({position:{x:20,y:height/2}});
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking text keeps the mode');
   assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'Select');
+  await page.locator('#draft-host .cm-editor').click({position:{x:5,y:10}});
+  assert.ok(await page.evaluate(()=>getSelection().isCollapsed),'Clicking beside the options places the caret instead of keeping the selected word');
   await draft.dblclick({position:{x:width-20,y:height/2}});
   assert.equal(await addStart.getAttribute('aria-pressed'),'false','Double-clicking beside text turns the mode off');
   await page.keyboard.type('!');

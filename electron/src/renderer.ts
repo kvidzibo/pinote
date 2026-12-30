@@ -731,15 +731,22 @@ addStartControl.addEventListener('contextmenu', e => {
 });
 // The blank strip beside the summary is editor padding, outside CodeMirror's content.
 const editorBox = composerEditor.view.dom;
+function placeDraftCaret(e: MouseEvent): void {
+  const view = composerEditor.view, y = Math.max(e.clientY, view.scrollDOM.getBoundingClientRect().top + 1);
+  view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y }, false) } });
+}
 editorBox.addEventListener('mousedown', e => {
-  if (e.target === editorBox && e.button === 0) { e.preventDefault(); composer.focus(); }
+  if (e.target !== editorBox || e.button !== 0) return;
+  e.preventDefault(); placeDraftCaret(e); composer.focus();
 });
 // On text, a double click still selects the word.
 editorBox.addEventListener('dblclick', e => {
-  if (e.target !== editorBox && !composer.contains(e.target as Node)) return;
-  if (e.button !== 0 || addStartControl.disabled || closing || !composerEditor.isBlankAt(e)) return;
-  // Beside text the editor selected the nearest word; typing must not replace it.
-  composerEditor.view.dispatch({ selection: { anchor: composerEditor.view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+  if (e.button !== 0 || addStartControl.disabled || closing) return;
+  if (e.target !== editorBox) {
+    if (!composer.contains(e.target as Node) || !composerEditor.isBlankAt(e)) return;
+    // Beside text the editor selected the nearest word; typing must not replace it.
+    placeDraftCaret(e);
+  }
   toggleEnterStarts();
 });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
