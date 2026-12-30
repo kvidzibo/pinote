@@ -28,7 +28,8 @@ const stateDir = join(env.XDG_DATA_HOME,'pinote/electron'), stateFile = join(sta
 await mkdir(stateDir,{recursive:true,mode:0o700});
 // A fixed size: the saved geometry disables the content-height fit.
 await writeFile(join(stateDir,'window.json'),JSON.stringify({width:880,height:700}));
-const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
+// Missing until the first save.
+const saved = async () => JSON.parse(await readFile(stateFile,'utf8').catch(() => '{}'));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,50)); } assert.fail(text); };
 const tasks = () => call('snapshot',{view:'active'}).notes;
