@@ -689,14 +689,20 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
   const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
-  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch', 'rowItems']);
-  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch' && id !== 'usage' && id !== 'rowItems'), order);
+  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'rowItems']);
+  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'usage' && id !== 'rowItems'), order);
+  // The removed Launch options button: its menu moved to Add and start, which shows if only that button did.
+  const split = (hidden: string[]) => ({ ...defaults, order: defaults.order.flatMap(id => id === 'addStart' ? [id, 'launch'] : [id]), hidden: [...defaults.hidden, ...hidden] }) as Parameters<typeof normalizeToolbar>[0];
+  assert.ok(accepts(split([])));
+  assert.deepEqual(normalizeToolbar(split([])), defaults);
+  assert.deepEqual(normalizeToolbar(split(['addStart'])), defaults);
+  assert.deepEqual(normalizeToolbar(split(['addStart', 'launch'])).hidden, [...defaults.hidden, 'addStart']);
   assert.deepEqual(normalizeToolbar(saved({ compact: ['tag'] })), saved({ compact: ['tag'] }));
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
@@ -715,7 +721,7 @@ test('next-task actions are checked and survive a toolbar reset', () => {
   const accepts = (toolbar: unknown) => validState({ ...initialState(), toolbar });
   const action = { id: 'next:0123456789ab', name: 'Max', icon: 'rocket', launchModel: 'example/nova', launchThinking: 'max' } as const;
   const layout = defaultToolbar(); addNextAction(layout, { ...action }, false, 'starts');
-  assert.equal(layout.order[layout.order.indexOf('launch') + 1], action.id);
+  assert.equal(layout.order[layout.order.indexOf('addStart') + 1], action.id);
   assert.ok(accepts(layout)); assert.deepEqual(normalizeToolbar(layout), layout);
   for (const invalid of [
     { ...layout, next: undefined }, { ...layout, next: [action, action] }, { ...layout, order: defaultToolbar().order }, { ...layout, hidden: [...layout.hidden, action.id] },

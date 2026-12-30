@@ -433,11 +433,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .toolbar-space { flex: 1 1 0; min-width: 0; }
 /* Empty toolbar space moves the window; a preview's must not. */
 #toolbar > .toolbar-space { align-self: stretch; min-width: 12px; -webkit-app-region: drag; app-region: drag; cursor: move; }
-#launch-options { min-width: 18px; padding-inline: 3px; }
-/* Side by side, Start in Kitty and its options look like one button. */
-#add-start:has(+ #launch-options) { border-right: 0; border-radius: 4px 0 0 4px; }
-#add-start + #launch-options { margin-left: -3px; border-left: 0; border-radius: 0 4px 4px 0; }
-#add-start:has(+ #launch-options:hover), #add-start:hover + #launch-options { background: #374151; border-color: #66758b; }
+#add-start[aria-disabled="true"] { opacity: .4; cursor: default; }
 /* Settings → Editor: an item shown as its icon only. */
 #toolbar .compact span, .toolbar-preview .compact span { display: none; }
 /* More shown items than a narrow window holds scroll sideways: none is cut off for good. */
@@ -452,15 +448,14 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 #toolbar > .next-action:not(.compact), .toolbar-preview > .next-action:not(.compact) { flex-shrink: 1000; max-width: 140px; }
 .next-action > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #toolbar > .next-action[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
-#launch-options + .next-action { margin-left: 2px; }
 #toolbar > .launch-picker, .toolbar-preview > .launch-picker { flex-shrink: 1; max-width: 140px; }
 .launch-picker span:empty { display: none; }
-#launch-options.chosen, #add-start:has(+ #launch-options.chosen), #add-start + #launch-options.chosen, .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+#add-start, .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .launch-row { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; border-color: #4b5563; }
 .launch-row.chosen, .own-launch { background: #354c6b; border-color: #89b4fa; }
 .launch-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: #b6bfce; }
-/* Green while Enter starts the task at once: the button and the editor. */
-#add-start[aria-pressed="true"], #add-start[aria-pressed="true"]:has(+ #launch-options), #add-start[aria-pressed="true"] + #launch-options { background: #2c4a38; border-color: #a6e3a1; }
+/* Green while Enter starts the task at once, blue while it only adds it: the button and the editor. */
+#add-start[aria-pressed="true"] { background: #2c4a38; border-color: #a6e3a1; }
 #composer.enter-starts .cm-editor { background: #1d3029; border-color: #5f8f6b; }
 #composer.enter-starts :is(.cm-editor, .cm-content) { outline-color: #a6e3a1; }
 /* Queue manager: a distinct toolbar button, with a light-dismiss status card. */
