@@ -295,12 +295,12 @@ try {
   assert.ok(launch.some(arg=>arg.startsWith('--tab-title=')),'The tab is named as it opens');
   await until(async()=>current().state==='in_progress','The task is started first');
 
-  // Start in Kitty as shipped runs Pi with the task, under the saved tab name and start prompt, placeholders filled.
+  // Start in Kitty as shipped runs Pi with the task, under the saved tab name and draft prompt, placeholders filled.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
   const kittyPane = page.locator('#settings-pane-kitty'), tabName = kittyPane.getByRole('textbox',{name:'Tab name',exact:true});
   await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
   const startPrompt = 'Ticket {field:Ticket}; hidden: {field:Hidden|none}';
-  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Start prompt',exact:true}).fill(startPrompt);
+  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Draft prompt',exact:true}).fill(startPrompt);
   await page.keyboard.press('Control+s');
   await until(async()=>(await saved()).kittyStartPrompt===startPrompt,'The Kitty settings are saved');
   await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
@@ -756,7 +756,7 @@ try {
   assert.equal((await saved()).customActions,undefined); assert.equal((await confirmations()).length,3);
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   await kitty.getByRole('textbox',{name:/^Command/}).fill(['show','%s','{folder}','--model','{field:Ticket|none}','--effort','{field:Ticket2}','{state}'].join('\n'));
-  await kitty.getByRole('textbox',{name:/^Start prompt/}).fill('Ticket {field:Ticket} is {state}, {field:Ticket2|unset}');
+  await kitty.getByRole('textbox',{name:/^Draft prompt/}).fill('Ticket {field:Ticket} is {state}, {field:Ticket2|unset}');
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).scrollIntoViewIfNeeded();
   await shot('start-in-kitty-editor');
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();

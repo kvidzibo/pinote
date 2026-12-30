@@ -75,7 +75,7 @@ try {
   };
   const tabLabel = id => page.locator(`#settings-tab-${id}`).getAttribute('aria-label');
   const fields = page.locator('#settings-pane-fields'), label = fields.getByRole('textbox',{name:'Label',exact:true});
-  const kitty = page.locator('#settings-pane-kitty'), prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true});
+  const kitty = page.locator('#settings-pane-kitty'), prompt = kitty.getByRole('textbox',{name:'Draft prompt',exact:true});
   const perTab = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
   const templates = page.locator('#settings-pane-templates');
   const templateText = templates.getByRole('textbox',{name:'Template text',exact:true});
