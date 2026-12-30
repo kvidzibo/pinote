@@ -544,7 +544,7 @@ export type UIState = LaunchSelection & {
   creationTag?: string | string[] | null;
   /** The tasks added for several tags are linked in a chain. */
   creationLinked?: boolean;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */

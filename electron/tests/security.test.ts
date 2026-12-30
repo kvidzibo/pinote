@@ -162,6 +162,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const creationFields of [null, [], { Model: 1 }, { Model: 'x'.repeat(1025) }]) assert.ok(!validState({ ...initialState(), creationFields }));
   for (const composerStartAsMarkdown of [false, true]) assert.ok(validState({ ...initialState(), composerStartAsMarkdown }));
   for (const composerAtTop of [false, true]) assert.ok(validState({ ...initialState(), composerAtTop }));
+  for (const tasksAboveList of [false, true]) assert.ok(validState({ ...initialState(), tasksAboveList }));
   for (const slashOnLastLine of [false, true]) assert.ok(validState({ ...initialState(), slashOnLastLine }));
   for (const autosave of [false, true]) assert.ok(validState({ ...initialState(), autosave }));
   for (const enterStarts of [false, true]) assert.ok(validState({ ...initialState(), enterStarts }));
