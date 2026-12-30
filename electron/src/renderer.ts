@@ -566,7 +566,7 @@ async function addTask(start: boolean): Promise<void> {
   } finally {
     adding--; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
-    if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
+    if (!layers.length && !closing && ![toolbar, draftOptions].some(bar => bar.contains(document.activeElement))) composerEditor.view.focus();
   }
   if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
 }
@@ -1332,19 +1332,16 @@ function configureComposer(modal: Pane, select?: string): void {
   let holding = false;
   // One preview per Enter mode.
   const modes = el('div', undefined, 'toolbar-modes'), previews = ([['adds', 'Enter adds'], ['starts', 'Enter starts']] as const).map(([mode, name]) => {
-    const preview = el('div', undefined, `composer-preview ${mode}`), input = el('div', undefined, 'preview-input'), bar = el('div', undefined, 'toolbar-preview layout-preview');
+    const preview = el('div', undefined, `composer-preview ${mode}`), input = el('div', undefined, 'preview-input'), corner = el('div', undefined, 'draft-options'), bar = el('div', undefined, 'toolbar-preview layout-preview');
     preview.setAttribute('role', 'group'); preview.setAttribute('aria-label', `Input and toolbar while ${name}`); preview.tabIndex = 0;
-    preview.append(input, bar); modes.append(el('span', name, `toolbar-mode-name ${mode}`), preview);
-    return [mode, input, bar] as const;
+    input.append('Add a task…', corner); preview.append(input, bar); modes.append(el('span', name, `toolbar-mode-name ${mode}`), preview);
+    return [mode, corner, bar] as const;
   });
   // A new action joins the draft with its first change; `editing` is the action whose card is open.
   let added: NextAction | undefined, editing = select && isNextAction(select) ? select : undefined;
   let removed: { action: NextAction; at: number; corner: boolean; compact: boolean; show: ToolbarShow } | undefined;
   const layoutNow = () => { const layout = normalizeToolbar(draft); if (added) addNextAction(layout, added); return layout; };
-  const drawPreviews = (layout = layoutNow()) => { for (const [mode, input, bar] of previews) {
-    const corner = el('div', undefined, 'draft-options'); corner.append(...cornerNodes(layout, mode));
-    input.replaceChildren('Add a task…', corner); bar.replaceChildren(...toolbarNodes(layout, mode));
-  } };
+  const drawPreviews = (layout = layoutNow()) => { for (const [mode, corner, bar] of previews) { corner.replaceChildren(...cornerNodes(layout, mode)); bar.replaceChildren(...toolbarNodes(layout, mode)); } };
   const headings = el('div', undefined, 'action-setting headings'); headings.append(el('span'), el('span', 'Item'), el('span', 'Style'), el('span', 'Show'));
   const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Input corner and toolbar order');
   const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
