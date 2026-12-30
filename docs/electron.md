@@ -909,6 +909,11 @@ a red cross deleted; point at it for the full date. **Show details**, or a click
 opens the task's text, agent summary, cost, time, Pi Child tasks and saved fields. The list starts
 with the newest 100 tasks; **Show 100 more** adds to it. Windows narrower than 380 px hide the archive time.
 
+The list next to the search sorts by **Archived** (default) or **Created**, newest first; **Title** or **Tag**,
+A to Z; or **Agent time** or **Agent cost**, highest first. Tasks without the value come last. **Created** groups
+tasks by the day they were created. Except for **Archived**, rows show the archive date instead of the time.
+Sorting by tag, time or cost shows it in the rows even when the layout hides it. The choice is remembered.
+
 The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
 Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
 
