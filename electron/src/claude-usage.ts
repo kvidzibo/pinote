@@ -243,8 +243,10 @@ export function claudeUsage({ request, button, resized, enabled, page, openTask 
     draw(); body.scrollTop = 0;
     if (Date.now() - readAt > 10_000) void read(); else sync();
   }
+  // Also when a filter or a taller window brings the strip back.
+  new ResizeObserver(fitStrip).observe(strip);
   let width = innerWidth;
-  window.addEventListener('resize', () => { fitStrip(); if (innerWidth !== width) { width = innerWidth; if (shown?.isOpen()) draw(); } });
+  window.addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (shown?.isOpen()) draw(); } });
   document.addEventListener('visibilitychange', sync);
   draw();
   return { control, strip, showStrip, open, sync };
