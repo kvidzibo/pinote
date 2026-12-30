@@ -289,7 +289,7 @@ async function boot() {
   }
   // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
   if (!readonly) {
-    const directory = join(dataDir, 'action-icons'), used = new Set((state.customActions ?? []).map(action => action.icon));
+    const directory = join(dataDir, 'action-icons'), used = new Set([...state.customActions ?? [], ...state.toolbar?.next ?? []].map(action => action.icon));
     for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
   }
   try {

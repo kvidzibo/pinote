@@ -274,7 +274,7 @@ try {
   await splitIs('rgb(53, 76, 107)','rgb(137, 180, 250)','Chosen options colour both halves');
   // A custom toolbar may still show the separate pickers.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  for (const name of ['Start command','Launch model','Launch thinking']) await page.getByLabel(`Show ${name} in the toolbar`,{exact:true}).setChecked(true);
+  for (const name of ['Start command','Launch model','Launch thinking']) await page.getByLabel(`When to show ${name}`,{exact:true}).selectOption('always');
   await until(async()=>!(await saved()).toolbar.hidden.includes('launchThinking'),'The pickers are saved in the toolbar');
   await page.keyboard.press('Escape');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -434,7 +434,7 @@ try {
   await addStart.click({button:'right'});
   const showAddStart = async shown => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-    await page.getByLabel('Show Add and start in Kitty in the toolbar',{exact:true}).setChecked(shown);
+    await page.getByLabel('When to show Add and start in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
     await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
     await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   };
@@ -450,6 +450,54 @@ try {
   await setKitty('Enter adds and starts',true,'enterStarts');
   assert.equal(await addStart.getAttribute('aria-pressed'),'true');
   await setKitty('Enter adds and starts',false,'enterStarts');
+  // A next-task action gives one task its own model and thinking level, then turns off.
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  await page.getByRole('button',{name:'New next-task action',exact:true}).click();
+  const card = page.locator('.next-action-card');
+  await page.keyboard.press('Escape'); await card.waitFor({state:'detached'});
+  assert.equal(await page.locator('.toolbar-settings-list .action-edit').count(),0,'An untouched new action goes with its card');
+  await page.getByRole('button',{name:'New next-task action',exact:true}).click();
+  await page.keyboard.type('Max');
+  await card.getByLabel('Thinking',{exact:true}).selectOption('max');
+  await card.getByRole('button',{name:'Model: Same as Launch model',exact:true}).click();
+  await page.getByRole('dialog',{name:'Model',exact:true}).getByRole('button',{name:'other/mini',exact:true}).click();
+  await page.getByLabel('When to show Max',{exact:true}).selectOption('starts');
+  await shot('next-task-action');
+  await until(async()=>(await saved()).toolbar.starts?.length===1,'The action is saved');
+  const { id: nextId, ...nextSaved } = (await saved()).toolbar.next[0];
+  assert.deepEqual(nextSaved,{icon:'rocket',name:'Max',launchThinking:'max',launchModel:'other/mini'});
+  await page.keyboard.press('Escape'); await card.waitFor({state:'detached'});
+  assert.ok(await page.getByRole('button',{name:'Edit Max',exact:true}).evaluate(node=>node===document.activeElement),'Escape closes the card first');
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  const max = page.locator('#toolbar .next-action'), hint = page.locator('.composer-hint');
+  assert.equal(await max.count(),0,'Hidden while Enter only adds');
+  await addStart.click({button:'right'}); await max.click();
+  assert.equal(await max.getAttribute('aria-pressed'),'true');
+  assert.equal(await hint.textContent(),'Enter starts with Max · Shift+Enter newline');
+  await shot('next-task-on');
+  await writeFile(kittyLog,'');
+  const strong = await enter('Needs the strong model');
+  await until(async()=>await launches()===1,'The task starts');
+  assert.deepEqual(JSON.parse((await readFile(kittyLog,'utf8')).trim().split('\n').find(line=>line.includes('"launch"'))).slice(-4),[':--model',':other/mini',':--thinking',':max']);
+  await until(async()=>!!(await saved()).taskLaunch?.[strong.id],'The task keeps them for later starts');
+  assert.deepEqual((await saved()).taskLaunch[strong.id].options,{launchModel:'other/mini',launchThinking:'max'});
+  assert.equal(await max.getAttribute('aria-pressed'),'false','It is off after one task');
+  // Not shown, so not used, and any added task turns it off.
+  await max.click(); await addStart.click({button:'right'});
+  const plain = await enter('Added in blue'); await addStart.click({button:'right'});
+  assert.equal(await max.getAttribute('aria-pressed'),'false');
+  assert.equal((await saved()).taskLaunch[plain.id],undefined);
+  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
+  assert.equal(await max.count(),0,'Assigning means Enter only adds');
+  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
+  await max.click({button:'right'}); await card.waitFor();
+  assert.equal(await card.getByLabel('Name',{exact:true}).inputValue(),'Max','A right-click opens its card');
+  await card.getByRole('button',{name:'Remove Max',exact:true}).click();
+  await until(async()=>!(await saved()).toolbar.next,'The action is removed');
+  await page.getByRole('button',{name:'Undo: restore the removed action',exact:true}).click();
+  await until(async()=>(await saved()).toolbar.next?.[0].id===nextId && (await saved()).toolbar.starts?.[0]===nextId,'Undo restores it with its place');
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  await addStart.click({button:'right'});
   // Another client's edit right after the add is not launched.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
@@ -535,7 +583,7 @@ try {
   await selectTaskAction(page,task.id,'Launch options… · Launch thinking: high');
   await pickOwn('Launch thinking','Use global: low');
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  await until(async()=>!(await saved()).taskLaunch,'Following the global options again leaves nothing saved');
+  await until(async()=>Object.keys((await saved()).taskLaunch).join()===String(strong.id),'Following the global options again leaves only the task of the next-task action');
   // An existing task starts with the global launch options too.
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');

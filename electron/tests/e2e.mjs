@@ -1994,13 +1994,13 @@ try {
     await openSettingsTab(page,'editor');
     await pane.getByLabel('New-task tag style',{exact:true}).selectOption('compact');
     assert.ok(await pane.getByLabel('New-task tag style',{exact:true}).evaluate(node => node === document.activeElement),'A changed style keeps the keyboard');
-    await pane.getByLabel('Show Scheduled reminders in the toolbar',{exact:true}).check();
-    await pane.getByLabel('Show Queue manager in the toolbar',{exact:true}).uncheck();
+    await pane.getByLabel('When to show Scheduled reminders',{exact:true}).selectOption('always');
+    await pane.getByLabel('When to show Queue manager',{exact:true}).selectOption('hidden');
     await pane.getByRole('button',{name:'Reorder Scheduled reminders',exact:true}).focus();
     // From after Settings to just before the flexible space: the left group.
     for(let i=0;i<12;i++) await page.keyboard.press('ArrowUp');
     const expected = before.filter(name => name !== 'Start manager'); expected.splice(expected.indexOf('toolbar-space'),0,'Scheduled reminders');
-    assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
+    assert.deepEqual(await pane.getByLabel('Toolbar while Enter adds',{exact:true}).locator('> *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
     await store();
     assert.deepEqual(await names(),expected,'The toolbar follows the saved order and visibility');
     const stored = JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')).toolbar;
@@ -2014,7 +2014,7 @@ try {
     assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await page.keyboard.press('Escape'); await later.waitFor({state:'detached'});
     await openSettingsTab(page,'editor');
-    const resetToolbar = page.getByRole('dialog',{name:'Reset toolbar',exact:true}), previewed = () => pane.locator('.toolbar-preview > *').count(), customized = await previewed();
+    const resetToolbar = page.getByRole('dialog',{name:'Reset toolbar',exact:true}), previewed = () => pane.getByLabel('Toolbar while Enter adds',{exact:true}).locator('> *').count(), customized = await previewed();
     await pane.getByRole('button',{name:'Restore default toolbar…',exact:true}).click();
     await resetToolbar.getByRole('button',{name:'Cancel',exact:true}).click();
     assert.equal(await previewed(),customized,'Cancel keeps the customized toolbar');

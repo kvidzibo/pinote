@@ -6,8 +6,8 @@ import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
+import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, NextAction, NextActionId, ToolbarId, ToolbarItemId, ToolbarSettings, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -43,6 +43,8 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--notice-he
 let state: UIState = initialState();
 let active: Snapshot | null = null;
 let agentFilter = 'all', assignNext = false;
+/** The next-task action that is on, until the next task is added. */
+let nextAction: NextActionId | undefined;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [], fieldRevision = 0;
@@ -502,7 +504,7 @@ async function addTask(start: boolean): Promise<void> {
   // The tag or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
-  const text = composerEditor.value, tag = creationTag, version = draftVersion;
+  const text = composerEditor.value, tag = creationTag, version = draftVersion, launch = usedNextAction();
   adding = true; renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Mutation | null = null, added: Task | undefined;
@@ -510,7 +512,12 @@ async function addTask(start: boolean): Promise<void> {
     result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
     rememberCommands('', text);
-    assignNext = false;
+    assignNext = false; nextAction = undefined;
+    // The task takes these as its own launch options once a read shows it, before it starts.
+    if (launch && result.id !== undefined) {
+      const { launchModel, launchThinking } = launch;
+      launchCopies.set(result.id, { ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) });
+    }
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
     if (version === draftVersion) setComposerDraft(newComposerDraft());
@@ -524,6 +531,8 @@ async function addTask(start: boolean): Promise<void> {
     if (start && (!added || added.text.trim() !== text.trim() || added.tag !== tag)) {
       added = undefined; report(`Task ${result.id} was added but not started: it is missing or changed. Check it in the list.`);
     }
+    // Not saved, as reported: a start would use another model.
+    if (added && launch && !Object.keys(taskLaunch(added)).length) added = undefined;
   } finally {
     adding = false; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
@@ -812,31 +821,81 @@ function closeFind(focus = true): void {
   if (focus) composer.focus();
 }
 /** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
-function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
-  const nodes: HTMLElement[] = [];
-  for (const id of settings.order) {
-    // A collapsed checklist always offers its way back.
-    if (settings.hidden.includes(id) && (copy || !collapsed || id !== 'collapse')) continue;
-    if (!copy && finding && ['tag', 'template', 'space', 'find'].includes(id)) continue;
-    const node = copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
-    // A copy must not drag the window.
+// Next-task actions: buttons made in Settings → Editor → Toolbar.
+type EnterMode = 'starts' | 'adds';
+const enterMode = (): EnterMode => enterStarts() ? 'starts' : 'adds';
+/** The model without its provider and `claude-`. */
+const shortModel = (model: string) => model.slice(model.indexOf('/') + 1).replace('claude-', '');
+const nextActionWorks = (action: NextAction) => !!(action.launchModel || action.launchThinking);
+/** Its name, or one made from its model and thinking level. */
+const nextActionName = ({ name, launchModel, launchThinking }: NextAction) => name || (launchModel || launchThinking
+  ? [launchModel && shortModel(launchModel), launchThinking && (launchThinking === 'off' ? 'no thinking' : launchModel ? launchThinking : `${launchThinking} thinking`)].filter(Boolean).join(' ') : 'New action');
+function nextActionButton(action: NextAction): HTMLButtonElement {
+  const b = button({ src: customIconUrl(action.icon) }, '', () => { nextAction = nextAction === action.id ? undefined : action.id; renderToolbar(); composer.focus(); });
+  b.className = 'next-action'; b.dataset.next = action.id; b.append(el('span', nextActionName(action)));
+  b.addEventListener('contextmenu', e => { e.preventDefault(); if (!closing) openSettings('editor', action.id); });
+  showNextAction(b, action);
+  return b;
+}
+function showNextAction(b: HTMLButtonElement, action: NextAction, on = false, blocked = false): void {
+  const { launchModel, launchThinking } = action, use = action.name ? `${action.name} for next task` : 'For next task';
+  const label = `${use}: ${[launchModel, launchThinking && (launchThinking === 'off' ? 'no thinking' : `${launchThinking} thinking`)].filter(Boolean).join(' · ')}`;
+  b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', String(on));
+  b.title = blocked ? `${use}: turn off Assign next task to agent first` : `${label}${on ? ' · Click to turn off' : ''} · Right-click to edit`;
+}
+/** The items one Enter mode shows, in order. */
+const shownItems = (settings: ToolbarSettings, mode: EnterMode) => settings.order.filter(id => {
+  const show = toolbarShow(settings, id);
+  return (show === 'always' || show === mode) && (!isNextAction(id) || settings.next!.some(action => action.id === id && nextActionWorks(action)));
+});
+/** The items the toolbar shows now. A collapsed checklist always offers its way back, and Assign stays while it is on. */
+function currentItems(settings: ToolbarSettings): ToolbarId[] {
+  const shown = shownItems(settings, enterMode());
+  return settings.order.filter(id => (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign') && !(finding && ['tag', 'template', 'space', 'find'].includes(id)));
+}
+/** The next-task action the next task uses: one that is on, while its button is shown and enabled. */
+function usedNextAction(): NextAction | undefined {
+  if (!nextAction || assignNext) return undefined;
+  const settings = normalizeToolbar(state.toolbar);
+  return shownItems(settings, enterMode()).includes(nextAction) ? settings.next?.find(action => action.id === nextAction) : undefined;
+}
+function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElement[] {
+  const nodes: HTMLElement[] = [], copy = !!preview;
+  for (const id of preview ? shownItems(settings, preview) : currentItems(settings)) {
+    const node = isNextAction(id) ? nextActionButton(settings.next!.find(action => action.id === id)!)
+      : copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
+    // A copy must not drag the window, and shows the Enter mode it is for.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
+    if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.setAttribute('aria-pressed', String(preview === 'starts')); }
     node.classList.toggle('compact', settings.compact.includes(id));
     nodes.push(node);
   }
   return nodes;
 }
+let placedItems: string | undefined;
 function placeToolbar(fit = true): void {
-  const focused = document.activeElement;
-  const nodes = toolbarNodes(normalizeToolbar(state.toolbar));
-  if (!nodes.includes(assignControl)) assignNext = false;
+  const focused = document.activeElement, settings = normalizeToolbar(state.toolbar);
+  if (settings.hidden.includes('assign')) assignNext = false;
+  if (nextAction && (settings.hidden.includes(nextAction) || !settings.next?.some(action => action.id === nextAction && nextActionWorks(action)))) nextAction = undefined;
+  placedItems = currentItems(settings).join();
+  const nodes = toolbarNodes(settings);
   // Shown only when needed, so it is not one of the items Settings arranges.
   if (!resumeAllControl.hidden) nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync(); usage.sync();
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
+  renderNextActions();
   if (fit) fitWindow();
+}
+function renderNextActions(): void {
+  const { next } = normalizeToolbar(state.toolbar), used = usedNextAction();
+  for (const b of toolbar.querySelectorAll<HTMLButtonElement>('.next-action')) {
+    const action = next?.find(action => action.id === b.dataset.next); if (!action) continue;
+    b.disabled = readonly || adding || assignNext;
+    showNextAction(b, action, used?.id === action.id, assignNext);
+  }
+  composerHint.replaceChildren(el('span', used ? `Enter ${enterMode()} with ${nextActionName(used)}` : `Enter adds${enterStarts() ? ' and starts' : ''}`), el('span', ' · Shift+Enter newline'));
 }
 function renderToolbar(): void {
   const pickers = Object.values(launchPickers);
@@ -857,7 +916,8 @@ function renderToolbar(): void {
   addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
     : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click, or double-click blank space in the editor, to make Enter do this'}`;
   $('composer').classList.toggle('enter-starts', enterStarts());
-  composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
+  // Items may be shown for one Enter mode only.
+  if (placedItems !== undefined && placedItems !== currentItems(normalizeToolbar(state.toolbar)).join()) placeToolbar(false); else renderNextActions();
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
   phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
@@ -1093,7 +1153,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     const opening = fresh && chosen === tab;
     if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
-    if (!(opening && create && panels[index].contains(document.activeElement))) tabs[index].focus();
+    if (!(opening && (create || item && isNextAction(item)) && panels[index].contains(document.activeElement))) tabs[index].focus();
     reveal();
     if (state.settingsTab !== chosen) { state.settingsTab = chosen; saveSoon(); }
   }
@@ -1126,7 +1186,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   };
   tabs.forEach((_tab, index) => label(index)); select(tab); fitWindow();
 }
-function configureComposer(modal: Pane): void {
+function configureComposer(modal: Pane, select?: string): void {
   const toggle = settingSwitch(state.composerStartAsMarkdown === true), automatic = settingSwitch(autosave()), atTop = settingSwitch(state.composerAtTop === true);
   const slash = el('select'), savedSlash = () => slashOnLastLine() ? 'last' : 'current';
   slash.append(new Option('Current line', 'current'), new Option('Last line', 'last'));
@@ -1146,60 +1206,141 @@ function configureComposer(modal: Pane): void {
   // Hidden and compact items are sets: their order carries no meaning.
   const toolbarKey = (settings?: UIState['toolbar']) => {
     const all = normalizeToolbar(settings);
-    return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]);
+    return JSON.stringify([all.order, [all.hidden, all.compact, all.starts ?? [], all.adds ?? []].map(list => [...list].sort()),
+      (all.next ?? []).map(({ id, name, icon, launchModel, launchThinking }) => [id, name, icon, launchModel, launchThinking]).sort()]);
   };
   let holding = false;
-  const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('role', 'group'); preview.setAttribute('aria-label', 'Toolbar preview'); preview.tabIndex = 0;
+  // One preview per Enter mode.
+  const modes = el('div', undefined, 'toolbar-modes'), previews = ([['adds', 'Enter adds'], ['starts', 'Enter starts']] as const).map(([mode, name]) => {
+    const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('role', 'group'); preview.setAttribute('aria-label', `Toolbar while ${name}`); preview.tabIndex = 0;
+    modes.append(el('span', name, `toolbar-mode-name ${mode}`), preview);
+    return [mode, preview] as const;
+  });
+  // A new action joins the draft with its first change; `editing` is the action whose card is open.
+  let added: NextAction | undefined, editing = select && isNextAction(select) ? select : undefined;
+  let removed: { action: NextAction; at: number; compact: boolean; show: ToolbarShow } | undefined;
+  const layoutNow = () => { const layout = normalizeToolbar(draft); if (added) addNextAction(layout, added); return layout; };
+  const drawPreviews = (layout = layoutNow()) => { for (const [mode, preview] of previews) preview.replaceChildren(...toolbarNodes(layout, mode)); };
   const headings = el('div', undefined, 'action-setting headings'); headings.append(el('span'), el('span', 'Item'), el('span', 'Style'), el('span', 'Show'));
   const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Toolbar order');
   const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
-  const changed = (layout: ToolbarSettings, id?: ToolbarItemId, control?: 'select' | 'input') => {
+  const adopt = (layout: ToolbarSettings, id?: ToolbarId) => {
+    if (added && added.id !== id) removeNextAction(layout, added.id); else added = undefined;
     draft = layout;
-    draw(id, control); mark(); modal.edited(true);
   };
-  const itemName = (id: ToolbarItemId) => {
-    const label = el('span', undefined, 'action-name'), image = el('img');
-    image.src = iconUrl(toolbarItems[id].icon); image.alt = '';
-    label.append(image, el('span', toolbarItems[id].label)); return label;
+  const changed = (layout: ToolbarSettings, id?: ToolbarId, control?: string) => {
+    adopt(layout, id); draw(id, control); mark(); modal.edited(true);
   };
-  // `control` keeps the keyboard on a row's Style or Show control once the list is drawn again.
-  refreshToolbarPreview = () => preview.replaceChildren(...toolbarNodes(normalizeToolbar(draft), true));
+  const labelOf = (id: ToolbarId, layout: ToolbarSettings) => isNextAction(id) ? nextActionName(layout.next!.find(action => action.id === id)!) : toolbarItems[id].label;
+  // `control` is the selector of the control that keeps the keyboard in a row once the list is drawn again.
+  refreshToolbarPreview = () => drawPreviews();
   /** The row and control holding the keyboard, for `draw` to return it to. */
-  const focused = (): [ToolbarItemId?, ('select' | 'input')?] => {
+  const focused = (): [ToolbarId?, string?] => {
     const active = document.activeElement, row = active instanceof HTMLElement ? active.closest<HTMLElement>('.toolbar-settings-list [data-element]') : null;
-    return row ? [row.dataset.element as ToolbarItemId, active instanceof HTMLSelectElement ? 'select' : active instanceof HTMLInputElement ? 'input' : undefined] : [];
+    return row ? [row.dataset.element as ToolbarId, active!.id ? `#${active!.id}` : ['.style-select', '.show-select', '.action-edit'].find(selector => active!.matches(selector))] : [];
   };
-  function draw(focus?: ToolbarItemId, control?: 'select' | 'input'): void {
-    const locked = readonly || holding, layout = normalizeToolbar(draft);
-    preview.replaceChildren(...toolbarNodes(layout, true));
-    orderedList(list, layout.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
-      changed(layout, id); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${layout.order.length}`;
+  function draw(focus?: ToolbarId, control?: string): void {
+    const locked = readonly || holding, layout = layoutNow();
+    if (editing && !layout.next?.some(action => action.id === editing)) editing = undefined;
+    drawPreviews(layout); undoRemove.hidden = !removed;
+    create.disabled = undoRemove.disabled = locked || (layout.next?.length ?? 0) >= MAX_NEXT_ACTIONS;
+    orderedList(list, layout.order, id => labelOf(id, layout), id => {
+      const name = el('span', undefined, 'action-name'), image = el('img');
+      image.src = isNextAction(id) ? '' : iconUrl(toolbarItems[id].icon); image.alt = '';
+      name.append(image, el('span', labelOf(id, layout))); return name;
+    }, () => readonly || holding, (id, to) => {
+      changed(layout, id); position.textContent = `${labelOf(id, layout)}, position ${to + 1} of ${layout.order.length}`;
     }, (row, id) => {
-      const label = toolbarItems[id].label;
-      if (TOOLBAR_LABELLED.includes(id)) {
-        const style = el('select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
+      const label = labelOf(id, layout);
+      if (isNextAction(id) || TOOLBAR_LABELLED.includes(id)) {
+        const style = el('select', undefined, 'style-select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
         const full = id === 'filter' ? 'Icon + count' : 'Icon + name';
         style.append(new Option(full, 'full'), new Option('Icon only', 'compact'));
         style.value = layout.compact.includes(id) ? 'compact' : 'full';
-        style.addEventListener('change', () => { layout.compact = style.value === 'compact' ? [...layout.compact, id] : layout.compact.filter(value => value !== id); changed(layout, id, 'select'); });
+        style.addEventListener('change', () => { layout.compact = style.value === 'compact' ? [...layout.compact, id] : layout.compact.filter(value => value !== id); changed(layout, id, '.style-select'); });
         row.append(style);
-      } else row.append(el('span'));
-      if (TOOLBAR_REQUIRED.includes(id)) { row.append(el('span', 'Required', 'required-element')); return; }
-      const shown = settingCheckbox(!layout.hidden.includes(id)); shown.disabled = locked;
-      shown.title = `Show ${label} in the toolbar`; shown.setAttribute('aria-label', shown.title);
-      shown.addEventListener('change', () => { layout.hidden = shown.checked ? layout.hidden.filter(value => value !== id) : [...layout.hidden, id]; changed(layout, id, 'input'); });
-      row.append(shown);
+      }
+      if (!isNextAction(id) && TOOLBAR_REQUIRED.includes(id)) { row.append(el('span', 'Required', 'required-element')); return; }
+      const show = el('select', undefined, `show-select show-${toolbarShow(layout, id)}`); show.disabled = locked;
+      show.title = `When to show ${label}`; show.setAttribute('aria-label', show.title);
+      show.append(new Option('Always', 'always'), new Option('Enter starts', 'starts'), new Option('Enter adds', 'adds'), new Option('Hidden', 'hidden'));
+      show.value = toolbarShow(layout, id);
+      show.addEventListener('change', () => { setToolbarShow(layout, id, show.value as ToolbarShow); changed(layout, id, '.show-select'); });
+      row.append(show);
+      if (isNextAction(id)) editNextAction(row, layout, layout.next!.find(action => action.id === id)!, locked);
     });
     reset.disabled = locked;
     if (focus && control) list.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
+  const openCard = (id?: NextActionId) => { editing = id; if (added && added.id !== id) added = undefined; draw(); };
+  const reveal = (id: NextActionId, control: string) => {
+    const row = list.querySelector<HTMLElement>(`[data-element="${id}"]`);
+    row?.querySelector<HTMLElement>(control)?.focus({ preventScroll: true }); row?.scrollIntoView({ block: 'nearest' });
+  };
+  /** The pencil in the row of a next-task action and, while open, its card. Editing there updates the row in place. */
+  function editNextAction(row: HTMLElement, layout: ToolbarSettings, action: NextAction, locked: boolean): void {
+    const { id } = action, open = editing === id, cell = row.querySelector<HTMLElement>('.action-name')!, idle = el('span', 'Not shown: no model or level', 'action-idle');
+    const toggle = () => { openCard(open ? undefined : id); if (list.querySelector(`[data-element="${id}"]`)) reveal(id, open ? '.action-edit' : '.next-action-card input'); else create.focus(); };
+    const edit = button('edit', '', toggle); edit.className = 'action-edit'; edit.setAttribute('aria-expanded', String(open)); cell.append(edit, idle);
+    let showCard = () => {};
+    const show = () => {
+      const name = nextActionName(action), text = cell.querySelector('span')!, grip = row.querySelector<HTMLElement>('.action-drag')!;
+      cell.querySelector('img')!.src = customIconUrl(action.icon); text.textContent = text.title = name; idle.hidden = open || nextActionWorks(action);
+      grip.title = `Drag to reorder ${name}; ↑ / ↓ to move`;
+      for (const [control, title] of [[edit, `Edit ${name}`], [row.querySelector('.style-select')!, `${name} style`], [row.querySelector('.show-select')!, `When to show ${name}`]] as [HTMLElement, string][]) { control.title = title; control.setAttribute('aria-label', title); }
+      grip.setAttribute('aria-label', `Reorder ${name}`); showCard();
+    };
+    if (!open) { show(); return; }
+    const card = el('div', undefined, 'next-action-card'), prefix = id.replace(':', '-'); card.id = prefix; card.setAttribute('role', 'group'); edit.setAttribute('aria-controls', card.id);
+    const field = (text: string, control: HTMLElement, content = control) => {
+      const label = el('label', text); control.id = `${prefix}-${text.toLowerCase()}`; label.htmlFor = control.id; card.append(label, content);
+    };
+    const apply = (now = true) => { adopt(layout, id); show(); drawPreviews(layout); mark(); modal.edited(now); };
+    const name = el('input'); name.maxLength = CUSTOM_ACTION_LIMITS.name; name.value = action.name ?? ''; name.spellcheck = false; name.disabled = locked;
+    name.addEventListener('input', () => { const value = name.value.trim(); if (value) action.name = value; else delete action.name; apply(false); });
+    const remove = button('trash', '', () => {
+      if (added) { added = undefined; draw(); create.focus(); return; }
+      removed = { action, at: layout.order.indexOf(id), compact: layout.compact.includes(id), show: toolbarShow(layout, id) };
+      removeNextAction(layout, id); changed(layout); undoRemove.focus();
+    }, locked); remove.className = 'remove-action';
+    const icon = button({ src: '' }, 'Choose icon…', () => chooseActionIcon(action.icon, picked => { action.icon = picked; apply(); }), locked), iconName = el('span', undefined, 'settings-hint');
+    const iconChoice = el('div', undefined, 'action-icon-choice'); iconChoice.append(icon, iconName);
+    const model = button({ src: 'icons/lucide-cpu.svg' }, '', () => modelMenu('Model', action.launchModel, 'Overrides Launch model for the next task.', picked => {
+      if (picked) action.launchModel = picked; else delete action.launchModel; apply();
+    }, 'Same as Launch model'), locked), modelName = el('span', undefined, 'launch-value');
+    model.className = 'launch-row'; model.setAttribute('aria-haspopup', 'dialog'); model.append(modelName, el('span', '▾', 'tag-chevron'));
+    const thinking = el('select'); thinking.disabled = locked;
+    thinking.append(new Option('Same as Launch thinking', ''), ...THINKING_LEVELS.map(level => new Option(level, level))); thinking.value = action.launchThinking ?? '';
+    thinking.addEventListener('change', () => { if (thinking.value) action.launchThinking = thinking.value as NextAction['launchThinking']; else delete action.launchThinking; apply(); });
+    field('Name', name); card.append(remove); field('Icon', icon, iconChoice); field('Model', model); field('Thinking', thinking);
+    const note = el('p', 'Not shown until you choose a model or a thinking level.', 'tag-hint'); note.setAttribute('role', 'status'); card.append(note);
+    showCard = () => {
+      const label = nextActionName(action); card.setAttribute('aria-label', label); name.placeholder = nextActionName({ ...action, name: undefined });
+      icon.querySelector('img')!.src = customIconUrl(action.icon); iconName.textContent = customIconFile(action.icon) ? 'Your own image' : action.icon.replaceAll('-', ' ');
+      modelName.textContent = action.launchModel ?? 'Same as Launch model'; model.title = `Model: ${modelName.textContent}`; model.setAttribute('aria-label', model.title);
+      remove.title = `Remove ${label}`; remove.setAttribute('aria-label', remove.title); note.hidden = nextActionWorks(action);
+    };
+    row.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); toggle(); } });
+    row.append(card); show();
+  }
+  const create = labelled(button('add', 'New next-task action', () => {
+    const used = layoutNow().next?.map(action => action.icon) ?? [], icon = ['rocket', 'zap', 'lightbulb', 'brain', 'sparkles', 'atom'].find(name => !used.includes(name)) ?? 'rocket';
+    added = { id: `next:${Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('')}`, icon };
+    openCard(added.id); reveal(added.id, '.next-action-card input');
+  }), 'Next-task action');
+  const undoRemove = labelled(button('undo', 'Undo: restore the removed action', () => {
+    if (!removed) return;
+    const { action, at, compact, show } = removed, layout = layoutNow(); removed = undefined;
+    addNextAction(layout, action, compact, show, Math.min(at, layout.order.length)); changed(layout, action.id, '.action-edit');
+  }), 'Undo remove');
+  const createLine = el('div', undefined, 'controls action-create'); createLine.append(create, undoRemove, el('span', 'Sets the model, thinking level or both for the next task and its later starts.', 'settings-hint'));
   const reset = button('reset', 'Restore default toolbar…', () => confirmAction('Reset toolbar',
-    'The toolbar’s items, their order and styles return to their defaults.', 'Reset toolbar',
-    async () => { if (readonly || holding) return; changed(defaultToolbar()); }, { danger: true }), readonly);
-  const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Claude usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
+    'The toolbar’s items, their order, styles and when they show return to their defaults. Next-task actions keep their settings and follow Launch options.', 'Reset toolbar',
+    async () => { if (readonly || holding) return; changed(resetToolbar(normalizeToolbar(draft))); }, { danger: true }), readonly);
+  const toolbar = settingSection('Toolbar', modes, createLine, headings, list, position,
+    el('p', 'Show: Always, only while Enter starts tasks (green editor), only while it just adds them (blue), or Hidden. Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Claude usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
-  draw();
+  draw(); if (editing) reveal(editing, '.next-action-card input');
   // A changed start is ready to type into once the page closes.
   let saving = false, applied = false;
   modal.close = () => { refreshToolbarPreview = undefined; if (applied && !closing && !layers.length) composerEditor.view.focus(); };
@@ -1231,7 +1372,7 @@ function configureComposer(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved new task editor changes', () => {
     if (readonly || saving) return;
     toggle.checked = state.composerStartAsMarkdown === true; atTop.checked = state.composerAtTop === true; automatic.checked = autosave();
-    slash.value = savedSlash(); draft = state.toolbar; draw(); mark();
+    slash.value = savedSlash(); draft = state.toolbar; added = removed = undefined; draw(); mark();
   }));
 }
 // The section Settings → Pi last showed, until Pinote quits.
@@ -5213,7 +5354,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   function display(value?: string) {
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
   }
-  const short = (value: string) => key.endsWith('Model') ? value.slice(value.indexOf('/') + 1).replace('claude-', '') : display(value);
+  const short = (value: string) => key.endsWith('Model') ? shortModel(value) : display(value);
   function render() {
     const value = state[key], cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
@@ -5353,16 +5494,17 @@ function templatesMenu(): void {
   });
 }
 /** Pi's models with a search; None picks undefined. */
-function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void): void {
+/** `none` names the choice of no model. */
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void, none = 'None'): void {
   const menu = layer(title, 'launch-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
   menu.panel.append(search, list, el('p', hint, 'tag-hint'));
   let names: string[] | null | undefined;
   const add = (name?: string) => {
-    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? 'None', () => { menu.close(); pick(name); });
+    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? none, () => { menu.close(); pick(name); });
     b.className = name === chosen ? 'tag-choice chosen' : 'tag-choice'; b.setAttribute('aria-pressed', String(name === chosen));
-    b.append(el('span', name ?? 'None')); list.append(b);
+    b.append(el('span', name ?? none)); list.append(b);
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase();

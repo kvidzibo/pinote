@@ -250,17 +250,19 @@ last tabs. Settings reopens on the tab used last.
   its top edge when its height changes. **Autosave** (default on) applies to Settings and the task editor at
   once, including ones already open; turning it on saves their pending changes.
 - **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
-  with a live preview. Drag an item or press **↑** / **↓** on its handle to
+  with a live preview for each Enter mode. Drag an item or press **↑** / **↓** on its handle to
   reorder it: top to bottom is left to right, and items after **Flexible space**
-  sit at the right edge. **Show** hides or shows just that item; **Settings** always
-  stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, all three launch pickers and the filter. By default, new-task
+  sit at the right edge. **Show** keeps an item **Always**, only while
+  Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
+  **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
+  **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
   **Settings** on the right. The separate launch pickers and **Move window** are
   hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were. The reset button
-  beside the heading restores the default, after a confirmation. The layout is saved on this device.
+  beside the heading restores the default, after a confirmation. Next-task actions
+  keep their settings and follow **Launch options**. The layout is saved on this device.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
@@ -291,6 +293,12 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
+- **Next-task actions** are buttons you make in **Settings → Editor → Toolbar**, each
+  with an icon, an optional name, and a model, a thinking level or both. Click one and the
+  next task you add gets them as its own [launch options](#launch-options-for-one-task);
+  then it turns off. One can be on at a time. It doesn't apply while its button is hidden
+  or **Assign next task to agent** is on, and adding any task turns it off. Right-click one
+  to edit it. In narrow windows only the icon shows.
 - **Add and start in Kitty** (cat icon) adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. The button is off
@@ -1041,7 +1049,7 @@ For wrappers and other custom actions, use `{launch:model}` and
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
 start command, model and thinking level for that task alone. Each option you set wins over the global one behind **▾**; the button is
-highlighted while there is one.
+highlighted while there is one. A [next-task action](#composer-and-editor) sets the model, thinking level or both here.
 
 - **Use global**, the initial choice, follows the global option and shows its current value.
 - **None** ignores the global option for this task, leaving the choice to Pi.

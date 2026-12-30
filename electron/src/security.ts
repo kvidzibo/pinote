@@ -1,5 +1,5 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
-import type { CustomAction, Template } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { TASK_SORTS, type TaskSort } from './task-order.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -165,12 +165,21 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
-  if (!exact(value, ['order', 'hidden', 'compact']) || !Array.isArray(value.order) || value.order.length > MAX_TOOLBAR_ITEMS) return false;
+  const optional = ['starts', 'adds', 'next'].filter(key => record(value) && Object.hasOwn(value, key));
+  if (!exact(value, ['order', 'hidden', 'compact', ...optional]) || !Array.isArray(value.order) || value.order.length > MAX_TOOLBAR_ITEMS) return false;
+  const next = value.next ?? [];
+  if (!Array.isArray(next) || next.length > MAX_NEXT_ACTIONS || !next.every(validNextAction)) return false;
+  const actions = next.map(action => action.id);
   const fields = value.order.filter(validLayoutField);
-  const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields'])];
-  return uniqueList(value.order, allowed) && value.order.includes('settings') &&
-    uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields]);
+  const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields']), ...actions], order = value.order;
+  const shows = [value.hidden, value.starts ?? [], value.adds ?? []], optionalItems = allowed.filter(id => !TOOLBAR_REQUIRED.includes(id));
+  return uniqueList(order, allowed) && order.includes('settings') && new Set(actions).size === actions.length && actions.every(id => order.includes(id)) &&
+    shows.every(list => uniqueList(list, optionalItems)) && uniqueList(shows.flat(), optionalItems) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields, ...actions]);
 }
+const validNextAction = (value: unknown): value is NextAction => record(value) &&
+  exact(value, ['id', 'icon', ...['name', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(value, key))]) &&
+  typeof value.id === 'string' && /^next:[0-9a-f]{12}$/.test(value.id) && typeof value.icon === 'string' && validActionIcon(value.icon) &&
+  (value.name === undefined || str(value.name, CUSTOM_ACTION_LIMITS.name) && !!(value.name as string).trim()) && validLaunchSelection(value);
 function validLaunchSelection(value: Record<string, unknown>) {
   return (!Object.hasOwn(value, 'launchModel') || validLaunchModel(value.launchModel)) &&
     (!Object.hasOwn(value, 'launchThinking') || validLaunchThinking(value.launchThinking)) &&
