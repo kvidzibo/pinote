@@ -98,6 +98,7 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .chain-start { margin: 2px 0 3px 4px; }
 .chain-start.running::after { left: 11px; }
 .chain-line ul { margin: 0; padding: 0 8px 4px 35px; list-style: none; }
+.chain-title .badge { max-width: 50%; margin-right: 4px; vertical-align: bottom; }
 .chain-line li { display: flex; align-items: center; gap: 8px; min-height: 25px; }
 .chain-line li img { width: 14px; height: 14px; flex-shrink: 0; }
 .chain-line li > :last-child { color: #b6bfce; font-size: 11px; }

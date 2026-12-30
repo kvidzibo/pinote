@@ -1228,13 +1228,17 @@ try {
     assert.equal(tasks().find(note=>note.id===links[1].id).state,'active');
     assert.ok(call('snapshot',{view:'active'}).chains.some(chain=>JSON.stringify(chain.steps.map(step=>step.map(task=>task.id)))===JSON.stringify(links.map(note=>[note.id]))));
     await shot('new-task-tags-chain');
-    // One click goes back to a single tag, in the picker or on the toolbar.
-    await openPicker(); await picker.getByRole('button',{name:'Keep only the first tag',exact:true}).click();
-    assert.deepEqual(await picker.getByRole('checkbox',{checked:true}).evaluateAll(nodes=>nodes.map(node=>node.value)),['work']);
-    await picker.getByRole('checkbox',{name:'misc',exact:true}).check();
+    const chainLine = page.locator('.chain-line').filter({hasText:'Linked tasks'});
+    assert.equal(await chainLine.locator('.badge').textContent(),'misc','The waiting task shows its tag');
+    await chainLine.locator('.chain-summary').click();
+    assert.deepEqual(await chainLine.locator('li').allTextContents(),['workLinked tasksnow','miscLinked tasksnext']);
+    await chainLine.scrollIntoViewIfNeeded(); await shot('new-task-tags-chain-open');
+    // One right-click goes back to a single tag.
+    const single = page.getByRole('button',{name:'New-task tag: work',exact:true});
+    await page.locator('#toolbar .creation-tag').click({button:'right'}); await single.waitFor();
+    await openPicker(); await picker.getByRole('checkbox',{name:'misc',exact:true}).check();
     assert.equal(await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).isChecked(),false,'A new selection starts unlinked');
-    await page.keyboard.press('Escape'); await several.click({button:'right'});
-    await page.getByRole('button',{name:'New-task tag: work',exact:true}).waitFor();
+    await page.keyboard.press('Escape'); await several.click({button:'right'}); await single.waitFor();
   }
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();

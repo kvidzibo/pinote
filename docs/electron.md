@@ -930,9 +930,8 @@ Electron only.
     checked the tags. Only the first is shown and can start; the others
     wait for the one before. Linked tasks cannot be assigned to agents as they
     are added.
-  - **Single** goes back to the first checked tag, as does right-clicking the
-    new-task tag in the toolbar. Clicking a tag instead of its box picks only
-    that one.
+  - Right-click the new-task tag in the toolbar to go back to the first checked
+    tag. Clicking a tag instead of its box picks only that one.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   project folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be
@@ -1217,7 +1216,7 @@ A task can be in one chain only; linking it again is refused with a notice.
 
 The checklist shows the tasks of the current step. One line under them shows the
 chain's progress and what comes next; click it to list every task as **done**,
-**now**, **next** or **waiting**. Waiting tasks have no row of their own, but
+**now**, **next** or **waiting**, with the tag of each open one. Waiting tasks have no row of their own, but
 **Find** still shows them, and they are listed when the tag filter, Later or a
 reminder hides the whole current step. The line disappears with the last task.
 

@@ -3424,7 +3424,10 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
 const chainLines = new Map<number, { node: HTMLElement; key: string }>(), openChains = new Set<number>();
 function chainLine(chain: Chain): HTMLElement {
   const ready = startable.get(chain.id) ?? [], starting = startingChains.has(chain.id);
-  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, expanded, ready, starting, readonly]);
+  // Tasks added for several tags share a title. Of the completed ones only the last still has its tag here.
+  const last = active?.chainFinished?.[chain.id];
+  const tags = new Map(chain.steps.flat().map(({ id }) => [id, active?.notes.find(task => task.id === id)?.tag ?? (last?.id === id ? last.tag : null)]));
+  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, [...tags], expanded, ready, starting, readonly]);
   chainLines.set(chain.id, line);
   if (line.key === key) return line.node;
   const { node } = line, focused = node.contains(document.activeElement), startFocused = focused && document.activeElement!.classList.contains('chain-start');
@@ -3433,7 +3436,11 @@ function chainLine(chain: Chain): HTMLElement {
   const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
   const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress' && task.status !== 'started';
   const nextStep = ready.length ? current : current + 1;
-  const titles = (ready.length ? ready : (chain.steps[nextStep] ?? []).filter(pending)).map(task => compactTitle(task.title)), next = titles.join(', ');
+  const badge = (id: number) => { const tag = tags.get(id); return tag ? [tagBadge(tag)] : []; };
+  const upcoming = ready.length ? ready : (chain.steps[nextStep] ?? []).filter(pending);
+  const next = upcoming.map(({ id, title }) => compactTitle(title) + (tags.get(id) ? ` (${tags.get(id)})` : '')).join(', ');
+  // Several titles leave no room for tags; the tooltip and the open list have them.
+  const titles = upcoming.flatMap(({ id, title }, index) => [...(index ? [el('span', ', ')] : []), ...(upcoming.length > 1 ? [] : badge(id)), el('strong', compactTitle(title))]);
   const lead = ` · next${!ready.length && open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
   const summary = button(null, next ? done + lead + next : done, () => {
     if (expanded) openChains.delete(chain.id); else openChains.add(chain.id);
@@ -3445,9 +3452,9 @@ function chainLine(chain: Chain): HTMLElement {
   bar.append(...all.map(task => el('span', undefined, task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : undefined)));
   if (ready.length && !expanded) {
     // Each title is cut on its own, so a long one does not hide the others.
-    text.replaceChildren(el('span', `${done} · `, 'chain-count'), el('span', 'next: '), ...titles.flatMap((title, index) => [...(index ? [el('span', ', ')] : []), el('strong', title)]));
-    text.classList.toggle('several', titles.length > 1);
-  } else if (next && !expanded) text.append(lead, el('strong', next));
+    text.replaceChildren(el('span', `${done} · `, 'chain-count'), el('span', 'next: '), ...titles);
+    text.classList.toggle('several', upcoming.length > 1);
+  } else if (next && !expanded) text.append(lead, ...titles);
   summary.append(bar, text, el('span', expanded ? '▾' : '▸', 'tag-chevron'));
   node.replaceChildren(summary);
   const name = ready.length === 1 ? 'Start next' : ready.length === 2 ? 'Start both' : `Start all ${ready.length}`;
@@ -3464,7 +3471,7 @@ function chainLine(chain: Chain): HTMLElement {
       const item = el('li', undefined, label), image = el('img'), title = el('span', compactTitle(task.title), 'chain-title');
       image.src = iconUrl(label === 'done' ? 'done' : label === 'now' ? 'start' : linkIcon); image.alt = '';
       title.title = task.error ? `${title.textContent}\nNot started: ${task.error}` : title.textContent!;
-      item.append(image, title, el('span', label)); list.append(item);
+      item.append(image, ...badge(task.id), title, el('span', label)); list.append(item);
     }
     node.append(list);
   }
@@ -5640,13 +5647,11 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     const link = settingCheckbox(), order = el('span'), linkField = el('label', undefined, 'tag-link'), linkImage = el('img'); linkImage.src = linkIcon.src; linkImage.alt = '';
     link.setAttribute('aria-label', 'Link the new tasks');
     link.addEventListener('change', () => { state.creationLinked = link.checked; saveSoon(); renderToolbar(); });
-    const single = labelled(button('tag', 'Keep only the first tag', () => { search.focus(); pick(creationTags().slice(0, 1)); draw(); }), 'Single');
-    linkField.append(link, linkImage, order); bar.append(linkField, single); menu.panel.append(hint);
+    linkField.append(link, linkImage, order); bar.append(linkField); menu.panel.append(hint);
     showSeveral = () => {
       const tags = creationTags(), several = tags.length > 1;
       bar.hidden = !several; hint.hidden = several; link.checked = !!state.creationLinked;
       order.textContent = `Link: ${tags.join(' → ')}`; linkField.title = `${order.textContent}\nEach task waits for the one before it`;
-      single.title = `Keep only ${tags[0]}`;
     };
     // The draft comes next once tags are picked.
     const close = menu.close; menu.close = () => { close(); if (picked) composer.focus(); };

@@ -91,7 +91,7 @@ try {
   await finishedRow(first).waitFor();
   assert.equal(await page.locator(`.task-row[data-id="${left}"]`).count(),0,'Tasks that can start wait behind the button');
   // Right-click sets options for every task the button starts, and for later steps on request; their other options stay.
-  const startAll = page.getByRole('button',{name:'Start all 3 in Kitty: Left, Right, No folder'}), shared = page.getByRole('dialog',{name:'Launch options for these 3 tasks'});
+  const startAll = page.getByRole('button',{name:'Start all 3 in Kitty: Left (work), Right (work), No folder'}), shared = page.getByRole('dialog',{name:'Launch options for these 3 tasks'});
   const thinking = async () => { const { taskLaunch } = JSON.parse(await readFile(stateFile,'utf8')); return [left,right,folderless,last].map(id=>taskLaunch[id].options.launchThinking); };
   const pick = async level => { await shared.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('button',{name:level,exact:true}).click(); };
   const find = page.getByRole('textbox',{name:'Find in tasks',exact:true});
@@ -188,7 +188,7 @@ try {
 
   // The current task stands for its chain; Find and a filter that hides it still reach the waiting ones.
   await line.waitFor();
-  assert.equal(await summary.getAttribute('aria-label'),'0 of 4 done · next: Deploy to staging, Update the API client');
+  assert.equal(await summary.getAttribute('aria-label'),'0 of 4 done · next: Deploy to staging (work), Update the API client (work)');
   const listed = () => page.locator('.task-row').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.id)));
   assert.deepEqual((await listed()).sort((a,b)=>a-b),[migrate,other]);
   await page.keyboard.press('Control+f'); await page.keyboard.type('announce'); await row(announce).waitFor();
@@ -216,7 +216,7 @@ try {
   await shot('pinned');
 
   // Completing the step keeps its row, first with Undo, then with its actions, beside the start of the next step.
-  const both = page.getByRole('button',{name:'Start both in Kitty: Deploy to staging, Update the API client'}), actions = row(migrate).getByRole('button',{name:'Actions for task ' + migrate});
+  const both = page.getByRole('button',{name:'Start both in Kitty: Deploy to staging (work), Update the API client (work)'}), actions = row(migrate).getByRole('button',{name:'Actions for task ' + migrate});
   await row(migrate).locator('[data-row-element="start"]').click(); await row(migrate).locator('[data-row-element="done"]').click();
   await both.waitFor(); await shot('undo');
   assert.deepEqual(await keptRows(),[migrate],'The completed task of a pinned chain stays at the top');
@@ -245,7 +245,7 @@ try {
   await page.getByText('Started in Kitty: Deploy to staging, Update the API client').waitFor();
   await until(async()=>await row(staging).locator('[data-row-element="done"]').count()===1 && await row(client).locator('[data-row-element="done"]').count()===1,'Both tasks of the next step are in progress');
   assert.deepEqual([state(staging),state(client),state(announce)],['in_progress','in_progress','active']);
-  await until(async()=>await summary.getAttribute('aria-label')==='1 of 4 done · next, after both: Announce the release','The chain line follows');
+  await until(async()=>await summary.getAttribute('aria-label')==='1 of 4 done · next, after both: Announce the release (work)','The chain line follows');
   assert.equal(await row(announce).count(),0);
   assert.equal(await page.locator('#kept > .task-row.progress').count(),2,'The next step stays pinned');
   assert.ok(await line.evaluate(node=>node.previousElementSibling?.matches('.task-row.progress')),'The line is under the last current task');
