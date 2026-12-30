@@ -95,8 +95,10 @@ async function atomic(path: string, content: unknown) {
 }
 // Keep the newest use of each command and each model. They can point to different launches.
 function rememberLaunch({ startCommand, launchModel, launchThinking }: Operations['kitty']['params']) {
-  if (!startCommand && !launchModel) return;
-  const latest = { ...(startCommand && { kittyStartCommand: startCommand }), ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) };
+  // Only named templates belong in command history, never literal prompt text.
+  const name = typeof startCommand === 'string' ? startCommand : undefined;
+  if (!name && !launchModel) return;
+  const latest = { ...(name && { kittyStartCommand: name }), ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) };
   const commands = new Set<string>(), models = new Set<string>();
   state.launchHistory = [latest, ...(state.launchHistory ?? [])].filter(item => {
     const keep = item.kittyStartCommand && !commands.has(item.kittyStartCommand) || item.launchModel && !models.has(item.launchModel);

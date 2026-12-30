@@ -14,7 +14,7 @@ import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
 import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
-import { validPromptName } from '../../pi/config-path.js';
+import { validStartCommand } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty } from './kitty.ts';
 export const PROTOCOL = 1, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
@@ -103,6 +103,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (key === 'id' || key === 'chain') { if (!safe_id(v)) invalid(); }
     else if (key === 'steps') { if (!Array.isArray(v) || v.length < 2 || !v.every(step => Array.isArray(step) && step.length && step.every(safe_id)) || v.flat().length > 1000 || new Set(v.flat()).size !== v.flat().length) invalid(); }
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
+    else if (key === 'startCommand') { if (!validStartCommand(v)) invalid(); }
     else if (key === 'own') { if (!Array.isArray(v) || v.length > 5000 || !v.every(ownLaunch)) invalid(); }
     else if (key === 'tags') { if (!Array.isArray(v) || v.length > 32 || !v.every(wellFormed)) invalid(); }
     else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
@@ -143,7 +144,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (Object.hasOwn(p, 'tabTitle')) validate_tab_title(p.tabTitle);
   if (Object.hasOwn(p, 'prompt')) validate_start_prompt(p.prompt);
   if (Object.hasOwn(p, 'ownPrompt')) validate_start_prompt(p.ownPrompt);
-  if (Object.hasOwn(p, 'startCommand') && (!p.handoff || Object.hasOwn(p, 'live') || Object.hasOwn(p, 'prompt') || !validPromptName(p.startCommand))) invalid();
+  if (Object.hasOwn(p, 'startCommand') && (!p.handoff || Object.hasOwn(p, 'live') || Object.hasOwn(p, 'prompt'))) invalid();
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
   if (Object.hasOwn(p, 'resume') && (!p.resume || !p.handoff || ['live', 'startCommand'].some(key => Object.hasOwn(p, key)))) invalid();
@@ -155,7 +156,7 @@ const ownLaunch = (v: any) => isObject(v) && safe_id(v.id) && typeof v.created =
   key === 'id' || key === 'created' || (key === 'piLaunch' ? value === true
     : key === 'launchModel' ? validLaunchModel(value)
     : key === 'launchThinking' ? validLaunchThinking(value)
-    : key === 'startCommand' && validPromptName(value)));
+    : key === 'startCommand' && validStartCommand(value)));
 const deferral = (v: any) => isObject(v) && exact(v, ['id', 'created', 'event']) && safe_id(v.id) && wellFormed(v.created) && (v.event === null || wellFormed(v.event));
 const wellFormed = (value: unknown) => typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value);
 const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, string[]] => {
