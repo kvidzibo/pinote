@@ -493,6 +493,11 @@ export class Store {
       return null;
     });
   }
+  /** The tasks of this one's chain that can start now. */
+  ready_after(id:Id):{id:Id;created_at:string}[] {
+    return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
+      WHERE c.status='ready' AND c.chain_id=(SELECT chain_id FROM chain_tasks WHERE note_id=?) ORDER BY n.id`,id) as {id:Id;created_at:string}[];
+  }
   /** Returns a task that could not be launched to not started, with the reason. */
   chain_failed(id:Id,error:string):void {
     // The start is already saved, so outwait another reader instead of leaving the task in progress.

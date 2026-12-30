@@ -1,4 +1,4 @@
-import { CustomEditor, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { CustomEditor, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth } from '@earendil-works/pi-tui';
 import { clean } from './protocol.ts';
 import type { PinoteSession } from './session.ts';
@@ -7,7 +7,7 @@ import type { PinoteSession } from './session.ts';
 type Submit = (text: string) => void;
 export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession | undefined,
   prepareCompletedExit: () => Promise<(() => void) | undefined> = async () => undefined,
-  observeSubmit?: (submit: Submit) => Submit): void {
+  observeSubmit?: (submit: Submit) => Submit, onTyped?: (ctx: ExtensionContext, text: string) => void): void {
   let invalidate: (() => void) | undefined;
   let stop: (() => void) | undefined;
   let confirm: ((reason: 'exit' | 'new') => Promise<boolean>) | undefined;
@@ -85,7 +85,10 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
       const handleInput = editor.handleInput.bind(editor);
       editor.handleInput = (data) => {
         if (alive && keybindings.matches(data, 'app.exit') && editor.getText().length === 0) { void exit(); return; }
+        const before = onTyped && editor.getText();
         handleInput(data);
+        const text = editor.getText();
+        if (alive && text !== before) onTyped?.(ctx, text);
       };
       return editor;
     };

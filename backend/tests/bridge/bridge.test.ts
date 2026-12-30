@@ -4,7 +4,7 @@ import { piSays, restoreEnv } from '../environment.ts';
 import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, statSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { decode, validate, respond } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
@@ -182,7 +182,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.117.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.118.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -485,7 +485,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const asked = join(root, 'asked');
   const answer = (says: string) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) echo 'pinote-provider "/opt/bridge.ts"'; exit;; esac\n{ echo "$*"; cat; } > '${asked}'\n${says}\n`, { mode: 0o700 });
   const run = (run: string, started: number, finished: number | null = started + 1000) => LocalStore.recordRun(paths.database, { id: run, task: id, file, started, finished, usd: null });
-  const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, revision, run, model: 'bridge/large', prs }), paths)).result;
+  const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, revision, run, content: 'judged', model: 'bridge/large', prs }), paths)).result;
   const shown = async () => (await call('snapshot', { view: 'active' })).verdicts?.[String(id)];
   run('one', 1000);
   assert.deepEqual(await judge('one'), { changed: false }, 'Background work may still wake the agent');
@@ -516,6 +516,40 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const db = new DatabaseSync(paths.database + '.local.db'); db.prepare("UPDATE task_runs SET pid=?,file='gone' WHERE id='lost'").run(spawnSync('true').pid); db.close();
   assert.equal(LocalStore.stops(paths.database, [id]).length, 1, 'A crash without a session file holds nothing up');
   revision = 'older'; assert.deepEqual(await judge('three'), { changed: false });
+});
+
+test('a task judged finished is Done once its work is on the main branch, and names the next steps', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const repo = join(root, 'repo'), tree = join(root, 'tree'), file = join(root, 'session.jsonl');
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args], { stdio: 'pipe' });
+  mkdirSync(repo); git('init', '-b', 'main'); git('commit', '--allow-empty', '-m', 'x');
+  await call('create_tag', { name: 'work', folder: repo });
+  const [id, next, other] = ['First', 'Next', 'Later'].map(text => store.add(text, { tag: 'work' }));
+  store.save_chain([[id], [next], [other]]); store.transition(id, 'start');
+  let runs = 0;
+  const finished = (outcome: 'finished' | 'send_back' = 'finished') => {
+    const run = 'run' + ++runs, at = Date.now() + runs;
+    LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
+    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: outcome, reason: 'x', model: null, thinking: null, usd: null, commits: {} }, 'judged');
+    return run;
+  };
+  const complete = async (run: string, merged: string[] = [], revision = store.get(id).updated_at) => (await respond(request('judge_done', { id: Number(id), revision, run, merged }), paths)).result;
+  const worktrees = (...paths: string[]) => store.update_agent(id, { Worktrees: paths }, [], { expected_updated_at: store.get(id).updated_at });
+  const no = { changed: false, id: Number(id) };
+  worktrees(tree); git('worktree', 'add', '-b', 'fix', tree); writeFileSync(join(tree, 'a'), '');
+  assert.deepEqual(await complete(finished()), { ...no, problem: `The worktree ${tree} has changes that are not on the main branch.` });
+  execFileSync('git', ['-C', tree, 'add', '.']); execFileSync('git', ['-C', tree, '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'a']);
+  assert.match((await complete(finished())).problem, /has changes/);
+  rmSync(tree, { recursive: true }); assert.match((await complete(finished())).problem, /is gone, but its commits are not on the main branch/);
+  worktrees('relative'); assert.match((await complete(finished())).problem, /cannot be checked/);
+  worktrees(tree, repo); git('merge', 'fix');
+  assert.deepEqual(await complete(finished('send_back')), no, 'Not finished');
+  assert.deepEqual(await complete(finished(), [], 'older'), no, 'Edited');
+  const passed = finished(); finished(); assert.deepEqual(await complete(passed), no, 'The agent went on');
+  const typed = finished(); LocalStore.recordInput(paths.database, Number(id), Date.now() + 1000, false); assert.deepEqual(await complete(typed), no, 'The user typed');
+  assert.equal(store.get(id).state, 'in_progress');
+  runs += 2000; assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [{ id: Number(next), created_at: store.get(next).created_at }] });
+  assert.equal(store.get(id).state, 'done');
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {

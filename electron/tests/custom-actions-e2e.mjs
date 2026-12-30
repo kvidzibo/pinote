@@ -904,7 +904,7 @@ try {
     call('transition',{id,revision,state:'active',action:'rm'});
   }
   {
-    // A task with Judge on is judged once its agent stopped. The verdict is only shown.
+    // A task with Judge on is judged once its agent stopped.
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
     const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
@@ -938,7 +938,7 @@ try {
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
-    assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Nothing acts on it');
+    assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
@@ -1260,8 +1260,16 @@ try {
     };
     const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
-    await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
-    build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
+    // Except those of a task with Judge on: its own agent gets it back from the judge.
+    const switchJudge = async on => {
+      await selectTaskAction(page,lostTask.id,/^Launch options…/);
+      const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
+      await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
+      await until(async()=>!!(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===on,'The Judge switch is saved');
+    };
+    await switchJudge(true); await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
+    build('second'); await nobody.waitFor({timeout:45_000}); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Judge is on');
+    await switchJudge(false); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
     await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
     await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
     await writeFile(settingsFile,settings); openTask(process.pid);

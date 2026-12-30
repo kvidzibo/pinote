@@ -398,7 +398,7 @@ function dispatchStandaloneAndManaged() {
     assert.equal(result.status, 0, result.stdout + result.stderr);
   }
 }
-test('only manager dispatches keep the active Kitty tab and pane focused', () => {
+test('only manager dispatches and background launches keep the active Kitty tab and pane focused', async () => {
   const tools = fakeTools();
   process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   dispatchStandaloneAndManaged();
@@ -413,6 +413,9 @@ test('only manager dispatches keep the active Kitty tab and pane focused', () =>
   assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
   assert.deepEqual(calls[4].slice(4, 6), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab']);
   assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));
+  const task = store(s => s.add_note('# Next step', { tag: 'Project' }));
+  assert.ok((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(task.id), revision: task.updated_at, directory: root, command: ['pi'], handoff: true, background: true } }, paths)).ok);
+  assert.deepEqual(tools.calls().slice(5).map(args => args[3]), ['ls', 'kitten']); assert.ok(tools.calls()[6].includes('--tab-title=[Project] Next step'));
 });
 test('the worker kitten uses --keep-focus only when Kitty already has OS focus', t => {
   // Run the bundled handler's two paths without a display or a live Kitty.

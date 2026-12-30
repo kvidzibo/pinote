@@ -1150,14 +1150,14 @@ Pinote 0.94.0+. Earlier work is not measured.
 ### Judge
 
 When the agent of a task with **Judge** on stops, a separate model decides once whether it is
-finished. Pinote only shows the verdict: an icon in the task's row, with the reason on hover, and a
-line on the task page. Nothing else happens yet.
+finished, and Pinote acts on the verdict. An icon in the task's row shows it, with the reason on
+hover, and so does a line on the task page.
 
-| Verdict | Meaning |
-| --- | --- |
-| Finished | Everything asked for is done, and nothing is running or open |
-| Agent can go on | Something is missing or still running that the agent can do alone |
-| Needs you | You have to decide, answer or read something |
+| Verdict | Meaning | What Pinote does |
+| --- | --- | --- |
+| Finished | Everything asked for is done, and nothing is running or open | Marks the task Done, once you have merged all its PRs |
+| Agent can go on | Something is missing or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
+| Needs you | You have to decide, answer or read something | Leaves the task to you |
 
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks or [for one](#launch-options-for-one-task).
@@ -1176,7 +1176,25 @@ task's PRs and worktrees.
   three times. The desktop's `app.log` says what was judged, what it waits for and why it failed.
 - Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits.
 
-Requires pi-note 0.148.0+ in the task's session and, with an external backend, Pinote 0.117.0+.
+What Pinote does by itself:
+
+- **Your input comes first.** If you typed or sent something in the task's session after the agent
+  stopped, Pinote does nothing until the agent stops again. Pi commands such as `/quit` don't count. An
+  outdated verdict, or one on a task you edited since, does nothing either.
+- **Without PRs**, a finished task is Done only if Git confirms that each worktree saved on it is clean
+  and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
+- **Chains:** after the judge completes a step, the next one starts if its own **Judge** is on. A step you
+  complete yourself starts nothing. The agent only begins by itself with a **Start command** or
+  [autostart](#configuration); otherwise its tab waits for you.
+- **Follow-ups:** an agent sent back saves the follow-up tasks it suggested without asking you again. They
+  are chained to each other, not to this task, and nothing starts them.
+- **Limits:** after three times without a message from you, **Agent can go on** changes to **Needs you**. So
+  it does when the session cannot be resumed, or does not take the reason within five minutes.
+- If a PR gets a conflict or failed checks after **Finished**, the agent is sent back. **Send all alerts**
+  skips tasks with Judge on, so that no second agent works on the same PR.
+- Tabs that Pinote opens this way don't take the focus.
+
+Requires pi-note 0.149.0+ in the task's session and, with an external backend, Pinote 0.118.0+.
 
 ### Resume in Kitty
 
@@ -1387,11 +1405,11 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
-| Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |
+| Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. Tasks with [Judge](#judge) on are left to their own agent. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
-| Judge model | None by default, so no task is judged. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
+| Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

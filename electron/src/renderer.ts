@@ -1909,7 +1909,7 @@ function configurePi(modal: Pane): void {
     ruleRow,
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions don’t work here.'),
-    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It receives the same text as the summary model, plus the state of the task’s PRs and worktrees. Models added by Pi extensions work here. None: no task is judged.')),
+    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. Pinote then completes the task and starts the next one in its chain, or sends the agent back. It receives the same text as the summary model, plus the state of the task’s PRs and worktrees. Models added by Pi extensions work here. None: no task is judged.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -2450,7 +2450,7 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
 }
 
 const verdictLabels: Record<TaskVerdict['verdict'], string> = { finished: 'Finished', send_back: 'Agent can go on', needs_user: 'Needs you' };
-/** What the judge made of the agent's last stop. Shown only: nothing acts on it. */
+/** What the judge made of the agent's last stop. */
 function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
   const badge = el('span', undefined, 'verdict ' + verdict);
   badge.classList.toggle('outdated', outdated);

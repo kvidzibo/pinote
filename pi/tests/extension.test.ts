@@ -813,7 +813,7 @@ test('context sources label existing messages, sections and exact rules without 
   const { rules, ...source } = h.sources();
   assert.equal(source.messages[h.sent.at(-1).message.customType], 'Task context');
   assert.deepEqual(source, { id: 'pinote', name: 'Pinote', path: preview.path,
-    messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-response': 'Child report', 'pinote-autostart': 'Autostart' },
+    messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-response': 'Child report', 'pinote-autostart': 'Autostart', 'pinote-judge': 'Judge' },
     sections: { pinote_cli: 'CLI instructions', pinote_manager: 'Manager instructions' } });
   assert.deepEqual(preview.promptGuidelines.map((rule: string) => rules[rule]), ['Rules', 'Rules', 'Rules', 'CLI instructions']);
   assert.equal(rules[h.tools.get('pinote_set_next').promptGuidelines[0]], 'Rules');

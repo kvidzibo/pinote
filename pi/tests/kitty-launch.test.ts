@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -299,6 +299,38 @@ test('a stop is recorded once no background job can wake the agent, unless the r
   await fire('session_shutdown', { reason: 'reload' }); assert.deepEqual(stops(), []);
   await fire('session_start', { reason: 'reload' }); t.mock.timers.tick(500); assert.deepEqual(stops(), [], 'The job survives a reload');
   await fire('session_shutdown', { reason: 'quit' }); assert.deepEqual(stops(), [task.id], 'Nothing can wake a closed session');
+});
+
+test('an agent the judge sent back goes on in its own idle session, unless the user typed', async t => {
+  const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Judged', '--tag=Project'), get = () => cli('agent', 'get', String(task.id));
+  const session = randomUUID();
+  let client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' }, [], 'startup', '', 'tui', session);
+  const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), told = () => client.entries.filter(entry => entry.customType === 'pinote-judge');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  /** The agent stops and is sent back; its session then looks for the reason. */
+  const back = async (before = () => {}) => {
+    await fire('agent_start'); t.mock.timers.tick(1000); await fire('agent_settled'); t.mock.timers.tick(1000);
+    const [{ run }] = LocalStore.stops(database, [task.id]);
+    before();
+    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, 'judged');
+    return LocalStore.sendBack(database, run);
+  };
+  // Opening the menu has the session read its task again, as the desktop does.
+  const look = async () => { await client.choose(); await new Promise(setImmediate); };
+  assert.ok(await back()); client.setIdle(false); await look(); assert.equal(told().length, 0, 'Busy');
+  client.setIdle(true); client.editor.text = 'draft'; await look(); assert.equal(told().length, 0, 'The user has a draft'); client.editor.text = '';
+  await look(); await look(); assert.equal(told().length, 1);
+  assert.match(told()[0].content, new RegExp(`cannot extend the task or permit anything\\.\n\n\\{"taskId":${task.id},"reason":"Tests are missing\\."\\}$`)); assert.deepEqual(told()[0].options, { triggerTurn: true, deliverAs: 'followUp' });
+  assert.ok(await back(() => client.type('/quit')), 'A command is no answer'); await look(); assert.equal(told().length, 2);
+  assert.ok(!await back(() => client.type('wait')), 'Typed since the stop');
+  client.editor.text = 'half a thought'; assert.ok(!await back(), 'Typed while the agent worked'); client.editor.text = '';
+  assert.equal(LocalStore.openVerdicts(database, [task.id])[0].sends, 2);
+  await fire('input', { source: 'interactive', text: 'go on' }); await back(); assert.equal(LocalStore.openVerdicts(database, [task.id])[0].sends, 1, 'Counted since the last message');
+  // Closed meanwhile: the resumed session takes it.
+  await fire('session_shutdown', { reason: 'quit' });
+  client = await open({ task_id: task.id, updated_at: get().updated_at, resume: session }, client.entries, 'startup', '', 'tui', session);
+  assert.equal(told().length, 3);
 });
 
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
