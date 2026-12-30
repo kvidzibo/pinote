@@ -444,7 +444,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .summary .kittyStartCommand { flex-shrink: 100000; min-width: 7ch; max-width: 24ch; }
 .summary .kittyStartCommand:not(.compact) img, .draft-options .compact > span { display: none; }
 .summary .launchModel { min-width: calc(17px + 5ch); }
-.summary .launchThinking, .summary .compact { flex-shrink: 0; min-width: auto; }
+.summary .launchThinking, .summary .launchJudge, .summary .compact { flex-shrink: 0; min-width: auto; }
 .summary .replaced, .summary .launch-scope.once { color: #fff; }
 .summary .launch-scope { flex: 0 1 auto; color: #bfdbff; }
 .enter-starts .summary .launch-scope:not(.once) { color: #bbefc2; }
@@ -803,6 +803,14 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .agent-status.needs_input { --agent-icon: url(icons/lucide-message-square.svg); background: #50402d; color: #ffd399; }
 .agent-status.complete { --agent-icon: url(icons/lucide-eye.svg); background: #234740; color: #a0efda; }
 .agent-status:is(.needs_input, .complete)::before { width: 14px; height: 14px; }
+.verdict { flex: none; width: 16px; height: 16px; margin-inline: 6px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--verdict-icon) center/contain no-repeat; }
+.verdict.finished { --verdict-icon: url(icons/lucide-circle-check-big.svg); color: #a0efda; }
+.verdict.send_back { --verdict-icon: url(icons/lucide-undo-2.svg); color: #ffd399; }
+.verdict.needs_user { --verdict-icon: url(icons/lucide-message-circle-question-mark.svg); color: #8adafa; }
+.verdict.outdated { opacity: .45; }
+.verdict-line { display: flex; align-items: flex-start; gap: 6px; color: #b2bfd3; }
+.verdict-line .verdict { margin: 2px 0 0; }
+.verdict-line strong { color: #f3f5f8; }
 .lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; }
 .lost-session, .resume-all { background: #50402d; }
 /* Who has a watcher alert: amber is nobody, blue the alert session, solid amber a question, red not fixed. */
@@ -966,7 +974,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .preview .field-chips a { text-decoration: none; }
 
 /* Agent review replaces the checklist without losing its scroll position or draft. */
-body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
+body:has(.review-page:not(.docked)) :is(#checklist, #composer) { visibility: hidden; }
 .overlay.review-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
 .review-page > .panel { height: 100%; gap: 0; padding: 0; overflow: hidden; border-color: #4b5563; background: #283141; box-shadow: none; }
 .review-page header { flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; background: #1e2531; border-bottom: 1px solid #445166; color: #b2bfd3; }
@@ -1504,3 +1512,15 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-content:not(:has(aside:not(:empty))) > .review-report { min-height: 100%; }
 .review-page > .panel > .warning { flex-shrink: 0; margin: 0; padding: 7px 18px; border-bottom: 1px solid #445166; } .review-page > .panel > .warning:empty { display: none; }
 @media (max-width: 575px) { .review-page > .panel > .warning { padding-inline: 12px; } }
+
+/* A task above the list: the list and the new-task editor keep the rest of the window. A notice stays at the top edge, over the task's own space. */
+#dock { display: contents; }
+.overlay.docked { inset: 0 0 auto; height: var(--dock); z-index: 5; box-shadow: 0 6px 18px #0008; }
+.overlay.docked > .panel { border-bottom-color: #718096; }
+#app.docked .review-reply textarea { max-height: calc(var(--dock) * .2); }
+#app.docked { padding-top: calc(var(--dock) + 7px); }
+#app.docked > #notice { position: absolute; top: 5px; left: 5px; right: 5px; }
+#app.docked > .limit-strip { display: none; }
+/* The started tasks keep the height they had (`--started`) and take what the others leave. `--rest` is up to 2px more than those need. */
+#app.docked #checklist.mixed .pinned { max-height: max(50%, var(--started), 100% - var(--rest, 100%) + 2px); }
+.task-row[aria-current] { border-color: #89b4fa; background-color: #2f3d55; }

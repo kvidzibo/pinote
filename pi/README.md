@@ -245,7 +245,7 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
   `/quit` exits without completing.
 - **Mark as failed** moves the selected task to the archive as failed. It runs no completion
   handlers, such as worktree cleanup, and a linked task leaves its chain without starting the
-  next step. It needs backend 0.117.0+ and a task in progress.
+  next step. It needs backend 0.118.0+ and a task in progress.
 - Completing or failing a task requires idle Pi and a current revision; if that goes wrong, the session stays open.
 - Selecting a task appends the Pi session ID to its persistent `pi-sessions`
   array. Reads, previews, reload, restored and carried selections do not. IDs are

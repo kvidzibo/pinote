@@ -662,6 +662,8 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 - `app.log` rotates at 1 MB, keeping three backups. Note text is not routinely logged there.
 - With [task summaries](electron.md#agent-time-cost-and-summary) on, Pinote sends the summary model
   the task text, fields and your conversation with the agent on that task, never tool output.
+- With the [judge](electron.md#judge) on for a task, Pinote sends the judge model the same, plus the state
+  of the task's PRs and worktrees.
 - The display lock lives in the data directory; it serializes mutations and
   notifications. Relative XDG paths are ignored. App directories and new files are private to
   the current user.

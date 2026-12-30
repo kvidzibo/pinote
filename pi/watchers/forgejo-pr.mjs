@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getAgentDir } from '../config-path.js';
 import { instanceURL, parseInstances } from '../forgejo-instances.js';
-import { CheckError, checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
+import { CheckError, checkPRBatch, headOnly, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 import { watcherPullRequests } from '../pull-requests.js';
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -67,7 +67,7 @@ export async function handleFieldEvent(event) {
     if (!requests.length) return {};
     const batch = await checkPRBatch(event, requests, (request, signal) => checkPR(matchRequest(request.url, trusted),
       event.previousResult?.items?.find((item) => item.url === request.url), manager, signal), errorResult);
-    if (!manager) batch.items = batch.items.map(({ observation, ...item }) => item);
+    if (!manager) batch.items = batch.items.map(headOnly);
     return batch;
   }
   const entry = value.replace(/^-\s+/, '');
@@ -266,7 +266,7 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   if (finished) return finish(finished, current, sameHead ? checks : undefined);
   function finish(result, snapshot, statuses) {
     return manager ? observePR(request, number, snapshot, statuses, ['merged', 'closed'].includes(result.state))
-      .then((observation) => ({ ...result, observation })) : result;
+      .then((observation) => ({ ...result, observation })) : headOnly({ ...result, observation: { head: fullSHA(snapshot.head?.sha) } });
   }
   const resultForHead = (result) => finish(result, current, sameHead ? checks : undefined);
   const pending = (text) => resultForHead({ state: 'pending', summary: `${summary} ${text}`, ...prDiff(current), display: { strikethrough: false, color: 'warning' }, recheckAfterSeconds: 60 });
