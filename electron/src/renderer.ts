@@ -697,6 +697,15 @@ const launchPickers = {
 const launchIcon = { src: 'icons/launch-options.svg' };
 const launchControl = button(null, 'Launch options', () => launchMenu());
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
+const draftOptions = el('div', undefined, 'draft-options');
+const optionsButton = button(null, 'Launch options', () => launchMenu());
+optionsButton.removeAttribute('title'); optionsButton.setAttribute('aria-haspopup', 'dialog');
+optionsButton.append(...Object.values(launchPickers).map(picker => picker.badge), el('span', '▾', 'tag-chevron'));
+const optionsTip = el('div', undefined, 'options-tip'); optionsTip.setAttribute('aria-hidden', 'true');
+draftOptions.append(optionsButton, optionsTip);
+const revealOptions = () => draftOptions.classList.remove('dismissed');
+draftOptions.addEventListener('pointerenter', revealOptions);
+optionsButton.addEventListener('focus', revealOptions);
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
@@ -720,8 +729,14 @@ addStartControl.addEventListener('contextmenu', e => {
   if (addStartControl.disabled || closing) return;
   toggleEnterStarts();
 });
+// The blank strip beside the summary is editor padding, outside CodeMirror's content.
+const editorBox = composerEditor.view.dom;
+editorBox.addEventListener('mousedown', e => {
+  if (e.target === editorBox && e.button === 0) { e.preventDefault(); composer.focus(); }
+});
 // On text, a double click still selects the word.
-composer.addEventListener('dblclick', e => {
+editorBox.addEventListener('dblclick', e => {
+  if (e.target !== editorBox && !composer.contains(e.target as Node)) return;
   if (e.button !== 0 || addStartControl.disabled || closing || !composerEditor.isBlankAt(e)) return;
   // Beside text the editor selected the nearest word; typing must not replace it.
   composerEditor.view.dispatch({ selection: { anchor: composerEditor.view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
@@ -842,9 +857,15 @@ function placeToolbar(fit = true): void {
 function renderToolbar(): void {
   const pickers = Object.values(launchPickers);
   for (const picker of pickers) picker.render();
-  launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
-  launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
-  launchControl.setAttribute('aria-label', 'Launch options');
+  const chosen = pickers.filter(picker => !picker.badge.hidden);
+  const details = ['Launch options', ...chosen.map(picker => picker.summary())];
+  launchControl.classList.toggle('chosen', !!chosen.length);
+  launchControl.title = details.join(' · ');
+  optionsButton.setAttribute('aria-label', launchControl.title);
+  optionsTip.textContent = details.join('\n');
+  // Removing the last option also lets the dialog return focus to the editor.
+  if (!chosen.length) draftOptions.remove();
+  else if (!draftOptions.isConnected) $('draft-host').append(draftOptions);
   for (const item of layers) if (item.kind === 'launch') item.update?.();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
@@ -5287,6 +5308,11 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
+  const badge = el('span', undefined, key), compact = el('span');
+  if (key !== 'kittyStartCommand') {
+    const image = el('img'); image.src = icon.src; image.alt = ''; badge.append(image);
+  }
+  badge.append(compact);
   const toggle = (e: Event) => { e.preventDefault(); setLaunch(key, state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
   node.addEventListener('contextmenu', toggle);
   function display(value?: LaunchSelection[LaunchKey]) {
@@ -5301,7 +5327,8 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const value = state[key], cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
     node.classList.toggle('chosen', !!value);
-    caption.textContent = value ? short(value) : '';
+    badge.hidden = !value;
+    compact.textContent = caption.textContent = value ? short(value) : '';
     node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
   }
@@ -5385,7 +5412,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     }
     draw();
   }
-  return { icon, label, node, render, summary, ownSummary, pendingSummary, row };
+  return { icon, label, node, badge, render, summary, ownSummary, pendingSummary, row };
 }
 /** Task actions save immediately; the editor queues the same changes until Save. */
 function launchMenu(task?: Task, edit?: LaunchEdit): void {
@@ -6683,6 +6710,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
+  if (optionsTip.checkVisibility({ visibilityProperty: true })) { draftOptions.classList.add('dismissed'); return; }
   if (taskActions) { closeTaskActions(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (finding) { closeFind(); return; }
