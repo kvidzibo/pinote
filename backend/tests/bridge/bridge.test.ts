@@ -160,6 +160,17 @@ test('the archive tells how long workers took and which reports a model wrote', 
   assert.deepEqual([active.workerTimes, active.generated, active.workerTasks], [undefined, undefined, undefined]);
 });
 
+test('the archive lists a removed task as failed only if its last removal interrupted it', async () => {
+  const store = new Store(paths.database), [failed, deleted, again] = ['Failed', 'Deleted', 'Failed, then deleted'].map(text => store.add(text)); store.close();
+  const move = async (id: bigint, action: string, state: string) => assert.equal((await call('transition', { ...target(id), action, state })).changed, true);
+  for (const id of [failed, again]) { await move(id, 'start', 'active'); await move(id, 'rm', 'in_progress'); }
+  await move(deleted, 'rm', 'active');
+  const listed = async () => (await call('snapshot', { view: 'archive' })).failed.map(Number);
+  assert.deepEqual(await listed(), [Number(failed), Number(again)]);
+  await move(again, 'restore', 'removed'); await move(again, 'rm', 'active');
+  assert.deepEqual(await listed(), [Number(failed)]);
+});
+
 test('force completing a review retains its estimate, not acceptance or a binding after restore', async t => {
   const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
   t.after(() => { local.close(); store.close(); });
@@ -182,7 +193,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.116.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.117.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;

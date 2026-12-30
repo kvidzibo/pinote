@@ -42,6 +42,20 @@ async function loader(factory: any) {
     });
   } finally { component?.dispose(); }
 }
+// Mounts the footer title's list and answers it with `script`; anything else is a loader.
+const withList = (script: (list: any, rows: string[], options: any) => void) => async (factory: any, options?: any) => {
+  if (!options?.overlay) return loader(factory);
+  initTheme('dark', false);
+  let list: any;
+  try {
+    return await new Promise((resolve) => {
+      list = factory({ terminal: { rows: 36, columns: 100 }, requestRender() {} }, { fg: (_color: string, text: string) => text }, getKeybindings(), resolve);
+      const layout = options.overlayOptions(), rows = list.render(layout.width).map((row: string) => row.replace(/\x1b\[[\d;]*m/g, ''));
+      options.onHandle({ getBounds: () => ({ row: 36 - layout.margin.bottom - rows.length, col: 0, width: layout.width, height: rows.length }) });
+      setImmediate(script, list, rows, layout); // Like a key or click: after the opening click has been handled.
+    });
+  } finally { list.dispose(); process.stdin.pause(); }
+};
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // Clicks, then ends the 500 ms double-click window without waiting for it.
 const settleClick = async (t: TestContext, click: () => void) => {
@@ -358,7 +372,7 @@ test('footer double-click approves completion once without changing menu approva
     let footer: any, prompts = 0, shutdowns = 0, idle = true;
     const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
     const ctx = { mode: 'tui', isIdle: () => idle, shutdown: () => { shutdowns++; }, ui: {
-      theme, setStatus() {}, notify() {}, custom: loader,
+      theme, setStatus() {}, notify() {}, custom: withList((list) => { list.handleInput('\x1b[B'); list.handleInput('\r'); }),
       setWidget: (_key: string, factory: any) => {
         footer = factory({ mode: 'fullscreen', requestRender() {} }, theme);
       },
@@ -376,7 +390,7 @@ test('footer double-click approves completion once without changing menu approva
       footer.render(80);
       const click = (clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x: 1, y: 0, clickCount });
       await settleClick(t, () => click(1));
-      assert.deepEqual(actions, ['preview'], 'Single-click remains preview-only');
+      assert.deepEqual(actions, ['preview'], 'Single-click only offers the task’s options');
       footer.render(80);
       if (scenario === 'busy') idle = false;
       if (scenario === 'stale') {
@@ -388,6 +402,49 @@ test('footer double-click approves completion once without changing menu approva
       assert.deepEqual(actions, ['busy', 'stale'].includes(scenario) ? ['preview'] : ['preview', 'done'], scenario);
       assert.equal(shutdowns, scenario === 'exiting' ? 1 : 0, scenario);
       if (scenario === 'ordinary' || scenario === 'exiting') assert.equal(h.session.view?.state.selectedId, null);
+    } finally { footer.dispose(); await h.session.stop(); }
+  }
+});
+
+test('a click on an ordinary task’s title offers to complete, fail or preview it', async (t) => {
+  const { PinoteUI } = await import('../extension/ui.ts');
+  const release = (x: number, y: number) => process.stdin.emit('data', `\x1b[<0;${x + 1};${y + 1}m`);
+  const click = (list: any, y: number) => list.handleMouse({ type: 'click', button: 'left', x: 5, y });
+  for (const [name, completion, answer, expected] of [
+    ['failed by click', 'close-pi', (list: any) => click(list, 2), 'fail'],
+    ['completed with Enter', 'keep-open', (list: any) => list.handleInput('\r'), 'done'],
+    ['Escape', 'close-pi', (list: any) => list.handleInput('\x1b'), undefined],
+    ['click elsewhere', 'close-pi', (list: any) => { release(5, 28); release(60, 28); }, undefined],
+  ] as const) {
+    const current = view({ selectedId: 7 });
+    current.controls = [['preview', 'Preview full task'], ['done', 'Complete task', '✔'], ['fail', 'Mark as failed', '✖']]
+      .map(([id, label, icon]) => ({ id, label, icon, kind: 'action' as const, revision: 'task-1' }));
+    current.footer = [{ text: 'Task', action: 'preview', doubleAction: 'done' }];
+    const actions: string[] = [], completed: number[] = [];
+    const h = harness({ view: async () => current, action: async (params) => { actions.push(params.action as string); return { view: view({ selectedId: null }) }; } });
+    h.session.onCompleted = async (id) => { completed.push(id); };
+    await h.session.start([], 'conversation');
+    let footer: any, shutdowns = 0;
+    const opened: unknown[] = []; // Asserted afterwards: the footer keeps an action's failure to itself.
+    const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
+    const ctx = { mode: 'tui', isIdle: () => true, shutdown: () => { shutdowns++; }, ui: { theme, setStatus() {}, notify: (message: string) => assert.fail(message),
+      select: () => assert.fail('Choosing is the approval'),
+      setWidget: (_key: string, factory: any) => { footer = factory({ mode: 'fullscreen', requestRender() {} }, theme); },
+      custom: withList((list, rows, layout) => {
+        // The list ends right above the clicked row, is no work in progress, and a click on the title only closes it.
+        opened.push(...rows.slice(1, -1).map((row) => row.slice(1, -1).trim()), layout.margin.bottom, footer.render(80)[0],
+          footer.handleMouse({ type: 'click', button: 'left', x: 1, y: 0, clickCount: 1 }));
+        answer(list);
+      }) } } as any;
+    const ui = new PinoteUI({} as any, h.session, () => completion);
+    ui.attach(ctx); footer.render(80);
+    try {
+      await settleClick(t, () => footer.handleMouse({ type: 'click', button: 'left', x: 1, y: 0, screenY: 31, clickCount: 1 }));
+      const then = completion === 'keep-open' ? '' : ' and exit';
+      assert.deepEqual(opened, [`→ ✔ Complete task${then}`, `✖ Mark as failed${then}`, 'Preview full task', 36 - 31, 'Task', undefined], name);
+      assert.deepEqual(actions, expected ? [expected] : [], name);
+      assert.equal(shutdowns, expected === 'fail' ? 1 : 0, name);
+      assert.deepEqual(completed, expected === 'done' ? [7] : [], 'Failing is no completion');
     } finally { footer.dispose(); await h.session.stop(); }
   }
 });

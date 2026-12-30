@@ -6,7 +6,8 @@ import type { PinoteSession } from '../extension/session.ts';
 import type { NativeView } from '../extension/protocol.ts';
 
 const selected = (): NativeView => ({ version: 1, title: 'Pinote', body: 'Selected task', revision: 'displayed',
-  state: { selectedId: 7 }, controls: [{ id: 'done', kind: 'action', label: 'Complete task', revision: 'task-7' }] });
+  state: { selectedId: 7 }, controls: [{ id: 'done', kind: 'action', label: 'Complete task', revision: 'task-7' },
+    { id: 'fail', kind: 'action', label: 'Mark as failed', revision: 'task-7' }] });
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test('editor exit: cancellation, exact approval revision, direct completion and orderly exit', async () => {
@@ -17,7 +18,7 @@ test('editor exit: cancellation, exact approval revision, direct completion and 
     events: { emit: () => assert.fail('must not use gateway events') },
   } as unknown as ExtensionAPI;
   let text = '', idle = true, leaf = 'branch', shutdowns = 0, aborts = 0, forwarded = 0;
-  let refreshes = 0, actions = 0, uncertain = false;
+  let refreshes = 0, actions = 0, uncertain = false, applied = 'done';
   const notices: string[] = [];
   let resolveChoice: (choice?: string) => void = () => assert.fail('no dialog');
   let dialogSignal: AbortSignal | undefined;
@@ -30,7 +31,7 @@ test('editor exit: cancellation, exact approval revision, direct completion and 
     action: async (view: NativeView, control: NativeView['controls'][number]) => {
       actions++;
       assert.equal(view, displayed, 'must submit the displayed view, not a new approval revision');
-      assert.equal(control, displayed.controls[0]);
+      assert.equal(control, displayed.controls.find((c) => c.id === applied));
       if (uncertain) { session.view = undefined; throw new Error('uncertain write'); }
       session.view = { ...selected(), state: { selectedId: null }, controls: [] };
       return {};
@@ -50,7 +51,7 @@ test('editor exit: cancellation, exact approval revision, direct completion and 
       getEditorText: () => text,
       notify: (message: string) => notices.push(message),
       select: async (_title: string, options: string[], { signal }: { signal: AbortSignal }) => {
-        assert.deepEqual(options, ['Cancel', 'Exit without completing', 'Complete task and exit']);
+        assert.deepEqual(options, ['Cancel', 'Exit without completing', 'Complete task and exit', 'Mark as failed and exit']);
         displayed = session.view!;
         dialogSignal = signal;
         return new Promise<string | undefined>((resolve) => {
@@ -108,11 +109,14 @@ test('editor exit: cancellation, exact approval revision, direct completion and 
   idle = false; release(); await tick(); idle = true;
   assert.equal(actions, 4); assert.equal(shutdowns, 1); assert.equal(aborts, 0); assert.equal(completedExits, 3); assert.equal(armed, 1);
   prepare = prepared;
+  applied = 'fail';
+  await press(); await choose('Mark as failed and exit');
+  assert.equal(actions, 5); assert.equal(shutdowns, 2); assert.equal(completedExits, 4); assert.equal(armed, 2);
   idle = false;
   await press(); await choose('Exit without completing');
-  assert.equal(actions, 4); assert.equal(shutdowns, 2); assert.equal(aborts, 1); assert.equal(completedExits, 3);
+  assert.equal(actions, 5); assert.equal(shutdowns, 3); assert.equal(aborts, 1); assert.equal(completedExits, 4);
   session.refresh = async () => { session.view = { ...selected(), state: { selectedId: null } }; };
-  await press(); assert.equal(shutdowns, 3);
+  await press(); assert.equal(shutdowns, 4);
   await emit('session_shutdown'); assert.equal(factory, previous);
   await emit('session_start');
   editor = factory!({} as any, {} as any, { matches: () => true } as any);
@@ -123,7 +127,7 @@ test('editor exit: cancellation, exact approval revision, direct completion and 
   await emit('session_shutdown');
   assert.equal(dialogSignal?.aborted, true);
   await choose('Complete task and exit');
-  assert.equal(actions, 4);
+  assert.equal(actions, 5);
   assert.equal(factory, later, 'must not overwrite later editor wrappers');
 });
 
@@ -160,7 +164,7 @@ test('/new gates replacement on exact task approval without exiting Pi', async (
       getEditorComponent: () => undefined, setEditorComponent() {}, getEditorText: () => draft,
       notify: (message: string) => notices.push(message),
       select: async (_title: string, options: string[], { signal }: { signal: AbortSignal }) => {
-        assert.deepEqual(options, ['Cancel', 'Start new session without completing', 'Complete task and start new session']);
+        assert.deepEqual(options, ['Cancel', 'Start new session without completing', 'Complete task and start new session', 'Mark as failed and start new session']);
         return new Promise<string | undefined>((resolve) => {
           choose = resolve;
           signal.addEventListener('abort', () => resolve(undefined), { once: true });

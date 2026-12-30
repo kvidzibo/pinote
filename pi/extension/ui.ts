@@ -6,7 +6,7 @@ import { clean, cleanMarkdown, editorText, footerText, strikeText, type NativeCo
 import { PinoteFailure } from './client.ts';
 import { PinoteSession } from './session.ts';
 import { pinoteMenu, type MenuState } from './menu.ts';
-import { document, editValue, working, type Draft } from './dialogs.ts';
+import { document, editValue, popupList, working, type Draft } from './dialogs.ts';
 import { disclosure, menuView, parentScreen, serverScreen, type Screen } from './navigation.ts';
 import { KittyPane, paneCloser } from './kitty.ts';
 import { parseKittyOneTaskPerTab, parseTaskCompletion, readConfigDocument, type TaskCompletionAction } from '../footer-config.ts';
@@ -30,6 +30,7 @@ export class PinoteUI {
   private menuChanged?: () => void;
   private opening = false;
   private acting = false;
+  private choosing = false;
   private closing = false;
   private watcherFailureKey = '';
   private failure?: PinoteFailure;
@@ -59,10 +60,12 @@ export class PinoteUI {
       const fullscreen = this.session.fullscreen = tui.mode === 'fullscreen';
       this.repaint = () => tui.requestRender();
       const footer = new NativeFooter(() => this.session.view ? [{ uri: 'pinote://ui', view: this.session.view }] : [], theme,
-        async ({ view }, item, action) => {
-          if (this.opening || this.acting) return false;
+        async ({ view, screenY }, item, action) => {
+          if (this.opening || this.acting || this.choosing) return false;
           if (item.openApp) { await this.open(ctx); return true; }
           const control = view.controls.find((c) => c.id === action && c.kind === 'action');
+          // Not awaited: the open list is no work in progress.
+          if (control?.id === 'preview' && view.controls.some((c) => c.id === 'done')) { void this.choose(ctx, view, screenY ?? 0).catch(() => {}); return false; }
           // A double-click may accept a report, but never skips the force prompt.
           const approved = item.doubleAction === action && action !== undefined;
           return control ? this.dispatch(ctx, view, control, undefined, approved) : false;
@@ -73,7 +76,7 @@ export class PinoteUI {
       return {
         render: (width: number) => !this.usesWidget(fullscreen) ? [] : this.session.view ? footer.render(width) :
           [truncateToWidth(theme.fg('warning', disconnected), width)],
-        handleMouse: (event: TuiMouseEvent) => this.session.view ? footer.handleMouse(event) : undefined,
+        handleMouse: (event: TuiMouseEvent) => this.session.view && !this.choosing ? footer.handleMouse(event) : undefined,
         invalidate: () => footer.invalidate(),
         dispose: () => footer.dispose(),
       };
@@ -113,17 +116,30 @@ export class PinoteUI {
     }) : disconnected);
     this.repaint();
   }
-  async dispatch(ctx: ExtensionContext, view: NativeView, control: NativeControl, value?: NativeControl['value'], footerConfirmed = false): Promise<boolean> {
+  /** An ordinary task's options above its footer title. Choosing one needs no further confirmation. */
+  private async choose(ctx: ExtensionContext, view: NativeView, row: number): Promise<void> {
+    this.choosing = true;
+    const current = this.session.current(), completion = this.completion();
+    let chosen: string | undefined;
+    try {
+      chosen = await popupList(ctx, ['done', 'fail', 'preview'].flatMap((id) => view.controls.filter((c) => c.id === id))
+        .map(({ id, icon, label }) => ({ value: id, label: `${icon ?? ' '} ${line(label)}${id !== 'preview' && completion !== 'keep-open' ? ' and exit' : ''}` })), row, this.session.signal);
+    } finally { this.choosing = false; }
+    const control = view.controls.find((c) => c.id === chosen);
+    if (control && current()) await this.dispatch(ctx, view, control, undefined, true, completion);
+  }
+  // `completion` is read once, so the confirmation describes what completing or failing the task does.
+  async dispatch(ctx: ExtensionContext, view: NativeView, control: NativeControl, value?: NativeControl['value'], footerConfirmed = false,
+    completion = this.completion()): Promise<boolean> {
     if (ctx.mode !== 'tui') throw new Error('Pinote UI actions require TUI mode');
     if (this.acting) return false;
     if ((control.id === 'force-done' || control.id === 'accept-done') && !footerConfirmed) return false;
-    if (control.id === 'done' && !ctx.isIdle()) {
-      ctx.ui.notify('Wait for the current agent run before completing this task.', 'warning'); return false;
+    const finishes = control.id === 'done' || control.id === 'fail';
+    if (finishes && !ctx.isIdle()) {
+      ctx.ui.notify(`Wait for the current agent run before ${control.id === 'done' ? 'completing this task' : 'marking this task as failed'}.`, 'warning'); return false;
     }
     this.acting = true; this.failure = undefined;
     const current = this.session.current(), signal = this.session.signal;
-    // Read once, so the confirmation describes what completion does.
-    const completion = control.id === 'done' ? this.completion() : 'keep-open';
     try {
       if (typeof value === 'string') editorText(value);
       if (control.id === 'force-done') {
@@ -132,9 +148,9 @@ export class PinoteUI {
           'This frees the worker slot and runs enabled cleanup.\nPi stays open. A running worker can still change files.';
         if (await ctx.ui.select(prompt, ['Cancel', 'Force complete'], { signal }) !== 'Force complete') return false;
       }
-      if (control.id === 'done' && !footerConfirmed) {
+      if (finishes && !footerConfirmed) {
         const exits = completion !== 'keep-open';
-        const accept = exits ? 'Complete task and exit' : 'Complete task';
+        const accept = `${control.id === 'done' ? 'Complete task' : 'Mark as failed'}${exits ? ' and exit' : ''}`;
         const summary = truncateToWidth(line(view.body ?? ''), 100);
         if (await ctx.ui.select(`Pinote / ${accept} #${view.state.selectedId}\n${summary}\n${completion === 'close-pane' ? 'Closes Pi and its Kitty pane.' : exits ? 'Closes this Pi session.' : 'Clears selection; keeps this conversation and editor.'}`,
           ['Cancel', accept], { signal }) !== accept) return false;
@@ -150,7 +166,7 @@ export class PinoteUI {
       }
       if (control.id === 'accept-done') this.session.acceptingReview = true;
       const result = await working(ctx, control.id === 'preview' ? 'Loading preview…' : 'Applying Pinote action…',
-        () => this.session.action(view, control, value, () => control.id !== 'done' || ctx.isIdle()), signal);
+        () => this.session.action(view, control, value, () => !finishes || ctx.isIdle()), signal);
       if (!current() || !result) return false;
       const selected = this.session.view;
       // An explicit selection, even of the current task (e.g. to retry a skipped move), names the Kitty tab.
@@ -162,10 +178,10 @@ export class PinoteUI {
         if (!current()) return false;
         if (warning) ctx.ui.notify(warning, 'warning');
       }
-      if (control.id === 'done' && ctx.isIdle() && typeof view.state.selectedId === 'number' &&
+      if (finishes && ctx.isIdle() && typeof view.state.selectedId === 'number' &&
           this.session.view && this.session.view.state.selectedId == null && completion !== 'keep-open') {
         const arm = completion === 'close-pane' ? await paneCloser((command, args, options) => this.pi.exec(command, args, options)) : undefined;
-        if (!current() || !ctx.isIdle()) return true; // Completed, but a run or session change since then keeps Pi open.
+        if (!current() || !ctx.isIdle()) return true; // Finished, but a run or session change since then keeps Pi open.
         arm?.();
         this.closing = true; ctx.shutdown(); return true;
       }
@@ -306,7 +322,7 @@ export class PinoteUI {
           if (control.id.startsWith('select:') || ['add', 'continue'].includes(control.id)) return;
           if (control.id === 'remove-field') screen = 'fields';
           notice = control.id === 'agentInterface' ? 'Saved. Use /reload or start a new session to apply.' :
-            control.id === 'clear' ? 'Selection cleared; task progress is unchanged.' : control.id === 'done' ? 'Task completed.' :
+            control.id === 'clear' ? 'Selection cleared; task progress is unchanged.' : control.id === 'done' ? 'Task completed.' : control.id === 'fail' ? 'Task marked as failed.' :
             control.confirm ? `Saved: ${line(control.label)}.` : '';
         }
       }

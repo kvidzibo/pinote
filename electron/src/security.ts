@@ -382,7 +382,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
-    for (const ids of [result.generated, result.outdated, result.workerTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
+    for (const ids of [result.generated, result.outdated, result.workerTasks, result.failed]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
     if (result.workerTimes !== undefined && (!record(result.workerTimes) || !Object.entries(result.workerTimes).every(([key, time]) => id(Number(key)) && String(Number(key)) === key && count(time)))) return false;
     if (result.taskChildren !== undefined && (!record(result.taskChildren) || !Object.entries(result.taskChildren).every(([key, children]) => id(Number(key)) && String(Number(key)) === key &&
       exact(children, ['count','usd','partial']) && count(children.count) && workerCost(children.usd) && typeof children.partial === 'boolean'))) return false;

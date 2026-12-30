@@ -61,7 +61,7 @@ pinote add --json "later"  # Save a task and return its details without notifyin
 pinote                     # List active notes in the terminal
 pinote edit 2 "new text"   # Replace the text of active or in-progress note 2
 pinote done 2              # Complete note 2
-pinote rm 3                # Archive note 3; never erase it
+pinote rm 3                # Archive note 3, as failed if in progress; never erase it
 pinote restore 3           # Reactivate a note, clear progress, or bring a reminder back early
 pinote schedule 2 "2030-09-18 14:30" # Move note 2 to reminders until this local date/time
 pinote reminders           # List scheduled reminders, earliest first
@@ -117,6 +117,7 @@ pinote agent update 2 --expected-updated-at 'REVISION_FROM_GET' \
   --set-json '{"PR":"[Fix #42](https://github.com/org/repo/pull/42)","Next":"Review"}'
 pinote agent update 2 --expected-updated-at 'LATEST_REVISION' --remove Next
 pinote agent done 2 --expected-updated-at 'LATEST_REVISION'
+pinote agent rm 2 --expected-updated-at 'LATEST_REVISION'   # archive: failed if in progress, else deleted
 pinote agent tags
 pinote agent image HASH               # stored image as {mime, data (base64)}, or null
 pinote agent create --text "check backups" --tag pinote

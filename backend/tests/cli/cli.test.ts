@@ -167,7 +167,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.116.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.117.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
@@ -370,6 +370,10 @@ test('agent revisions, selection, prototype-safe fields, sessions and field pagi
   task=JSON.parse(f.ok('agent','tag','1','--expected-updated-at',task.updated_at,'--clear'));
   assert.equal(task.tag,null);
   f.ok('agent','done','1','--expected-updated-at',task.updated_at);
+  assert.equal(f.ok('agent','selected','--cwd',f.root),'null\n');
+  task=JSON.parse(f.ok('agent','create','--text=Failing','--tag=Work','--cwd',f.root));
+  assert.equal(f.cli('agent','rm','2','--expected-updated-at',old).status,1);
+  assert.equal(JSON.parse(f.ok('agent','rm','2','--expected-updated-at',task.updated_at)).state,'removed');
   assert.equal(f.ok('agent','selected','--cwd',f.root),'null\n');
 });
 test('add --json returns only the saved task without refreshing unrelated notes', t => {

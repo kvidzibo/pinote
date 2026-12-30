@@ -233,6 +233,10 @@ try {
   await search().fill('lastword'); await until(async()=>(await archive().locator('mark').allTextContents()).join()==='lastword','The end of a long title');
   assert.ok(await archive().locator('mark').evaluate(node=>node.getBoundingClientRect().right <= node.closest('.task-title').getBoundingClientRect().right),'The match in a long title is in sight');
   await page.screenshot({path:join(root,'archive-long.png')});
+  const failing = call('add',{text:'Move the backups',tag:null}), { revision } = call('transition',{id:failing.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===failing.id).updated_at,state:'active',action:'start'});
+  call('transition',{id:failing.id,revision,state:'in_progress',action:'rm'}); await search().fill('');
+  await until(async()=>/^Failed · /.test(await row(failing.id).getByRole('img').first().getAttribute('alt')),'A task removed while in progress is listed as failed');
+  await page.screenshot({path:join(root,'archive-failed.png')});
   await page.keyboard.press('Escape');
   // Command history: pick a command, filter by tag, open an archived and an open task.
   const audit = call('add',{text:'Audit the parser',tag:'home'}).id;
