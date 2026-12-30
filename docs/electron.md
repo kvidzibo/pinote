@@ -275,18 +275,23 @@ last tabs. Settings reopens on the tab used last.
   above the tasks, with in-progress tasks directly below them, and the window keeps
   its top edge when its height changes. **Autosave** (default on) applies to Settings and the task editor at
   once, including ones already open; turning it on saves their pending changes.
-- **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
-  with a live preview. Drag an item or press **↑** / **↓** on its handle to
-  reorder it: top to bottom is left to right, and items after **Flexible space**
-  sit at the right edge. **Show** hides or shows just that item; **Settings** always
-  stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, all three launch pickers and the filter. By default, new-task
+- **Settings → Editor → Input corner and toolbar** arranges the toolbar under the new-task editor
+  and the items at the editor's top right corner,
+  with a live preview for each Enter mode. Drag an item or press **↑** / **↓** on its handle to
+  reorder it: top to bottom is left to right. In the toolbar, items after **Flexible space**
+  sit at the right edge. The launch command, model and thinking level and the next-task actions
+  can be in either place; the launch values start in the corner. **Show** keeps an item **Always**, only while
+  Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
+  **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
+  **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
-  **Settings** on the right. The separate launch pickers, **Move window** and
+  **Settings** on the right. **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
-  between the two groups to move the window. Customized toolbars stay as they were. The reset button
-  beside the heading restores the default, after a confirmation. The layout is saved on this device.
+  between the two groups to move the window. Customized toolbars stay as they were: a launch
+  picker shown there stays in the toolbar and leaves the corner. The reset button
+  beside the heading restores the default, after a confirmation. Next-task actions
+  keep their settings and move to the end of the corner. The layout is saved on this device.
 - **Row items** opens switches above the toolbar for the task ID, agent origin,
   slash command, the Actions button and every action icon. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
@@ -299,19 +304,20 @@ last tabs. Settings reopens on the tab used last.
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
-  replacing. Nothing is added until you press **Enter** or **Add and start in Kitty**.
+  replacing. Nothing is added until you press **Enter**.
   With a new-task tag selected, a template shows how long ago you last added a
   task with that tag and the template's exact title; its tooltip has the date.
   This comes from task history, so typing the same title counts too, while
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
-- **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and is highlighted while one is set. The selected options also appear
-  at the top right of the new-task editor. Hover over the summary or focus it
+- **Launch options** (right-click **Enter adds and starts in Kitty**, the cat icon) holds
+  the three pickers below. The selected options appear at the top right of the new-task
+  editor, over its edge, or as toolbar buttons if you move them there in Settings; a custom
+  prompt shows as its text. Hover over the summary in the corner or focus it
   to see full names and a preview of any custom prompt. Click it to open **Launch options**.
+  While a next-task action is on, the summary shows its model and thinking level instead.
   Every Start in Kitty uses them, except for options [set on the task](#launch-options-for-one-task).
   Adding a task does not copy them to it.
-  Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
   (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead
@@ -330,17 +336,23 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
-- **Add and start in Kitty** (cat icon) adds the draft with its tag,
+- **Next-task actions** are buttons you make in **Settings → Editor → Input corner and
+  toolbar**, shown in either place, each with an icon, an optional name, and a model, a thinking level or both. Click one and the
+  next task you add gets them as its own [launch options](#launch-options-for-one-task);
+  then it turns off. One can be on at a time. It doesn't apply while its button is hidden
+  or **Assign next task to agent** is on, and adding any task turns it off. Right-click one
+  to edit it. In narrow windows only the icon shows.
+- **Enter adds and starts in Kitty** (cat icon) switches what **Enter** does in the
+  new-task editor. It is blue while Enter only adds. While the button and editor are
+  green, Enter adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
-  or you cancel the folder chooser, the task stays in the list. The button is off
+  or you cancel the folder chooser, the task stays in the list. Click the button, or
+  double-click blank space in the editor, to switch; the draft is not submitted.
+  Double-clicking text still selects the word. The button is unavailable
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
-  other tags. Right-click the button, or double-click blank space in the new-task
-  editor, to make **Enter** there do the same; the button and editor turn green
-  while it does. While green, left-click or right-click the button, or double-click
-  blank space again, to turn this off without submitting the draft. Double-clicking
-  text still selects the word.
+  other tags; right-clicking it still opens **Launch options**.
   The choice is kept across restarts and is also in **Settings → Pi → Enter adds
-  and starts**, where it works with the button hidden. While the button is off, Enter only adds.
+  and starts**, where it works with the button hidden. While the button is unavailable, Enter only adds.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates. Write a template like a task: the first line
   is the title and, without the Markdown heading marker, the template name
@@ -990,7 +1002,12 @@ on the task's last line or set as Start command:
 The two tanks in the toolbar show the 5-hour limit (left) and the weekly limit (right). Solid is used, faint is
 the forecast at the reset. Yellow means close to the limit, red with `!` that it runs out before its reset, red
 with a bar that it is reached. A dashed outline means there is no current reading, or that Claude was used after
-the last one. Click it, or **Menu → Claude usage**, for the details:
+the last one.
+
+**Settings → Window → Claude 5h limit** shows use, pace and forecast of the 5-hour limit at the top of the window:
+always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with a filter) leave it out.
+
+Click the gauge, the 5-hour limit at the top of the window, or **Menu → Claude usage**, for the details:
 
 - **5h** and **7d**: used, forecast, the current pace and the safe pace, at which the limit lasts until its reset.
   The forecast continues the pace of the last 30 minutes (5h) or 24 hours (7d). Its range also covers slower and
@@ -1005,7 +1022,7 @@ Shares and the shape of the curve are estimates from the token counts in Claude'
 relative API prices (output 5, cache read 0.1, cache write 1.25), the same for every model. Anthropic does not publish
 the real formula.
 
-It updates once a minute while visible. The first time reads a week of session files, which can take up to a minute. Pinote
+It updates once a minute while the gauge, the page or the 5-hour limit at the top of the window is on. The first time reads a week of session files, which can take up to a minute. Pinote
 keeps their paths, session and message IDs, token counts, times and models for a week in `claude-usage-*.db` in its
 state directory, never their text; deleting it is safe. An external backend needs Pinote 0.104.0+.
 
@@ -1087,8 +1104,8 @@ For wrappers and other custom actions, use `{launch:model}` and
 #### Launch options for one task
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
-start command, model and thinking level for that task alone. Each option you set wins over the global one behind **▾**; the button is
-highlighted while there is one.
+start command, model and thinking level for that task alone. Each option you set wins over the global one; the button is
+highlighted while there is one. A [next-task action](#composer-and-editor) sets the model, thinking level or both here.
 
 - **Use global**, the initial choice, follows the global option and shows its current value.
 - **None** ignores the global option for this task, leaving the choice to Pi.
@@ -1192,7 +1209,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. The chips under it and under the draft prompt insert a placeholder at the cursor. |
 | Draft prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting, but not sent. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
-| Enter adds and starts | Off by default. **Enter** in the new-task editor also starts the task, like right-clicking **Add and start in Kitty** or double-clicking blank space in the editor. |
+| Enter adds and starts | Off by default. **Enter** in the new-task editor also starts the task, like clicking **Enter adds and starts in Kitty** in the toolbar or double-clicking blank space in the editor. |
 | Duplicate open tasks | Off by default. If a running Pi has the task selected in any Kitty Pinote can find, **Start in Kitty** leaves that task and session alone and starts a copy in a new tab. The copy has the same text, pictures and tag, and the fields only you set: those without **Agent instructions**. PRs, Worktrees and all other fields are left out. **Test run** in the action editor and a Start in Kitty changed to run in the background never copy. Pi in other terminals is not detected, and a tab still starting may not be. On macOS, a task with the same ID open from another Pinote database also counts. Requires pi-note's Kitty tab support and, with an external backend, Pinote 0.77.0+. |
 | Prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | When | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |

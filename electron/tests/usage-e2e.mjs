@@ -1,6 +1,6 @@
 // The Claude usage gauge and page, with canned readings in place of the backend's.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,8 +17,8 @@ for (const name of ['WAYLAND_DISPLAY', 'I3SOCK', 'SWAYSOCK', 'KITTY_WINDOW_ID', 
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const first = call('add', { text: 'First task', tag: null }).id, second = call('add', { text: 'Second task', tag: null }).id;
 const HOUR = 3_600_000;
-const reading = (used, shares) => {
-  const now = Date.now(), limit = { used, reset: now + 2 * HOUR, seen: now, start: now - 3 * HOUR, full: false, stale: false, forecast: { likely: used + 20, low: used, high: used + 30, pace: 10, safe: 25, runsOut: null }, points: [[now - 3 * HOUR, 0], [now, used]] };
+const reading = (used, shares, runsOut = null) => {
+  const now = Date.now(), limit = { used, reset: now + 2 * HOUR, seen: now, start: now - 3 * HOUR, full: false, stale: false, forecast: { likely: used + 20, low: used, high: used + 30, pace: 10, safe: 25, runsOut }, points: [[now - 3 * HOUR, 0], [now, used]] };
   return { protocol: 1, ok: true, result: { now, five: limit, seven: { ...limit, start: now - 160 * HOUR, reset: now + 8 * HOUR }, week: null,
     agents: shares.map(([task, share]) => ({ task, title: 'Task ' + task, state: 'working', model: 'claude-opus-5-6', context: 1000, share })) } };
 };
@@ -48,6 +48,22 @@ try {
   await dialog.getByText('Could not read Claude usage.').waitFor();
   await answer(reading(50, [[first, 90]])); await page.clock.fastForward(61_000); await says('5h 50%');
 
-  await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Edit task ${first}`, exact: true }).waitFor();
+  // The 5h limit at the top of the window: only when red by default, and it opens the same page.
+  const strip = page.locator('#app > .limit-strip'), height = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds().height);
+  const choose = async name => { await page.locator('#toolbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('tab', { name: 'Window', exact: true }).click();
+    const choice = page.getByRole('radiogroup', { name: 'Claude 5h limit at the top of the window', exact: true }).getByRole('radio', { name, exact: true }); await choice.check(); };
+  const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
+  await dialog.getByRole('button', { name: 'Back to tasks' }).click(); assert.equal(await strip.isVisible(), false); const before = await height();
+  await answer(reading(60, [[first, 90]], Date.now() + HOUR)); await page.clock.fastForward(61_000); await strip.waitFor();
+  assert.match(await strip.getAttribute('aria-label'), /^Claude 5h 60% used · pace 10%\/h · safe 25%\/h, runs out ~\d\d:\d\d · resets \d\d:\d\d\. Open Claude usage$/);
+  for (const end = Date.now() + 5000; await height() <= before;) { assert.ok(Date.now() < end, 'The window grows by the row'); await new Promise(done => setTimeout(done, 50)); }
+  await strip.click(); await dialog.waitFor();
+  await answer(reading(50, [[first, 90]])); await page.clock.fastForward(61_000); await strip.waitFor({ state: 'hidden' });
+  await dialog.getByRole('button', { name: 'Back to tasks' }).click();
+  await choose('Always'); await strip.waitFor(); await back(); assert.match(await strip.innerText(), /^5h 50%/);
+  await choose('Never'); await strip.waitFor({ state: 'hidden' }); await back();
+  assert.equal(JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8')).limitStrip, 'never');
+
+  await gauge.click(); await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Edit task ${first}`, exact: true }).waitFor();
   assert.deepEqual(errors, []); passed = true;
 } finally { await closeApp(app); if (passed) await rm(root, { recursive: true, force: true }); else console.log('Kept', root); }

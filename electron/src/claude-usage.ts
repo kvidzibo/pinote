@@ -1,9 +1,9 @@
-// The toolbar's Claude usage gauge and the page it opens.
+// The toolbar's Claude usage gauge, the 5h limit at the top of the window and the page they open.
 import type { ClaudeUsage, UsageAgent, UsageLimit, UsageShare } from '../../backend/src/claude-usage.ts';
-import type { PinoteApi } from './protocol.ts';
+import type { LimitStrip, PinoteApi } from './protocol.ts';
 import { el } from './preview-content';
 import { shortAge } from './reminder-times.ts';
-import { clock, expected, limitStatus, modelName, outcome, percent, share, span, usageSummary, usageVerdict, type Status } from './usage-text.ts';
+import { clock, expected, limitStatus, limitWords, modelName, outcome, percent, share, span, usageSummary, usageVerdict, type Status } from './usage-text.ts';
 
 const POLL = 60_000;
 const colors = { used: '#89b4fa', tight: '#ffd399', out: '#e0707a', quiet: '#b6bfce', other: '#8f9bb0' };
@@ -46,20 +46,24 @@ function bar(parts: [width: number, className?: string][], color: string, mark?:
   if (mark !== undefined) { const tick = el('i', undefined, 'usage-now'); tick.style.left = mark + '%'; node.append(tick); }
   return node;
 }
+/** Use and forecast of one limit, with a line at the time passed. */
+function meter(limit: UsageLimit, now: number): HTMLElement {
+  const status = limitStatus(limit), color = status === 'early' ? colors.used : statusColor(status);
+  return bar([[limit.forecast?.likely ?? 0, 'usage-later'], [limit.used]], color, (now - limit.start) / (limit.reset - limit.start) * 100);
+}
+const METER_KEY = 'Solid: used. Faint: forecast at reset. Line: time passed.';
 function limitRow(name: string, limit: UsageLimit | null, now: number): HTMLElement {
   const row = el('div', undefined, 'usage-limit'), left = el('span'); left.append(el('b', name));
   if (!limit) { left.append(' No current reading'); row.append(left, el('span'), bar([], colors.quiet)); return row; }
-  const status = limitStatus(limit), { forecast } = limit, days = limit.reset - limit.start > 86_400_000;
+  const { forecast } = limit, days = limit.reset - limit.start > 86_400_000;
   const pace = (value: number) => days ? `${(value * 24).toFixed(1)}%/day` : `${Math.round(value)}%/h`;
   left.append(`${limit.stale ? ' at least' : ''} ${percent(limit.used)}`, el('span', ' used', 'usage-extra'));
   row.classList.toggle('stale', limit.stale);
   const speed = el('span', forecast ? 'Pace ' + pace(forecast.pace) : '', 'usage-quiet'), reset = el('span', 'resets ' + clock(limit.reset, now), 'usage-quiet');
   if (forecast) { speed.append(el('span', ' · safe ' + pace(forecast.safe), 'usage-extra')); speed.title = `Pace over the last ${days ? '24 hours' : '30 minutes'}. At the safe pace the limit lasts exactly until its reset.`; }
   reset.append(el('span', ' · ' + span(limit.reset - now), 'usage-extra'));
-  const color = status === 'ok' || status === 'early' ? colors.used : statusColor(status);
-  const meter = bar([[forecast?.likely ?? 0, 'usage-later'], [limit.used]], color, (now - limit.start) / (limit.reset - limit.start) * 100);
-  meter.title = 'Solid: used. Faint: forecast at reset. Line: time passed.';
-  row.append(left, el('span', outcome(limit, now)), meter, speed, reset);
+  const gauge = meter(limit, now); gauge.title = METER_KEY;
+  row.append(left, el('span', outcome(limit, now)), gauge, speed, reset);
   return row;
 }
 function heading(text: string, note = ''): HTMLElement { const node = el('h3', text); if (note) node.append(el('span', note)); return node; }
@@ -107,9 +111,11 @@ function weekChart(limit: UsageLimit, now: number, width: number, height: number
 }
 
 export type ClaudeUsagePage = { panel: HTMLElement; isOpen: () => boolean };
-export function claudeUsage({ request, button, enabled, page, openTask }: {
+export function claudeUsage({ request, button, resized, enabled, page, openTask }: {
   request: PinoteApi['claudeUsage'];
   button: (icon: { src: string } | null, label: string, action: () => unknown) => HTMLButtonElement;
+  /** Called after the limit at the top of the window appears or goes. */
+  resized: () => void;
   enabled: () => boolean;
   /** Opens an empty page, or null when it is already open. */
   page: () => ClaudeUsagePage | null;
@@ -119,6 +125,9 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
   let shown: ClaudeUsagePage | null = null;
   const body = el('div', undefined, 'usage-body scroll'), updated = el('span', undefined, 'usage-quiet usage-age');
   const control = button(null, usageSummary(null), open); control.className = 'usage-control';
+  // Hidden until the settings are read.
+  const strip = button(null, '', open); strip.className = 'limit-strip'; strip.hidden = true;
+  let stripWhen: LimitStrip = 'never';
 
   function agentRow(agent: UsageAgent): HTMLElement {
     const title = agent.title ?? 'Session without a task', state = agent.state === 'needs_input' ? 'Needs input' : agent.state === 'working' ? 'Working' : 'Idle';
@@ -165,7 +174,21 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     nodes.push(heading('Busiest hours', 'white is now'), chart, axis);
     return nodes;
   }
+  function drawStrip(): void {
+    const limit = usage?.five ?? null, status = limitStatus(limit), red = status === 'out' || status === 'full';
+    const parts = failed ? [['Claude usage unavailable'], [['tried again every minute', 'mid'] as const]] : usage ? limitWords(limit, usage.now) : [['Reading Claude usage…'], []];
+    const text = parts.map(words => words.map(word => typeof word === 'string' ? word : word[0]).join('')).filter(Boolean);
+    strip.title = [...text, ...(limit ? [METER_KEY] : []), 'Click for Claude usage'].join('\n');
+    strip.setAttribute('aria-label', `Claude ${text.join(', ').replace(/^Claude /, '')}. Open Claude usage`);
+    strip.classList.toggle('red', red); strip.classList.toggle('stale', status === 'stale');
+    strip.style.setProperty('--usage', status === 'early' ? colors.used : statusColor(status));
+    strip.replaceChildren(statusIcon(status), ...parts.map(words => { const node = el('span'); node.append(...words.map(word => typeof word === 'string' ? word : el('span', word[0], word[1]))); return node; }), ...(limit ? [meter(limit, usage!.now)] : []));
+    const hidden = stripWhen === 'never' || stripWhen === 'red' && !red;
+    if (strip.hidden !== hidden) { strip.hidden = hidden; resized(); }
+  }
+  function showStrip(when: LimitStrip): void { stripWhen = when; drawStrip(); sync(); }
   function draw(): void {
+    drawStrip();
     const text = failed ? 'Claude usage: unavailable' : usageSummary(usage);
     control.title = text; control.setAttribute('aria-label', text); control.replaceChildren(gauge(usage));
     if (!shown?.isOpen()) { shown = null; return; }
@@ -181,7 +204,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     body.scrollTop = top;
     if (focused) (body.querySelector<HTMLElement>(`[data-task="${focused}"]`) ?? shown.panel).focus({ preventScroll: true });
   }
-  const visible = () => enabled() && !document.hidden && (!!shown?.isOpen() || control.getClientRects().length > 0);
+  const visible = () => enabled() && !document.hidden && (!!shown?.isOpen() || stripWhen !== 'never' || control.getClientRects().length > 0);
   async function read(): Promise<void> {
     clearTimeout(timer);
     if (loading || !visible()) return;
@@ -193,7 +216,7 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
     } catch { failed = true; usage = null; }
     finally { loading = false; readAt = Date.now(); draw(); sync(); }
   }
-  /** Reads once a minute while the gauge or the page can be seen. */
+  /** Reads once a minute while the gauge or the page can be seen, or the 5h limit may have to appear. */
   function sync(): void {
     clearTimeout(timer);
     if (visible() && !loading) timer = setTimeout(() => void read(), Math.max(0, readAt + POLL - Date.now()));
@@ -208,5 +231,5 @@ export function claudeUsage({ request, button, enabled, page, openTask }: {
   window.addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (shown?.isOpen()) draw(); } });
   document.addEventListener('visibilitychange', sync);
   draw();
-  return { control, open, sync };
+  return { control, strip, showStrip, open, sync };
 }
