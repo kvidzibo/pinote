@@ -263,6 +263,9 @@ test('a stop is recorded once no background job can wake the agent, unless the r
   t.mock.timers.tick(500); assert.deepEqual(stops(), []);
   await fire('agent_start'); await fire('agent_settled'); assert.deepEqual(stops(), [task.id], 'At once without a job');
   busy = true; await fire('agent_start'); await fire('agent_settled'); assert.deepEqual(stops(), []);
+  await fire('agent_start'); await fire('agent_settled', { aborted: true });
+  LocalStore.recordRun(database, { id: 'other', task: task.id, file: 'x', started: 1, finished: Date.now() + 60_000, usd: null }); LocalStore.recordStop(database, task.id, 'other');
+  assert.deepEqual(stops(), [], 'The job outlives an aborted turn, also for another session');
   await fire('session_shutdown', { reason: 'reload' }); await fire('session_start', { reason: 'reload' });
   t.mock.timers.tick(500); assert.deepEqual(stops(), [], 'The job survives a reload');
   await fire('session_shutdown', { reason: 'quit' }); assert.deepEqual(stops(), [task.id], 'Nothing can wake a closed session');

@@ -25,8 +25,10 @@ export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | s
   const result: JudgedPR[] = [], waiting: string[] = [], pending: string[] = [];
   for (const { url, state, noChecks, head, begunAt } of linked) {
     const checks = noChecks ? 'none' : 'passed', known = head && { head };
-    if (state === 'merged' || state === 'closed') result.push({ url, state, checks, ...known }); // Not checked again.
-    else if (begunAt < stopped || !['passing', 'pending', 'failed', 'conflict'].includes(state ?? '')) waiting.push(url);
+    if (state === 'merged') result.push({ url, state, checks, ...known }); // Not checked again.
+    // An older copy of a watcher names no commit, so its verdict could never become outdated.
+    else if (begunAt < stopped || state !== 'closed' && (!head || !['passing', 'pending', 'failed', 'conflict'].includes(state ?? ''))) waiting.push(url);
+    else if (state === 'closed') result.push({ url, state, checks, ...known });
     else {
       if (state === 'pending') pending.push(url);
       result.push({ url, state: 'open', checks: state === 'pending' || state === 'failed' || state === 'conflict' ? state : checks, ...known });

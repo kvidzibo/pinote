@@ -475,16 +475,18 @@ export class FieldAutomation {
   }
   /** Bring a task's scheduled PR checks forward; the scheduling process runs them. Checks stay at least the
    * shortest interval apart, as some states need two observations. Failed checks keep their retry delay, and
-   * due or running ones and final results stay as they are. */
+   * due or running ones and merged PRs stay as they are. */
   recheckPRs(taskId: number): void {
     this.reconcile();
     for (const watcher of this.enabled.filter(builtinPR)) {
       for (const { job: raw } of this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, taskId) as Row[]) {
         const job = JSON.parse(raw) as Job, now = Date.now();
-        if (job.due === null || job.due <= now || !job.checkedAt || failedChecks(job)) continue;
+        // A closed PR may have been opened again.
+        const planned = job.due ?? ([job.result, ...job.result?.items ?? []].some((item) => item?.state === 'closed') ? Infinity : 0);
+        if (planned <= now || !job.checkedAt || failedChecks(job)) continue;
         const due = Math.max(now, Date.parse(job.checkedAt) + 10_000);
         // Only the job just read: the scheduler may have replaced it meanwhile.
-        if (due < job.due) this.db.prepare('UPDATE fw_jobs SET job=? WHERE watcher_id=? AND task_id=? AND field=? AND job=?')
+        if (due < planned) this.db.prepare('UPDATE fw_jobs SET job=? WHERE watcher_id=? AND task_id=? AND field=? AND job=?')
           .run(JSON.stringify({ ...job, due }), watcher.id, taskId, job.event.field, raw);
       }
     }

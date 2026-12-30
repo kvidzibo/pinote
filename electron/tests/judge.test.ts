@@ -11,9 +11,9 @@ const url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40);
 const pr = (state: string | undefined, begunAt = 20, more: Partial<LinkedPR> = {}): LinkedPR => ({ url, state, noChecks: false, head, begunAt, ...more });
 
 test('pull requests are ready once every check finished after the stop, or one is bad', () => {
-  assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed', 1)], 10),
+  assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed')], 10),
     [['open', 'passed'], ['open', 'none'], ['merged', 'passed'], ['closed', 'passed']].map(([state, checks]) => ({ url, state, checks, head })));
-  for (const waiting of [pr('passing', 5), pr('failed', 5), pr('pending'), pr('error'), pr(undefined)]) assert.equal(typeof finishedPRs([pr('passing'), waiting], 10), 'string');
+  for (const waiting of [pr('passing', 5), pr('failed', 5), pr('pending'), pr('error'), pr(undefined), pr('closed', 5), pr('passing', 20, { head: undefined })]) assert.equal(typeof finishedPRs([pr('passing'), waiting], 10), 'string');
   assert.deepEqual(finishedPRs([pr('pending'), pr('conflict')], 10), ['pending', 'conflict'].map(checks => ({ url, state: 'open', checks, head })));
   assert.equal(typeof finishedPRs([pr('passing', 5), pr('conflict')], 10), 'string', 'Its commit is not known yet');
 });

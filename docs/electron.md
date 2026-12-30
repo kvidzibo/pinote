@@ -1147,7 +1147,7 @@ task's PRs and worktrees.
 
 - The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and the
   checks of all linked PRs have finished. That needs the [PR watchers](../pi/README.md);
-  a PR they don't check is waited for.
+  a PR they don't check is waited for, also with a saved watcher script from before pi-note 0.148.0.
 - Failed checks and merge conflicts count as **Agent can go on**, without asking the model.
 - A verdict is dimmed as outdated once the agent works again or an open PR gets another commit.
 - A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned

@@ -31,7 +31,8 @@ type ChildRun = { id: string; session: string; from: number; task?: number; open
 const childRunsKey = Symbol.for('pinote.child-runs.v1');
 const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= new Map());
 const waitingStopsKey = Symbol.for('pinote.waiting-stops.v1');
-const waitingStops: Map<string, Map<number, string>> = ((globalThis as any)[waitingStopsKey] ??= new Map());
+type WaitingStops = Map<number, { id: string; aborted: boolean }>;
+const waitingStops: Map<string, WaitingStops> = ((globalThis as any)[waitingStopsKey] ??= new Map());
 
 // Pi can reuse the loaded factory across sessions. Snapshot the release with the
 // code that generates the instructions and handles the session socket, not at session_start.
@@ -259,13 +260,15 @@ export default function pinote(pi: ExtensionAPI): void {
     return command !== undefined && pi.getCommands().some(item => item.name === command && item.source !== 'extension') ? { command, args: args.trim() } : undefined;
   };
   const recordCommand = (use: CommandUse) => writeLocal(() => LocalStore.recordCommand(database(), use));
-  /** Tell the desktop's judge which runs ended with their agent stopped. By task, those that a background job can still wake:
-   * they wait until none is left. The recorded time of a run does not include that. */
-  let waiting = new Map<number, string>(), stopTimer: ReturnType<typeof setInterval> | undefined;
+  /** Tell the desktop's judge which runs ended with their agent stopped. By task, those with a background job that can still
+   * wake it: they wait until none is left. The recorded time of a run does not include that. */
+  let waiting: WaitingStops = new Map(), stopTimer: ReturnType<typeof setInterval> | undefined;
+  const endWait = ({ id, aborted }: { id: string; aborted: boolean }, task: number) =>
+    writeLocal(() => aborted ? LocalStore.dropStop(database(), id) : LocalStore.recordStop(database(), task, id));
   const finishStops = () => {
     clearInterval(stopTimer);
     if (!waiting.size) return;
-    for (const [task, id] of waiting) writeLocal(() => LocalStore.recordStop(database(), task, id));
+    for (const [task, stop] of waiting) endWait(stop, task);
     waiting = new Map();
     session?.recheckPRs(); // The job may have pushed.
   };
@@ -273,10 +276,11 @@ export default function pinote(pi: ExtensionAPI): void {
     clearInterval(stopTimer);
     if (waiting.size) stopTimer = setInterval(() => { if (ctx.isIdle() && !ctx.hasPendingMessages?.() && !backgroundWork(pi)) finishStops(); }, 500).unref();
   };
-  const trackStop = (ctx: ExtensionContext, { id, task }: OrdinaryRun) => {
-    if (!backgroundWork(pi)) { writeLocal(() => LocalStore.recordStop(database(), task, id)); return; }
-    waiting.set(task, id);
-    writeLocal(() => { if (waiting.get(task) === id) LocalStore.recordStop(database(), task, id, true); });
+  const trackStop = (ctx: ExtensionContext, { id, task }: OrdinaryRun, aborted: boolean) => {
+    const stop = { id, aborted }, own = waiting; // /reload passes the same map on.
+    if (!backgroundWork(pi)) { if (!aborted) endWait(stop, task); return; }
+    own.set(task, stop);
+    writeLocal(() => { if (own.get(task) === stop) LocalStore.recordStop(database(), task, id, true); });
     awaitStops(ctx);
   };
   const trackRun = (ctx: ExtensionContext) => {
@@ -294,7 +298,8 @@ export default function pinote(pi: ExtensionAPI): void {
     }
     if (task === undefined || !file) return;
     // This run says more than an earlier one that still waits.
-    if (waiting.delete(task)) writeLocal(() => LocalStore.dropStop(database(), task));
+    const waited = waiting.get(task);
+    if (waited && waiting.delete(task)) endWait({ ...waited, aborted: true }, task);
     run = { id: randomUUID(), task, file, started: Date.now(), finished: null, usd: null, entries: ctx.sessionManager.getEntries().length };
     writeRun(run);
   };
@@ -680,7 +685,7 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('agent_settled', async (event, ctx) => {
     const settled = run;
     running = false; trackTurn(ctx); trackRun(ctx); awaitChildren(ctx);
-    if (settled && !event.aborted) trackStop(ctx, settled);
+    if (settled) trackStop(ctx, settled, !!event.aborted);
     alerts.settled(ctx, event.aborted);
     checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.

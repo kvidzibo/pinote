@@ -29,8 +29,8 @@ async function gitIn(path: string) {
 }
 /** Whether all of a worktree's work is in the default branch or a merged pull request; undefined if it is gone or not a repository. */
 async function merged(path: string, heads: string[]): Promise<boolean | undefined> {
-  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return;
   try {
+    if (!statSync(path).isDirectory()) return;
     const git = await gitIn(path);
     if (await git('status', '--porcelain', '--ignore-submodules=all')) return false;
     const inside = async (targets: string[]) => {
@@ -38,9 +38,12 @@ async function merged(path: string, heads: string[]): Promise<boolean | undefine
       return false;
     };
     if (await inside(heads)) return true; // A squash merge leaves the commits outside the default branch.
-    const refs = (await git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin', 'refs/heads')).split('\n'), copies = (name: string) => [`refs/remotes/origin/${name}`, `refs/heads/${name}`].filter(ref => refs.includes(ref));
-    const main = await git('symbolic-ref', 'refs/remotes/origin/HEAD').then(ref => ref.replace('refs/remotes/origin/', ''), () => ['main', 'master'].find(name => copies(name).length));
-    return main === undefined ? undefined : await inside(copies(main));
+    // The branches a remote names as its default, and local ones of that name. Otherwise main or master, wherever they are.
+    const refs = (await git('for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes', 'refs/heads')).split('\n').map(line => line.split(' '));
+    const name = (ref: string) => ref.replace(/^refs\/(?:heads|remotes\/[^/]+)\//, ''), defaults = refs.flatMap(([ref, target]) => name(ref) === 'HEAD' && target ? [target] : []);
+    const names = defaults.length ? defaults.map(name) : ['main', 'master'];
+    const targets = refs.map(([ref]) => ref).filter(ref => ref.startsWith('refs/heads/') || !defaults.length ? names.includes(name(ref)) : defaults.includes(ref));
+    return targets.length ? await inside(targets) : undefined;
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
 async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promise<Work['worktrees']> {
@@ -60,7 +63,7 @@ export async function judgeTask(database: string, { id, revision, run, model, la
   };
   const note = read();
   if (!note) return { changed: false };
-  const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state === 'open' && head ? [[url, head]] : []));
+  const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
   const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read() && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   const problems = prs.flatMap(({ url, checks }) => checks === 'failed' ? [`Checks failed on ${url}.`] : checks === 'conflict' ? [`${url} has merge conflicts.`] : []);
   if (problems.length) return save({ verdict: 'send_back', reason: problems.join(' ').slice(0, 1000), model: null, thinking: null, usd: null });

@@ -479,7 +479,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const repo = join(root, 'repo'), ran = join(root, 'ran'), git = (...args: string[]) => spawnSync('git', ['-C', repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
   mkdirSync(repo); git('init', '-b', 'main'); writeFileSync(join(repo, 'a'), 'one'); writeFileSync(join(repo, '.gitattributes'), 'a filter=evil\n'); git('add', '.'); git('commit', '-m', 'x');
   writeFileSync(join(repo, 'a'), 'two'); for (const key of ['core.fsmonitor', 'filter.evil.clean']) git('config', key, `touch '${ran}'; cat`);
-  let { updated_at: revision } = store.update_agent(BigInt(id), { Worktrees: [repo] }, [], { expected_updated_at: store.get(BigInt(id)).updated_at });
+  let { updated_at: revision } = store.update_agent(BigInt(id), { Worktrees: [repo, join(root, 'judged.jsonl', 'gone')] }, [], { expected_updated_at: store.get(BigInt(id)).updated_at });
   writeFileSync(file, JSON.stringify({ type: 'message', timestamp: new Date(1500).toISOString(), message: { role: 'assistant', stopReason: 'stop', content: 'Fixed.' } }) + '\n');
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
   const asked = join(root, 'asked');
@@ -513,7 +513,8 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   run('three', 5000, 9000); LocalStore.recordStop(paths.database, id, 'three');
   const stops = () => LocalStore.stops(paths.database, [id]).map(stop => stop.run); assert.deepEqual(stops(), ['three']);
   run('five', 5000, 6000); LocalStore.recordStop(paths.database, id, 'five', true); assert.deepEqual(stops(), [], 'A job of the other session still runs');
-  LocalStore.recordStop(paths.database, id, 'five'); assert.deepEqual(stops(), ['three']);
+  const before = Date.now(); LocalStore.recordStop(paths.database, id, 'five'); assert.deepEqual(stops(), ['three']);
+  assert.ok(LocalStore.stops(paths.database, [id])[0].at >= before, 'The job may have pushed until it ended');
   revision = 'older'; assert.deepEqual(await judge('three'), { changed: false });
 });
 

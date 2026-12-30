@@ -130,7 +130,7 @@ export type CommandUse = { id: string; task: number; command: string; args: stri
 /** `finished`: null while it goes on, undefined when unknown. */
 export type RecordedCommand = CommandUse & { finished?: number | null; usd: number | null };
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
-/** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each open pull request it judged. */
+/** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request it judged. */
 export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string> };
 /** `outdated`: the agent went on, or a pull request got another commit. */
 export type TaskVerdict = Omit<Verdict, 'commits'> & { at: number; outdated: boolean };
@@ -148,7 +148,7 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
-const UNJUDGED = `SELECT s.*,r.finished,r.pid,r.identity FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
+const UNJUDGED = `SELECT s.task_id,s.run,r.finished,(SELECT MAX(at) FROM task_stops WHERE task_id=s.task_id) AS at FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
@@ -348,10 +348,10 @@ export class LocalStore {
     try { store.write(() => store.db.prepare('INSERT INTO task_stops VALUES(?,?,?) ON CONFLICT(run) DO UPDATE SET at=coalesce(at,excluded.at)').run(run, task, waits ? null : Date.now()), true); }
     finally { store.close(); }
   }
-  /** This process's runs on the task no longer wait: its agent works on it again. */
-  static dropStop(database: string, task: number) {
+  /** The run no longer waits, and its agent did not stop: it works on the task again, or was aborted. */
+  static dropStop(database: string, run: string) {
     const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('DELETE FROM task_stops WHERE task_id=? AND at IS NULL AND run IN (SELECT id FROM task_runs WHERE pid=?)').run(task, process.pid), true); }
+    try { store?.write(() => store.db.prepare('DELETE FROM task_stops WHERE run=? AND at IS NULL').run(run), true); }
     finally { store?.close(); }
   }
 
@@ -364,7 +364,7 @@ export class LocalStore {
     finally { db.close(); }
   }
 
-  /** A job of any session on the task holds up its verdict. A process that is gone waits for nothing. */
+  /** A job of any session on the task holds up its verdict, and may have pushed until it ended. A process that is gone waits for nothing. */
   private static unjudged(db: DatabaseSync, tasks: number[]): { task: number; run: string; at: number }[] {
     const ids = JSON.stringify(tasks), waits = (row: Record<string, unknown>) => row.at === null && !dead(Number(row.pid), row.identity);
     const waiting = new Set(db.prepare('SELECT s.*,r.pid,r.identity FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE s.at IS NULL AND s.task_id IN (SELECT value FROM json_each(?))').all(ids).filter(waits).map(row => row.task_id));

@@ -3317,8 +3317,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(id, active?.agentRuns?.[id], work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], line = judged && verdictLine(judged);
-    if (line?.textContent !== (verdict.textContent || undefined)) verdict.replaceChildren(...(line ? [line] : []));
+    const judged = active?.verdicts?.[id], judgedKey = JSON.stringify(judged ?? null);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(judged ? [verdictLine(judged)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id)]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
