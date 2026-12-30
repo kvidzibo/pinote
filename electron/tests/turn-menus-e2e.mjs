@@ -1,0 +1,159 @@
+// Whose turn it is on started tasks, menus beside the control that opened them, and what Find counts.
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { LocalStore } from '../../pi/extension/local-store.ts';
+import { saveFailure } from './diagnostics.mjs';
+import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
+import { bridgeCaller } from './bridge-call.mjs';
+import { settingsSaved } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
+
+assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
+assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+const root = await mkdtemp(join(tmpdir(), 'pinote-turn-menus-e2e-'));
+const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
+  HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
+  XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','KITTY_LISTEN_ON','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
+for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name],{recursive:true,mode:0o700});
+const saved = join(env.XDG_DATA_HOME,'pinote/electron');
+await mkdir(saved,{recursive:true}); await writeFile(join(saved,'window.json'),JSON.stringify({width:880,height:700}));
+const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
+const cli = (...args) => execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'});
+const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
+const tags = ['harbor','pinboard','ledger',...Array.from({length:17},(_,i)=>`tag-${i+1}`)];
+for (const name of tags) call('create_tag',{name,folder:null});
+const add = (text, tag, start) => {
+  const { id } = call('add',{text,tag});
+  if (start) { const task = call('snapshot',{view:'active'}).notes.find(note=>note.id===id); call('transition',{id,revision:task.updated_at,state:'active',action:'start'}); }
+  return id;
+};
+const step = add('Bank feed: map old categories','ledger'), next = add('Bank feed: import the last 90 days','ledger');
+call('save_chain',{steps:[[step],[next]]}); cli('done',String(step));
+for (let i=1;i<=9;i++) add(`Waiting task ${i}`,tags[i]);
+const plain = add('Release notes for 4.2','harbor',true), waiting = add('Keyboard move between columns skips hidden ones\nMore about it\n/go','pinboard',true), working = add('Currency picker forgets the last choice','ledger',true);
+const { database } = call('handshake',{}), minute = 60_000, now = Date.now();
+const record = (id, task, started, finished) => LocalStore.recordRun(database,{id,task,file:join(root,id+'.jsonl'),started,finished,usd:null});
+record('ended',waiting,now-30*minute,now-12*minute); record('running',working,now-4*minute,null);
+
+let app, page, passed = false;
+const options = { executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 };
+const launch = async () => {
+  app = await _electron.launch(options);
+  page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await row(waiting).waitFor();
+};
+const row = id => page.locator(`#checklist .task-row[data-id="${id}"]`), badge = id => row(id).locator('.run-state');
+const resize = async (width, height) => {
+  await app.evaluate(({BrowserWindow},[width,height])=>BrowserWindow.getAllWindows()[0].setContentSize(width,height),[width,height]);
+  await until(()=>page.evaluate(([width,height])=>innerWidth===width && innerHeight===height,[width,height]),`The window becomes ${width} × ${height}`);
+  // Its resize event comes with the next frame.
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+};
+const shot = name => page.screenshot({path:join(root,name+'.png')});
+const box = locator => locator.boundingBox();
+const tagButton = () => page.getByRole('button',{name:/^New-task tag/});
+const launchDrop = () => page.locator('#toolbar .launch-drop');
+const menu = name => page.getByRole('dialog',{name,exact:true});
+/** Where an open menu is: beside `opener` with 4px between them, inside the window. */
+const beside = async (panel, opener, side, width) => {
+  const at = await box(panel), from = await box(opener), size = await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+  assert.ok(Math.abs((side==='above' ? from.y-(at.y+at.height) : at.y-(from.y+from.height))-4)<=1,`${side}: ${JSON.stringify({at,from})}`);
+  assert.equal(Math.round(at.width),width);
+  assert.ok(at.x>=6 && at.y>=6 && at.x+at.width<=size.width-6 && at.y+at.height<=size.height-6,JSON.stringify({at,size}));
+  return at;
+};
+const centred = async panel => { const at = await box(panel), width = await page.evaluate(()=>innerWidth); assert.equal(await page.locator('.overlay.beside').count(),0); assert.equal(Math.round(at.width),width-14); };
+try {
+  await launch();
+  await until(async()=>await badge(working).count()===1,'Runs show');
+  await shot('880');
+  assert.deepEqual([await badge(waiting).textContent(),await badge(working).textContent()],['Your turn · 12m','4m']);
+  assert.equal(await badge(plain).count(),0,'Without a recorded run nothing shows');
+  assert.equal(await page.locator('.run-state').count(),2);
+  assert.match(await badge(waiting).getAttribute('aria-label'),/your turn, agent stopped 12m ago\. Go to Kitty tab$/);
+  await badge(waiting).click();
+  await until(async()=>(await page.locator('#notice').innerText()).includes(`Task #${waiting} is not open in a running Pi in Kitty.`),'A click looks for the Kitty tab');
+  await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+  // A finished run changes the badge.
+  record('running',working,now-4*minute,Date.now());
+  await until(async()=>await badge(working).textContent()==='Your turn · <1m','The agent stops');
+
+  await tagButton().click();
+  let at = await beside(menu('New-task tag'),tagButton(),'above',420); assert.ok(at.height<=460);
+  await shot('tags');
+  await resize(880,300); await beside(menu('New-task tag'),tagButton(),'above',420);
+  await resize(880,220); await centred(menu('New-task tag')); await resize(880,700);
+  // A click outside only closes it: the task under it stays as it is.
+  const under = await box(row(waiting).locator('.task-title'));
+  await page.mouse.click(under.x+under.width-20,under.y+5); await menu('New-task tag').waitFor({state:'detached'});
+  assert.equal(await page.locator('.overlay').count(),0);
+  await tagButton().click(); await page.keyboard.press('Escape');
+  assert.ok(await tagButton().evaluate(node=>node===document.activeElement),'Focus returns to the control');
+  await row(plain).getByRole('button',{name:/^Change tag:/}).click(); at = await beside(menu('Task tag'),row(plain),'above',420); assert.ok(at.x+at.width>=870,'At the right edge');
+  // The menu follows its row when the list changes.
+  const before = (await box(row(plain))).y; add('Started elsewhere','harbor',true);
+  await until(async()=>(await box(row(plain))).y!==before,'The list changes'); await beside(menu('Task tag'),row(plain),'above',420);
+  await shot('row-tags'); await page.keyboard.press('Escape');
+  // The same from the row's actions, which close first.
+  await selectTaskAction(page,plain,'Later or reminder…');
+  const reminder = menu(`Later or reminder for task ${plain}`); await beside(reminder,row(plain),'above',420); await shot('reminder'); await page.keyboard.press('Escape');
+  await launchDrop().click(); await beside(menu('Launch options'),launchDrop(),'above',470); await shot('launch');
+  // A dialog over a menu stays where it was.
+  await menu('Launch options').getByRole('button',{name:/^Launch thinking:/}).click(); await shot('launch-picker');
+  assert.equal(await page.locator('.overlay').count(),2); assert.equal(await page.locator('.overlay').last().evaluate(node=>node.classList.contains('beside')),false);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+
+  const find = page.getByRole('textbox',{name:'Find in tasks',exact:true}), count = page.locator('.find-count');
+  await page.keyboard.press('Control+f'); await find.fill('map old');
+  await until(async()=>/^1 of \d+$/.test(await count.innerText()),'Find counts the completed step');
+  assert.equal(await tagButton().isVisible(),true); await shot('find');
+  assert.equal(await page.locator('#checklist .task-row').count(),1);
+  await find.press('Enter');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),`Actions for task ${step}`);
+  await find.fill('a'); const rows = await page.locator('#checklist .task-row').count();
+  assert.equal(Number((await count.innerText()).split(' ')[0]),rows);
+  await resize(690,700); await tagButton().waitFor({state:'detached'}); assert.equal(await find.inputValue(),'a');
+  await find.press('Escape');
+  assert.match(await badge(waiting).innerText(),/^1\dm$/);
+  for (const [width,height] of [[560,380],[280,360],[280,120],[880,1000]]) {
+    await resize(width,height); await shot(`${width}x${height}`);
+    if (height>200) assert.ok(await row(waiting).locator('[data-row-element="done"]').isVisible(),`The main button stays at ${width}px`);
+    await tagButton().click(); await shot(`${width}x${height}-tags`);
+    if (height<=200) await centred(menu('New-task tag')); else await beside(menu('New-task tag'),tagButton(),'above',Math.min(420,width-14));
+    await page.keyboard.press('Escape');
+  }
+  await closeApp(app); app = undefined;
+
+  // Editor at top: menus open below their control.
+  const state = JSON.parse(await readFile(join(saved,'state.json'),'utf8'));
+  await writeFile(join(saved,'state.json'),JSON.stringify({...state,composerAtTop:true}));
+  await launch(); await resize(880,700);
+  await tagButton().click(); await beside(menu('New-task tag'),tagButton(),'below',420); await shot('top-tags'); await page.keyboard.press('Escape');
+  await row(plain).getByRole('button',{name:/^Change tag:/}).click(); await beside(menu('Task tag'),row(plain),'below',420); await shot('top-row'); await page.keyboard.press('Escape');
+  // Settings can hide the badge, for tasks in progress only.
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
+  const pane = page.locator('#settings-pane-actions'), shown = pane.getByRole('checkbox',{name:'Show Your turn in row',exact:true});
+  await shot('settings');
+  assert.equal(await pane.locator('.layout-preview .run-state').count(),1);
+  await pane.getByRole('tab',{name:'Not started',exact:true}).click(); assert.equal(await shown.count(),0);
+  await pane.getByRole('tab',{name:'In progress',exact:true}).click(); await shown.uncheck(); await settingsSaved(page,'Actions');
+  await page.keyboard.press('Escape'); await badge(waiting).waitFor({state:'detached'});
+  await closeApp(app); app = undefined;
+
+  // A collapsed window has no room beside its controls.
+  const last = JSON.parse(await readFile(join(saved,'state.json'),'utf8')); assert.equal(last.taskActions.in_progress.hideRunState,true);
+  await writeFile(join(saved,'state.json'),JSON.stringify({...last,collapsed:true}));
+  app = await _electron.launch(options); page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await tagButton().click(); await centred(menu('New-task tag')); await shot('collapsed');
+  passed = true;
+} finally {
+  if (!passed && app) await saveFailure(app, root).catch(()=>{});
+  if (app) await closeApp(app).catch(()=>{});
+  if (passed && !process.env.KEEP) await rm(root,{recursive:true,force:true}); else console.error('Artifacts: ' + root);
+}
+console.log('Turn badges, menus and Find passed.');

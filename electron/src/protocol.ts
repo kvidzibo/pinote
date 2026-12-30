@@ -242,13 +242,14 @@ export function normalizeArchiveLayout(value: ArchiveLayout = defaultArchiveLayo
   const placed = (id: string) => !isLayoutField(id) || below.includes(id), kinds = Object.fromEntries(Object.entries(styles ?? {}).filter(([id]) => placed(id)));
   return { title, below, hidden: [...new Set(hidden)].filter(placed), ...(Object.keys(kinds).length && { styles: kinds }) };
 }
-export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
+/** Your turn (`run-state`) keeps its place in every state, but only In progress shows it. */
+export const TASK_ROW_INDICATORS = ['run-state', 'agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-id' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 /** Shows a row icon only while its action is active, or only while it is not. */
 export type TaskRowCondition = 'active' | 'inactive';
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; hideBodyCount?: boolean; launchIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -304,7 +305,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     // Conditions of actions the Assigned tab cannot show stay as they were.
     const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
     const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
-    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }), ...(source.hideBodyCount && { hideBodyCount: true }),
+    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }), ...(source.hideBodyCount && { hideBodyCount: true }), ...(target.hideRunState && { hideRunState: true }),
       ...((LAUNCH_ICON_STATES.includes(from) && LAUNCH_ICON_STATES.includes(state) ? source : target).launchIcon && { launchIcon: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
@@ -343,7 +344,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
       if (keep.size >= MAX_LAYOUT_FIELDS) return false;
       keep.add(id); return true;
     });
-    // Older layouts rendered both indicators immediately after the title, before any fields.
+    // Older layouts lack an indicator added since: it joins right after the title, before any fields.
     let at = row.indexOf('task-text') + 1;
     row.splice(at, 0, ...TASK_ROW_INDICATORS.filter(id => !row.includes(id)));
     while (TASK_ROW_INDICATORS.some(id => id === row[at])) at++;
@@ -364,7 +365,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     const when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
     return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
-      ...(preferences.hideBodyCount && { hideBodyCount: true }), ...(preferences.launchIcon && { launchIcon: true }),
+      ...(preferences.hideBodyCount && { hideBodyCount: true }), ...(preferences.hideRunState && { hideRunState: true }), ...(preferences.launchIcon && { launchIcon: true }),
       ...(Object.keys(styles).length && { styles }) };
   };
   // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
