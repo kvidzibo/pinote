@@ -143,9 +143,12 @@ export async function popupList(ctx: ExtensionContext, items: { value: string; l
     signal.addEventListener('abort', cancel, { once: true });
     // Pi's TUI consumes mouse input before its input listeners and never tells an overlay about
     // clicks beside it. On release, so that the component below still sees the list open.
+    let partial = ''; // The terminal may deliver one event in two chunks.
     const outside = (chunk: unknown) => {
+      const input = partial + String(chunk);
+      partial = /\x1b(?:\[(?:<[\d;]*)?)?$/.exec(input)?.[0] ?? '';
       const box = handle?.getBounds();
-      if (box) for (const [, button, x, y] of String(chunk).matchAll(/\x1b\[<(\d+);(\d+);(\d+)m/g)) {
+      if (box) for (const [, button, x, y] of input.matchAll(/\x1b\[<(\d+);(\d+);(\d+)m/g)) {
         const column = Number(x) - 1 - box.col, line = Number(y) - 1 - box.row;
         if (!(Number(button) & 96) && (column < 0 || column >= box.width || line < 0 || line >= box.height)) return cancel();
       }

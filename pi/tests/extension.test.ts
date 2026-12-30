@@ -408,7 +408,7 @@ test('footer double-click approves completion once without changing menu approva
 
 test('a click on an ordinary task’s title offers to complete, fail or preview it', async (t) => {
   const { PinoteUI } = await import('../extension/ui.ts');
-  const release = (x: number, y: number) => process.stdin.emit('data', `\x1b[<0;${x + 1};${y + 1}m`);
+  const release = (x: number, y: number) => { for (const part of ['\x1b[<0;', `${x + 1};${y + 1}m`]) process.stdin.emit('data', part); };
   const click = (list: any, y: number) => list.handleMouse({ type: 'click', button: 'left', x: 5, y });
   for (const [name, completion, answer, expected] of [
     ['failed by click', 'close-pi', (list: any) => click(list, 2), 'fail'],
