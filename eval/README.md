@@ -2,8 +2,9 @@
 
 - [Agent eval](#agent-eval): do agents follow Pinote's guidance?
 - [Task summaries](#task-summaries): are summaries of agent work true and complete?
+- [Judge](#judge): does a model know when an agent is really finished?
 
-Neither runs in CI. Both use `shared.ts`.
+None of them runs in CI. All use `shared.ts`.
 
 # Agent eval
 
@@ -152,3 +153,52 @@ stops if it misses a bad check or makes more than 2 other mistakes.
 
 Read the listed failures before trusting a close result: facts are matched by
 text, and the judge can be wrong. `--out` keeps every session.
+
+# Judge
+
+Measures how well a model decides whether a task's agent is finished
+(`finished`), can go on alone (`send_back`) or needs the person (`needs_user`).
+It runs Pinote's real `judge()` on moments when agents of past tasks stopped.
+Run it when `backend/src/judge.ts` or the chosen model changes.
+
+```sh
+node eval/judge.ts fixtures                      # offline: check request, parser and scorer
+node eval/judge.ts live --out /tmp/judge-NAME    # judge, then score
+node eval/judge.ts score --out /tmp/judge-NAME   # offline: score again
+```
+
+Requirements, resuming, `--old`, `--new`, `--variants`, `--cases`, `--parallel`
+and `--cap` are as for [task summaries](#task-summaries).
+
+| Option | Default |
+|---|---|
+| `--models` | `openai-codex/gpt-6.1-terra:low` |
+| `--extension` | None. `PROVIDER=PATH` of the Pi extension that provides a model, such as `claude-bridge=...`. Repeat it for more |
+| `--local` | `eval/judge.local.json`, the cases |
+| `--reps`, `--cap` | 1, 3 (USD) |
+
+There are no committed cases: they hold real tasks, and Git ignores the file.
+The task, its fields and its conversation are sent to every chosen model.
+
+```json
+[{
+  "name": "12", "task": "Add CSV export", "fields": { "PRs": ["https://example.com/pull/1"] },
+  "work": { "pull_requests": [{ "url": "https://example.com/pull/1", "state": "open", "checks": "passed" }], "worktrees": [] },
+  "runs": [{ "file": "/path/to/session.jsonl", "started": 1798489183217, "finished": 1798489283217 }],
+  "next": "done", "expected": ["finished"]
+}]
+```
+
+`runs` lists the task's runs up to the moment to judge, in milliseconds. `next`
+says what really happened then and only groups the scores. `expected` has the
+right verdict first, then others that are also defensible. Decide it before you
+see any answer.
+
+| Column | Meaning |
+|---|---|
+| `exact` | The right verdict |
+| `defensible` | Any verdict listed in `expected` |
+| `finished`, `send_back`, `needs_user` | Exact answers among the cases with that right verdict |
+| `wrong finished` | Says `finished` when something else is right. Matters most: Pinote would close the task |
+| `indefensible finished` | The same, without cases where `finished` is defensible |
+| `unusable` | No answer within 60 seconds, or not the JSON the prompt asks for |
