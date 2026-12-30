@@ -189,7 +189,8 @@ The task, its fields and its conversation are sent to every chosen model.
 }]
 ```
 
-`runs` lists the task's runs up to the moment to judge, in milliseconds. `next`
+`runs` lists the task's runs up to the moment to judge, in milliseconds. `live`
+copies their session files into `--out` first. `next`
 says what really happened then and only groups the scores. `expected` has the
 right verdict first, then others that are also defensible. Decide it before you
 see any answer.

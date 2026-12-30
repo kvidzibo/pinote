@@ -1,5 +1,6 @@
 // See README.md, "Judge". "live" uses real model quota. "fixtures" and "score" are offline.
-import { existsSync, globSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { json } from 'node:stream/consumers';
@@ -40,7 +41,8 @@ async function run(root: string, version: string, bin: string, { model, thinking
   const sessions = join(root, 'session');
   const reply = await askChild<Reply>(import.meta.filename, version, bin, sessions, { model, thinking, extension: extensions[model.split('/')[0]], item }, env);
   const session = inspect(sessions), cause = session.messages.at(-1)?.errorMessage;
-  if (reply.verdict && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
+  // Pi lowers a level that the model lacks.
+  if (session.messages.length && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
   // Pinote hides why the model failed.
   if (reply.error && cause) reply.error += ' ' + redact(String(cause));
   const result: Run = { model, thinking, variant, case: item.name, rep, ...reply, cost: session.cost, costKnown: session.costKnown };
@@ -69,10 +71,10 @@ const spent = (out: string) => globSync('{runs,interrupted}/*/session', { cwd: o
 /** Mistakes in the cases themselves. */
 function mistakes(cases: Case[]) {
   return cases.flatMap(({ name, task, work, runs, next, expected }, i) => [
-    ...!/^[\w-]+$/.test(name) || cases.findIndex(item => item.name === name) !== i ? [name + ': invalid or repeated name'] : [],
+    ...typeof name !== 'string' || !/^[\w-]+$/.test(name) || cases.findIndex(item => item.name === name) !== i ? [name + ': invalid or repeated name'] : [],
     ...!task?.trim() || !next || !work?.pull_requests || !work.worktrees ? [name + ': no task, work or next'] : [],
     ...!expected?.length || !expected.every(answer => ANSWERS.includes(answer)) ? [name + ': invalid expected verdict'] : [],
-    ...!runs?.length || !runs.every(({ file, started, finished }) => started <= finished && existsSync(file)) ? [name + ': no runs, or an unknown file or time'] : [],
+    ...!runs?.length || !runs.every(({ file, started, finished }) => file && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
   ]);
 }
 async function live(out: string, options: LiveOptions, file: string, extensions: Record<string, string>) {
@@ -80,7 +82,14 @@ async function live(out: string, options: LiveOptions, file: string, extensions:
   if (found.length) throw new Error(found.join('\n'));
   const plan = prepare(out, options, cases, { extensions }), spending = budget(spent(out), plan.cap);
   for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
-  await runAll(out, plan, spending, async (root, version, setting, item, rep) => {
+  // Ask every setting about the same copy, even when resuming after a session was changed or deleted.
+  mkdirSync(join(out, 'local'), { recursive: true });
+  const selected = plan.selected.map(item => ({ ...item, runs: item.runs.map(run => {
+    const file = join(out, 'local', createHash('sha256').update(run.file).digest('hex') + '.jsonl');
+    if (!existsSync(file)) { copyFileSync(run.file, file + '.tmp'); renameSync(file + '.tmp', file); }
+    return { ...run, file };
+  }) }));
+  await runAll(out, { ...plan, selected }, spending, async (root, version, setting, item, rep) => {
     if (!existsSync(join(root, 'run.json'))) spending.add(await run(root, version, plan.bin, setting, extensions, item, rep));
   });
 }
@@ -104,13 +113,15 @@ async function fixtures() {
     check('cases', !mistakes([item]).length && mistakes([item, item, { ...item, name: 'a b', task: '', runs: [], expected: [] }]).length === 5);
     keepSessions(bin);
     const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
-    const say = (name: string, text: string) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
-      return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, item, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
-    const [good, unknown, prose] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.')]);
+    const say = (name: string, text: string, asked = item) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
+      return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
+    const [good, unknown, prose, crashed] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
+      say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] })]);
     const content = good.entries.find(({ message }) => message?.role === 'user')?.message.content, sent = JSON.parse(typeof content === 'string' ? content : content[0].text);
     check('request', isDeepStrictEqual(sent, { task: item.task, fields: item.fields, work: item.work, conversation: [turns[0], turns[1], turns[3], turns[4]].map(([role, text]) => ({ from: role === 'user' ? 'person' : 'agent', text })) }), sent);
     check('verdict', good.verdict === 'finished' && good.reason === 'Nothing is left.' && good.costKnown, good);
     check('unusable answers', [unknown, prose].every(({ verdict, error }) => !verdict && error?.includes('unusable')), [unknown.error, prose.error]);
+    check('a crash is not judged', !crashed.verdict && !crashed.entries.length && !!crashed.error?.includes('not replied'), crashed);
     const { settings, differences } = summarize([item], [good, { ...good, verdict: 'needs_user' }, { ...good, verdict: 'send_back' }, prose]), [total] = Object.values(settings);
     check('scores', isDeepStrictEqual([total.runs, total.exact, total.defensible, total.unusable, differences.length], [4, 1, 2, 1, 3]), { total, differences });
     const [missed] = Object.values(summarize([{ ...item, expected: ['needs_user', 'finished'] }, { ...item, name: 'other', expected: ['send_back'] }], [good, { ...good, case: 'other' }]).settings);

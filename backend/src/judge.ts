@@ -49,8 +49,9 @@ export function parseVerdict(answer: string): Verdict {
 /** Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
 export async function judge(model: string, { task, fields, work, runs }: { task: string; fields: Record<string, unknown>; work: Work; runs: Run[] },
   options: { thinking?: string; extension?: string } = {}): Promise<Verdict> {
-  const messages = await conversation(runs);
-  if (messages.at(-1)?.from !== 'agent') throw new NoteError('The agent has not replied yet.');
+  const messages = await conversation(runs), last = messages.at(-1);
+  // A crash leaves only progress, or a note in the agent's name.
+  if (last?.from !== 'agent' || last.interrupted) throw new NoteError('The agent has not replied yet.');
   let answer: string;
   try { answer = await askModel(model, PROMPT, jsonStringify({ task, fields, work, conversation: messages }), { timeout: 60_000, maxTokens: 500, ...options }); }
   catch (error) {

@@ -23,7 +23,7 @@ const INTERRUPTED = `
 Messages marked interrupted are from a run that was cut off by a crash: requests it did not finish, and its progress. Unless later messages finish that work, say that it was interrupted and how far it got.`;
 
 export type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
-export type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
+type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
 
 /** The newest messages of these runs that fit, oldest first. */
 export async function conversation(runs: Run[]): Promise<Message[]> {
