@@ -2149,8 +2149,24 @@ try {
     await writeFile(join(env.PI_CODING_AGENT_DIR,'settings.json'),JSON.stringify({prompts:[prompts]}));
     await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','audit.md'),'Audit the diff');
     for (const name of ['go','guide']) await writeFile(join(prompts,name+'.md'),'Private template text');
-    const menu = page.getByRole('listbox',{name:'Completions'}), options = menu.getByRole('option');
-    await page.keyboard.type('/'); await menu.waitFor();
+    // Run times follow the selected tag (including No tag), not the global order of saved prompts.
+    const { LocalStore } = await import('../../pi/extension/local-store.ts');
+    const database = call('handshake',{}).database;
+    for (const [task,command,hours,queued] of [[added.id,'go',6,false],[added.id,'go',3,false],[progress,'go',1,false],[added.id,'audit',2,true]]) {
+      LocalStore.recordCommand(database,{id:'prompt-'+hours,task,command,args:'',started:Date.now()-hours*3600e3,queued});
+    }
+    const menu = page.getByRole('listbox',{name:'Completions'}), options = menu.getByRole('option').locator('.cm-completionLabel');
+    call('create_tag',{name:'Prompts',folder:null});
+    await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
+    await page.getByRole('dialog',{name:'New-task tag',exact:true}).locator('[data-tag="Prompts"]').click();
+    await composer.press('Control+End'); await page.keyboard.type('/');
+    await menu.getByRole('option',{name:'/go No run recorded'}).waitFor();
+    // Another client can clear the tag while the same completion list is still open.
+    call('delete_tag',{name:'Prompts'});
+    await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).waitFor();
+    for (const name of ['/audit May have run ~2h ago','/go Last run 3h ago','/guide No run recorded']) {
+      await menu.getByRole('option',{name}).waitFor();
+    }
     assert.deepEqual(await options.allTextContents(),['/audit','/go','/guide']);
     await page.keyboard.type('g');
     assert.deepEqual(await options.allTextContents(),['/go','/guide']);
