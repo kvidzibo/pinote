@@ -223,13 +223,14 @@ export function claudeUsage({ request, button, resized, enabled, page, openTask 
   async function read(): Promise<void> {
     clearTimeout(timer);
     if (loading || !visible()) return;
-    loading = true;
+    loading = true; const { minutes } = content;
     try {
       const result = await request();
       // Old limits would pass for current ones, so a failed reading shows none.
       failed = !result.ok; usage = result.ok ? result.result : null;
     } catch { failed = true; usage = null; }
-    finally { loading = false; readAt = Date.now(); draw(); sync(); }
+    // Minutes changed meanwhile: read again at once.
+    finally { loading = false; readAt = minutes === content.minutes ? Date.now() : 0; draw(); sync(); }
   }
   /** Reads once a minute while the gauge or the page can be seen, or the 5h limit may have to appear. */
   function sync(): void {

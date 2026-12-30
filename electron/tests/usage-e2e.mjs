@@ -32,7 +32,13 @@ try {
   const says = text => page.waitForFunction(text => document.querySelector('#toolbar .usage-control').getAttribute('aria-label').includes(text), text);
   await page.locator('.task-row').nth(1).waitFor(); await says('no reading yet');
   // The list can appear before the first reading ends. Readings queue, so another one ends after it.
-  await page.evaluate(() => window.pinote.claudeUsage());
+  // The minutes reach the real backend, and its reading comes back.
+  const minutes = () => page.evaluate(async () => { const reading = await window.pinote.claudeUsage(); return reading.ok ? reading.result.recent.minutes : reading.error.message; });
+  const count = minutes => page.evaluate(minutes => window.pinote.saveWindowSettings({}, 'window', 'above', 'red', { show: ['pace', 'safe', 'forecast', 'agents', 'models'], models: 2, minutes }), minutes);
+  assert.equal(await minutes(), 30);
+  // Settings cannot be saved until the window is placed.
+  for (const end = Date.now() + 5000; ;) try { await count(60); break; } catch (error) { if (Date.now() > end || !String(error).includes('still placing')) throw error; await new Promise(done => setTimeout(done, 50)); }
+  assert.equal(await minutes(), 60); await count(30);
   await answer(reading(30, [[first, 60], [second, 30]]));
   // Opening the page reads again once the last reading is ten seconds old.
   await page.clock.install(); await page.clock.fastForward(11_000);

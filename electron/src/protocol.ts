@@ -574,11 +574,12 @@ export type LimitPart = typeof LIMIT_PARTS[number];
 export type LimitContent = { show: LimitPart[]; models: number; minutes: number };
 export const DEFAULT_LIMIT_CONTENT: LimitContent = { show: [...LIMIT_PARTS], models: 2, minutes: 30 };
 export const LIMIT_RANGES = { models: [1, 5], minutes: [5, 300] } as const;
+const within = (value: unknown, [min, max]: readonly [number, number]) => Number.isSafeInteger(value) && value as number >= min && value as number <= max;
+export const validLimitMinutes = (value: unknown) => within(value, LIMIT_RANGES.minutes);
 /** The content with its parts in order, or null when it is invalid. */
 export function limitContent(value: unknown): LimitContent | null {
   const { show, models, minutes } = (value ?? {}) as Partial<LimitContent>;
-  const within = (number: unknown, [min, max]: readonly [number, number]) => Number.isSafeInteger(number) && number as number >= min && number as number <= max;
-  if (!Array.isArray(show) || !show.every(part => LIMIT_PARTS.includes(part)) || !within(models, LIMIT_RANGES.models) || !within(minutes, LIMIT_RANGES.minutes)) return null;
+  if (!Array.isArray(show) || !show.every(part => LIMIT_PARTS.includes(part)) || !within(models, LIMIT_RANGES.models) || !validLimitMinutes(minutes)) return null;
   return { show: LIMIT_PARTS.filter(part => show.includes(part)), models: models!, minutes: minutes! };
 }
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; limitStrip: LimitStrip; limitContent: LimitContent; current: { x: number; y: number; width: number; height: number } };

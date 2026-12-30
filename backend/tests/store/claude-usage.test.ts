@@ -38,6 +38,8 @@ test('Claude usage joins the limits with the tokens of each session and reads on
   assert.deepEqual(usage.recent, { minutes: 30, models: [{ name: 'claude-opus-5-6', share: 100 }] });
   const recent = claudeUsage(paths, now, 9.5);
   assert.deepEqual([recent.recent.minutes, recent.agents[0].share], [9.5, 50], 'Only the last minutes count');
+  appendFileSync(file, piReply('p0', 2 * MINUTE, 0));
+  assert.deepEqual(claudeUsage(paths, now, 5).recent.models, [], 'A failed reply without tokens has no share');
 
   appendFileSync(log, reply('m3', MINUTE, 100).slice(0, -1));
   assert.equal(claudeUsage(paths, now).agents[0].share, 75, 'An unfinished line waits');

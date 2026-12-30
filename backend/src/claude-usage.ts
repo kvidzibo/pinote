@@ -215,7 +215,7 @@ export function claudeUsage(paths: Paths, now = Date.now(), minutes = RECENT): C
     }
     const recentTotal = Math.max(total(all, now - span), total(pi, now - span));
     const recentModels = new Map<string | null, number>();
-    for (const use of all) if (use.at >= now - span) add(recentModels, use.model, use.weight);
+    for (const use of all) if (use.weight && use.at >= now - span) add(recentModels, use.model, use.weight);
     const lately = { minutes, models: shares(recentModels, total(all, now - span)) };
     const agents = open.flatMap(({ session, task, working }): UsageAgent[] => {
       const use = last.get(session), note = task === null ? undefined : notes.get(task);
