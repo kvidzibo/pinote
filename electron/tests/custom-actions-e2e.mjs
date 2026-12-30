@@ -1070,6 +1070,19 @@ try {
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
   if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click({button:'right'});
+  // A failed add gives the action back with the text.
+  await app.evaluate(({ipcMain})=>{
+    const backend = ipcMain._invokeHandlers.get('backend');
+    ipcMain.removeHandler('backend');
+    ipcMain.handle('backend',(event,op,params)=>{
+      if (op!=='add') return backend(event,op,params);
+      ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend);
+      return {protocol:1,ok:false,error:{code:'busy',message:'Not now'}};
+    });
+  });
+  await max.click(); await draft.fill('Fails once'); await page.keyboard.press('Enter');
+  await until(async()=>await draft.textContent()==='Fails once' && await max.getAttribute('aria-pressed')==='true','The action returns with the text');
+  await max.click(); await draft.fill('');
   await max.click(); await holdAdd();
   await draft.fill('Added while closing'); await page.keyboard.press('Enter');
   await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');

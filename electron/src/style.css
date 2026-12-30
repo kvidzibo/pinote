@@ -181,6 +181,12 @@ button.running { position: relative; }
 button.running:disabled { opacity: 1; }
 button.running img { visibility: hidden; }
 button.running::after { content: ''; position: absolute; width: 12px; height: 12px; border: 2px solid #89b4fa; border-right-color: transparent; border-radius: 50%; animation: action-running .8s linear infinite; }
+/* Beside a label the spinner takes the icon's place in the row. */
+button.running:is(.labelled, .tag-choice) :is(img, .no-tag) { display: none; }
+button.running:is(.labelled, .tag-choice)::after { position: static; order: -1; flex-shrink: 0; width: 16px; height: 16px; border-color: currentcolor; border-right-color: transparent; }
+/* A task change being saved. */
+.task-row[aria-busy="true"] .task-title { opacity: .6; }
+.controls[aria-busy="true"] button:not(.running) { opacity: .4; cursor: default; }
 @keyframes action-running { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { button.running::after { animation: none; } }
 .action-drag:active { cursor: grabbing; }
@@ -289,8 +295,9 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #settings-pane-editor .next-action-card > select { padding: 7px; font-size: inherit; }
 .next-action-card ::placeholder { color: #a1a8b5; }
 @media (max-width: 600px) {
-  .toolbar-modes { grid-template-columns: minmax(0, 1fr); gap: 3px; }
-  .toolbar-modes > .toolbar-preview + .toolbar-mode-name { margin-top: 5px; }
+  /* The pinned previews stay low: their colour names the mode, as each preview's accessible name does. */
+  .toolbar-modes { gap: 4px; }
+  .toolbar-mode-name { font-size: 0; gap: 0; }
 }
 .toolbar-preview.layout-preview { flex-shrink: 0; container-type: inline-size; }
 .toolbar-settings-list select, .row-styles select { padding: 2px 6px; }
@@ -354,13 +361,19 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 @media (width < 400px) {
   #settings-pane-editor .action-setting { grid-template-columns: 22px minmax(0, 1fr) 44px; }
   #settings-pane-editor .action-setting > span:nth-child(3) { display: none; }
-  .toolbar-settings-list select { grid-area: 2 / 2; justify-self: start; margin: 0 0 4px 21px; }
+  /* Too narrow for Show beside the name: both choices go under it. */
+  #settings-pane-editor .toolbar-settings-list .action-setting, #settings-pane-editor .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); }
+  .toolbar-settings-list .action-setting > .action-name { grid-column: 2 / -1; }
+  .toolbar-settings-list .style-select { grid-area: 2 / 2; }
+  .toolbar-settings-list :is(.show-select, .required-element) { grid-area: 2 / 3; }
+  .toolbar-settings-list .action-setting > select { margin-bottom: 4px; }
+  .action-setting:has(+ .toolbar-settings-list) > :nth-child(4) { display: none; }
 }
 /* The preview stays in sight above the scrolled list where both have room. */
 @media (width >= 400px) and (height > 400px) {
   /* Mask rows passing the preview, including in the pane's top padding. */
-  .toolbar-preview.layout-preview { position: sticky; top: -5px; z-index: 1; box-shadow: 0 0 0 10px #232832; }
-  #settings-pane-editor { scroll-padding-top: 72px; }
+  .toolbar-modes { position: sticky; top: -5px; z-index: 1; background: #232832; box-shadow: 0 0 0 10px #232832; }
+  #settings-pane-editor { scroll-padding-top: 108px; }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-row.progress { background: #30333a; }
@@ -525,13 +538,6 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 /* The preview has less room than the window, particularly beside the settings sidebar. */
 @container (max-width: 380px) { .toolbar-preview .next-action > span, .toolbar-preview .template-control span, .toolbar-preview .composer-field span { display: none; } }
 @media (max-width: 380px) { #toolbar .next-action > span, .template-control span, .composer-field span { display: none; } }
-/* Too narrow for both choices beside the name: they go under it. */
-@media (max-width: 380px) {
-  #settings-pane-editor .toolbar-settings-list .action-setting, #settings-pane-editor .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); padding-block: 3px; }
-  #settings-pane-editor :is(.toolbar-settings-list .action-setting, .action-setting:has(+ .toolbar-settings-list)) > :nth-child(2) { grid-column: 2 / -1; }
-  .toolbar-settings-list .style-select, .action-setting:has(+ .toolbar-settings-list) > :nth-child(3) { grid-column: 2; }
-  .toolbar-settings-list :is(.show-select, .required-element), .action-setting:has(+ .toolbar-settings-list) > :nth-child(4) { grid-column: 3; }
-}
 /* The collapsed window has a fixed height: icons keep the pickers on one row. */
 body:has(#checklist[hidden]) :is(.composer-field, .next-action) span { display: none; }
 /* Its height follows the composer and a notice, so neither may depend on the window's height. */
