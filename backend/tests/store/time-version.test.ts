@@ -6,6 +6,24 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../../src/store.ts';
 import { parse_reminder_time, local_reminder_time } from '../../src/reminders.ts';
+import { timestamp } from '../../src/time.ts';
+
+test('revisions stay in order within a millisecond, after a clock change and from older forms',t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.UTC(2026,11,30,10,0,0,123)});
+ const now='2026-12-30T10:00:00.123000+00:00'; let revision=timestamp(); assert.equal(revision,now);
+ for(let i=0;i<1001;i++) { const next=timestamp(revision); assert(next>revision,revision); revision=next; }
+ assert.equal(revision,'2026-12-30T10:00:00.124001+00:00');
+ for(const [previous,next] of [
+  ['2026-12-30T10:00:00.122999+00:00',now],['2026-12-30T12:00:00+02:00',now],
+  ['2026-12-30T10:00:00.123Z','2026-12-30T10:00:00.123001+00:00'],
+  // Later than the clock, which has moved back.
+  ['2026-12-30T11:00:00.999999+00:00','2026-12-30T11:00:01.000000+00:00'],
+  ['2026-12-30 11:00:00.5Z','2026-12-30T11:00:00.500001+00:00'],
+  ['2026-12-30T13:00:00+02:00','2026-12-30T11:00:00.000001+00:00'],
+  // Not a time.
+  ['legacy-1',now],['2999-02-30T00:00:00.000000+00:00',now],
+ ]) assert.equal(timestamp(previous),next,previous);
+});
 
 test('Vancouver reminder parsing and display follow IANA rules, DST gaps, folds and historical offsets',t=>{
  const previousTZ=process.env.TZ, previousTZDIR=process.env.TZDIR;

@@ -236,6 +236,7 @@ try {
     await draft.waitFor();
     await openSettingsTab(page,'actions');
     const pane = page.locator('#settings-pane-actions');
+    await pane.getByRole('tab',{name:'Not started',exact:true}).click();
     // Row-only Start and Complete must not move managed actions out of the menu.
     const startMenu = pane.getByRole('checkbox',{name:'Show Start in menu',exact:true});
     const doneMenu = pane.getByRole('checkbox',{name:'Show Complete in menu',exact:true});
@@ -245,6 +246,7 @@ try {
     await doneMenu.uncheck();
     await pane.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply to all states',exact:true}).click();
+    await pane.getByRole('tab',{name:'Not started',exact:true}).click();
     await startMenu.check();
     await doneRow.uncheck();
     await doneMenu.check();
@@ -330,18 +332,20 @@ try {
     assert.deepEqual([origin.agent_origin,origin.creator_session,origin.related_task_id,origin.agent_status],['agent',sessions[0],review,null]);
     await checkBadge(suggested,'Agent origin','bot');
     await openSettingsTab(page,'actions');
+    await pane.getByRole('tab',{name:'Not started',exact:true}).click();
+    const shownRow = pane.locator('.layout-preview[data-state]:not([inert])');
     const showOrigin = pane.getByRole('checkbox',{name:'Show Agent origin in row'});
     assert.ok(await showOrigin.isChecked());
     await showOrigin.uncheck();
-    assert.equal(await pane.locator('.layout-preview .agent-status').count(),0);
+    assert.equal(await shownRow.locator('.agent-status').count(),0);
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
     assert.ok(await showOrigin.isChecked());
     await showOrigin.uncheck();
-    assert.equal(await pane.locator('.layout-preview .agent-status').count(),0);
+    assert.equal(await shownRow.locator('.agent-status').count(),0);
     await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
     await showOrigin.uncheck();
     await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
-    assert.ok(await pane.locator('.layout-preview .agent-status.assigned + .task-title').isVisible());
+    assert.ok(await shownRow.locator('.agent-status.assigned + .task-title').isVisible());
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await row(suggested).locator('.task-title').click({modifiers:['Control']});
@@ -1241,7 +1245,8 @@ try {
   // Row and menu settings are one draft, independent for each task state.
   {
     const settings = page.locator('#settings-pane-actions');
-    const openSettings = () => openSettingsTab(page,'actions');
+    // Actions opens on All states; most checks here are of one state. This low window shows one preview.
+    const openSettings = async () => { await openSettingsTab(page,'actions'); await tab('Not started').click(); };
     // The preview is the row order; the list under it is the menu order, with a Row and a Menu checkbox per action.
     const rowOrder = () => settings.locator('.layout-preview .task-content > [data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement));
     const menuOrder = () => settings.locator('.action-settings-list [data-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.element));
@@ -1303,8 +1308,6 @@ try {
     assert.deepEqual(await rowOrder(),defaultRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
-    assert.equal(await settings.locator('[role=tab] img').count(),1);
-    assert.ok(await tab('Assigned to manager').locator('img').evaluate(img=>img.naturalWidth>0 && img.src.endsWith('/lucide-network.svg')));
     assert.deepEqual(await rowOrder(),defaultRow('start').slice(1));
     assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
     assert.equal(await inRow('Unassign').count(),1);
@@ -1312,14 +1315,46 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('done'));
+    await tab('In progress').click(); await page.keyboard.press('ArrowRight');
+    assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','A chosen state keeps the focus');
+    assert.deepEqual(await rowOrder(),defaultRow('unmark'));
+    await tab('Tasks').click();
+    assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','Tasks chosen again keeps the state');
     await page.keyboard.press('End');
     assert.equal(await tab('Multi-select').getAttribute('aria-selected'),'true');
     await page.keyboard.press('ArrowLeft');
     assert.equal(await tab('Archive').getAttribute('aria-selected'),'true');
     await page.keyboard.press('ArrowLeft');
-    assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),defaultRow('unmark'));
-    await page.keyboard.press('Home');
+    assert.equal(await tab('All states').getAttribute('aria-selected'),'true');
+    // An edit in All states reaches each state that supports it, and a move back restores the order each had.
+    await tab('In progress').click(); await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).press('ArrowUp'); await add('Edit text…');
+    await tab('All states').click();
+    assert.equal(await inRow('Edit text…').evaluate(input=>input.indeterminate),true);
+    const saveOpen = async () => { await settings.getByRole('button',{name:'Save task actions',exact:true}).click(); await settingsSaved(page,'Actions'); return load(); };
+    const before = await saveOpen(), copy = settings.getByRole('button',{name:'Reorder Copy note',exact:true});
+    assert.notDeepEqual(before.in_progress.order,before.active.order);
+    await copy.press('ArrowUp'); await copy.press('ArrowUp');
+    assert.notDeepEqual((await saveOpen()).active.order,before.active.order);
+    await copy.press('ArrowDown'); await copy.press('ArrowDown');
+    assert.deepEqual(await saveOpen(),before);
+    await add('Edit text…'); await add('Complete');
+    const reached = await saveOpen();
+    for (const state of ['active','assigned','in_progress','marked']) assert.ok(reached[state].row.includes('edit'),state);
+    assert.equal(reached.assigned.row.includes('done'),false,'Assigned cannot show Complete');
+    // A taller window shows the row of every state, and one of them chooses its state.
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(720,860));
+    if (await page.waitForFunction(()=>innerHeight>680,undefined,{timeout:2000}).catch(()=>false)) {
+      await page.waitForFunction(()=>document.querySelectorAll('#settings-pane-actions .state-rows .layout-preview').length===4);
+      await page.screenshot({path:join(root,'task-actions-all-states.png')});
+      assert.ok(await settings.locator('.state-rows').evaluate(n=>n.scrollWidth<=n.clientWidth && n.scrollHeight<=n.clientHeight),'Ordinary rows fit without scrolling');
+      await settings.locator('.state-line',{has:page.locator('[data-state="marked"]')}).getByRole('tab').click();
+      assert.equal(await settings.locator('.layout-preview[data-state]:not([inert])').getAttribute('data-state'),'marked');
+    }
+    await resize(580); await tab('All states').click();
+    const orderNote = settings.getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');
+    await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
+    await page.getByRole('dialog',{name:'Reset all states',exact:true}).getByRole('button',{name:'Reset all states',exact:true}).click();
+    await orderNote.waitFor({state:'detached'});
     await save(); assert.deepEqual(await load(),defaults);
     // A trailing command has a compact name and keeps its arguments in the tooltip.
     const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});

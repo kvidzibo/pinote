@@ -6,7 +6,9 @@ import { resolveAbsolutePath } from '../../pi/notes-version.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const VERSION = '0.106.0';
+export const VERSION = '0.106.1';
+// Bridge input. Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
+export const MAX_REQUEST = 12 * 1024 * 1024;
 export type Paths = { data: string; state: string; database: string; log: string };
 export class InputEncodingError extends Error {}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
