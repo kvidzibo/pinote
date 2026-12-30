@@ -80,7 +80,11 @@ try {
   // Off until allowed: nothing is saved and nothing listens.
   await assert.rejects(stat(phoneFile));
   assert.ok(await opened.pane.locator('.phone-code').isHidden());
+  const hint = opened.pane.getByText('Turn on Allow connection first.', {exact:true});
+  assert.ok(await opened.pane.getByRole('checkbox',{name:'Allow live tasks'}).isDisabled());
+  assert.ok(await hint.isVisible());
   const { pane, toggle } = await switchOn(page, opened);
+  assert.ok(await hint.isHidden());
   assert.equal(await toggle.isChecked(), true);
   let pairing = await saved();
   assert.deepEqual(Object.keys(pairing).sort(), ['key','port']); assert.equal((await stat(phoneFile)).mode & 0o777, 0o600);
@@ -141,11 +145,17 @@ try {
   assert.deepEqual(open.result.notes.map(note => note.text.replace(/\n\n\[list.*/, '')), ['On the computer','Collect the parcel','Keep on this PC',mine.text]);
   await page.getByRole('button',{name:'Close Received from phone',exact:true}).click();
   assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'transfer'}), 404);
-  // A new pairing code retires the old key and port.
+  // Cancel keeps the old pairing usable. Only confirmation retires the key and port.
   const old = pairing;
-  await pane.getByRole('button',{name:'New pairing code',exact:true}).click();
-  // The saved port is final only once the change has been reported: a port in use is replaced first.
   const renew = pane.getByRole('button',{name:'New pairing code',exact:true});
+  const confirm = page.getByRole('dialog',{name:'Replace pairing code?'});
+  await renew.click();
+  await confirm.getByText(/disconnects all paired phones/).waitFor();
+  await confirm.getByRole('button',{name:'Cancel'}).click();
+  assert.deepEqual(await poll(old), {ok:true});
+  await renew.click();
+  await confirm.getByRole('button',{name:'Replace code',exact:true}).click();
+  // The saved port is final only once the change has been reported: a port in use is replaced first.
   for (let i=0;;i++) {
     pairing = await saved(); const status = await page.evaluate(() => window.pinote.phoneLink());
     if (pairing.key !== old.key && status.listening && status.port === pairing.port && await renew.isEnabled()) break;
@@ -214,12 +224,17 @@ if (operation !== 'kitty') {
   const shortcut = page.locator('#toolbar').getByRole('button',{name:'Allow phone connection',exact:true});
   const shows = on => page.waitForFunction(on => document.querySelector('#toolbar #phone-connection').getAttribute('aria-pressed') === String(on), on);
   await shows(true);
-  // Ten minutes without a request, here by a clock moved on as when a suspended computer wakes: the port closes and Settings shows it.
+  // The idle timeout can close the link while replacement is awaiting confirmation.
+  await again.pane.getByRole('button',{name:'New pairing code',exact:true}).click();
+  const replace = page.getByRole('dialog',{name:'Replace pairing code?'}).getByRole('button',{name:'Replace code',exact:true});
+  await replace.waitFor();
   await app.evaluate(() => { globalThis.__realNow = Date.now; Date.now = () => globalThis.__realNow() + 11 * 60 * 1000; });
   await again.toggle.and(page.locator(':not(:checked)')).waitFor();
   await assert.rejects(poll());
   await shows(false);
   await app.evaluate(() => { Date.now = globalThis.__realNow; });
+  await replace.click();
+  await page.getByText(/The old code may still work/).waitFor();
   // Sending with the link off starts it without a native dialog.
   await answer(app, 1);
   await page.keyboard.press('Escape');
