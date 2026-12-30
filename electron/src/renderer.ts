@@ -9,7 +9,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -959,6 +959,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
   ...launchPickers,
   addStart: { icon: addStartIcon, label: 'Enter adds and starts in Kitty', node: addStartControl },
+  launch: { icon: launchIcon, label: 'Launch options', node: launchDrop },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   usage: { icon: usageIcon, label: 'Usage', node: usage.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
@@ -1087,15 +1088,15 @@ const shownItems = (settings: ToolbarSettings, mode: EnterMode) => settings.orde
 function currentCorner(settings: ToolbarSettings, used = usedNextAction()): ToolbarId[] {
   return shownItems(settings, enterMode()).filter(id => settings.corner.includes(id) && (isNextAction(id) || launchPickers[id as LaunchItemId].set(used)));
 }
-/** The items the toolbar shows now. A collapsed checklist always offers its way back, and Assign stays while it is on. */
+/** The items the toolbar shows now. A collapsed checklist always offers its way back, Assign stays while it is on, and presets that do not fit stay reachable in Launch options. */
 function currentItems(settings: ToolbarSettings) {
   const shown = shownItems(settings, enterMode());
-  const limit = shortcutLimit();
+  const limit = shortcutLimit(), overflow = Math.max(0, shown.filter(id => isNextAction(id) && !settings.corner.includes(id)).length - limit);
   let shortcuts = 0;
-  const items = settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign') &&
+  const items = settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign' || overflow && id === 'launch') &&
     !(finding && ['tag', 'template', 'space', 'find'].includes(id)) && !(isNextAction(id) && ++shortcuts > limit));
   // Changing Enter mode can change only overflow, not the visible shortcuts.
-  return { items, overflow: Math.max(0, shortcuts - limit) };
+  return { items, overflow };
 }
 function usedNextAction(): NextAction | undefined {
   if (assignNext) return;
@@ -1129,26 +1130,16 @@ function cornerNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElemen
 /** The shown toolbar items of `settings` in order: the toolbar's own, or copies for a preview. */
 function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElement[] {
   const nodes: HTMLElement[] = [], copy = !!preview;
-  const { items, overflow } = preview
-    ? { items: shownItems(settings, preview).filter(id => !settings.corner.includes(id)), overflow: 0 }
-    : currentItems(settings);
+  const items = preview ? shownItems(settings, preview).filter(id => !settings.corner.includes(id)) : currentItems(settings).items;
   for (const id of items) {
     const node = isNextAction(id) ? nextActionButton(settings, id, preview)
       : copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window, and shows the Enter mode it is for.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
     if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.classList.remove('overridden'); node.removeAttribute('aria-disabled'); node.setAttribute('aria-pressed', String(preview === 'starts')); }
+    if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; node.ariaLabel = 'Launch options · Default and presets'; }
     node.classList.toggle('compact', settings.compact.includes(id));
     nodes.push(node);
-  }
-  const cat = nodes.findIndex(b => b.id === 'add-start');
-  // Even with the cat hidden, overflow presets must remain reachable.
-  if (cat >= 0 || overflow) {
-    let at = cat >= 0 ? cat + 1 : nodes.findIndex(node => node.classList.contains('next-action'));
-    while (nodes[at]?.classList.contains('next-action')) at++;
-    const drop = copy ? launchDrop.cloneNode(true) as HTMLElement : launchDrop;
-    if (copy) { drop.inert = true; drop.textContent = '▾'; drop.className = 'launch-drop'; drop.ariaLabel = 'Launch options · Default and presets'; }
-    nodes.splice(at, 0, drop);
   }
   return nodes;
 }
@@ -6426,9 +6417,7 @@ function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings;
     else if (original) next.next = next.next!.map(item => item.id === id ? action() : item);
     else {
       // New shortcuts join the cat. Existing layouts keep their user-chosen placement.
-      let at = next.order.indexOf('addStart') + 1;
-      while (at < next.order.length && isNextAction(next.order[at])) at++;
-      addNextAction(next, action(), true, 'always', { at, corner: false });
+      addNextAction(next, action(), true, 'always', { at: presetSlot(next.order), corner: false });
     }
     if (settings) {
       if (!remove) settings.picks.push(...picks.slice(inherited));

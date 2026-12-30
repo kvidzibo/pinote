@@ -467,6 +467,18 @@ try {
     await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
     await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   };
+  // The arrow hides without the cat, whose right-click still opens the same dialog.
+  const arrow = page.locator('#toolbar .launch-drop');
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  const arrowShow = page.getByLabel('When to show Launch options',{exact:true});
+  await arrowShow.selectOption('hidden'); await until(async()=>await arrow.count()===0,'The arrow is hidden');
+  await shot('launch-arrow-hidden');
+  assert.equal(await addStart.count(),1);
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  await addStart.click({button:'right'}); await launchDialog.waitFor(); await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  await arrowShow.selectOption('always'); await until(async()=>await arrow.count()===1,'The arrow is back');
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   await showAddStart(false);
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
   await draft.focus(); assert.deepEqual(await editorColours(),green,'The editor stays green with the button hidden');

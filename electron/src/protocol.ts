@@ -387,9 +387,9 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking'] as const;
 export type LaunchItemId = typeof LAUNCH_ITEMS[number];
 // The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
-export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
-/** Saved toolbars may still hold the removed Launch options button and field pickers. */
-export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 1 + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
+export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
+/** Saved toolbars may still hold the removed field pickers. */
+export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
@@ -403,12 +403,18 @@ export const isNextAction = (id: string): id is NextActionId => id.startsWith('n
 /** `corner` holds the items in the editor's corner, which come first in `order`. `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
 export type ToolbarSettings<Id = ToolbarId> = { order: Id[]; corner: Id[]; hidden: Id[]; compact: Id[]; starts?: Id[]; adds?: Id[]; next?: NextAction[] };
 export type ToolbarShow = 'always' | 'starts' | 'adds' | 'hidden';
-// Older layouts also place the removed Launch options button and field pickers, one by one or as `fields`.
-type SavedToolbar = Omit<ToolbarSettings<ToolbarId | LayoutFieldId | 'fields' | 'launch'>, 'corner'> & { corner?: ToolbarId[] };
+// Older layouts also place the removed field pickers, one by one or as `fields`.
+type SavedToolbar = Omit<ToolbarSettings<ToolbarId | LayoutFieldId | 'fields'>, 'corner'> & { corner?: ToolbarId[] };
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], corner: [...LAUNCH_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
 // The default before Launch options.
 const PREVIOUS_TOOLBAR: Omit<ToolbarSettings, 'corner'> = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
   hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
+/** Where a new toolbar preset goes: after the cat and the presets already there. */
+export function presetSlot(order: ToolbarId[]): number {
+  let at = order.indexOf('addStart') + 1;
+  while (at < order.length && isNextAction(order[at])) at++;
+  return at;
+}
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
   const next = (value.next ?? []).map(action => ({ ...action }));
   const current = (id: string): id is ToolbarId => (TOOLBAR_ITEMS as readonly string[]).includes(id) || next.some(action => action.id === id);
@@ -422,16 +428,20 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
     else order.push(id);
     if (hiddenBefore.includes(id)) hidden.add(id);
   }
-  // Launch options are now behind the Enter adds and starts button.
-  if (value.order.includes('launch') && !value.hidden.includes('launch')) hidden.delete('addStart');
   // Usage follows the manager.
   const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
   // A saved copy of the previous default is not a custom toolbar.
-  if (!value.order.includes('launch') && order.join() === previous.join() && !compact.length &&
+  if (order.join() === previous.join() && !compact.length &&
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
   // Added later: hidden until chosen in Settings.
   if (!withUsage.includes('rowItems')) { withUsage.push('rowItems'); hidden.add('rowItems'); }
   const starts = (value.starts ?? []).filter(current), adds = (value.adds ?? []).filter(current);
+  // The Launch options arrow used to stand after the cat and its presets, shown whenever the cat was.
+  if (!withUsage.includes('launch')) {
+    withUsage.splice(presetSlot(withUsage), 0, 'launch');
+    if (hidden.has('addStart')) hidden.add('launch');
+    for (const list of [starts, adds]) if (list.includes('addStart')) list.push('launch');
+  }
   // Before the corner had items of its own it showed every launch value; the ones also shown in the toolbar stay there.
   const placed = value.corner ?? LAUNCH_ITEMS.filter(id => !value.order.includes(id) || value.hidden.includes(id));
   if (!value.corner) for (const id of placed) hidden.delete(id);
