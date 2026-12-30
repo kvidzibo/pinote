@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
@@ -27,8 +28,8 @@ await mkdir(bin);
 await writeFile(join(bin,'pi'),`#!/bin/sh\ntouch '${asked}'\nexit 1\n`,{mode:0o700});
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true}); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:880,height:620}));
-// The Archive has its button in the toolbar, and summaries are on: opening a task may ask the model, listing it may not.
-const initial = initialState(); initial.toolbar.hidden = initial.toolbar.hidden.filter(id => id !== 'archive' && id !== 'commands');
+// The Archive, Command history and Row items have their buttons in the toolbar, and summaries are on: opening a task may ask the model, listing it may not.
+const initial = initialState(); initial.toolbar.hidden = initial.toolbar.hidden.filter(id => !['archive','commands','rowItems'].includes(id));
 await writeFile(stateFile,JSON.stringify({...initial,taskSummaries:true,summaryModel:'example/org/astra'}));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const until = async (check, text) => { for (let i=0;i<150;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -247,6 +248,24 @@ try {
   await rows.first().click(); await row(oldLog).locator('.preview').waitFor();
   assert.ok((await listed()).indexOf(oldLog) >= 100,'Past the first 100 rows');
   assert.ok(await row(oldLog).evaluate(node=>{ const box = node.getBoundingClientRect(); return box.top >= 0 && box.top < innerHeight; }),'The task is in sight');
+  await page.keyboard.press('Escape'); await archive().waitFor({state:'detached'}); await page.keyboard.press('Escape'); await page.locator('.aux-page').waitFor({state:'detached'});
+  // Row items switches parts of the task rows; hidden ones return to their places, in any order and after a restart.
+  const agentTask = JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','agent','create','--text=Check the row','--tag=app','--pi-session-id','a1234567-89ab-4cde-8fab-0123456789ab'],{env,encoding:'utf8'})).id;
+  const elements = () => page.locator(`.task-row[data-id="${agentTask}"] [data-row-element]`).evaluateAll(nodes=>nodes.map(node=>node.dataset.rowElement));
+  const same = (row, text) => until(async()=>JSON.stringify(await elements())===JSON.stringify(row),text);
+  const rowItems = () => page.getByRole('button',{name:/^Row items/}), item = id => page.locator(`#row-items [data-item="${id}"]`);
+  await page.locator(`.task-row[data-id="${agentTask}"]`).waitFor(); await rowItems().click();
+  if (!(await elements()).includes('task-id')) await item('task-id').click();
+  const full = await elements(); assert.ok(['task-id','task-tag','agent-status'].every(id=>full.includes(id)),full.join());
+  await item('task-id').click(); await item('origin').click();
+  await same(full.filter(id=>id!=='task-id'&&id!=='agent-status'),'Both items leave the row while the switches stay open');
+  assert.equal(await item('origin').getAttribute('aria-pressed'),'false'); await shot('row-items');
+  await page.keyboard.press('Escape'); await page.locator('#row-items').waitFor({state:'detached'});
+  await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).rowToggles?.last==='origin','The switches are saved');
+  await closeApp(app); ({ app, page } = await launch()); await page.locator(`.task-row[data-id="${agentTask}"]`).waitFor();
+  assert.equal(await rowItems().getAttribute('title'),'Row items · Right-click to show Agent origin');
+  await rowItems().click({button:'right'}); await same(full.filter(id=>id!=='task-id'),'Right-click repeats the last switch');
+  await rowItems().click(); await item('task-id').click(); await same(full,'The items are back in their places');
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});
