@@ -666,23 +666,26 @@ async function boot() {
   const chainCause = (error: string) => /^(?:Its tag has no folder|Its tag folder is unavailable|Start in Kitty (?:is not available|cannot find|on macOS needs TMPDIR)|Kitty remote control failed|Cannot start|The command has no program|A command argument cannot hold|The Kitty (?:tab name|start prompt) must be)/.exec(error)?.[0] ?? 'other';
   // Starts these tasks of a chain, one request each, and no others that became ready meanwhile. The backend marks each one started before it opens Kitty, so none can start twice.
   const startChain = async (ids: unknown): Promise<Result<ChainStart>> => {
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) {
+      return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid operation.' } };
+    }
     const started: number[] = [], failed: ChainStart['failed'] = [];
     let problem: string | undefined;
-    while (true) {
-      const response = await callBackend('chain_start', chainParams(ids as number[])) as Result<Operations['chain_start']['result']>;
+    for (const target of new Set<number>(ids)) {
+      const response = await callBackend('chain_start', chainParams([target])) as Result<Operations['chain_start']['result']>;
       if (!response.ok) {
         failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`);
         problem = response.error.message; break;
       }
       const { changed, id, error } = response.result;
-      if (!changed) break;
+      if (!changed) continue;
       if (error) {
         failures.log(`Chained task #${id} was not started. Cause: ${chainCause(error)}`);
         failed.push({ id: id!, error });
       } else started.push(id!);
       if (state.warning) break;
     }
-    log(`Start next for chained tasks ${(ids as number[]).join(', ')}: ${started.length} started, ${failed.length} not started`);
+    log(`Start next for ${ids.length} chained tasks: ${started.length} started, ${failed.length} not started`);
     return { protocol: 1, ok: true, result: { started, failed, ...(problem !== undefined && { problem }) }, ...(state.warning && { warning: state.warning }) };
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);

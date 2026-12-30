@@ -749,6 +749,13 @@ test('an Archive layout keeps the required items and takes new items and fields 
   ]) assert.ok(!accepts(invalid), JSON.stringify(invalid)?.slice(0, 200));
 });
 
+test('The checklist accepts a completed chain task with a long description', () => {
+  const completed = { id: 1, text: 'Title\n' + 'x'.repeat(20_000), tag: null, updated_at: 'revision', accepted: false, progress: true };
+  assert.ok(validEnvelope('snapshot', { protocol: 1, ok: true, result: {
+    notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, chainFinished: { 1: completed },
+  } }));
+});
+
 test('Archive snapshots check who worked on tasks and for how long', () => {
   const accepts = (extra: object) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, ...extra } });
   assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [] }));

@@ -270,7 +270,7 @@ const validChain = (value: unknown) => exact(value, ['id','steps']) && id(value.
     exact(task, ['id','title','state','status', ...(task.status === 'failed' ? ['error'] : [])]) && id(task.id) && str(task.title) &&
     ['active','in_progress','scheduled','done'].includes(String(task.state)) && ['waiting','ready','started','failed'].includes(String(task.status)) &&
     (task.status !== 'failed' || str(task.error))));
-const validFinished = (value: unknown) => exact(value, ['id','text','tag','updated_at','accepted','progress']) && id(value.id) && str(value.text) && nullable(value.tag) && str(value.updated_at) &&
+const validFinished = (value: unknown) => exact(value, ['id','text','tag','updated_at','accepted','progress']) && id(value.id) && taskText(value.text) && nullable(value.tag) && str(value.updated_at) &&
   typeof value.accepted === 'boolean' && typeof value.progress === 'boolean';
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;
