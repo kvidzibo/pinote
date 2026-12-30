@@ -14,7 +14,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, strays } from './action-order';
-import { sortTasks, type TaskSort } from './task-order';
+import { agentTime, sortArchive, sortTasks, type ArchiveSort, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
@@ -843,6 +843,9 @@ const collapseControl = button('collapse', 'Collapse checklist', toggleChecklist
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
 const resumeAllControl = button({ src: 'icons/lucide-unplug.svg' }, 'Resume closed Pi sessions in Kitty', () => resumeAll()); resumeAllControl.className = 'resume-all'; resumeAllControl.hidden = true;
+const rowItemsIcon = { src: 'icons/row-items-symbolic.svg' };
+const rowItemsControl = button(rowItemsIcon, 'Row items', () => rowItemsBar ? closeRowItems() : openRowItems()); rowItemsControl.setAttribute('aria-expanded', 'false');
+rowItemsControl.addEventListener('contextmenu', e => { e.preventDefault(); if (readonly || closing) return; const last = lastRowItem(); if (last) void toggleRowItem(last); else void openRowItems(); });
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
 const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
@@ -864,6 +867,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
   commands: { icon: historyIcon, label: 'Command history', node: button(historyIcon, 'Command history', () => commandHistory()) },
   find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
+  rowItems: { icon: rowItemsIcon, label: 'Row items', node: rowItemsControl },
 };
 // Find tasks: a search field takes the place of the new-task items, and the list shows the tasks holding its text.
 const findField = el('div', undefined, 'find-field'), findInput = el('input'), findCount = el('span', undefined, 'find-count');
@@ -909,6 +913,7 @@ function placeToolbar(fit = true): void {
   if (!resumeAllControl.hidden) nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
+  if (!nodes.includes(rowItemsControl)) closeRowItems(false);
   toolbar.replaceChildren(...nodes); manager.sync(); usage.sync();
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
   if (fit) fitWindow();
@@ -930,6 +935,7 @@ function renderToolbar(): void {
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
   resumeAllControl.title = `Resume ${closedCount} closed Pi sessions in Kitty`; resumeAllControl.setAttribute('aria-label', resumeAllControl.title);
+  drawRowItems();
   assignControl.disabled = readonly || !!adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
@@ -1027,6 +1033,9 @@ const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: stri
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
+  // Settings copies the saved rows, and can change the actions Row items lists.
+  if (rowItemsSaving) { void rowItemSave.catch(() => undefined).then(() => openSettings(tab, item, create)); return; }
+  closeRowItems(false);
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
   const sidebar = el('div', undefined, 'settings-tabs');
   sidebar.setAttribute('role', 'tablist'); sidebar.setAttribute('aria-label', 'Settings sections'); sidebar.setAttribute('aria-orientation', 'vertical');
@@ -1455,7 +1464,7 @@ function configurePi(modal: Pane): void {
     settingRow('Send a prompt', sendPrompt, 'Off: Pi starts with the task context alone.'), autoPromptRow,
     settingRow('Last-line command', commandOnStart, 'Only use with trusted tasks. Pi runs a command starting the last line, ignoring CLI-appended previews, and omits the command from the agent’s task text. Older pi-note releases may run commands from earlier lines or include those previews when matching.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
-    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Older pi-note releases use the default order.')),
+    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. A start command set on a task always goes first. Older pi-note releases use the default order.')),
   settingSection('Sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
@@ -2167,6 +2176,7 @@ function fitTaskRows(): void {
     }
   }
   taskActions?.syncOverflow();
+  if (rowItemsBar) drawRowItems();
 }
 window.addEventListener('resize', fitTaskRows);
 // Selection follows the displayed order (pinned tasks can be above the list,
@@ -2372,7 +2382,7 @@ function selectionMode(on: boolean, id?: number, linking = false): void {
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on; $('composer').hidden = on;
-  if (on) manager.close();
+  if (on) { manager.close(); closeRowItems(false); }
   manager.sync(); usage.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
@@ -2609,7 +2619,7 @@ const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':'); };
 /** Agent time on an ordinary task, without the time it waited for the user. */
 function workTime(run: TaskRun): { text: string; description: string } {
-  const time = duration(run.running.reduce((sum, started) => sum + Date.now() - started, run.worked));
+  const time = duration(agentTime(run));
   if (run.running.length || run.finished === null) return { text: time, description: 'Agent working: ' + time };
   const at = new Date(run.finished), today = at.toDateString() === new Date().toDateString();
   return { text: time + ' · finished ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString()),
@@ -4762,7 +4772,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   const header = modal.panel.querySelector('header')!;
   header.querySelector('h2')!.textContent = `Edit task #${task.id}`;
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), set: (options, changes) => {
+  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
     const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
     const pending = editDraft(options, targets);
@@ -5428,7 +5438,7 @@ function insertTemplate(template: Template): void {
 type LaunchKey = keyof LaunchSelection;
 /** One task's launch options, as a dialog reads and changes them. */
 type OwnLaunch = { values: () => TaskLaunch; set: (options: TaskLaunch, key: LaunchKey) => void };
-type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void };
+type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void; targets: () => LaunchTargets | undefined };
 function laterLaunchTasks(task: Task): Task[] {
   const chain = chainOf(task.id);
   if (!active || !chain) return [];
@@ -5456,9 +5466,9 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   };
   put(task, options);
   if (targets) for (const note of laterLaunchTasks(task)) {
-    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at);
-    if (!keys.length) continue;
     const next = { ...taskLaunch(note) };
+    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at && !(targets[key].fill && next[key] !== undefined));
+    if (!keys.length) continue;
     for (const key of keys) {
       const value = targets[key]?.value;
       if (value === undefined) delete next[key];
@@ -5669,17 +5679,28 @@ function launchMenu(task?: Task, edit?: LaunchEdit): void {
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
   if (later.length) {
     const label = el('label', undefined, 'setting-toggle');
-    label.append(apply, el('span', `Also apply changes to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
+    label.append(apply, el('span', `Also apply to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
     menu.panel.append(label);
   }
+  const target = (options: TaskLaunch, key: LaunchKey, tasks: Task[], fill = false) => ({ [key]: { tasks: Object.fromEntries(tasks.map(note => [note.id, note.created_at])), value: options[key], ...(fill && { fill: true }) } });
+  const save = (options: TaskLaunch, changes?: LaunchTargets) => { if (edit) edit.set(options, changes); else if (task) setTaskLaunch(task, options, changes); };
   const own: OwnLaunch | undefined = task && {
     values: edit?.values ?? (() => taskLaunch(task)),
-    set: (options, key) => {
-      const changes = apply.checked ? { [key]: { tasks: Object.fromEntries(later.map(note => [note.id, note.created_at])), value: options[key] } } : undefined;
-      if (edit) edit.set(options, changes);
-      else setTaskLaunch(task, options, changes);
-    },
+    set: (options, key) => save(options, apply.checked ? target(options, key, later) : undefined),
   };
+  // Turning it on brings what the task already has to later tasks that have no choice of their own.
+  apply.addEventListener('change', () => {
+    if (!apply.checked) return;
+    const options = own!.values(), changes: LaunchTargets = {};
+    for (const key of Object.keys(options) as LaunchKey[]) {
+      // An unsaved pick for later tasks counts as their choice; an unsaved Use global leaves them all without one.
+      const queued = edit?.targets()?.[key], picked = queued && !queued.fill;
+      if (picked && queued.value !== undefined) continue;
+      const tasks = picked ? later : later.filter(note => taskLaunch(note)[key] === undefined);
+      if (tasks.length) Object.assign(changes, target(options, key, tasks, !picked));
+    }
+    if (Object.keys(changes).length) save(options, changes);
+  });
   const rows = Object.values(launchPickers).map(picker => picker.row(own));
   menu.panel.append(...rows.map(row => row.line), el('p', own ? 'Used by every Start in Kitty of this task. Unset options use the global ones.' : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
@@ -6420,6 +6441,7 @@ function configureWatchers(modal: Pane): void {
 }
 /** Every field can be shown in the Archive: "Show in task list" is about the checklist. */
 const archiveFields = () => new Map(fieldDefinitions.map(field => [layoutFieldId(field.name), field]));
+const archiveSort = () => state.archiveSort ?? 'archived';
 const archiveLayout = (layout = state.archiveLayout) => normalizeArchiveLayout(layout, [...archiveFields().keys()]);
 /** Each report is read once: a search goes through all of them with every key. */
 const readReports = new Map<string, ReturnType<typeof reportLines>>();
@@ -6476,12 +6498,14 @@ function archiveMatch(task: Task, query: string): { from: string; text: string; 
   if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query), report: true };
   for (const [name, value] of Object.entries(task.agent_notes)) for (const part of fieldSearchTexts(name, value)) { const text = line(part); if (text) return { from: name, text }; }
 }
-const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
+const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? agentTime(run) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
 const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
+/** The row item showing what the Archive is sorted by, so the order can be read from the rows. */
+const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
-type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
   const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
@@ -6499,7 +6523,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = task.text; return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
-    if (id === 'archived-at') { const time = el('span', at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) ?? '', 'archive-time'); time.title = status; return time; }
+    if (id === 'archived-at') { const time = el('span', (data.dated ? at?.toLocaleDateString() : at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) ?? '', 'archive-time'); time.title = status; return time; }
     if (id === 'details') return button(data.expanded ? 'hide_details' : 'show_details', data.expanded ? 'Hide details' : 'Show details', () => data.toggle?.());
     if (id === 'duplicate') return button('duplicate', 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled);
     if (id === 'summary') {
@@ -6723,14 +6747,19 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
   if (view === 'archive') {
     const bar = el('div', undefined, 'aux-tools'), range = segmented('Archived within', 'archive-range', [['0', 'All'], ['1', '1d'], ['7', '7d']]);
+    const sorting = el('select'); sorting.title = 'Sort archive by'; sorting.setAttribute('aria-label', sorting.title);
+    sorting.append(new Option('Archived', 'archived'), new Option('Created', 'created'), new Option('Title', 'title'), new Option('Tag', 'tag'), new Option('Agent time', 'time'), new Option('Agent cost', 'cost'));
+    sorting.value = archiveSort();
     search.type = 'search'; search.placeholder = 'Find in archive…'; search.setAttribute('aria-label', 'Find in archive');
-    // Another search or range starts at the top of its own list.
+    // Another search, range or order starts at the top of its own list.
     const find = () => { clearTimeout(typing); typed = search.value.trim(); days = Number(range.chosen()); limit = page; list.scrollTop = 0; draw(); };
     search.addEventListener('input', () => { clearTimeout(typing); typing = window.setTimeout(find, 150); });
     range.inputs[0].checked = true; range.box.addEventListener('change', find);
+    // The default is not written. A choice that cannot be saved still applies until Pinote closes.
+    sorting.addEventListener('change', () => { state.archiveSort = sorting.value === 'archived' ? undefined : sorting.value as ArchiveSort; find(); void persist().catch(() => undefined); });
     older.setAttribute('role', 'status'); older.hidden = true;
     older.append(el('span'), textButton('Search all', () => { range.inputs[0].checked = true; find(); search.focus(); }));
-    bar.append(search, range.box); modal.panel.append(bar, older); search.focus();
+    bar.append(search, sorting, range.box); modal.panel.append(bar, older); search.focus();
     header.append(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
     fitWindow();
     const close = modal.close; modal.close = () => { clearTimeout(typing); readReports.clear(); close(); };
@@ -6749,12 +6778,13 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
       if (view === 'archive') { const status = el('p', failed ? 'The archive could not be read. Trying again…' : 'Loading archive…', 'empty'); status.setAttribute('role', 'status'); list.append(status); }
       return;
     }
-    const query = folded(typed.replace(/\s+/g, ' ')), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout();
+    const query = folded(typed.replace(/\s+/g, ' ')), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout(), sort = archiveSort();
+    layout.hidden = layout.hidden.filter(id => id !== ARCHIVE_SORT_ITEMS[sort]);
     if (searchedFields !== fieldRevision) { searchedFields = fieldRevision; searchTexts = new WeakMap(); }
     const searchText = (task: Task) => { let text = searchTexts.get(task); if (text === undefined) searchTexts.set(task, text = archiveSearchText(task)); return text; };
     const found = !query ? source : source.filter(t => searchText(t).includes(query) || !layout.hidden.includes('task-id') && ('#' + t.id).includes(query));
     const inRange = !days ? found : found.filter(t => t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000);
-    const notes = inRange.slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
+    const notes = (view === 'archive' ? sortArchive(inRange, sort, snapshot!, compactTitle) : inRange).slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
     older.hidden = !hidden;
     if (hidden) { const text = hidden === 1 ? '1 older task matches.' : `${hidden} older tasks match.`; if (older.firstElementChild!.textContent !== text) older.firstElementChild!.textContent = text; }
     const markdown = active?.config.markdownPreview !== false;
@@ -6764,7 +6794,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -6782,11 +6812,11 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     const top = list.scrollTop; list.replaceChildren(); let lastDay = '';
     for (const task of notes) {
       const toggle = () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); };
-      if (view === 'archive') {
-        const day = task.archived_at ? archiveDay(new Date(task.archived_at)) : 'Unknown date';
+      if (view === 'archive' && (sort === 'archived' || sort === 'created')) {
+        const at = sort === 'created' ? task.created_at : task.archived_at, day = at ? archiveDay(new Date(at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -6844,7 +6874,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
       else if (layers.includes(modal)) {
         snapshot = result;
         // The task to show may be past the first rows.
-        if (show !== undefined) limit = Math.max(page, result.notes.findIndex(t => t.id === show) + 1);
+        if (show !== undefined) limit = Math.max(page, sortArchive(result.notes, archiveSort(), result, compactTitle).findIndex(t => t.id === show) + 1);
         draw();
         if (show !== undefined) { list.querySelector(`[data-task="${show}"]`)?.scrollIntoView(); show = undefined; }
       }
@@ -6962,11 +6992,137 @@ document.addEventListener('keydown', e => {
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (optionsTip.checkVisibility({ visibilityProperty: true })) { draftOptions.classList.add('dismissed'); return; }
   if (taskActions) { closeTaskActions(); return; }
+  if (rowItemsBar) { closeRowItems(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (finding) { closeFind(); return; }
   if (dismissNotice()) return;
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
 });
+// Row items: one switch for each optional row item, applied to every task state. Settings → Actions keeps the finer choices.
+type RowItem = 'task-id' | 'origin' | 'slash' | 'actions' | TaskActionId;
+let rowItemsBar: HTMLElement | undefined, rowItemsNamed: RowItem | undefined;
+const rowItemIds = (): RowItem[] => ['task-id', 'origin', 'slash', 'actions', ...actionSettings().active.order, 'unmark'];
+function lastRowItem(): RowItem | undefined { const last = state.rowToggles?.last as RowItem | undefined; return last && rowItemIds().includes(last) ? last : undefined; }
+function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
+  if (id === 'task-id') return { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' };
+  if (id === 'origin') return { icon: bot, label: 'Agent origin' };
+  if (id === 'slash') return { icon: launchPickers.startCommand.icon, label: 'Slash command' };
+  if (id === 'actions') return { icon: 'more', label: 'Actions button' };
+  const { icon, label } = actionChoice(id, 'active'); return { icon, label: customAction(id) ? label : label.replace(/…$/, '') };
+}
+const rowItemStates = (id: RowItem) => TASK_ACTION_STATES.filter(shown => id === 'unmark' ? shown === 'marked' : id === 'focus' && shown === 'active' ? false
+  : shown !== 'assigned' || id !== 'origin' && (id === 'slash' || !unavailableInAssignedLayout(id, state.customActions)));
+function rowItemShown(id: RowItem, settings = actionSettings()): TaskActionState[] {
+  return rowItemStates(id).filter(shown => id === 'origin' ? !settings[shown].hideAgentOrigin : id === 'slash' ? !settings[shown].hideSlashCommand : settings[shown].row.includes(id));
+}
+function rowItemStatus(id: RowItem): string {
+  const settings = actionSettings(), on = rowItemShown(id, settings), all = rowItemStates(id);
+  if (!on.length) return 'hidden';
+  const whens = new Set(id === 'task-id' || id === 'origin' || id === 'slash' || id === 'actions' || !activeMeaning(id) ? [] : on.map(shown => settings[shown].when?.[id])), when = whens.size === 1 ? [...whens][0] : undefined;
+  const off = all.filter(shown => !on.includes(shown)), names = (states: TaskActionState[]) => states.map(shown => actionStateNames[shown]).join(', ');
+  const selector = id === 'origin' ? '.agent-status.origin' : id === 'slash' ? '.command-chip' : `[data-row-element="${id}"]`;
+  const nodes = Array.from(checklist.querySelectorAll<HTMLElement>(`.task-row ${selector}`));
+  const missing = !nodes.length ? ' · no listed task has it' : nodes.every(node => node.hidden) ? ' · no room at this width' : '';
+  const limits = (!off.length ? '' : off.length < on.length ? ` except ${names(off)}` : ` on ${names(on)}`) + (when ? ` if ${when === 'active' ? '' : 'not '}active` : '');
+  return 'shown' + missing + (missing && limits && ' ·') + limits; // The reason nothing appeared comes first, so clipping never hides it.
+}
+/** Puts an item back after the nearest item that preceded it and is still in the row. */
+function restoreInRow(row: TaskRowElementId[], id: TaskRowElementId, before: TaskRowElementId[]): void {
+  let at = before.indexOf(id) - 1; while (at >= 0 && !row.includes(before[at])) at--;
+  row.splice(at < 0 ? 0 : row.indexOf(before[at]) + 1, 0, id);
+}
+// Switches apply before their saves settle, so a failed one returns to the last saved rows.
+let rowItemSave = Promise.resolve(), rowItemsSaving = 0, savedRowItems: Pick<UIState, 'taskActions' | 'rowToggles'> = {};
+/** Hiding keeps where the item was in each state, and showing it again puts it back there. */
+async function toggleRowItem(id: RowItem): Promise<void> {
+  if (readonly || closing) return;
+  const settings = structuredClone(actionSettings()), on = rowItemShown(id, settings), memory = structuredClone(state.rowToggles ?? { was: {} });
+  for (const item of Object.keys(memory.was)) if (!(rowItemIds() as string[]).includes(item)) delete memory.was[item];
+  if (on.length) {
+    // Items hidden earlier belong in the remembered order too, or showing several again would swap them.
+    memory.was[id] = Object.fromEntries(on.map(shown => {
+      const row = [...settings[shown].row];
+      for (const [item, was] of Object.entries(memory.was) as [TaskRowElementId, typeof memory.was[string]][]) if (was[shown]?.includes(item) && !row.includes(item)) restoreInRow(row, item, was[shown]);
+      return [shown, row];
+    }));
+    for (const shown of on) if (id === 'origin') settings[shown].hideAgentOrigin = true; else if (id === 'slash') settings[shown].hideSlashCommand = true;
+      else settings[shown].row = settings[shown].row.filter(item => item !== id);
+  } else {
+    const was = memory.was[id], known = rowItemStates(id).filter(shown => was?.[shown]), states = known.length ? known : rowItemStates(id);
+    for (const shown of states) if (id === 'origin') delete settings[shown].hideAgentOrigin; else if (id === 'slash') delete settings[shown].hideSlashCommand;
+      else {
+        const row = settings[shown].row, before = was?.[shown];
+        if (before) restoreInRow(row, id, before);
+        else if (id === 'task-id') row.splice(row.indexOf('task-tag'), 0, id);
+        else row.splice(id !== 'actions' && row.at(-1) === 'actions' ? -1 : row.length, 0, id);
+      }
+    delete memory.was[id];
+  }
+  if (!rowItemsSaving++) savedRowItems = { taskActions: state.taskActions, rowToggles: state.rowToggles };
+  const next = { taskActions: settings, rowToggles: { ...memory, last: id } };
+  Object.assign(state, next);
+  closeTaskActions(false); renderTasks(); renderToolbar();
+  try { rowItemSave = persist(); await rowItemSave; savedRowItems = next; } catch (error) {
+    // A later switch holds this one too, and its own save decides both.
+    if (state.taskActions === settings) {
+      Object.assign(state, savedRowItems); renderTasks(); renderToolbar(); report(`Row items were not saved: ${ipcMessage(error)}`);
+      // A write queued meanwhile holds the failed switch: the restored rows follow it.
+      void persist().catch(() => undefined);
+    }
+  } finally { rowItemsSaving--; }
+}
+async function openRowItems(): Promise<void> {
+  if (rowItemsBar || closing) return;
+  if (collapsed) await toggleChecklist();
+  const bar = el('div'), name = el('div', undefined, 'row-items-name'), text = el('span'), items = el('div', undefined, 'row-items');
+  bar.id = 'row-items'; rowItemsBar = bar;
+  text.setAttribute('aria-hidden', 'true');
+  name.append(text, button('settings', 'Order and task states…', () => openSettings('actions')));
+  items.setAttribute('role', 'toolbar'); items.setAttribute('aria-label', 'Row items');
+  let group = '';
+  for (const id of rowItemIds()) {
+    const { icon, label } = rowItemLook(id), b = button(icon, label, () => { show(b); return toggleRowItem(id); }); b.title = ''; b.dataset.item = id;
+    const next = ['task-id', 'origin', 'slash'].includes(id) ? 'info' : 'action'; b.classList.toggle('group-start', !!group && next !== group); group = next;
+    items.append(b);
+  }
+  const buttons = Array.from(items.querySelectorAll('button')), focus = (b: HTMLButtonElement) => { for (const other of buttons) other.tabIndex = other === b ? 0 : -1; };
+  const show = (target: EventTarget | null) => { const b = target instanceof Element ? target.closest<HTMLElement>('[data-item]') : null; rowItemsNamed = b?.dataset.item as RowItem | undefined; drawRowItems(); };
+  const besideRow = (index: number, step: 1 | -1) => {
+    const from = buttons[index].offsetTop, top = buttons.map(b => b.offsetTop).filter(at => (at - from) * step > 0).sort((a, b) => (a - b) * step)[0];
+    const distance = (b: HTMLElement) => Math.abs(b.offsetLeft - buttons[index].offsetLeft);
+    return top === undefined ? index : buttons.indexOf(buttons.filter(b => b.offsetTop === top).reduce((a, b) => distance(b) < distance(a) ? b : a));
+  };
+  items.addEventListener('focusin', e => { focus(e.target as HTMLButtonElement); show(e.target); });
+  items.addEventListener('pointerover', e => { if ((e.target as Element).closest('[data-item]')) show(e.target); });
+  items.addEventListener('pointerleave', () => show(document.activeElement));
+  items.addEventListener('keydown', e => {
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : e.key === 'ArrowRight' ? (index + 1) % buttons.length : e.key === 'ArrowLeft' ? (index + buttons.length - 1) % buttons.length : e.key === 'ArrowDown' || e.key === 'ArrowUp' ? besideRow(index, e.key === 'ArrowDown' ? 1 : -1) : undefined;
+    if (next !== undefined) { e.preventDefault(); buttons[next].focus(); }
+  });
+  bar.append(name, items); toolbar.before(bar); rowItemsControl.setAttribute('aria-expanded', 'true');
+  const last = lastRowItem(), first = buttons.find(b => b.dataset.item === last) ?? buttons[0];
+  focus(first); first.focus(); drawRowItems(); fitWindow();
+}
+function closeRowItems(restoreFocus = true): void {
+  if (!rowItemsBar) return;
+  rowItemsBar.remove(); rowItemsBar = rowItemsNamed = undefined; rowItemsControl.setAttribute('aria-expanded', 'false');
+  fitWindow(); if (restoreFocus) rowItemsControl.focus({ preventScroll: true });
+}
+function drawRowItems(): void {
+  const last = lastRowItem();
+  rowItemsControl.disabled = readonly;
+  rowItemsControl.title = 'Row items' + (last ? ` · Right-click to ${rowItemShown(last).length ? 'hide' : 'show'} ${rowItemLook(last).label}` : '');
+  rowItemsControl.setAttribute('aria-label', rowItemsControl.title);
+  if (!rowItemsBar) return;
+  for (const b of rowItemsBar.querySelectorAll<HTMLButtonElement>('[data-item]')) {
+    const id = b.dataset.item as RowItem; b.disabled = readonly;
+    b.setAttribute('aria-pressed', String(rowItemShown(id).length > 0));
+    b.setAttribute('aria-description', rowItemStatus(id));
+  }
+  const text = rowItemsBar.querySelector<HTMLElement>('.row-items-name span')!;
+  text.textContent = text.title = rowItemsNamed ? `${rowItemLook(rowItemsNamed).label}: ${rowItemStatus(rowItemsNamed)}` : '';
+}
 function dismissOutsideActions(event: Event): void {
   if (taskActions && !rowNodes.get(taskActions.task.id)?.contains(event.target as Node)) closeTaskActions(false);
 }

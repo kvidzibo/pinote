@@ -238,7 +238,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
 export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean,
-  { live, startCommand, resume }: { live?: string; startCommand?: StartCommand; resume?: string } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
+  { live, startCommand, ownStartCommand, resume }: { live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -246,7 +246,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   const launch = live ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, live })
     : cli?.dispatch ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id: cli.launch_id, dispatch: true })
     // Keep an explicit start choice separate from the draft, whose placeholders are expanded below.
-    : handoff && startCommand ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, startCommand })
+    : handoff && startCommand ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, startCommand, ownStartCommand })
     // Only this session may select the task, without a new turn. Older Pi extensions ignore the draft but reject a prompt.
     : handoff && resume ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, resume, draft: prompt || undefined })
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';

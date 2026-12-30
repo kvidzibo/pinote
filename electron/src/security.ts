@@ -1,6 +1,6 @@
 import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
-import { TASK_SORTS, type TaskSort } from './task-order.ts';
+import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
@@ -46,7 +46,7 @@ const launchOptions = {
   launchThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
 const ownLaunch: Record<string, (v: unknown) => boolean> = { ...launchOptions, id, created: v => str(v, 128),
-  startCommand: v => v === undefined || validStartCommand(v),
+  startCommand: v => v === undefined || validStartCommand(v), ownStartCommand: v => v === undefined || v === true,
   piLaunch: v => v === undefined || v === true };
 const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Object.hasOwn(v, 'created') &&
   Object.entries(v).every(([key, option]) => Object.hasOwn(ownLaunch, key) && ownLaunch[key](option));
@@ -73,7 +73,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
-    startCommand: v => v === undefined || validStartCommand(v), resume: v => v === undefined || str(v),
+    startCommand: v => v === undefined || validStartCommand(v), ownStartCommand: ownLaunch.ownStartCommand, resume: v => v === undefined || str(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
   save_chain: { steps: v => Array.isArray(v) && v.length > 1 && v.every(step => Array.isArray(step) && step.length > 0 && step.every(id)) &&
@@ -184,12 +184,17 @@ const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> =
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
 const validLaunchTargets = (value: unknown) => record(value) && Object.entries(value).every(([key, change]) =>
-  launchKeys.includes(key) && record(change) && Object.keys(change).every(k => k === 'tasks' || k === 'value') &&
+  launchKeys.includes(key) && record(change) && Object.keys(change).every(k => k === 'tasks' || k === 'value' || k === 'fill' && change.fill === true) &&
   (!Object.hasOwn(change, 'value') || validTaskLaunch({ [key]: change.value })) &&
   record(change.tasks) && Object.keys(change.tasks).length <= TASK_LAUNCH_LIMIT &&
   Object.entries(change.tasks).every(([task, created]) => /^[1-9]\d*$/.test(task) && id(Number(task)) && str(created, 128)));
+// Remembered rows only order the items put back, so they may name custom actions deleted since.
+const validRowToggles = (value: unknown) => record(value) && Object.keys(value).every(key => key === 'last' || key === 'was') &&
+  (!Object.hasOwn(value, 'last') || str(value.last, 128)) && record(value.was) && Object.keys(value.was).length <= 1000 &&
+  Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
+    (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','alertSession','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','alertSession','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -200,6 +205,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'composerStartAsMarkdown') && typeof value.composerStartAsMarkdown !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerAtTop') && typeof value.composerAtTop !== 'boolean') return false;
   if (Object.hasOwn(value, 'taskSort') && !TASK_SORTS.includes(value.taskSort as TaskSort)) return false;
+  if (Object.hasOwn(value, 'archiveSort') && !ARCHIVE_SORTS.includes(value.archiveSort as ArchiveSort)) return false;
   if (Object.hasOwn(value, 'groupByTag') && typeof value.groupByTag !== 'boolean') return false;
   if (Object.hasOwn(value, 'slashOnLastLine') && typeof value.slashOnLastLine !== 'boolean') return false;
   if (Object.hasOwn(value, 'autosave') && typeof value.autosave !== 'boolean') return false;
@@ -246,6 +252,7 @@ export function validState(value: unknown): value is UIState {
         !uniqueList(hidden, order)) return false;
   }
   if (Object.hasOwn(value, 'toolbar') && !validToolbar(value.toolbar)) return false;
+  if (Object.hasOwn(value, 'rowToggles') && !validRowToggles(value.rowToggles)) return false;
   if (!str(value.draft, 65536) || !str(value.warning, 4096)) return false;
   if (value.filters !== null && (!Array.isArray(value.filters) || value.filters.length > 10000 || !value.filters.every(v => str(v, 256)))) return false;
   if (Object.hasOwn(value, 'later') && (!record(value.later) || !Object.entries(value.later).every(([key, entry]) =>

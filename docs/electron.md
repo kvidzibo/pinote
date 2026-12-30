@@ -92,7 +92,7 @@ Upgrading from older versions:
 
 One separate Pi session, in a Kitty tab named **Pinote alerts**, can fix watcher
 alerts of any task in progress, on its own and usually cheaper model. It needs
-pi-note 0.142.0+ in Pi.
+pi-note 0.143.0+ in Pi.
 
 - **Send one:** select the alert's icon, then **Send to alert session**. The first
   time, Pinote asks for the model. **Send all** in the line above the task editor
@@ -282,11 +282,19 @@ last tabs. Settings reopens on the tab used last.
   stays. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
-  **Settings** on the right. The separate launch pickers and **Move window** are
-  hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
+  **Settings** on the right. The separate launch pickers, **Move window** and
+  **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were. The reset button
   beside the heading restores the default, after a confirmation. The layout is saved on this device.
+- **Row items** opens switches above the toolbar for the task ID, agent origin,
+  slash command, the Actions button and every action icon. Each one shows or hides
+  that item at once, for every task state that had it. An item shown again returns
+  to its place in the row. An item never shown before appears in every state that
+  supports it. The line above names the switch and says when no listed task has the
+  item or the window is too narrow for it. Right-click the toolbar button to switch
+  the last item again. **Escape** or the same button closes the switches. The gear opens
+  **Settings → Actions** for the order and separate task states.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
@@ -701,7 +709,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     full line. Narrow windows show only the icon. Uncheck it to hide the
     badge, including in multi-select. This does not affect
     which commands run.
-  - Uncheck **Agent origin** under the preview to hide the robot,
+  - Uncheck **Agent origin** under the preview, or in **Row items** on the
+    toolbar, to hide the robot,
     including during multi-select. You can still click the task title
     to open its review. Agent status badges stay visible. **Assigned
     to manager** has no origin checkbox. Its preview clock marks where
@@ -926,6 +935,11 @@ a red cross deleted; point at it for the full date. **Show details**, or a click
 opens the task's text, agent summary, cost, time, Pi Child tasks and saved fields. The list starts
 with the newest 100 tasks; **Show 100 more** adds to it. Windows narrower than 380 px hide the archive time.
 
+The list next to the search sorts by **Archived** (default) or **Created**, newest first; **Title** or **Tag**,
+A to Z; or **Agent time** or **Agent cost**, highest first. Tasks without the value come last. **Created** groups
+tasks by the day they were created. Except for **Archived**, rows show the archive date instead of the time.
+Sorting by tag, time or cost shows it in the rows even when the layout hides it. The choice is remembered.
+
 The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
 Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
 
@@ -1079,11 +1093,14 @@ highlighted while there is one.
 - **Use global**, the initial choice, follows the global option and shows its current value.
 - **None** ignores the global option for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use global**.
-- In a chain, turn on **Also apply changes to later steps** before picking an
-  option to make the same change on the listed number of active, unassigned
-  tasks in later steps. Other options and tasks in the same step stay as they
-  were. The switch starts off each time. In the editor, changes wait for Save
-  when Autosave is off.
+- In a chain, turn on **Also apply to later steps** to copy this task's options to
+  the listed number of active, unassigned tasks in later steps. Options those
+  tasks already set stay. While it is on, each option you pick also replaces
+  theirs. Tasks in the same step stay as they were. The switch starts off each
+  time. In the editor, changes wait for Save when Autosave is off.
+- A start command set here runs whatever the
+  [Start priority](../pi/README.md#start-priority) is (pi-note 0.142.0+; an external
+  backend needs Pinote 0.109.0+).
 
 They apply to every later Start in Kitty of the task, including **Start next** in a
 [chain](#task-chains), and to `{launch:model}` and
@@ -1187,7 +1204,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
-| Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.142.0+. |
+| Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.143.0+. |
 | Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |

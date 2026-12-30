@@ -372,7 +372,7 @@ export default function pinote(pi: ExtensionAPI): void {
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string; dispatch?: true; launch_id?: string } | undefined;
       let resumed: typeof launch; // The task Electron resumed this session for.
-      let prompt: string | undefined, startCommand: StartCommand | undefined, liveToken: string | undefined, launchId: string | undefined;
+      let prompt: string | undefined, startCommand: StartCommand | undefined, ownStartCommand = false, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -399,7 +399,7 @@ export default function pinote(pi: ExtensionAPI): void {
           }
           if (parsed.startCommand !== undefined) {
             if (prompt !== undefined || parsed.live || parsed.launch_id || !validStartCommand(parsed.startCommand)) throw new Error('Invalid start command');
-            startCommand = parsed.startCommand;
+            startCommand = parsed.startCommand; ownStartCommand = parsed.ownStartCommand === true;
           }
           launchId = parsed.launch_id;
           launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true, launch_id: parsed.launch_id } : {}) };
@@ -441,7 +441,9 @@ export default function pinote(pi: ExtensionAPI): void {
         if (!resumed && (prompt !== undefined || startCommand) && ctx.mode === 'tui') {
           try {
             const { value } = readConfigDocument();
-            settings = { ...parseAutostart(value), startPriority: parseStartPriority(value), taskAdditions: parseTaskAdditions(value) };
+            const priority = parseStartPriority(value);
+            // A start command set on the task itself wins over the general order.
+            settings = { ...parseAutostart(value), startPriority: ownStartCommand ? ['start-command', ...priority.filter(source => source !== 'start-command')] : priority, taskAdditions: parseTaskAdditions(value) };
           } catch { /* Start command or draft. */ }
           if (settings?.commandOnStart && !(startCommand && before('start-command', 'last-line-command'))) {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };

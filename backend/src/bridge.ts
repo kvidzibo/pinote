@@ -89,7 +89,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
   if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
@@ -112,7 +112,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
-    else if (key === 'piLaunch') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand') { if (v !== true) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
@@ -147,6 +147,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (Object.hasOwn(p, 'prompt')) validate_start_prompt(p.prompt);
   if (Object.hasOwn(p, 'ownPrompt')) validate_start_prompt(p.ownPrompt);
   if (Object.hasOwn(p, 'startCommand') && (!p.handoff || Object.hasOwn(p, 'live') || Object.hasOwn(p, 'prompt'))) invalid();
+  if (Object.hasOwn(p, 'ownStartCommand') && !Object.hasOwn(p, 'startCommand')) invalid();
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
   if (Object.hasOwn(p, 'resume') && (!p.resume || !p.handoff || ['live', 'startCommand'].some(key => Object.hasOwn(p, key)))) invalid();
@@ -155,7 +156,7 @@ export function validate(request: any): [string, Record<string, any>] {
 }
 // A task's own launch options, for when a chain starts it. Their shared start prompt is `ownPrompt`.
 const ownLaunch = (v: any) => isObject(v) && safe_id(v.id) && typeof v.created === 'string' && wellFormed(v.created) && Object.entries(v).every(([key, value]) =>
-  key === 'id' || key === 'created' || (key === 'piLaunch' ? value === true
+  key === 'id' || key === 'created' || (key === 'piLaunch' || key === 'ownStartCommand' ? value === true
     : key === 'launchModel' ? validLaunchModel(value)
     : key === 'launchThinking' ? validLaunchThinking(value)
     : key === 'startCommand' && validStartCommand(value)));
@@ -203,7 +204,7 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   const title = tab_title(note, p.tabTitle);
   // Expanded before anything starts: a command that cannot run for this task launches nothing.
   const command = expand_command(p.command, note, directory, p);
-  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, resume: p.resume }); }
+  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume }); }
   catch (error) {
     // NoteError: nothing was launched. Otherwise a tab or window may exist.
     if (error instanceof NoteError) throw error;

@@ -7,7 +7,7 @@ import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
-import type { TaskSort } from './task-order.ts';
+import type { ArchiveSort, TaskSort } from './task-order.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -74,7 +74,8 @@ export type Operations = {
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; resume?: string }; result: Mutation };
+  // `ownStartCommand` marks a start command set on the task itself: it runs whatever Pi's Start priority is.
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
@@ -82,7 +83,7 @@ export type Operations = {
   chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: StartCommand; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
-    own?: (LaunchOptions & { id: number; created: string; startCommand?: StartCommand; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
+    own?: (LaunchOptions & { id: number; created: string; startCommand?: StartCommand; ownStartCommand?: true; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -336,7 +337,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -368,6 +369,8 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   // A saved copy of the previous default is not a custom toolbar.
   if (!value.order.includes('launch') && order.join() === previous.join() && !compact.length &&
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
+  // Added later: hidden until chosen in Settings.
+  if (!withUsage.includes('rowItems')) { withUsage.push('rowItems'); hidden.add('rowItems'); }
   return { order: withUsage, hidden: [...hidden], compact };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
@@ -378,8 +381,8 @@ export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
-/** Each propagated pick is independent of later edits to the source task. No value means Use global. */
-export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K] } };
+/** Each propagated pick is independent of later edits to the source task. No value means Use global; `fill` keeps a choice the later task has when saving. */
+export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K]; fill?: true } };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
 export const TASK_LAUNCH_LIMIT = 5000;
@@ -399,12 +402,14 @@ export type UIState = LaunchSelection & {
   /** Desktop-only: the creation time of each task pinned to the top. */
   pins?: Record<string, string>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
   replies?: Record<string, ReplyDraft>; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
+  /** Row items: the last item switched, and the rows each hidden item was in. */
+  rowToggles?: { last?: string; was: Record<string, Partial<Record<TaskActionState, TaskRowElementId[]>>> };
   bulkActions?: BulkActions;
   /** What the Archive's rows show; the default until changed. */
   archiveLayout?: ArchiveLayout;

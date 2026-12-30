@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { ArchiveLayout, CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
+import { ARCHIVE_SORTS } from '../src/task-order.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
   for (const endings of [['?', '!'], ['at once?', '?!'], Array(100).fill('😀'.repeat(100))]) assert.ok(validKittyEndings(endings));
@@ -192,8 +193,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
+  for (const archiveSort of ARCHIVE_SORTS) assert.ok(validState({ ...initialState(), archiveSort }));
   for (const extra of [
-    ...[null, 'title', 1].map(taskSort => ({ taskSort })), { groupByTag: 'true' },
+    ...[null, 'title', 1].map(taskSort => ({ taskSort })), ...[null, 'newest', 1].map(archiveSort => ({ archiveSort })), { groupByTag: 'true' },
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
     ...[null, 'last', 1].map(slashOnLastLine => ({ slashOnLastLine })),
     ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })), ...[1, null, 'relative', '/a\nb'].map(exportFolder => ({ exportFolder })),
@@ -687,14 +689,14 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], hidden: ['filter', 'launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
   const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
-  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch']);
-  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch' && id !== 'usage'), order);
+  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'launch', 'rowItems']);
+  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'launch' && id !== 'usage' && id !== 'rowItems'), order);
   assert.deepEqual(normalizeToolbar(saved({ compact: ['tag'] })), saved({ compact: ['tag'] }));
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
@@ -707,6 +709,15 @@ test('toolbar settings keep Settings shown and take items added since they were 
     { ...defaults, order: ['settings', 'field:Bad\nName'] }, { ...defaults, order: ['settings', 'field:' + 'x'.repeat(65)] },
     { ...defaults, order: ['settings', 'field:Child', 'field:Child'] },
   ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
+});
+
+test('remembered row items keep deleted custom actions but reject malformed rows', () => {
+  const accepts = (rowToggles: unknown) => validState({ ...initialState(), rowToggles });
+  assert.ok(accepts({ was: {} }));
+  assert.ok(accepts({ last: 'origin', was: { preview: { active: ['task-text', 'custom:gone', 'preview'] } } }));
+  assert.ok(accepts({ was: { preview: { active: ['field:' + '😀'.repeat(64), 'preview'] } } }));
+  for (const invalid of [null, {}, { last: 1, was: {} }, { was: [] }, { was: { preview: null } }, { was: { preview: { other: [] } } },
+    { was: { preview: { active: ['edit', 'edit'] } } }, { was: { preview: { active: [1] } } }, { was: {}, extra: true }]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
 });
 
 test('every shipped icon has a glyph in Pi\'s Pinote Icons font', () => {

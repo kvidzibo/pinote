@@ -559,13 +559,13 @@ async function boot() {
   let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask?: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
   /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart.
    * An agent's task has no options of its own: `task` is undefined. */
-  const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection => {
+  const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection & { ownStartCommand?: true } => {
     const { kittyStartCommand, launchModel, launchThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
-    const merged = { kittyStartCommand, launchModel, launchThinking, ...(own?.created === created && own.options) };
-    return Object.fromEntries(Object.entries(merged).filter(([, value]) => value)) as LaunchSelection;
+    const merged = { kittyStartCommand, launchModel, launchThinking, ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
+    return Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
   };
   // Expansion stays in the backend, with the checked task revision.
-  const actionOptions = (action: CustomAction, launch: LaunchSelection, saved = state) => {
+  const actionOptions = (action: CustomAction, launch: ReturnType<typeof launchSelection>, saved = state) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
     const { kittyStartCommand, launchModel, launchThinking } = launch;
     const startCommand = start && action.mode === 'kitty' && action.handoff ? kittyStartCommand : undefined;
@@ -573,7 +573,7 @@ async function boot() {
     const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? saved.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     return {
-      command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
+      command, ...(startCommand && { startCommand, ...(launch.ownStartCommand && { ownStartCommand: true as const }) }), ...(prompt === undefined ? {} : { prompt }),
       ...(piLaunch && { piLaunch }),
       ...(launchModel && (piLaunch || model) && { launchModel }),
       ...(launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking }),
@@ -641,11 +641,12 @@ async function boot() {
   // Saved settings only: a proposed change that fails to save must not start anything.
   const chainParams = (ids: number[]): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
-    const resolved = (launch: LaunchSelection) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
+    const resolved = (launch: Parameters<typeof actionOptions>[1]) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
     const own = ids.flatMap(id => {
       const created = saved.taskLaunch?.[id]?.created;
       if (created === undefined) return [];
       const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
+      log(`Chained task #${id} uses its own options: ${Object.keys(saved.taskLaunch![id].options).join(', ')}`);
       return [{ id, created, ...options }];
     });
     return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
@@ -881,7 +882,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout', 'phoneOnce', 'alertSession'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
