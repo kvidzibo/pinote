@@ -32,16 +32,17 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 /* Spare height goes above the first task, so both lists stay next to the new-task field. */
 #app:not(.composer-top) #ordinary { align-content: safe end; }
 /* Tasks pinned to the top. The spare height goes above them too, unless they sit at the top of the window. */
-#kept { flex: 0 1 auto; border-bottom: 1px solid #4b5563; }
+/* In a short window the other tasks give way first, down to about a row, then the pinned ones, then those in progress. */
+#kept { flex: 0 10000 auto; border-bottom: 1px solid #4b5563; }
 #kept:empty { display: none; }
 /* Neither group may crowd out the others, but each may use the height they leave: `--rest` is what they need. */
 #kept:has(~ #ordinary > *) { max-height: max(45%, 100% - var(--rest, 100%)); }
 #kept:has(~ #ordinary > *):has(~ #pinned:not([hidden])), #kept:not(:empty):has(~ #ordinary > *) ~ #pinned { max-height: max(40%, 100% - var(--rest, 100%)); }
 #kept:has(~ #ordinary > *):has(.acting) { max-height: max(75%, 100% - var(--rest, 100%)); }
 #kept > .task-row:last-child::after { display: none; }
+#kept:not(:empty) ~ #ordinary:not(:empty) { min-height: min(34px, 20%); }
 #app:not(.composer-top, .pins-top) #kept { margin-top: auto; }
-/* The other tasks still give way first when the window is too short. */
-#app:not(.composer-top, .pins-top) #kept:not(:empty) + #ordinary { flex: 0 9999 auto; }
+#app:not(.composer-top, .pins-top) #kept:not(:empty) + #ordinary { flex: 0 100000000 auto; }
 .composer-top .pinned { border-top: 0; border-bottom: 1px solid #4b5563; }
 .task-row { position: relative; display: flex; align-items: center; min-height: 33px; gap: 2px; border: 1px solid transparent; border-radius: 4px; overflow: hidden; }
 .task-row::after { content: ''; position: absolute; left: var(--separator-left); right: var(--separator-right); bottom: 0; height: 1px; background: rgb(89 101 119 / 38%); pointer-events: none; }
