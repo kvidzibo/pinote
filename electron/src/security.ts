@@ -1,7 +1,7 @@
 import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { TASK_SORTS, type TaskSort } from './task-order.ts';
-import { validPromptName } from '../../pi/config-path.js';
+import { validPromptName, validStartCommand } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
 import { validLaunchModel, validLaunchThinking } from '../../backend/src/launch.ts';
@@ -46,7 +46,7 @@ const launchOptions = {
   launchThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
 const ownLaunch: Record<string, (v: unknown) => boolean> = { ...launchOptions, id, created: v => str(v, 128),
-  startCommand: v => v === undefined || validPromptName(v),
+  startCommand: v => v === undefined || validStartCommand(v),
   piLaunch: v => v === undefined || v === true };
 const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Object.hasOwn(v, 'created') &&
   Object.entries(v).every(([key, option]) => Object.hasOwn(ownLaunch, key) && ownLaunch[key](option));
@@ -72,7 +72,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
-    startCommand: v => v === undefined || validPromptName(v), resume: v => v === undefined || str(v),
+    startCommand: v => v === undefined || validStartCommand(v), resume: v => v === undefined || str(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
   save_chain: { steps: v => Array.isArray(v) && v.length > 1 && v.every(step => Array.isArray(step) && step.length > 0 && step.every(id)) &&
@@ -80,7 +80,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   remove_chain: { chain: id, expected: v => v === undefined || str(v, 65536) },
   chain_start: { ids: v => Array.isArray(v) && v.length > 0 && v.length <= 1000 && v.every(id), database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
     command: v => command(v), handoff: v => typeof v === 'boolean', prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
-    startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
+    startCommand: v => v === undefined || validStartCommand(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     tags: v => v === undefined || Array.isArray(v) && v.length <= CUSTOM_ACTION_LIMITS.tags && v.every(tag => str(tag, 256)),
     own: v => v === undefined || Array.isArray(v) && v.length <= TASK_LAUNCH_LIMIT && v.every(validOwnLaunch),
@@ -183,7 +183,7 @@ const validNextAction = (value: unknown): value is NextAction => record(value) &
 function validLaunchSelection(value: Record<string, unknown>) {
   return (!Object.hasOwn(value, 'launchModel') || validLaunchModel(value.launchModel)) &&
     (!Object.hasOwn(value, 'launchThinking') || validLaunchThinking(value.launchThinking)) &&
-    (!Object.hasOwn(value, 'kittyStartCommand') || validPromptName(value.kittyStartCommand));
+    (!Object.hasOwn(value, 'kittyStartCommand') || validStartCommand(value.kittyStartCommand));
 }
 const launchKeys = ['kittyStartCommand','launchModel','launchThinking'];
 const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> => record(value) && validLaunchSelection(value) &&
@@ -191,6 +191,11 @@ const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> =
 // Null turns a global option off for one task.
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
+const validLaunchTargets = (value: unknown) => record(value) && Object.entries(value).every(([key, change]) =>
+  launchKeys.includes(key) && record(change) && Object.keys(change).every(k => k === 'tasks' || k === 'value') &&
+  (!Object.hasOwn(change, 'value') || validTaskLaunch({ [key]: change.value })) &&
+  record(change.tasks) && Object.keys(change.tasks).length <= TASK_LAUNCH_LIMIT &&
+  Object.entries(change.tasks).every(([task, created]) => /^[1-9]\d*$/.test(task) && id(Number(task)) && str(created, 128)));
 export function validState(value: unknown): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
@@ -212,7 +217,7 @@ export function validState(value: unknown): value is UIState {
   if (!validLaunchSelection(value)) return false;
   const history = value.launchHistory;
   if (Object.hasOwn(value, 'launchHistory') && (!Array.isArray(history) || history.length > LAUNCH_HISTORY_LIMIT ||
-    ![...history].every(item => onlyLaunchSelection(item) && (item.kittyStartCommand || item.launchModel)))) return false;
+    ![...history].every(item => onlyLaunchSelection(item) && typeof item.kittyStartCommand !== 'object' && (item.kittyStartCommand || item.launchModel)))) return false;
   const prompts = value.promptHistory;
   if (Object.hasOwn(value, 'promptHistory') && (!Array.isArray(prompts) || prompts.length > PROMPT_HISTORY_LIMIT || ![...prompts].every(validPromptName))) return false;
   if (Object.hasOwn(value, 'clearedLaunch') && !onlyLaunchSelection(value.clearedLaunch)) return false;
@@ -253,7 +258,8 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'replies') && (!record(value.replies) || Object.keys(value.replies).length > 1000 || !Object.entries(value.replies).every(([key, reply]) =>
     /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(reply, ['action','text','about']) && Number.isSafeInteger(reply.about) && ['reply','changes'].includes(reply.action as string) && str(reply.text,65536)))) return false;
   if (!record(value.read) || !Object.entries(value.read).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return false;
-  return record(value.edits) && Object.keys(value.edits).length <= 1000 && Object.entries(value.edits).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && record(v) && Object.keys(v).every(x => ['text','revision','pendingTag','pendingTagFolder','pendingTagFolderIfNew','pendingLaunch','fields'].includes(x)) && (!Object.hasOwn(v, 'pendingLaunch') || validTaskLaunch(v.pendingLaunch)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '' })) <= MAX_STATE_PAYLOAD_BYTES;
+  return record(value.edits) && Object.keys(value.edits).length <= 1000 && Object.entries(value.edits).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && record(v) && Object.keys(v).every(x => ['text','revision','pendingTag','pendingTagFolder','pendingTagFolderIfNew','pendingLaunch','pendingLaunchTargets','fields'].includes(x)) &&
+    (!Object.hasOwn(v, 'pendingLaunchTargets') || Object.hasOwn(v, 'pendingLaunch') && validLaunchTargets(v.pendingLaunchTargets)) && (!Object.hasOwn(v, 'pendingLaunch') || validTaskLaunch(v.pendingLaunch)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '' })) <= MAX_STATE_PAYLOAD_BYTES;
 }
 export function safeLink(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 8192 || /[\x00-\x20\x7f]/.test(value)) return false;

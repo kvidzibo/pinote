@@ -1,4 +1,5 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
+import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { ClaudeUsage } from '../../backend/src/claude-usage.ts';
@@ -71,15 +72,15 @@ export type Operations = {
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; resume?: string }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
   // Starts one ready task of these in its tag's folder; unchanged when none is left. Only the main process sends it.
   chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
-    prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[];
+    prompt?: string; startCommand?: StartCommand; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
-    own?: (LaunchOptions & { id: number; created: string; startCommand?: string; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
+    own?: (LaunchOptions & { id: number; created: string; startCommand?: StartCommand; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -410,19 +411,22 @@ export function resetToolbar(layout: ToolbarSettings): ToolbarSettings {
   return reset;
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
-export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; pendingLaunch?: TaskLaunch; fields?: Record<string, FieldValue> };
+export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; pendingLaunch?: TaskLaunch; pendingLaunchTargets?: LaunchTargets; fields?: Record<string, FieldValue> };
 /** `about` is a checksum of the question or report it was written for. */
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
-export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
+export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand };
+type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
+/** Each propagated pick is independent of later edits to the source task. No value means Use global. */
+export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K] } };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
 export const TASK_LAUNCH_LIMIT = 5000;
 export const LAUNCH_HISTORY_LIMIT = 100;
 export const PROMPT_HISTORY_LIMIT = 100;
 export type UIState = LaunchSelection & {
-  launchHistory?: LaunchSelection[];
+  launchHistory?: LaunchHistoryEntry[];
   /** Slash commands saved in tasks, latest first. */
   promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */
@@ -578,7 +582,7 @@ export type PinoteApi = BackendApi & {
   rememberPrompts(names: string[]): Promise<void>;
   piModels(): Promise<string[] | null>;
   summarize(id: number): Promise<Result<Operations['summarize']['result']>>;
-  launchHistory(): Promise<LaunchSelection[]>;
+  launchHistory(): Promise<LaunchHistoryEntry[]>;
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;

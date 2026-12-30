@@ -4,10 +4,11 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
+import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
-import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, NextAction, NextActionId, ToolbarId, ToolbarItemId, ToolbarSettings, ToolbarShow } from './protocol';
+import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -504,8 +505,10 @@ async function addTask(start: boolean): Promise<void> {
   // The tag or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
-  const text = composerEditor.value, tag = creationTag, version = draftVersion, launch = usedNextAction();
-  if (launch && Object.keys(state.taskLaunch ?? {}).length >= TASK_LAUNCH_LIMIT) { report(`Not added: ${TASK_LAUNCH_LIMIT} tasks already have their own launch options. Turn off ${nextActionName(launch)} to add it.`); return; }
+  const text = composerEditor.value, tag = creationTag, version = draftVersion, used = usedNextAction();
+  const launch: TaskLaunch | undefined = used && { ...(used.launchModel && { launchModel: used.launchModel }), ...(used.launchThinking && { launchThinking: used.launchThinking }) };
+  if (launch && Object.keys(state.taskLaunch ?? {}).length >= TASK_LAUNCH_LIMIT) { report(`Not added: ${TASK_LAUNCH_LIMIT} tasks already have their own launch options. Turn off ${nextActionName(used!)} to add it.`); return; }
+  if (launch && !launchFits({ ...state, taskLaunch: { ...state.taskLaunch, 0: { created: new Date().toISOString(), options: launch } } })) return;
   adding = true; renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Mutation | null = null, added: Task | undefined;
@@ -515,10 +518,7 @@ async function addTask(start: boolean): Promise<void> {
     rememberCommands('', text);
     assignNext = false; nextAction = undefined;
     // The task takes these as its own launch options once a read shows it, before it starts.
-    if (launch && result.id !== undefined) {
-      const { launchModel, launchThinking } = launch;
-      launchCopies.set(result.id, { ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) });
-    }
+    if (launch && result.id !== undefined) launchCopies.set(result.id, launch);
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
     if (version === draftVersion) setComposerDraft(newComposerDraft());
@@ -706,6 +706,15 @@ const launchPickers = {
 const launchIcon = { src: 'icons/launch-options.svg' };
 const launchControl = button(null, 'Launch options', () => launchMenu());
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
+const draftOptions = el('div', undefined, 'draft-options');
+const optionsButton = button(null, 'Launch options', () => launchMenu());
+optionsButton.removeAttribute('title'); optionsButton.setAttribute('aria-haspopup', 'dialog');
+optionsButton.append(...Object.values(launchPickers).map(picker => picker.badge), el('span', '▾', 'tag-chevron'));
+const optionsTip = el('div', undefined, 'options-tip'); optionsTip.setAttribute('aria-hidden', 'true');
+draftOptions.append(optionsButton, optionsTip);
+const revealOptions = () => draftOptions.classList.remove('dismissed');
+draftOptions.addEventListener('pointerenter', revealOptions);
+optionsButton.addEventListener('focus', revealOptions);
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
@@ -729,11 +738,24 @@ addStartControl.addEventListener('contextmenu', e => {
   if (addStartControl.disabled || closing) return;
   toggleEnterStarts();
 });
+// The blank strip beside the summary is editor padding, outside CodeMirror's content.
+const editorBox = composerEditor.view.dom;
+function placeDraftCaret(e: MouseEvent): void {
+  const view = composerEditor.view, y = Math.max(e.clientY, view.scrollDOM.getBoundingClientRect().top + 1);
+  view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y }, false) } });
+}
+editorBox.addEventListener('mousedown', e => {
+  if (e.target !== editorBox || e.button !== 0) return;
+  e.preventDefault(); placeDraftCaret(e); composer.focus();
+});
 // On text, a double click still selects the word.
-composer.addEventListener('dblclick', e => {
-  if (e.button !== 0 || addStartControl.disabled || closing || !composerEditor.isBlankAt(e)) return;
-  // Beside text the editor selected the nearest word; typing must not replace it.
-  composerEditor.view.dispatch({ selection: { anchor: composerEditor.view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+editorBox.addEventListener('dblclick', e => {
+  if (e.button !== 0 || addStartControl.disabled || closing) return;
+  if (e.target !== editorBox) {
+    if (!composer.contains(e.target as Node) || !composerEditor.isBlankAt(e)) return;
+    // Beside text the editor selected the nearest word; typing must not replace it.
+    placeDraftCaret(e);
+  }
   toggleEnterStarts();
 });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
@@ -899,11 +921,18 @@ function renderNextActions(): void {
   composerHint.replaceChildren(el('span', used ? `Enter ${enterMode()} with ${nextActionName(used)}` : `Enter adds${enterStarts() ? ' and starts' : ''}`), el('span', ' · Shift+Enter newline'));
 }
 function renderToolbar(): void {
-  const pickers = Object.values(launchPickers);
-  for (const picker of pickers) picker.render();
-  launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
-  launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
-  launchControl.setAttribute('aria-label', 'Launch options');
+  const pickers = Object.values(launchPickers), used = usedNextAction();
+  for (const picker of pickers) picker.render(used);
+  const chosen = pickers.filter(picker => picker.node.classList.contains('chosen'));
+  // The summary in the editor is what the next task gets, so a next-task action that is on replaces its options there.
+  const details = ['Launch options', ...pickers.filter(picker => !picker.badge.hidden).map(picker => picker.summary(used))];
+  launchControl.classList.toggle('chosen', !!chosen.length);
+  launchControl.title = ['Launch options', ...chosen.map(picker => picker.summary())].join(' · ');
+  optionsButton.setAttribute('aria-label', details.join(' · '));
+  optionsTip.textContent = details.join('\n');
+  // Removing the last option also lets the dialog return focus to the editor.
+  if (!chosen.length) draftOptions.remove();
+  else if (!draftOptions.isConnected) $('draft-host').append(draftOptions);
   for (const item of layers) if (item.kind === 'launch') item.update?.();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
@@ -1199,7 +1228,7 @@ function configureComposer(modal: Pane, select?: string): void {
     settingRow('Start as Markdown', toggle, 'New drafts start with # and heading formatting. Existing text is kept.'),
     settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
     settingRow('Slash behavior', slash, 'In the title, / stays at the cursor. Below it, Last line starts a command at the end, reusing a blank line, empty bullet or empty heading.'),
-    settingRow('Autosave', automatic, 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.')));
+    settingRow('Autosave', automatic, 'Save settings and task edits as you go. When off, use Save or Ctrl+S. Tags, Data and Phone apply changes immediately either way. Watchers always asks before saving.')));
   const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of inputs) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
@@ -4265,7 +4294,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'resume': await resumeSession(task); break;
     case 'focus': await focusKitty(task); break;
     // A closed editor may still be saving the options picked there.
-    case 'launch': await closedEdits.get(task.id); launchMenu({ values: () => taskLaunch(task), set: options => setTaskLaunch(task, options) }); break;
+    case 'launch': await closedEdits.get(task.id); launchMenu(task); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
@@ -4478,6 +4507,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // Without Autosave nothing is written until saved explicitly (`mode` follows the setting live); `discarded` drops the edit.
   let paused = !!state.edits[id], conflict = false, saving = false, detached = false, draining = false, discarded = false, mode = autosave();
   let queuedTag = state.edits[id]?.pendingTag, queuedFolder = state.edits[id]?.pendingTagFolder, queuedFolderIfNew = state.edits[id]?.pendingTagFolderIfNew, queuedLaunch = state.edits[id]?.pendingLaunch;
+  let queuedTargets = state.edits[id]?.pendingLaunchTargets;
   // `requested`: a Save without Autosave, from the request until it has settled (it may first wait for pasted images).
   let work: Promise<void> | undefined, requested: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4642,9 +4672,12 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   const header = modal.panel.querySelector('header')!;
   header.querySelector('h2')!.textContent = `Edit task #${task.id}`;
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu({ values: () => queuedLaunch ?? taskLaunch(task), set: options => {
+  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
-    queuedLaunch = options; retain(); check();
+    const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
+    const pending = editDraft(options, targets);
+    if (!launchFits({ ...state, edits: { ...state.edits, [id]: pending } })) return;
+    queuedTargets = targets; queuedLaunch = options; retain(pending); check();
     if (autosave() && !paused) void track(save());
   } }));
   launchButton.setAttribute('aria-haspopup', 'dialog'); launchButton.hidden = !!task.agent_status;
@@ -4666,15 +4699,17 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     else if (event.key.toLowerCase() === 's') { event.preventDefault(); void track(retry()); }
   });
   footer.append(feedback, actions);
-  function retain(): void {
-    state.edits[id] = { text: editor.value, revision,
+  function editDraft(launch = queuedLaunch, targets = queuedTargets) {
+    return { text: editor.value, revision,
       ...(queuedTag !== undefined ? { pendingTag: queuedTag } : {}),
       ...(queuedFolder !== undefined ? { pendingTagFolder: queuedFolder } : {}),
       ...(queuedFolderIfNew !== undefined ? { pendingTagFolderIfNew: queuedFolderIfNew } : {}),
-      ...(queuedLaunch !== undefined ? { pendingLaunch: queuedLaunch } : {}),
+      ...(launch !== undefined ? { pendingLaunch: launch, pendingLaunchTargets: targets } : {}),
       ...(Object.keys(pendingFields()).length ? { fields: pendingFields() } : {}),
     };
-    saveSoon();
+  }
+  function retain(pending = editDraft()): void {
+    state.edits[id] = pending; saveSoon();
   }
   function check(): void {
     const current = active?.notes.find(t => t.id === task.id);
@@ -4690,7 +4725,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     tagControl.disabled = launchButton.disabled = locked;
     const launch = queuedLaunch ?? taskLaunch(task);
     showOwnLaunch(launchButton, launch);
-    launchButton.title = ['Launch options', ...launchSummary(launch)].join(' · ') + (queuedLaunch === undefined || autosave() ? '' : ' (not saved)'); launchButton.setAttribute('aria-label', launchButton.title);
+    launchButton.title = ['Launch options', ...launchSummary(launch), ...pendingLaunchSummary(queuedTargets)].join(' · ') + (queuedLaunch === undefined || autosave() ? '' : ' (not saved)'); launchButton.setAttribute('aria-label', launchButton.title);
     undoButton.disabled = locked || !undoDepth(editor.view.state);
     retryButton.hidden = !paused || conflict || readonly;
     retryButton.disabled = saving || !!requested || closing;
@@ -4736,8 +4771,9 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
       while (!readonly && (!closing || draining) && !conflict && !paused && !discarded && (cleared() ? detailsDirty() : dirty())) {
         // Last, once the task itself is saved: a rejected text must not start with the options meant for it.
         if (queuedLaunch !== undefined && editor.value === savedText && !detailsDirty()) {
-          if (!setTaskLaunch(task, queuedLaunch)) { retain(); paused = true; break; }
-          queuedLaunch = undefined; delete state.edits[id]; saveSoon(); check(); continue;
+          delete state.edits[id]; // The saved options replace this draft, including in the storage limit check.
+          if (!setTaskLaunch(task, queuedLaunch, queuedTargets)) { retain(); paused = true; break; }
+          queuedLaunch = queuedTargets = undefined; check(); continue;
         }
         const text = editor.value, textChanged = text !== savedText && !cleared(), nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
@@ -4840,6 +4876,7 @@ function recoverDrafts(): void {
       if (draft.pendingTag !== undefined) row.append(el('p', draft.pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${draft.pendingTag}`, 'metadata'));
       if (draft.pendingTagFolder !== undefined) row.append(el('p', `New tag folder: ${draft.pendingTagFolderIfNew ?? draft.pendingTagFolder ?? 'None'}`, 'metadata'));
       if (draft.pendingLaunch) row.append(el('p', `Pending launch options: ${launchSummary(draft.pendingLaunch).join(' · ') || 'use global'}`, 'metadata'));
+      for (const change of pendingLaunchSummary(draft.pendingLaunchTargets)) row.append(el('p', change, 'metadata'));
       for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
       const text = el('textarea', undefined, 'recovery-text'); text.value = draft.text; text.readOnly = true; text.setAttribute('aria-label', `Private draft for task ${id}`); row.append(text);
       const bar = controls(row);
@@ -5290,24 +5327,57 @@ function insertTemplate(template: Template): void {
 // Unlike creation fields, launch preferences apply to existing tasks too.
 type LaunchKey = keyof LaunchSelection;
 /** One task's launch options, as a dialog reads and changes them. */
-type OwnLaunch = { values: () => TaskLaunch; set: (options: TaskLaunch) => void };
+type OwnLaunch = { values: () => TaskLaunch; set: (options: TaskLaunch, key: LaunchKey) => void };
+type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void };
+function laterLaunchTasks(task: Task): Task[] {
+  const chain = chainOf(task.id);
+  if (!active || !chain) return [];
+  const step = chain.steps.findIndex(group => group.some(member => member.id === task.id));
+  const later = new Set(chain.steps.slice(step + 1).flat().map(member => member.id));
+  return active.notes.filter(note => later.has(note.id) && !note.agent_status);
+}
 function taskLaunch(task: Task): TaskLaunch {
   const own = state.taskLaunch?.[task.id];
   return own?.created === task.created_at ? own.options : {};
 }
-/** False when the list is full, with a report. */
-function setTaskLaunch(task: Task, options: TaskLaunch): boolean {
-  const all = state.taskLaunch ??= {};
-  if (!Object.keys(options).length) delete all[task.id];
-  else if (!all[task.id] && Object.keys(all).length >= TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: ${TASK_LAUNCH_LIMIT} tasks already have their own.`); return false; }
-  else all[task.id] = { created: task.created_at, options };
-  if (!Object.keys(all).length) delete state.taskLaunch;
+// Match save-state: the main process owns the histories and drops them if drafts need the space.
+function launchFits(proposed: UIState): boolean {
+  const next = { ...proposed, creationTag, collapsed, warning: '', launchHistory: undefined, promptHistory: undefined };
+  if (new Blob([JSON.stringify(next)]).size <= MAX_STATE_PAYLOAD_BYTES) return true;
+  report('Not enough draft storage to save these launch options.');
+  return false;
+}
+/** Commit together, including only the later tasks still in the chain at Save. */
+function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets): boolean {
+  const all = { ...state.taskLaunch };
+  const put = (note: Task, values: TaskLaunch) => {
+    if (!Object.keys(values).length) delete all[note.id];
+    else all[note.id] = { created: note.created_at, options: values };
+  };
+  put(task, options);
+  if (targets) for (const note of laterLaunchTasks(task)) {
+    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at);
+    if (!keys.length) continue;
+    const next = { ...taskLaunch(note) };
+    for (const key of keys) {
+      const value = targets[key]?.value;
+      if (value === undefined) delete next[key];
+      else Object.assign(next, { [key]: value });
+    }
+    put(note, next);
+  }
+  const count = Object.keys(all).length;
+  if (count > TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: at most ${TASK_LAUNCH_LIMIT} tasks can have their own.`); return false; }
+  if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
+  if (count) state.taskLaunch = all;
+  else delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
   return true;
 }
 /** Finished tasks keep their options for a restore. Once many are kept, those of finished tasks go when Pinote starts. */
 async function pruneTaskLaunch(): Promise<void> {
-  if (readonly || Object.keys(state.taskLaunch ?? {}).length <= TASK_LAUNCH_LIMIT / 2) return;
+  if (readonly || !state.taskLaunch || (Object.keys(state.taskLaunch).length <= TASK_LAUNCH_LIMIT / 2 &&
+    new Blob([JSON.stringify(state.taskLaunch)]).size <= MAX_STATE_PAYLOAD_BYTES / 2)) return;
   const open = await call('snapshot', { view: 'active' }), scheduled = open && await call('snapshot', { view: 'scheduled' });
   if (!scheduled || !state.taskLaunch) return;
   const kept = new Set([...open.notes, ...scheduled.notes].map(task => task.id));
@@ -5328,48 +5398,101 @@ function placeLaunchCopies(notes = active?.notes): void {
   }
 }
 const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
+const pendingLaunchSummary = (targets?: LaunchTargets) => targets ? Object.values(launchPickers).flatMap(picker => picker.pendingSummary(targets)) : [];
 function showOwnLaunch(b: HTMLButtonElement, options: TaskLaunch): void { b.classList.toggle('own-launch', !!Object.keys(options).length); }
-function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K]) {
-  if (value) { state[key] = value; return; }
-  if (state[key]) (state.clearedLaunch ??= {})[key] = state[key];
-  delete state[key];
+function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K], previous?: LaunchSelection) {
+  if (readonly || closing) return false;
+  const next: UIState = { ...state, clearedLaunch: state.clearedLaunch && { ...state.clearedLaunch } };
+  function set<P extends LaunchKey>(option: P, choice?: UIState[P]) {
+    if (choice) { next[option] = choice; return; }
+    if (next[option]) (next.clearedLaunch ??= {})[option] = next[option];
+    delete next[option];
+  }
+  set(key, value);
+  if (previous) {
+    if (key === 'kittyStartCommand') set('launchModel', previous.launchModel);
+    set('launchThinking', previous.launchThinking);
+  }
+  if (!launchFits(next)) return false;
+  state = next; renderToolbar(); saveSoon();
+  return true;
+}
+/** Without a value the task follows the global option again. */
+function pickOwn<K extends LaunchKey>(own: OwnLaunch, key: K, value?: TaskLaunch[K]) {
+  if (readonly || closing) return;
+  const next = { ...own.values() };
+  if (value === undefined) delete next[key]; else next[key] = value;
+  own.set(next, key);
+  renderToolbar();
+}
+function editStartPrompt(own?: OwnLaunch) {
+  const menu = layer('Start prompt', 'launch-prompt'), input = el('textarea');
+  input.rows = 5; input.placeholder = 'Type a prompt…'; input.setAttribute('aria-label', 'Prompt');
+  const current = (own ? own.values() : state).kittyStartCommand;
+  if (current && typeof current === 'object') input.value = current.prompt;
+  const hint = el('p', undefined, 'tag-hint');
+  menu.panel.append(input, hint);
+  const save = button('save', 'Use prompt (Ctrl+Enter)', () => {
+    if (readonly || closing) return;
+    const choice = { prompt: input.value };
+    if (own) pickOwn(own, 'kittyStartCommand', choice);
+    else if (!setLaunch('kittyStartCommand', choice)) return;
+    menu.close();
+  });
+  controls(menu.panel).append(save);
+  const check = () => {
+    const valid = validKittyStartPrompt(input.value);
+    save.disabled = !valid || !input.value.trim();
+    hint.textContent = valid ? 'Pi sends this text to the model on start. Slash commands and placeholders stay literal.'
+      : 'Use at most 4000 characters without control characters (except tabs and newlines).';
+  };
+  input.addEventListener('input', check);
+  input.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); save.click(); } });
+  check(); input.focus();
 }
 function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: string, searchFor: string, hint: string,
-  load: () => Promise<readonly NonNullable<UIState[K]>[] | null>) {
+  load: () => Promise<readonly (UIState[K] & string)[] | null>) {
   const icon = { src: `icons/${iconName}.svg` };
   const node = button(icon, label, () => open());
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
-  const toggle = (e: Event) => { e.preventDefault(); pick(state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
-  node.addEventListener('contextmenu', toggle);
-  function pick(value?: UIState[K], previous?: LaunchSelection) {
-    if (readonly || closing) return;
-    setLaunch(key, value);
-    if (previous) {
-      if (key === 'kittyStartCommand') setLaunch('launchModel', previous.launchModel);
-      setLaunch('launchThinking', previous.launchThinking);
-    }
-    renderToolbar(); saveSoon();
+  const badge = el('span', undefined, key), compact = el('span');
+  if (key !== 'kittyStartCommand') {
+    const image = el('img'); image.src = icon.src; image.alt = ''; badge.append(image);
   }
-  function display(value?: string) {
+  badge.append(compact);
+  const toggle = (e: Event) => { e.preventDefault(); setLaunch(key, state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
+  node.addEventListener('contextmenu', toggle);
+  function display(value?: LaunchSelection[LaunchKey]) {
+    if (typeof value === 'object') return `Prompt: ${value.prompt.trim().replace(/\s+/g, ' ').slice(0, 80)}`;
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
   }
-  const short = (value: string) => key.endsWith('Model') ? shortModel(value) : display(value);
-  function render() {
-    const value = state[key], cleared = state.clearedLaunch?.[key];
+  const short = (value: NonNullable<LaunchSelection[LaunchKey]>) => {
+    if (typeof value === 'object') return 'Prompt';
+    return key.endsWith('Model') ? shortModel(value) : display(value);
+  };
+  /** `used` is the next-task action that is on: its options replace these for one task. */
+  const effective = (used?: LaunchSelection) => used?.[key] ?? state[key];
+  function render(used?: LaunchSelection) {
+    const value = state[key], next = effective(used), cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
     node.classList.toggle('chosen', !!value);
-    caption.textContent = value ? short(value) : '';
+    badge.hidden = !next;
+    compact.textContent = next ? short(next) : ''; caption.textContent = value ? short(value) : '';
     node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
   }
-  const summary = () => `${label}: ${display(state[key])}`;
+  const summary = (used?: LaunchSelection) => `${label}: ${display(effective(used))}`;
   const ownSummary = (options: TaskLaunch) => options[key] === undefined ? [] : [`${label}: ${display(options[key] ?? undefined)}`];
+  const pendingSummary = (targets: LaunchTargets) => {
+    const change = targets[key];
+    return change ? [`Later steps · ${label}: ${change.value === undefined ? 'Use global' : display(change.value ?? undefined)}`] : [];
+  };
   /** Its line in Launch options. */
   function row(own?: OwnLaunch) {
     const line = button(icon, label, () => open(own)), value = el('span', undefined, 'launch-value');
-    line.className = 'launch-row'; line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); pickOwn(own); } : toggle);
+    line.className = 'launch-row'; line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); pickOwn(own, key); } : toggle);
     line.append(el('span', label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase())));
     line.append(value, el('span', '▾', 'tag-chevron'));
     const unset = key === 'kittyStartCommand' ? 'None' : 'Default';
@@ -5389,13 +5512,6 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     };
     return { line, draw };
   }
-  /** Without a value the task follows the global option again. */
-  function pickOwn(own: OwnLaunch, value?: UIState[K] | null) {
-    if (readonly || closing) return;
-    const { [key]: _previous, ...others } = own.values();
-    own.set((value === undefined ? others : { ...others, [key]: value }) as TaskLaunch);
-    renderToolbar();
-  }
   async function open(own?: OwnLaunch) {
     const menu = layer(label, 'launch-picker');
     const search = el('input'); search.type = 'search'; search.placeholder = `Search ${searchFor}…`; search.setAttribute('aria-label', `Search ${searchFor}`);
@@ -5404,29 +5520,34 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     menu.panel.append(search, list, el('p', own ? `Overrides the global choice for this task. ${hint.replace(/^Overrides [^.]*\. /, '')}` : hint, 'tag-hint'));
     const recent = new Map<string, { selection: LaunchSelection; rank: number }>();
     const choice = (label: string, chosen: boolean, choose: () => void) => {
-      const b = button(icon, label, () => { choose(); menu.close(); });
+      const b = button(icon, label, () => { menu.close(); choose(); });
       b.className = chosen ? 'tag-choice chosen' : 'tag-choice';
       b.setAttribute('aria-pressed', String(chosen));
       b.append(el('span', label)); list.append(b);
     };
-    const add = (name?: UIState[K]) => {
+    const add = (name?: UIState[K] & string) => {
       // Only the picked option becomes the task's own; a global pick restores what it was last launched with.
-      if (own) choice(display(name), own.values()[key] === (name ?? null), () => pickOwn(own, name ?? null));
-      else choice(display(name), name === state[key], () => pick(name, name ? recent.get(name)?.selection : undefined));
+      if (own) choice(display(name), own.values()[key] === (name ?? null), () => pickOwn(own, key, name ?? null));
+      else choice(display(name), name === state[key], () => setLaunch(key, name, name ? recent.get(name)?.selection : undefined));
     };
-    let names: readonly NonNullable<UIState[K]>[] | null | undefined;
+    let names: readonly (UIState[K] & string)[] | null | undefined;
     const draw = () => {
       const query = search.value.trim().replace(/^\//, '').toLocaleLowerCase();
       list.replaceChildren();
-      if (!query && own) choice(`Use global: ${display(state[key])}`, own.values()[key] === undefined, () => pickOwn(own));
+      if (!query && own) choice(`Use global: ${display(state[key])}`, own.values()[key] === undefined, () => pickOwn(own, key));
       if (!query) add();
+      const offerPrompt = key === 'kittyStartCommand' && (!query || search.value.trim().toLocaleLowerCase() === 'prompt');
+      if (offerPrompt) {
+        const current = (own ? own.values() : state).kittyStartCommand;
+        choice('Prompt…', !!current && typeof current === 'object', () => editStartPrompt(own));
+      }
       if (!names) {
         list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty'));
         return;
       }
       const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
       for (const name of matches) add(name);
-      if (!matches.length) list.append(el('p', names.length ? 'No matches.' : `No ${searchFor} found.`, 'empty'));
+      if (!matches.length && !offerPrompt) list.append(el('p', names.length ? 'No matches.' : `No ${searchFor} found.`, 'empty'));
     };
     searchableList(search, list, draw);
     const [available, history] = await Promise.all([load(), key === 'kittyStartCommand' || key === 'launchModel' ? api.launchHistory() : []]);
@@ -5442,11 +5563,26 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     }
     draw();
   }
-  return { icon, label, node, render, summary, ownSummary, row };
+  return { icon, label, node, badge, render, summary, ownSummary, pendingSummary, row };
 }
-/** The global launch options, or with `own` one task's. */
-function launchMenu(own?: OwnLaunch): void {
-  const menu = layer(own ? 'Launch options for this task' : 'Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row(own));
+/** Task actions save immediately; the editor queues the same changes until Save. */
+function launchMenu(task?: Task, edit?: LaunchEdit): void {
+  const menu = layer(task ? 'Launch options for this task' : 'Launch options', 'launch');
+  const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
+  if (later.length) {
+    const label = el('label', undefined, 'setting-toggle');
+    label.append(apply, el('span', `Also apply changes to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
+    menu.panel.append(label);
+  }
+  const own: OwnLaunch | undefined = task && {
+    values: edit?.values ?? (() => taskLaunch(task)),
+    set: (options, key) => {
+      const changes = apply.checked ? { [key]: { tasks: Object.fromEntries(later.map(note => [note.id, note.created_at])), value: options[key] } } : undefined;
+      if (edit) edit.set(options, changes);
+      else setTaskLaunch(task, options, changes);
+    },
+  };
+  const rows = Object.values(launchPickers).map(picker => picker.row(own));
   menu.panel.append(...rows.map(row => row.line), el('p', own ? 'Used by every Start in Kitty of this task. Unset options use the global ones.' : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
@@ -6726,6 +6862,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
+  if (optionsTip.checkVisibility({ visibilityProperty: true })) { draftOptions.classList.add('dismissed'); return; }
   if (taskActions) { closeTaskActions(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (finding) { closeFind(); return; }

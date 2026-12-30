@@ -11,6 +11,17 @@ export function getStateDir() {
 export function validPromptName(name) {
     return typeof name === 'string' && /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127}$/u.test(name);
 }
+/** @typedef {string | { prompt: string }} StartCommand */
+// A string always names a personal template. Literal text must never be dispatched as a command.
+/** @param {unknown} value
+ * @returns {value is StartCommand} */
+export function validStartCommand(value) {
+    if (validPromptName(value)) return true;
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || !('prompt' in value)) return false;
+    const { prompt } = value;
+    return typeof prompt === 'string' && !!prompt.trim() && Array.from(prompt).length <= 4000 &&
+        !/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(prompt);
+}
 // Same personal configuration location in Pi, the desktop and watchers.
 /** @returns {string} */
 export function getAgentDir() {
