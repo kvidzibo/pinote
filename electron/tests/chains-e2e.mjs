@@ -150,6 +150,18 @@ try {
   await page.getByText('is already in another chain').waitFor(); assert.equal(await page.getByRole('dialog').count(),0);
   await page.getByRole('button',{name:'Dismiss notice'}).click(); await page.getByRole('button',{name:'Cancel selection'}).click();
 
+  // Pinning one task pins its chain, at once even with the pointer in the window.
+  const pins = async () => Object.keys(JSON.parse(await readFile(stateFile,'utf8')).pins ?? {}).map(Number).sort((a,b)=>a-b);
+  const keptRows = () => page.locator('#kept > .task-row').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.id)));
+  await selectTaskAction(page,other,'Pin to top'); await selectTaskAction(page,migrate,'Pin to top');
+  assert.deepEqual(await keptRows(),[migrate,other]);
+  assert.ok(await line.evaluate(node=>node.previousElementSibling?.matches('#kept > .task-row')),'The chain line stays with its task');
+  await until(async()=>(await pins()).join()===[migrate,staging,client,announce,other].join(),'The whole chain is pinned');
+  await row(other).getByRole('button',{name:/Unpin from top/}).click();
+  assert.deepEqual(await keptRows(),[migrate]);
+  assert.ok(await row(other).evaluate(node=>node.contains(document.activeElement)),'Focus follows the moved task');
+  await shot('pinned');
+
   // Completing the step shows the next one, started, in its place.
   await row(migrate).locator('[data-row-element="start"]').click(); await row(migrate).locator('[data-row-element="done"]').click();
   await page.getByText('Started in Kitty: Deploy to staging, Update the API client').waitFor();
@@ -157,6 +169,7 @@ try {
   assert.deepEqual([state(staging),state(client),state(announce)],['in_progress','in_progress','active']);
   await until(async()=>await summary.getAttribute('aria-label')==='1 of 4 done · next, after both: Announce the release','The chain line follows');
   assert.equal(await row(announce).count(),0);
+  assert.equal(await page.locator('#kept > .task-row.progress').count(),2,'The next step stays pinned');
   assert.ok(await line.evaluate(node=>node.previousElementSibling?.matches('.task-row.progress')),'The line is under the last current task');
   await row(migrate).waitFor({state:'detached'}); await page.getByRole('button',{name:'Dismiss notice'}).click();
   await shot('chain');
@@ -180,6 +193,7 @@ try {
   cli('done',String(client));
   await until(async()=>state(announce)==='in_progress','The last step starts');
   cli('done',String(announce)); await line.waitFor({state:'detached'});
+  await until(async()=>!(await pins()).length,'Completed tasks are no longer pinned');
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});
