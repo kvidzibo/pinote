@@ -91,7 +91,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
-  if (op === 'chain_start') allowed = [...allowed, ...['chain', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (op !== 'chain_start' && Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
@@ -173,10 +173,10 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return note;
 }
 
-// Starts one ready chained task, of the named chain if there is one: it is in progress before Kitty opens, so no other request can start it again.
+// Starts one ready chained task, of the named ones if there are any: it is in progress before Kitty opens, so no other request can start it again.
 // A definite failure returns it to not started with the reason; an uncertain launch leaves it in progress.
 async function startChained(store: Store, p: Record<string, any>) {
-  const note = store.ready_task(p.later as Deferral[], p.chain === undefined ? null : BigInt(p.chain));
+  const note = store.ready_task(p.later as Deferral[], p.ids?.map(BigInt));
   if (!note) return { changed: false };
   const [, folder] = store.get_with_folder(note.id);
   try {

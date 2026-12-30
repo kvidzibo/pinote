@@ -97,7 +97,8 @@ try {
   await new Promise(r=>setTimeout(r,2500));
   assert.deepEqual([state(last),(await launched()).length],['active',2],'A restart starts nothing');
   await page.getByRole('button',{name:'Start next in Kitty: Last'}).click();
-  await until(async()=>state(last)==='in_progress','The last step starts');
+  await until(async()=>(await launched()).length===3,'The last step starts');
+  assert.equal(state(last),'in_progress');
   assert.deepEqual(await launched(),[left,right,last],'Each task starts once');
   const latest = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch')).at(-1);
   assert.deepEqual((await latest()).slice(-4),[':--model',':example/global',':--thinking',':high']);
@@ -172,6 +173,12 @@ try {
   await actions.click(); await shot('ready-actions'); await row(migrate).getByRole('button',{name:'Undo completion'}).click();
   await until(async()=>state(migrate)==='in_progress','Undo returns the task to in progress'); await both.waitFor({state:'detached'});
   assert.deepEqual([state(staging),state(client)],['active','active']);
+  // A search that hides the completed task lets its Undo row go; it is back once the search ends.
+  await row(migrate).locator('[data-row-element="done"]').click(); await both.waitFor();
+  await page.keyboard.press('Control+f'); await page.keyboard.type('announce'); await row(announce).waitFor();
+  await row(migrate).waitFor({state:'detached',timeout:8000}); await page.keyboard.press('Escape');
+  await actions.click(); await row(migrate).getByRole('button',{name:'Undo completion'}).click();
+  await until(async()=>state(migrate)==='in_progress','Undo works after the search');
   await row(migrate).locator('[data-row-element="done"]').click(); await both.click();
   // Undo keeps its time after the start.
   await row(migrate).getByRole('button',{name:/^Undo/}).waitFor();

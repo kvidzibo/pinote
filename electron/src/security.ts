@@ -77,7 +77,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   save_chain: { steps: v => Array.isArray(v) && v.length > 1 && v.every(step => Array.isArray(step) && step.length > 0 && step.every(id)) &&
     v.flat().length <= 1000 && new Set(v.flat()).size === v.flat().length, chain: v => v === undefined || id(v), expected: v => v === undefined || str(v, 65536) },
   remove_chain: { chain: id, expected: v => v === undefined || str(v, 65536) },
-  chain_start: { chain: id, database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
+  chain_start: { ids: v => Array.isArray(v) && v.length > 0 && v.length <= 1000 && v.every(id), database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
     command: v => command(v), handoff: v => typeof v === 'boolean', prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),

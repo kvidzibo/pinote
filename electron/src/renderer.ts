@@ -2815,7 +2815,7 @@ function chainLine(chain: Chain): HTMLElement {
   summary.append(bar, text, el('span', expanded ? '▾' : '▸', 'tag-chevron'));
   node.replaceChildren(summary);
   const name = ready.length === 1 ? 'Start next' : ready.length === 2 ? 'Start both' : `Start all ${ready.length}`;
-  const start = ready.length ? labelled(button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain), readonly || starting), name) : undefined;
+  const start = ready.length ? labelled(button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain, ready), readonly || starting), name) : undefined;
   if (start) { start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start); }
   if (expanded) {
     const list = el('ul');
@@ -2832,14 +2832,14 @@ function chainLine(chain: Chain): HTMLElement {
   return node;
 }
 const startingChains = new Set<number>();
-/** Starts every task that is next in the chain, each in its own Kitty tab. */
-async function startChain(chain: Chain): Promise<void> {
+/** Starts the tasks that are next in the chain, each in its own Kitty tab. */
+async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
   if (startingChains.has(chain.id)) return;
   const held = chainLines.get(chain.id)?.node.contains(document.activeElement);
-  const title = (id: number) => compactTitle(chain.steps.flat().find(task => task.id === id)?.title ?? `task #${id}`);
+  const title = (id: number) => compactTitle(ready.find(task => task.id === id)?.title ?? `task #${id}`);
   startingChains.add(chain.id); renderTasks();
   let result: ChainStart | null = null;
-  try { result = await submit(true, () => api.startChain(chain.id)); await refreshAfterWrite(); }
+  try { result = await submit(true, () => api.startChain(ready.map(task => task.id))); await refreshAfterWrite(); }
   finally { startingChains.delete(chain.id); renderTasks(); }
   if (!result) return;
   const { started, failed, problem } = result;
@@ -2892,7 +2892,12 @@ function renderTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden]) : rowKey(task);
-  const listing = [...active.notes.filter(visible), ...[...finishedRows.values()].filter(found)].sort((a, b) => a.id - b.id);
+  const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
+  // A completed task keeps its place among the others, which are listed by ID.
+  for (const task of finishedRows.values()) if (found(task)) {
+    const at = listing.findIndex(other => other.id > task.id);
+    listing.splice(at < 0 ? listing.length : at, 0, task);
+  }
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = listing.find(t => t.id === opened.task.id);
@@ -2985,7 +2990,7 @@ function renderTasks(): void {
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
   if (!bulkBar.hidden) {
-    for (const id of selectedTasks) if (!wanted.has(id)) selectedTasks.delete(id);
+    for (const id of selectedTasks) if (!wanted.has(id) || finishedRows.has(id)) selectedTasks.delete(id);
     syncSelection();
   }
   renderSelected(); fitWindow(); fitTaskRows();
@@ -3016,7 +3021,8 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   const done = action !== 'rm', content = doneContent(task, done ? 'done' : 'remove');
   const leave = () => {
     undoable.delete(task.id);
-    if (!finishedRows.has(task.id)) { leaveRow(task.id, row, 'leaving'); return; }
+    const finished = finishedRows.get(task.id);
+    if (!finished || !found(finished)) { leaveRow(task.id, row, 'leaving'); return; }
     // Its chain waits for the user to start what comes next. Focus goes to its actions, never to that start.
     const held = row.contains(document.activeElement);
     renderTasks();

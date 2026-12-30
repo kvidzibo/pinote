@@ -597,7 +597,7 @@ async function boot() {
     catch { return false; }
   };
   // Saved settings only: a proposed change that fails to save must not start anything.
-  const chainParams = (chain: number): Operations['chain_start']['params'] => {
+  const chainParams = (ids: number[]): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     const resolved = (launch: LaunchSelection) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
     const own = (saved.taskLaunch ? chainNotes.chainTasks() : []).flatMap(id => {
@@ -606,7 +606,7 @@ async function boot() {
       const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
       return [{ id, created, ...options }];
     });
-    return { chain, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
+    return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
@@ -636,7 +636,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).chain) : params);
+        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids) : params);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
@@ -661,12 +661,12 @@ async function boot() {
   };
   // The backend's reasons can hold paths, titles or Kitty's output: only these fixed openings are logged.
   const chainCause = (error: string) => /^(?:Its tag has no folder|Its tag folder is unavailable|Start in Kitty (?:is not available|cannot find|on macOS needs TMPDIR)|Kitty remote control failed|Cannot start|The command has no program|A command argument cannot hold|The Kitty (?:tab name|start prompt) must be)/.exec(error)?.[0] ?? 'other';
-  // Starts a chain's ready tasks, one request each. The backend marks each one started before it opens Kitty, so none can start twice.
-  const startChain = async (chain: unknown): Promise<Result<ChainStart>> => {
+  // Starts these tasks of a chain, one request each, and no others that became ready meanwhile. The backend marks each one started before it opens Kitty, so none can start twice.
+  const startChain = async (ids: unknown): Promise<Result<ChainStart>> => {
     const started: number[] = [], failed: ChainStart['failed'] = [];
     let problem: string | undefined;
     while (true) {
-      const response = await callBackend('chain_start', chainParams(chain as number)) as Result<Operations['chain_start']['result']>;
+      const response = await callBackend('chain_start', chainParams(ids as number[])) as Result<Operations['chain_start']['result']>;
       if (!response.ok) {
         failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`);
         if (!started.length && !failed.length) return response;
@@ -680,7 +680,7 @@ async function boot() {
       } else started.push(id!);
       if (state.warning) break;
     }
-    log(`Start next in chain ${chain}: ${started.length} started, ${failed.length} not started`);
+    log(`Start next for chained tasks ${(ids as number[]).join(', ')}: ${started.length} started, ${failed.length} not started`);
     return { protocol: 1, ok: true, result: { started, failed, ...(problem !== undefined && { problem }) }, ...(state.warning && { warning: state.warning }) };
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
@@ -927,7 +927,7 @@ async function boot() {
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },
-    'start-chain': (_event, chain: unknown) => startChain(chain),
+    'start-chain': (_event, ids: unknown) => startChain(ids),
     'run-action': async (_event, id: unknown, target: unknown) => {
       if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.

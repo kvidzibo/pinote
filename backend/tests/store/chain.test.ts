@@ -40,17 +40,20 @@ test('schema 16 gains empty task chains and keeps its notes', t => {
   assert.deepEqual(statuses(store), [[['waiting'], ['waiting']]]);
 });
 
-test('each chain starts on its own and names the task completed last before its ready step', t => {
+test('only the named tasks start, and a chain names the task completed last before its ready step', t => {
   const { store, ids: [a, b, c, d, e] } = fixture(t, 5);
   store.save_chain([[a, b], [c]]); store.save_chain([[d], [e]]);
   const [first, second] = store.chains().map(chain => chain.id);
+  store.set_tag(a, 'work', { expected_updated_at: store.get(a).updated_at });
   store.transition(b, 'start'); store.transition(a, 'done'); store.transition(d, 'done');
   assert.deepEqual([...store.chain_finished()].map(([chain, task]) => [chain, task.id, task.progress]), [[second, d, false]]);
   store.transition(b, 'done');
   assert.deepEqual(store.chain_finished().get(first), { id: b, text: 'Task 2\nDetails', tag: null, updated_at: store.get(b).updated_at, accepted: false, progress: true });
-  assert.deepEqual([store.ready_task([], second)?.id, store.ready_task([], first)?.id], [e, c]);
+  store.rename_tag('work', 'job');
+  assert.equal(store.chain_finished().get(first)?.id, b, 'A later tag change does not count as a completion');
+  assert.deepEqual([store.ready_task([], [e])?.id, store.ready_task([], [c])?.id], [e, c]);
   store.transition(e, 'start');
-  assert.deepEqual([store.ready_task([], second), [...store.chain_finished().keys()]], [null, [first]]);
+  assert.deepEqual([store.ready_task([], [e]), [...store.chain_finished().keys()]], [null, [first]]);
   store.transition(b, 'restore');
   assert.equal(store.chain_finished().size, 0, 'A restored task holds the next step back');
 });
