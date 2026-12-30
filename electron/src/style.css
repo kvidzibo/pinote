@@ -953,7 +953,7 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 .setting-row > div > :is(input, textarea, .path-field, .watcher-chips, .watcher-param, .field-bar), .setting-row > div > .switch + :is(p, span) { flex: 1 1 12em; min-width: 0; }
 .setting-row > div > :is(input[type="number"], input.short, input.switch) { flex: 0 0 auto; }
 /* Level with the label's first line, however long the hint beside it. */
-.setting-row > div > .switch { align-self: start; margin-top: calc(var(--label-top) + 1px); }
+.setting-row > div > .switch { align-self: start; margin-top: calc(var(--label-top) + (1lh - var(--switch-height)) / 2); }
 .setting-row > div > .switch + :is(p, span) { align-self: start; margin-top: var(--label-top); }
 .setting-row > div > .switch ~ * { grid-column: 1 / -1; }
 .setting-row input[type="number"], .setting-row input.short { width: 7em; }
@@ -1012,7 +1012,7 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
   .title-rule > p { grid-column: 1 / -1; }
 }
 /* One on/off choice. */
-input.switch { appearance: none; width: 28px; height: 16px; margin: 0; padding: 2px; border: 0; border-radius: 9px; background: #505b6c; cursor: pointer; }
+input.switch { --switch-height: 16px; appearance: none; width: 28px; height: var(--switch-height); margin: 0; padding: 2px; border: 0; border-radius: 9px; background: #505b6c; cursor: pointer; }
 input.switch::before { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: #dce1ea; }
 input.switch:checked { background: #89b4fa; }
 input.switch:checked::before { background: #232832; transform: translateX(12px); }
