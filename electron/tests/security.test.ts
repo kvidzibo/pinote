@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import { addNextAction, removeNextAction, resetToolbar, actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { ArchiveLayout, CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
 import { ARCHIVE_SORTS } from '../src/task-order.ts';
@@ -715,6 +715,21 @@ test('toolbar settings keep Settings shown and take items added since they were 
     { ...defaults, order: ['settings', 'field:Bad\nName'] }, { ...defaults, order: ['settings', 'field:' + 'x'.repeat(65)] },
     { ...defaults, order: ['settings', 'field:Child', 'field:Child'] },
   ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
+});
+
+test('next-task actions are checked and survive a toolbar reset', () => {
+  const accepts = (toolbar: unknown) => validState({ ...initialState(), toolbar });
+  const action = { id: 'next:0123456789ab', name: 'Max', icon: 'rocket', launchModel: 'example/nova', launchThinking: 'max' } as const;
+  const layout = defaultToolbar(); addNextAction(layout, { ...action }, false, 'starts');
+  assert.equal(layout.order[layout.order.indexOf('addStart') + 1], action.id);
+  assert.ok(accepts(layout)); assert.deepEqual(normalizeToolbar(layout), layout);
+  for (const invalid of [
+    { ...layout, next: undefined }, { ...layout, next: [action, action] }, { ...layout, order: defaultToolbar().order }, { ...layout, hidden: [...layout.hidden, action.id] },
+    { ...layout, adds: ['settings'] }, ...[{ icon: 'nope' }, { name: ' ' }, { launchModel: 'bad' }, { launchThinking: 'huge' }, { id: 'next:x' }, { extra: 1 }].map(change => ({ ...layout, next: [{ ...action, ...change }] })),
+  ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
+  const moved = { ...layout, order: [action.id, ...defaultToolbar().order], hidden: [] };
+  assert.deepEqual(resetToolbar(moved), layout);
+  removeNextAction(layout, action.id); assert.deepEqual(layout, defaultToolbar());
 });
 
 test('remembered row items keep deleted custom actions but reject malformed rows', () => {

@@ -464,7 +464,7 @@ try {
   await resize(760);
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.locator('#settings-tab-editor').click();
-  await page.getByLabel('Show Later in the toolbar',{exact:true}).check();
+  await page.getByLabel('When to show Later',{exact:true}).selectOption('always');
   await settingsSaved(page,'Editor');
   await page.keyboard.press('Escape');
   const sample = note('add','--json','--',`Refresh preview\n\n**Formatted**\n\n${'Long paragraph.\n\n'.repeat(40)}`);

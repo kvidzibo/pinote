@@ -252,17 +252,19 @@ last tabs. Settings reopens on the tab used last.
   its top edge when its height changes. **Autosave** (default on) applies to Settings and the task editor at
   once, including ones already open; turning it on saves their pending changes.
 - **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
-  with a live preview. Drag an item or press **↑** / **↓** on its handle to
+  with a live preview for each Enter mode. Drag an item or press **↑** / **↓** on its handle to
   reorder it: top to bottom is left to right, and items after **Flexible space**
-  sit at the right edge. **Show** hides or shows just that item; **Settings** always
-  stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, all three launch pickers and the filter. By default, new-task
+  sit at the right edge. **Show** keeps an item **Always**, only while
+  Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
+  **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
+  **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
   **Settings** on the right. The separate launch pickers, **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were. The reset button
-  beside the heading restores the default, after a confirmation. The layout is saved on this device.
+  beside the heading restores the default, after a confirmation. Next-task actions
+  keep their settings and follow **Enter adds and starts in Kitty**. The layout is saved on this device.
 - **Row items** opens switches above the toolbar for the task ID, agent origin,
   slash command, the Actions button and every action icon. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
@@ -282,9 +284,10 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (right-click **Enter adds and starts in Kitty**, the cat icon) holds
-  the three pickers below. While one is set, the button is blue unless it is green, and the
-  selected options appear at the top right of the new-task editor, a custom prompt as its text. Hover over the summary or focus it
+  the three pickers below. The selected options appear at the top right of the new-task
+  editor, a custom prompt as its text. Hover over the summary or focus it
   to see full names and a preview of any custom prompt. Click it to open **Launch options**.
+  While a next-task action is on, the summary shows its model and thinking level instead.
   Every Start in Kitty uses them, except for options [set on the task](#launch-options-for-one-task).
   Adding a task does not copy them to it.
   Each of the three can also be a toolbar button of its own.
@@ -306,16 +309,23 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
+- **Next-task actions** are buttons you make in **Settings → Editor → Toolbar**, each
+  with an icon, an optional name, and a model, a thinking level or both. Click one and the
+  next task you add gets them as its own [launch options](#launch-options-for-one-task);
+  then it turns off. One can be on at a time. It doesn't apply while its button is hidden
+  or **Assign next task to agent** is on, and adding any task turns it off. Right-click one
+  to edit it. In narrow windows only the icon shows.
 - **Enter adds and starts in Kitty** (cat icon) switches what **Enter** does in the
-  new-task editor. While the button and editor are green, Enter adds the draft with its tag,
+  new-task editor. It is blue while Enter only adds. While the button and editor are
+  green, Enter adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. Click the button, or
   double-click blank space in the editor, to switch; the draft is not submitted.
-  Double-clicking text still selects the word. The button is off
+  Double-clicking text still selects the word. The button is unavailable
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
   other tags; right-clicking it still opens **Launch options**.
   The choice is kept across restarts and is also in **Settings → Pi → Enter adds
-  and starts**, where it works with the button hidden. While the button is off, Enter only adds.
+  and starts**, where it works with the button hidden. While the button is unavailable, Enter only adds.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates. Write a template like a task: the first line
   is the title and, without the Markdown heading marker, the template name
@@ -1061,7 +1071,7 @@ For wrappers and other custom actions, use `{launch:model}` and
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
 start command, model and thinking level for that task alone. Each option you set wins over the global one; the button is
-highlighted while there is one.
+highlighted while there is one. A [next-task action](#composer-and-editor) sets the model, thinking level or both here.
 
 - **Use global**, the initial choice, follows the global option and shows its current value.
 - **None** ignores the global option for this task, leaving the choice to Pi.

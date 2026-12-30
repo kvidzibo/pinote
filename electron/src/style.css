@@ -266,7 +266,39 @@ button.running:is(.labelled, .tag-choice)::after { position: static; order: -1; 
   .action-settings.editing > .action-editor { grid-column: 2; grid-row: 1 / span 2; min-height: 0; overflow-y: auto; border-left: 1px solid #4b5563; padding-left: 12px; }
 }
 @media (max-width: 759px) { .action-settings.editing > .action-layout, .action-settings.editing > .settings-footer { display: none; } }
-.toolbar-settings-list .action-setting, .toolbar-settings-list ~ .action-setting, .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 28px minmax(0, 1fr) 118px 50px; }
+.toolbar-settings-list .action-setting, .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 28px minmax(0, 1fr) 118px 118px; }
+.toolbar-settings-list .action-setting:not(:has(> .style-select)) > .action-name { grid-column: span 2; }
+/* When an item shows, tinted like the editor in that Enter mode. */
+.toolbar-settings-list .show-starts { background-color: #1d3029; border-color: #5f8f6b; }
+.toolbar-settings-list .show-adds { background-color: #26344a; border-color: #89b4fa; }
+.toolbar-settings-list .show-hidden { color: #a1a8b5; }
+/* One preview per Enter mode. */
+.toolbar-modes { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 12px; }
+.toolbar-mode-name { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #d5dbe5; }
+.toolbar-mode-name::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: #89b4fa; }
+.toolbar-mode-name.starts::before { background: #a6e3a1; }
+#settings-pane-editor .action-create { margin: 10px 0 4px; }
+#settings-pane-editor .action-create .labelled { background: #334662; color: #c9e0ff; border-color: #526987; }
+#settings-pane-editor .action-create .labelled + .labelled { background: transparent; color: inherit; border-color: #66758b; }
+/* A next-task action: a long name takes two lines at most, and a closed row says when nothing is set. */
+.action-name:has(> .action-idle:not([hidden])) { flex-wrap: wrap; row-gap: 0; padding-block: 3px; }
+.action-name > .action-idle { flex: 1 0 100%; padding-left: 26px; color: #e8bc78; font-size: 11px; }
+.action-name:has(> .action-idle) > span:not(.action-idle) { flex: 0 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Its card, under the row. The page's footer covers the bottom of the view. */
+.action-setting:has(> .next-action-card) { scroll-margin-bottom: 60px; }
+.next-action-card { grid-column: 1 / -1; display: grid; grid-template-columns: 84px minmax(0, 1fr) 32px; gap: 6px 8px; align-items: center; margin: 2px 0 8px 28px; padding: 8px; background: #1f242e; border: 1px solid #414b5b; border-radius: 5px; }
+.panel .next-action-card > label { display: block; }
+.next-action-card > :not(label, input, p, .remove-action) { grid-column: 2 / -1; justify-self: start; max-width: 100%; }
+.next-action-card > input { grid-column: 2; }
+.next-action-card > p { grid-column: 2 / -1; margin: 0; }
+.next-action-card .launch-value { flex: 0 1 auto; color: inherit; text-align: left; }
+#settings-pane-editor .next-action-card > select { padding: 7px; font-size: inherit; }
+.next-action-card ::placeholder { color: #a1a8b5; }
+@media (max-width: 600px) {
+  /* The pinned previews stay low: their colour names the mode, as each preview's accessible name does. */
+  .toolbar-modes { gap: 4px; }
+  .toolbar-mode-name { font-size: 0; gap: 0; }
+}
 .toolbar-preview.layout-preview { flex-shrink: 0; container-type: inline-size; }
 .toolbar-settings-list select, .row-styles select { padding: 2px 6px; }
 .row-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 6px 20px; margin-bottom: 12px; }
@@ -318,18 +350,30 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
   .action-setting { font-size: 12px; }
   #settings-pane-editor .action-setting { grid-template-columns: 22px minmax(0, 1fr) minmax(70px, 102px) 44px; gap: 2px; padding-inline: 0; }
   .toolbar-settings-list select { min-width: 0; font-size: 11px; }
+  #settings-pane-editor .toolbar-settings-list .action-setting, #settings-pane-editor .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 22px minmax(0, 1fr) 100px 94px; }
+  .toolbar-settings-list > .action-setting > select { padding-inline: 4px 0; }
+  .next-action-card { grid-template-columns: 62px minmax(0, 1fr) 32px; margin-left: 0; }
+  #settings-pane-editor .action-create { flex-wrap: wrap; }
+  #settings-pane-editor .action-create .settings-hint { flex: 1 1 100%; }
+  .next-action-card > input, .next-action-card > select { min-width: 0; }
 }
 /* On narrow windows, replace the Style column with a menu below each name. */
 @media (width < 400px) {
   #settings-pane-editor .action-setting { grid-template-columns: 22px minmax(0, 1fr) 44px; }
   #settings-pane-editor .action-setting > span:nth-child(3) { display: none; }
-  .toolbar-settings-list select { grid-area: 2 / 2; justify-self: start; margin: 0 0 4px 21px; }
+  /* Too narrow for Show beside the name: both choices go under it. */
+  #settings-pane-editor .toolbar-settings-list .action-setting, #settings-pane-editor .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); }
+  .toolbar-settings-list .action-setting > .action-name { grid-column: 2 / -1; }
+  .toolbar-settings-list .style-select { grid-area: 2 / 2; }
+  .toolbar-settings-list :is(.show-select, .required-element) { grid-area: 2 / 3; }
+  .toolbar-settings-list .action-setting > select { margin-bottom: 4px; }
+  .action-setting:has(+ .toolbar-settings-list) > :nth-child(4) { display: none; }
 }
 /* The preview stays in sight above the scrolled list where both have room. */
 @media (width >= 400px) and (height > 400px) {
   /* Mask rows passing the preview, including in the pane's top padding. */
-  .toolbar-preview.layout-preview { position: sticky; top: -5px; z-index: 1; box-shadow: 0 0 0 10px #232832; }
-  #settings-pane-editor { scroll-padding-top: 72px; }
+  .toolbar-modes { position: sticky; top: -5px; z-index: 1; background: #232832; box-shadow: 0 0 0 10px #232832; }
+  #settings-pane-editor { scroll-padding-top: 108px; }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-row.progress { background: #30333a; }
@@ -381,8 +425,10 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 @keyframes reveal-options { from { visibility: hidden; } to { visibility: visible; } }
 /* The keys of the empty, focused composer. */
 #draft-host { position: relative; }
-.composer-hint { display: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: #8f9bb0; font-size: 11px; pointer-events: none; }
-@media (min-width: 381px) { #draft-host:has(.cm-focused .cm-placeholder) .composer-hint { display: block; } }
+/* The first part names the next-task action that is on. Without room for both, the newline key goes first. */
+.composer-hint { display: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); max-width: calc(100% - 114px); max-height: 1lh; flex-wrap: wrap; justify-content: flex-end; overflow: hidden; white-space: pre; color: #8f9bb0; font-size: 11px; pointer-events: none; }
+.composer-hint > span:first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 381px) { #draft-host:has(.cm-focused .cm-placeholder) .composer-hint { display: flex; } }
 #toolbar, .toolbar-preview { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .toolbar-space { flex: 1 1 0; min-width: 0; }
 /* Empty toolbar space moves the window; a preview's must not. */
@@ -398,13 +444,17 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 #toolbar > .creation-tag, .toolbar-preview > .creation-tag { flex-shrink: 1; }
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
 .recovery-text { width: 100%; height: 90px; }
+/* Next-task actions: names shorten before anything else does. */
+#toolbar > .next-action:not(.compact), .toolbar-preview > .next-action:not(.compact) { flex-shrink: 1000; max-width: 140px; }
+.next-action > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#toolbar > .next-action[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 #toolbar > .launch-picker, .toolbar-preview > .launch-picker { flex-shrink: 1; max-width: 140px; }
 .launch-picker span:empty { display: none; }
-#add-start.chosen, .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+#add-start, .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .launch-row { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; border-color: #4b5563; }
 .launch-row.chosen, .own-launch { background: #354c6b; border-color: #89b4fa; }
 .launch-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: #b6bfce; }
-/* Green while Enter starts the task at once: the button and the editor. */
+/* Green while Enter starts the task at once, blue while it only adds it: the button and the editor. */
 #add-start[aria-pressed="true"] { background: #2c4a38; border-color: #a6e3a1; }
 #composer.enter-starts .cm-editor { background: #1d3029; border-color: #5f8f6b; }
 #composer.enter-starts :is(.cm-editor, .cm-content) { outline-color: #a6e3a1; }
@@ -425,10 +475,10 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 @media (prefers-reduced-motion: reduce) { [data-state="starting"] > .manager-indicator { animation: none; } }
 @media (max-width: 530px) { .manager-control:not([data-state="stopped"]) { min-width: 44px; gap: 3px; padding-inline: 3px; } .manager-indicator::before { margin-left: 2px; } }
 @media (max-width: 530px) {
-  #toolbar > button, #toolbar .composer-field { min-width: 23px; padding-inline: 2px; }
+  :is(#toolbar, .toolbar-preview) > button, #toolbar .composer-field { min-width: 23px; padding-inline: 2px; }
 }
 @media (max-width: 430px) {
-  #toolbar { gap: 0; }
+  #toolbar, .toolbar-preview { gap: 0; }
   #toolbar .filter-active .filter-count { font-size: 11px; }
 }
 @media (max-width: 375px) {
@@ -481,10 +531,10 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 #toolbar > .template-control { flex-shrink: 1; }
 .template-control span:not(.tag-chevron) { overflow: hidden; text-overflow: ellipsis; }
 /* The preview has less room than the window, particularly beside the settings sidebar. */
-@container (max-width: 380px) { .toolbar-preview .template-control span, .toolbar-preview .composer-field span { display: none; } }
-@media (max-width: 380px) { .template-control span, .composer-field span { display: none; } }
+@container (max-width: 380px) { .toolbar-preview .next-action > span, .toolbar-preview .template-control span, .toolbar-preview .composer-field span { display: none; } }
+@media (max-width: 380px) { #toolbar .next-action > span, .template-control span, .composer-field span { display: none; } }
 /* The collapsed window has a fixed height: icons keep the pickers on one row. */
-body:has(#checklist[hidden]) .composer-field span { display: none; }
+body:has(#checklist[hidden]) :is(.composer-field, .next-action) span { display: none; }
 /* Its height follows the composer and a notice, so neither may depend on the window's height. */
 body:has(#checklist[hidden]) #draft-host .cm-editor { max-height: 144px; }
 body:has(#checklist[hidden]) #notice { max-height: 60px; }

@@ -129,6 +129,7 @@ export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat'
   'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
   'chip-sparkle','neural-net','bubble-sparkle','model-badge','pi-child'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
+export const validActionIcon = (icon: string) => (CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) || customIconFile(icon);
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${OWN_ICONS.includes(icon) ? '' : 'lucide-'}${icon}.svg`;
 /** A field's icon, where it names a shipped one. */
 export const fieldIconUrl = (field: { icon?: string }) => field.icon && (CUSTOM_ACTION_ICONS as readonly string[]).includes(field.icon) ? customIconUrl(field.icon) : undefined;
@@ -155,7 +156,7 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (typeof name !== 'string' || !name.trim()) return 'A custom action needs a name.';
     // Shown in the confirmation of the command: nothing may reorder or hide what is displayed there.
     if (name !== name.trim() || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) || Array.from(name).length > nameLimit) return `An action name takes at most ${nameLimit} characters on one line.`;
-    if (typeof icon !== 'string' || !(CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) && !customIconFile(icon)) return `Action “${name}” needs an icon.`;
+    if (typeof icon !== 'string' || !validActionIcon(icon)) return `Action “${name}” needs an icon.`;
     if (!Array.isArray(command) || !command.length) return `Action “${name}” needs a command.`;
     if (command.length > argumentLimit) return `A command takes at most ${argumentLimit} arguments.`;
     if (![...command].every(part => typeof part === 'string' && part && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line without control or invisible formatting characters.`;
@@ -337,21 +338,29 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
 export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
 /** Saved toolbars may still hold the removed Launch options button and field pickers. */
-export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 1 + MAX_LAYOUT_FIELDS;
+export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 1 + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with a style selector. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'filter'];
-export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: Id[] };
+export type NextActionId = `next:${string}`;
+/** A button the user makes: the next task added gets its model, thinking level or both. Without either it is not shown. */
+export type NextAction = LaunchOptions & { id: NextActionId; name?: string; icon: string };
+export type ToolbarId = ToolbarItemId | NextActionId;
+export const isNextAction = (id: string): id is NextActionId => id.startsWith('next:');
+/** `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
+export type ToolbarSettings<Id = ToolbarId> = { order: Id[]; hidden: Id[]; compact: Id[]; starts?: Id[]; adds?: Id[]; next?: NextAction[] };
+export type ToolbarShow = 'always' | 'starts' | 'adds' | 'hidden';
 // Older layouts also place the removed Launch options button and field pickers, one by one or as `fields`.
-type SavedToolbar = ToolbarSettings<ToolbarItemId | LayoutFieldId | 'fields' | 'launch'>;
+type SavedToolbar = ToolbarSettings<ToolbarId | LayoutFieldId | 'fields' | 'launch'>;
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
 // The default before Launch options.
 const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
   hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
-  const current = (id: string): id is ToolbarItemId => (TOOLBAR_ITEMS as readonly string[]).includes(id);
+  const next = (value.next ?? []).map(action => ({ ...action }));
+  const current = (id: string): id is ToolbarId => (TOOLBAR_ITEMS as readonly string[]).includes(id) || next.some(action => action.id === id);
   const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current)), compact = value.compact.filter(current);
   // Built-ins added since this layout was saved follow the saved ones, shown or hidden as when they were added.
   const { order: previous, hidden: hiddenBefore } = PREVIOUS_TOOLBAR;
@@ -362,7 +371,7 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
     else order.push(id);
     if (hiddenBefore.includes(id)) hidden.add(id);
   }
-  // Launch options are now behind the Add and start button.
+  // Launch options are now behind the Enter adds and starts button.
   if (value.order.includes('launch') && !value.hidden.includes('launch')) hidden.delete('addStart');
   // Claude usage follows the manager.
   const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
@@ -371,7 +380,40 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
   // Added later: hidden until chosen in Settings.
   if (!withUsage.includes('rowItems')) { withUsage.push('rowItems'); hidden.add('rowItems'); }
-  return { order: withUsage, hidden: [...hidden], compact };
+  const starts = (value.starts ?? []).filter(current), adds = (value.adds ?? []).filter(current);
+  return { order: withUsage, hidden: [...hidden], compact, ...(starts.length && { starts }), ...(adds.length && { adds }), ...(next.length && { next }) };
+}
+export const toolbarShow = (layout: ToolbarSettings, id: ToolbarId): ToolbarShow =>
+  layout.hidden.includes(id) ? 'hidden' : layout.starts?.includes(id) ? 'starts' : layout.adds?.includes(id) ? 'adds' : 'always';
+export function setToolbarShow(layout: ToolbarSettings, id: ToolbarId, show: ToolbarShow): void {
+  layout.hidden = layout.hidden.filter(other => other !== id);
+  for (const key of ['starts', 'adds'] as const) {
+    const rest = layout[key]?.filter(other => other !== id);
+    if (rest?.length) layout[key] = rest; else delete layout[key];
+  }
+  if (show !== 'always') (layout[show] ??= []).push(id);
+}
+/** Adds the action at `at`, or after the last next-task action, or else after the Enter adds and starts button. */
+export function addNextAction(layout: ToolbarSettings, action: NextAction, compact = true, show: ToolbarShow = 'always', at?: number): void {
+  layout.order.splice(at ?? layout.order.indexOf(layout.order.filter(isNextAction).at(-1) ?? 'addStart') + 1, 0, action.id);
+  (layout.next ??= []).push(action);
+  if (compact) layout.compact.push(action.id);
+  setToolbarShow(layout, action.id, show);
+}
+export function removeNextAction(layout: ToolbarSettings, id: NextActionId): void {
+  setToolbarShow(layout, id, 'always');
+  layout.order = layout.order.filter(other => other !== id); layout.compact = layout.compact.filter(other => other !== id);
+  layout.next = layout.next?.filter(action => action.id !== id);
+  if (!layout.next?.length) delete layout.next;
+}
+/** The default layout. Next-task actions keep their settings and order. */
+export function resetToolbar(layout: ToolbarSettings): ToolbarSettings {
+  const reset = defaultToolbar();
+  for (const id of layout.order.filter(isNextAction)) {
+    const action = layout.next?.find(entry => entry.id === id);
+    if (action) addNextAction(reset, action, layout.compact.includes(id), toolbarShow(layout, id));
+  }
+  return reset;
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; pendingLaunch?: TaskLaunch; pendingLaunchTargets?: LaunchTargets; fields?: Record<string, FieldValue> };
