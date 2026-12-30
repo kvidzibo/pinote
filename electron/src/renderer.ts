@@ -14,7 +14,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, strays } from './action-order';
-import { sortByKey, sortTasks, type ArchiveSort, type TaskSort } from './task-order';
+import { agentTime, sortArchive, sortTasks, type ArchiveSort, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
@@ -2587,7 +2587,6 @@ function taskTotal(panel: HTMLElement) {
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':'); };
-const agentTime = (run: TaskRun) => run.running.reduce((sum, started) => sum + Date.now() - started, run.worked);
 /** Agent time on an ordinary task, without the time it waited for the user. */
 function workTime(run: TaskRun): { text: string; description: string } {
   const time = duration(agentTime(run));
@@ -6314,18 +6313,6 @@ const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTim
 const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
 /** The row item showing what the Archive is sorted by, so the order can be read from the rows. */
 const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
-/** Archived tasks, given latest archived first, in the chosen order. */
-function sortArchive(tasks: Task[], sort: ArchiveSort, { taskRuns, workerTimes, workerCosts }: Snapshot): Task[] {
-  if (sort === 'archived') return tasks;
-  return sortByKey(tasks, ({ id, text, tag, created_at }) => {
-    if (sort === 'created') return Date.parse(created_at);
-    if (sort === 'title') return compactTitle(text);
-    if (sort === 'tag') return tag;
-    const run = taskRuns?.[id], worker = sort === 'time' ? workerTimes?.[id] : workerCosts?.[id];
-    const own = sort === 'time' ? run && agentTime(run) : run?.usd;
-    return own == null && worker == null ? null : (own ?? 0) + (worker ?? 0);
-  });
-}
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
 type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
@@ -6607,7 +6594,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     const searchText = (task: Task) => { let text = searchTexts.get(task); if (text === undefined) searchTexts.set(task, text = archiveSearchText(task)); return text; };
     const found = !query ? source : source.filter(t => searchText(t).includes(query) || !layout.hidden.includes('task-id') && ('#' + t.id).includes(query));
     const inRange = !days ? found : found.filter(t => t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000);
-    const notes = (view === 'archive' ? sortArchive(inRange, sort, snapshot!) : inRange).slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
+    const notes = (view === 'archive' ? sortArchive(inRange, sort, snapshot!, compactTitle) : inRange).slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
     older.hidden = !hidden;
     if (hidden) { const text = hidden === 1 ? '1 older task matches.' : `${hidden} older tasks match.`; if (older.firstElementChild!.textContent !== text) older.firstElementChild!.textContent = text; }
     const markdown = active?.config.markdownPreview !== false;
@@ -6697,7 +6684,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
       else if (layers.includes(modal)) {
         snapshot = result;
         // The task to show may be past the first rows.
-        if (show !== undefined) limit = Math.max(page, sortArchive(result.notes, archiveSort(), result).findIndex(t => t.id === show) + 1);
+        if (show !== undefined) limit = Math.max(page, sortArchive(result.notes, archiveSort(), result, compactTitle).findIndex(t => t.id === show) + 1);
         draw();
         if (show !== undefined) { list.querySelector(`[data-task="${show}"]`)?.scrollIntoView(); show = undefined; }
       }
