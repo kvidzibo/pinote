@@ -48,15 +48,15 @@ export function parseVerdict(answer: string): Verdict {
 
 /** Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
 export async function judge(model: string, { task, fields, work, runs }: { task: string; fields: Record<string, unknown>; work: Work; runs: Run[] },
-  options: { thinking?: string; extension?: string } = {}): Promise<Verdict & { usd: number | null }> {
+  options: { thinking?: string; extension?: string } = {}): Promise<Verdict & { usd: number | null; thinking: string }> {
   // Without a reply in the newest run, an earlier one would pass for the outcome. A crash leaves only progress, or a note in the agent's name.
   const newest = runs.toSorted((a, b) => a.finished - b.finished).slice(-1), last = (await conversation(newest)).at(-1);
   if (last?.from !== 'agent' || last.interrupted) throw new NoteError('The agent has not replied yet.');
-  let answer: { text: string; usd: number | null };
+  let answer: Awaited<ReturnType<typeof askPriced>>;
   try { answer = await askPriced(model, PROMPT, jsonStringify({ task, fields, work, conversation: await conversation(runs) }), { timeout: 60_000, maxTokens: 500, ...options }); }
   catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
     throw new NoteError('The judge model did not answer.', { cause: error }); // Its message can quote the conversation.
   }
-  return { ...parseVerdict(answer.text), usd: answer.usd };
+  return { ...parseVerdict(answer.text), usd: answer.usd, thinking: answer.thinking };
 }

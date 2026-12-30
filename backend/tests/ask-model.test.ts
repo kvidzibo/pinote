@@ -34,7 +34,7 @@ test('a price comes with the answer, and a failure says why without quoting the 
   const f = modelFixture(t), answer = (script: string) => writeFileSync(join(f.root, 'pi'), `#!/bin/sh\ncat > /dev/null\n${script}\n`, { mode: 0o700 });
   const priced = () => askPriced('hosted/small', 'Prompt', 'Private input', { timeout: 30_000, maxTokens: 200 });
   answer(piSays('', { usd: 0.25, error: '529 overloaded' }) + '\n' + piSays('answer', { usd: 0.5 }));
-  assert.deepEqual(await priced(), { text: 'answer', usd: 0.75 }, 'Pi asked again');
+  assert.deepEqual(await priced(), { text: 'answer', usd: 0.75, thinking: 'low' }, 'Pi asked again');
   for (const [error, reason] of [['Private input 401 unauthorized', 'not signed in (401)'], ['Private input', 'the request failed']]) {
     answer(piSays('', { error })); await assert.rejects(priced(), (failure: ModelError) => failure.reason === reason && failure.retryAt === undefined, reason);
   }

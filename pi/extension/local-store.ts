@@ -145,9 +145,10 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
   return row?.pid && existsSync(busyFile(path, String(row.launch_id))) ? null : usd;
 }
 
-// The newest run of a task counts, and only while no other one goes on.
-const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=s.task_id AND n.id<>s.run AND (n.started>r.started OR n.finished IS NULL))
+// Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
+const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
+  AND (n.finished IS NULL OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
+const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
@@ -230,7 +231,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS open_child_runs (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT, previous TEXT);
       CREATE TABLE IF NOT EXISTS passed_reports (task_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS task_stops (task_id INTEGER PRIMARY KEY, run TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_stops (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_verdicts (
         run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL, verdict TEXT NOT NULL, reason TEXT NOT NULL,
         model TEXT, thinking TEXT, usd REAL, commits TEXT NOT NULL, outdated INTEGER NOT NULL DEFAULT 0);
@@ -344,7 +345,7 @@ export class LocalStore {
   /** A run ended and nothing it started can wake its agent again. */
   static recordStop(database: string, task: number, run: string) {
     const store = LocalStore.open(database, true)!;
-    try { store.write(() => store.db.prepare('INSERT OR REPLACE INTO task_stops VALUES(?,?,?)').run(task, run, Date.now()), true); }
+    try { store.write(() => store.db.prepare('INSERT OR REPLACE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now()), true); }
     finally { store.close(); }
   }
 
@@ -371,10 +372,10 @@ export class LocalStore {
     } finally { store?.close(); }
   }
 
-  /** The commits behind each verdict that still counts. */
-  static judgedCommits(database: string): { task: number; run: string; commits: Record<string, string> }[] {
-    return LocalStore.judged(database, db => db.prepare(`SELECT task_id,run,commits FROM task_verdicts v JOIN task_stops s USING(task_id,run)
-      WHERE outdated=0 AND commits<>'{}'`).all().map(row => ({ task: Number(row.task_id), run: String(row.run), commits: JSON.parse(String(row.commits)) }))) ?? [];
+  /** The commits behind the verdicts on these tasks that still count. */
+  static judgedCommits(database: string, tasks: number[]): { task: number; run: string; commits: Record<string, string> }[] {
+    return LocalStore.judged(database, db => db.prepare(`SELECT v.* FROM task_verdicts v JOIN task_runs r ON r.id=v.run
+      WHERE v.task_id IN (SELECT value FROM json_each(?)) AND v.outdated=0 AND v.commits<>'{}' AND NOT ${PASSED}`).all(JSON.stringify(tasks)).map(row => ({ task: Number(row.task_id), run: String(row.run), commits: JSON.parse(String(row.commits)) }))) ?? [];
   }
 
   static outdateVerdict(database: string, run: string) {
@@ -385,8 +386,7 @@ export class LocalStore {
   /** The latest verdict of every judged task. */
   static verdicts(database: string): Record<string, TaskVerdict> {
     try {
-      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,EXISTS (SELECT 1 FROM task_runs n JOIN task_runs r ON r.id=v.run
-        WHERE n.task_id=v.task_id AND n.started>r.started) AS passed FROM task_verdicts v ORDER BY v.at`).all().map(row => [String(row.task_id),
+      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
         { verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
           usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }])) ?? []);
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }

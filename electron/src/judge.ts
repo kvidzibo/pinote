@@ -2,8 +2,8 @@
 import type { JudgedPR, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 
-export type JudgeTask = { id: number; created_at: string; text: string; agent_notes: Record<string, string | string[]> };
-export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; checkedAt: number };
+export type JudgeTask = { id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
+export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number };
 export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. */
@@ -22,10 +22,10 @@ export const readOnlyTask = (text: string) => /^[ \t>#*_-]*READ[ -]ONLY\b/m.test
 /** The pull requests to judge, or what is still missing. Results from before the stop may be about an older commit. */
 export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | string {
   const result: JudgedPR[] = [], waiting: string[] = [];
-  for (const { url, state, noChecks, head, checkedAt } of linked) {
+  for (const { url, state, noChecks, head, begunAt } of linked) {
     const checks = noChecks ? 'none' : 'passed', known = head && { head };
     if (state === 'merged' || state === 'closed') result.push({ url, state, checks, ...known }); // Not checked again.
-    else if (checkedAt < stopped || !['passing', 'failed', 'conflict'].includes(state ?? '')) waiting.push(url);
+    else if (begunAt < stopped || !['passing', 'failed', 'conflict'].includes(state ?? '')) waiting.push(url);
     else result.push({ url, state: 'open', checks: state === 'failed' || state === 'conflict' ? state : checks, ...known });
   }
   // Nothing that is still running can make up for these.
@@ -40,7 +40,7 @@ export function judgeRunner({ database, settings, tasks, prs, judge, log, now = 
   let busy = false, limit: { model: string; until: number } | undefined;
   /** A verdict no longer counts once an open pull request it judged has another commit. */
   const outdate = (open: Map<number, JudgeTask>) => {
-    for (const { task, run, commits } of LocalStore.judgedCommits(database)) {
+    for (const { task, run, commits } of LocalStore.judgedCommits(database, [...open.keys()])) {
       const note = open.get(task), moved = note && prs(note).find(({ url, head }) => head && commits[url] && commits[url] !== head);
       if (!moved) continue;
       LocalStore.outdateVerdict(database, run);
@@ -51,10 +51,10 @@ export function judgeRunner({ database, settings, tasks, prs, judge, log, now = 
     if (busy) return;
     busy = true;
     try {
-      const open = new Map(tasks().map(task => [task.id, task]));
-      outdate(open);
+      outdate(new Map(tasks().map(task => [task.id, task])));
       for (const { task: id, run, at } of LocalStore.stops(database)) {
-        const own = settings(), note = open.get(id), tried = tries.get(run);
+        // Read again: the task may have changed while an earlier one was judged.
+        const own = settings(), note = tasks().find(task => task.id === id), tried = tries.get(run);
         if (!own || !note || !own.on(note) || readOnlyTask(note.text) || tried && (tried.failed >= TRIES || tried.next > now())) continue;
         const found = finishedPRs(prs(note), at);
         if (typeof found === 'string') {
@@ -65,10 +65,10 @@ export function judgeRunner({ database, settings, tasks, prs, judge, log, now = 
         // Bad checks need no model.
         if (limit?.model === own.model && limit.until > now() && !found.some(({ checks }) => checks === 'failed' || checks === 'conflict')) continue;
         const started = now(), { model, launchThinking } = own;
-        const result = await judge({ id, run, model, ...(launchThinking && { launchThinking }), prs: found });
+        const result = await judge({ id, revision: note.updated_at, run, model, ...(launchThinking && { launchThinking }), prs: found });
         if (result.failure === undefined) {
-          log(!result.changed ? `Task ${id} not judged: its agent went on` : `Judged task ${id}: ${result.verdict} by ` +
-            (result.model ? `${model}, ${launchThinking ?? 'low'} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'its pull request checks'));
+          log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` : `Judged task ${id}: ${result.verdict} by ` +
+            (result.model ? `${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'its pull request checks'));
           continue;
         }
         if (result.retryAt) { limit = { model, until: result.retryAt }; log(`Task ${id} not judged by ${model}: ${result.failure} Trying again at ${new Date(result.retryAt).toISOString()}`); continue; }

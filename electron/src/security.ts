@@ -90,7 +90,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
-  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge: { id, run: v => str(v, 128), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
+  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge: { id, revision, run: v => str(v, 128), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&

@@ -688,7 +688,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   // Values already appear in the task's fields. Preserve the complete task
   // ahead of optional automation details, with an explicit omission count.
   // A successful poll with unchanged results must not change the context.
-  const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, ...status }) => status), omitted: 0 };
+  const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, begunAt: _begunAt, ...status }) => status), omitted: 0 };
   const fits = () => fitsContext({ task: data, checks });
   while (checks.fields.length && !fits()) { checks.fields.pop(); checks.omitted++; }
   if (fits()) result.checks = checks;

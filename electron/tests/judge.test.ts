@@ -8,7 +8,7 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { finishedPRs, judgeRunner, readOnlyTask, type JudgeTask, type LinkedPR } from '../src/judge.ts';
 
 const url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40);
-const pr = (state: string | undefined, checkedAt = 20, more: Partial<LinkedPR> = {}): LinkedPR => ({ url, state, noChecks: false, head, checkedAt, ...more });
+const pr = (state: string | undefined, begunAt = 20, more: Partial<LinkedPR> = {}): LinkedPR => ({ url, state, noChecks: false, head, begunAt, ...more });
 
 test('pull requests are ready once every check finished after the stop, or one is bad', () => {
   assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed', 1)], 10),
@@ -26,7 +26,7 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(database, '', { mode: 0o600 });
-  const task = (id: number, text = 'Fix'): JudgeTask => ({ id, created_at: 'then', text, agent_notes: {} }), tasks = [task(1), task(2), task(3, 'Why?\nREAD ONLY')];
+  const task = (id: number, text = 'Fix'): JudgeTask => ({ id, created_at: 'then', updated_at: 'now', text, agent_notes: {} }), tasks = [task(1), task(2), task(3, 'Why?\nREAD ONLY')];
   for (const { id } of [...tasks, task(4)]) {
     LocalStore.recordRun(database, { id: 'run' + id, task: id, file: 'x', started: 1, finished: 2, usd: null });
     LocalStore.recordStop(database, id, 'run' + id);
@@ -38,7 +38,7 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   const count = async () => { asked.length = 0; await tick(); return asked.length; };
   assert.equal(await count(), 0); await tick(); assert.deepEqual(lines, [`Judging task 1 waits for the checks of ${url}`]);
   linked = [pr('passing', now)];
-  assert.equal(await count(), 1); assert.deepEqual(asked, [{ id: 1, run: 'run1', model: 'bridge/large', prs: [{ url, state: 'open', checks: 'passed', head }] }]);
+  assert.equal(await count(), 1); assert.deepEqual(asked, [{ id: 1, revision: 'now', run: 'run1', model: 'bridge/large', prs: [{ url, state: 'open', checks: 'passed', head }] }]);
   assert.equal(await count(), 0, 'Limited');
   linked = [pr('failed', now)]; assert.equal(await count(), 1, 'Bad checks need no model'); linked = [];
   now += 5000; answer = { changed: false, failure: 'Broken.' };

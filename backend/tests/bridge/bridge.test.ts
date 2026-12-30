@@ -475,12 +475,17 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const store = new Store(paths.database); t.after(() => store.close());
   const id = Number(store.add('Fix the build')), file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
   store.transition(BigInt(id), 'start');
+  // The repository tries to run a program whenever Git looks at it.
+  const repo = join(root, 'repo'), ran = join(root, 'ran'), git = (...args: string[]) => spawnSync('git', ['-C', repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
+  mkdirSync(repo); git('init', '-b', 'main'); writeFileSync(join(repo, 'a'), 'one'); writeFileSync(join(repo, '.gitattributes'), 'a filter=evil\n'); git('add', '.'); git('commit', '-m', 'x');
+  writeFileSync(join(repo, 'a'), 'two'); for (const key of ['core.fsmonitor', 'filter.evil.clean']) git('config', key, `touch '${ran}'; cat`);
+  let { updated_at: revision } = store.update_agent(BigInt(id), { Worktrees: [repo] }, [], { expected_updated_at: store.get(BigInt(id)).updated_at });
   writeFileSync(file, JSON.stringify({ type: 'message', timestamp: new Date(1500).toISOString(), message: { role: 'assistant', stopReason: 'stop', content: 'Fixed.' } }) + '\n');
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
   const asked = join(root, 'asked');
   const answer = (says: string) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) echo 'pinote-provider "/opt/bridge.ts"'; exit;; esac\n{ echo "$*"; cat; } > '${asked}'\n${says}\n`, { mode: 0o700 });
   const run = (run: string, started: number, finished: number | null = started + 1000) => LocalStore.recordRun(paths.database, { id: run, task: id, file, started, finished, usd: null });
-  const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, run, model: 'bridge/large', prs }), paths)).result;
+  const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, revision, run, model: 'bridge/large', prs }), paths)).result;
   const shown = async () => (await call('snapshot', { view: 'active' })).verdicts?.[String(id)];
   run('one', 1000);
   assert.deepEqual(await judge('one'), { changed: false }, 'Background work may still wake the agent');
@@ -489,19 +494,25 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const limited = await judge('one'); assert.match(limited.failure, /usage limit reached/); assert.ok(limited.retryAt > Date.now());
   answer(piSays('{"reason":"Nothing is left.","verdict":"finished"}', { usd: 0.01 }));
   const open = { url, state: 'open', checks: 'passed', head: 'a'.repeat(40) };
-  assert.deepEqual(await judge('one', [open]), { changed: true, verdict: 'finished', model: 'bridge/large', usd: 0.01 });
+  assert.deepEqual(await judge('one', [open]), { changed: true, verdict: 'finished', model: 'bridge/large', thinking: 'low', usd: 0.01 });
+  assert.ok(readFileSync(asked, 'utf8').includes(`"worktrees":[{"path":"${repo}","merged":false}]`), 'Uncommitted work');
+  assert.ok(!existsSync(ran), 'Nothing from the repository ran');
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
-  assert.deepEqual(LocalStore.judgedCommits(paths.database), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
+  assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
   // Bad checks need no model. A run that goes on hides them, and its end needs a new stop.
   answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two');
-  assert.deepEqual(await judge('two', [{ ...open, checks: 'failed' }]), { changed: true, verdict: 'send_back', model: null, usd: null });
+  assert.deepEqual(await judge('two', [{ ...open, checks: 'failed' }]), { changed: true, verdict: 'send_back', model: null, thinking: null, usd: null });
   assert.equal((await shown()).reason, `Checks failed on ${url}.`);
-  run('three', 5000, null); assert.equal((await shown()).outdated, true);
-  assert.deepEqual(LocalStore.stops(paths.database), []);
+  // Two sessions on one task: the one that ends last is judged, in the task's current revision.
+  run('three', 5000, null); run('four', 5500); assert.equal((await shown()).outdated, true);
+  LocalStore.recordStop(paths.database, id, 'four'); assert.deepEqual(LocalStore.stops(paths.database), []);
+  run('three', 5000, 9000); LocalStore.recordStop(paths.database, id, 'three');
+  assert.deepEqual(LocalStore.stops(paths.database).map(stop => stop.run), ['three']);
+  revision = 'older'; assert.deepEqual(await judge('three'), { changed: false });
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {

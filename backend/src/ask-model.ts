@@ -104,12 +104,12 @@ export async function providerExtension(model: string): Promise<string | undefin
   const found: unknown = JSON.parse(/^pinote-provider (.*)$/m.exec(stdout)?.[1] ?? 'null');
   return typeof found === 'string' ? found : undefined;
 }
-/** One isolated request to a Pi model, with its price in USD if known. Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
-export async function askPriced(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension }: { timeout: number; maxTokens: number; thinking?: string; extension?: string }): Promise<{ text: string; usd: number | null }> {
+/** One isolated request to a Pi model, with its price in USD if known and the thinking level asked for. Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
+export async function askPriced(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension }: { timeout: number; maxTokens: number; thinking?: string; extension?: string }): Promise<{ text: string; usd: number | null; thinking: string }> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(timeout)]);
-  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return { text: await askLocal(url, id, prompt, input, maxTokens, signal), usd: 0 };
+  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return { text: await askLocal(url, id, prompt, input, maxTokens, signal), usd: 0, thinking: 'off' };
   const pi = findExecutable('pi');
   if (!pi) throw new ModelError('Pi is not on PATH.');
   // A single request never reads the prompt cache, but Claude Code pays extra to write one.
@@ -131,6 +131,6 @@ export async function askPriced(model: string, prompt: string, input: string, { 
   if (answer?.stopReason !== 'stop') throw new ModelError(String(answer?.errorMessage ?? 'No complete answer.'));
   const prices: unknown[] = answers.map(({ usage }) => usage?.cost?.total);
   return { text: (Array.isArray(answer.content) ? answer.content : []).filter((part: any) => part?.type === 'text').map((part: any) => part.text).join('\n'),
-    usd: prices.every(price => typeof price === 'number' && Number.isFinite(price)) ? (prices as number[]).reduce((sum, price) => sum + price, 0) : null };
+    usd: prices.every(price => typeof price === 'number' && Number.isFinite(price)) ? (prices as number[]).reduce((sum, price) => sum + price, 0) : null, thinking };
 }
 export const askModel = async (...request: Parameters<typeof askPriced>): Promise<string> => (await askPriced(...request)).text;
