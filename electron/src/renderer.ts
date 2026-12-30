@@ -5638,7 +5638,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     const link = settingCheckbox(), order = el('span'), linkField = el('label', undefined, 'tag-link'), linkImage = el('img'); linkImage.src = linkIcon.src; linkImage.alt = '';
     link.setAttribute('aria-label', 'Link the new tasks');
     link.addEventListener('change', () => { state.creationLinked = link.checked; saveSoon(); renderToolbar(); });
-    const single = labelled(button('clear', 'Keep only the first tag', () => { search.focus(); pick(creationTags().slice(0, 1)); draw(); }), 'Single');
+    const single = labelled(button('tag', 'Keep only the first tag', () => { search.focus(); pick(creationTags().slice(0, 1)); draw(); }), 'Single');
     linkField.append(link, linkImage, order); bar.append(linkField, single); menu.panel.append(hint);
     showSeveral = () => {
       const tags = creationTags(), several = tags.length > 1;
