@@ -314,7 +314,9 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** opens from the arrow beside the cat, a right-click on the cat,
-  or the summary in the editor's top right corner. **Default** sets the command,
+  or the summary in the editor's top right corner. Hide or move the arrow with
+  **Launch options** in **Settings → Editor**; it still appears while toolbar
+  presets don't fit. **Default** sets the command,
   model and thinking level for every Start in Kitty, except for options
   [set on the task](#launch-options-for-one-task). Adding a task normally leaves
   those fields linked to Default. Hover over the summary or focus it to see what
