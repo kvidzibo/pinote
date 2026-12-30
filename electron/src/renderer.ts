@@ -692,18 +692,21 @@ type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; upda
 const layers: Layer[] = [];
 /** Menus that open beside the control or row they belong to, unless another layer is open. */
 const MENUS = ['tags', 'templates', 'launch', 'launch-picker', 'schedule', 'alert'];
-/** Puts a menu above or below `opener`, where there is more room. With less than 200px it stays in the middle. */
-function placeMenu({ overlay, taskId }: Layer, opener: HTMLElement): void {
-  // A refresh may have replaced the row.
-  const from = opener.isConnected ? opener : rowNodes.get(taskId ?? NaN), shown = !!from?.getClientRects().length;
-  const { top, bottom, left } = from?.getBoundingClientRect() ?? new DOMRect();
-  // 4px to the opener and 7px to the edge of the window, or to a notice, which stays above the menu.
-  const above = Math.min(top, innerHeight) - 11 - (notice.hidden ? 0 : notice.getBoundingClientRect().bottom), below = innerHeight - Math.max(bottom, 0) - 11;
-  const up = above > below, room = Math.floor(Math.max(above, below)), beside = shown && room >= 200;
-  overlay.classList.toggle('beside', beside); overlay.classList.toggle('above', beside && up);
-  if (!beside) return;
-  overlay.classList.toggle('of-row', !!from?.matches('.task-row, .chain-line'));
-  for (const [name, value] of [['room', room], ['left', left], ['edge', up ? innerHeight - Math.min(top, innerHeight) + 4 : Math.max(bottom, 0) + 4]] as const) overlay.style.setProperty(`--${name}`, `${value}px`);
+/** Keeps a menu above or below `opener`, where there is more room. With less than 200px it stays in the middle. */
+function menuPlacer(overlay: HTMLElement, opener: HTMLElement): () => void {
+  const { id, chain } = opener.dataset, ofRow = opener.matches('.task-row, .chain-line');
+  let at = opener.getBoundingClientRect();
+  return () => {
+    // A refresh can move or replace the row. When the opener is gone, the menu stays where it was.
+    const from = opener.isConnected ? opener : rowNodes.get(Number(id)) ?? chainLines.get(Number(chain))?.node;
+    if (from?.getClientRects().length) at = from.getBoundingClientRect();
+    // The visible part of the opener, 4px between it and the menu, and 7px to the edge of the window or a notice above.
+    const top = Math.min(at.top, innerHeight), bottom = Math.max(at.bottom, 0);
+    const above = top - 11 - (notice.hidden ? 0 : notice.getBoundingClientRect().bottom), below = innerHeight - bottom - 11;
+    const up = above > below, room = Math.floor(Math.max(above, below)), beside = room >= 200;
+    overlay.classList.toggle('beside', beside); overlay.classList.toggle('above', beside && up); overlay.classList.toggle('of-row', beside && ofRow);
+    for (const [name, value] of [['room', room], ['left', at.left], ['edge', (up ? innerHeight - top : bottom) + 4]] as const) overlay.style.setProperty(`--${name}`, `${value}px`);
+  };
 }
 function placeMenus(): void { for (const item of layers) item.place?.(); }
 window.addEventListener('resize', placeMenus);
@@ -738,7 +741,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
   });
   // Without a control, such as from the new-task editor, there is nothing to open beside.
   const opener = layers.length === 1 && MENUS.includes(kind) ? prior?.closest<HTMLElement>('.task-row, .chain-line') ?? prior?.closest('button') : undefined;
-  if (opener) { item.place = () => placeMenu(item, opener); item.place(); }
+  if (opener?.getClientRects().length) { item.place = menuPlacer(overlay, opener); item.place(); }
   panel.focus(); renderSelected(); if (collapsed) fitWindow(); return item;
 }
 const openLink = (url: string) => { void api.openLink(url).catch(e => report(message(e))); };
@@ -2615,6 +2618,8 @@ function fitTaskRows(): void {
     if (taskId) taskId.hidden = false;
     const runTime = content.querySelector<HTMLElement>('.run-time');
     if (runTime) runTime.hidden = false;
+    const origin = content.querySelector<HTMLElement>('.agent-status.origin');
+    if (origin) origin.hidden = false;
     for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
     const row = content.closest<HTMLElement>('.task-row')!;
@@ -2651,6 +2656,8 @@ function fitTaskRows(): void {
       if (content.scrollWidth <= content.clientWidth) break;
       label.hidden = true;
     }
+    // Origin, turn, lost session and tag together can still crowd out the menu at minimum width.
+    if (origin && content.scrollWidth > content.clientWidth) origin.hidden = true;
     if (pin) hideAction(pin);
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
@@ -3806,7 +3813,7 @@ function drawTasks(): void {
     for (const id of selectedTasks) if (!wanted.has(id) || finishedRows.has(id)) selectedTasks.delete(id);
     syncSelection();
   }
-  renderSelected(); fitWindow(); fitTaskRows();
+  renderSelected(); fitWindow(); fitTaskRows(); placeMenus();
   if (restoreActionFocus !== undefined) (rowNodes.get(restoreActionFocus)?.querySelector<HTMLElement>('.task-title') ?? composer).focus({ preventScroll: true });
   if (scrollToId !== undefined) {
     const row = rowNodes.get(scrollToId);

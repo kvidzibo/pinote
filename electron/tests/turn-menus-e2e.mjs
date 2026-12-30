@@ -94,8 +94,10 @@ try {
   assert.equal(await page.locator('.overlay').count(),0);
   await tagButton().click(); await page.keyboard.press('Escape');
   assert.ok(await tagButton().evaluate(node=>node===document.activeElement),'Focus returns to the control');
-  const rowTag = row(plain).getByRole('button',{name:/^Change tag:/});
-  await rowTag.click(); at = await beside(menu('Task tag'),row(plain),'above',420); assert.ok(at.x+at.width>=870,'At the right edge');
+  await row(plain).getByRole('button',{name:/^Change tag:/}).click(); at = await beside(menu('Task tag'),row(plain),'above',420); assert.ok(at.x+at.width>=870,'At the right edge');
+  // The menu follows its row when the list changes.
+  const before = (await box(row(plain))).y; add('Started elsewhere','harbor',true);
+  await until(async()=>(await box(row(plain))).y!==before,'The list changes'); await beside(menu('Task tag'),row(plain),'above',420);
   await shot('row-tags'); await page.keyboard.press('Escape');
   // The same from the row's actions, which close first.
   await selectTaskAction(page,plain,'Later or reminder…');
