@@ -4504,8 +4504,10 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
   const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
-    if (changes) queuedTargets = { ...queuedTargets, ...changes };
-    queuedLaunch = options; retain(); check();
+    const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
+    const pending = editDraft(options, targets);
+    if (!launchFits({ ...state, edits: { ...state.edits, [id]: pending } })) return;
+    queuedTargets = targets; queuedLaunch = options; retain(pending); check();
     if (autosave() && !paused) void track(save());
   } }));
   launchButton.setAttribute('aria-haspopup', 'dialog'); launchButton.hidden = !!task.agent_status;
@@ -4527,15 +4529,17 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     else if (event.key.toLowerCase() === 's') { event.preventDefault(); void track(retry()); }
   });
   footer.append(feedback, actions);
-  function retain(): void {
-    state.edits[id] = { text: editor.value, revision,
+  function editDraft(launch = queuedLaunch, targets = queuedTargets) {
+    return { text: editor.value, revision,
       ...(queuedTag !== undefined ? { pendingTag: queuedTag } : {}),
       ...(queuedFolder !== undefined ? { pendingTagFolder: queuedFolder } : {}),
       ...(queuedFolderIfNew !== undefined ? { pendingTagFolderIfNew: queuedFolderIfNew } : {}),
-      ...(queuedLaunch !== undefined ? { pendingLaunch: queuedLaunch, pendingLaunchTargets: queuedTargets } : {}),
+      ...(launch !== undefined ? { pendingLaunch: launch, pendingLaunchTargets: targets } : {}),
       ...(Object.keys(pendingFields()).length ? { fields: pendingFields() } : {}),
     };
-    saveSoon();
+  }
+  function retain(pending = editDraft()): void {
+    state.edits[id] = pending; saveSoon();
   }
   function check(): void {
     const current = active?.notes.find(t => t.id === task.id);
@@ -5166,6 +5170,13 @@ function taskLaunch(task: Task): TaskLaunch {
   const own = state.taskLaunch?.[task.id];
   return own?.created === task.created_at ? own.options : {};
 }
+// Match save-state: the main process owns the histories and drops them if drafts need the space.
+function launchFits(proposed: UIState): boolean {
+  const next = { ...proposed, creationTag, collapsed, warning: '', launchHistory: undefined, promptHistory: undefined };
+  if (new Blob([JSON.stringify(next)]).size <= MAX_STATE_PAYLOAD_BYTES) return true;
+  report('Not enough draft storage to save these launch options.');
+  return false;
+}
 /** Commit together, including only the later tasks still in the chain at Save. */
 function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets): boolean {
   const all = { ...state.taskLaunch };
@@ -5185,18 +5196,18 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
     }
     put(note, next);
   }
-  if (Object.keys(all).length > TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: at most ${TASK_LAUNCH_LIMIT} tasks can have their own.`); return false; }
-  if (targets && new Blob([JSON.stringify({ ...state, taskLaunch: all, warning: '' })]).size > MAX_STATE_PAYLOAD_BYTES) {
-    report('Not enough draft storage to apply these launch options to later steps.'); return false;
-  }
-  if (Object.keys(all).length) state.taskLaunch = all;
+  const count = Object.keys(all).length;
+  if (count > TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: at most ${TASK_LAUNCH_LIMIT} tasks can have their own.`); return false; }
+  if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
+  if (count) state.taskLaunch = all;
   else delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
   return true;
 }
 /** Finished tasks keep their options for a restore. Once many are kept, those of finished tasks go when Pinote starts. */
 async function pruneTaskLaunch(): Promise<void> {
-  if (readonly || Object.keys(state.taskLaunch ?? {}).length <= TASK_LAUNCH_LIMIT / 2) return;
+  if (readonly || !state.taskLaunch || (Object.keys(state.taskLaunch).length <= TASK_LAUNCH_LIMIT / 2 &&
+    new Blob([JSON.stringify(state.taskLaunch)]).size <= MAX_STATE_PAYLOAD_BYTES / 2)) return;
   const open = await call('snapshot', { view: 'active' }), scheduled = open && await call('snapshot', { view: 'scheduled' });
   if (!scheduled || !state.taskLaunch) return;
   const kept = new Set([...open.notes, ...scheduled.notes].map(task => task.id));
@@ -5219,10 +5230,22 @@ function placeLaunchCopies(): void {
 const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
 const pendingLaunchSummary = (targets?: LaunchTargets) => targets ? Object.values(launchPickers).flatMap(picker => picker.pendingSummary(targets)) : [];
 function showOwnLaunch(b: HTMLButtonElement, options: TaskLaunch): void { b.classList.toggle('own-launch', !!Object.keys(options).length); }
-function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K]) {
-  if (value) { state[key] = value; return; }
-  if (state[key]) (state.clearedLaunch ??= {})[key] = state[key];
-  delete state[key];
+function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K], previous?: LaunchSelection) {
+  if (readonly || closing) return false;
+  const next: UIState = { ...state, clearedLaunch: state.clearedLaunch && { ...state.clearedLaunch } };
+  function set<P extends LaunchKey>(option: P, choice?: UIState[P]) {
+    if (choice) { next[option] = choice; return; }
+    if (next[option]) (next.clearedLaunch ??= {})[option] = next[option];
+    delete next[option];
+  }
+  set(key, value);
+  if (previous) {
+    if (key === 'kittyStartCommand') set('launchModel', previous.launchModel);
+    set('launchThinking', previous.launchThinking);
+  }
+  if (!launchFits(next)) return false;
+  state = next; renderToolbar(); saveSoon();
+  return true;
 }
 /** Without a value the task follows the global option again. */
 function pickOwn<K extends LaunchKey>(own: OwnLaunch, key: K, value?: TaskLaunch[K]) {
@@ -5243,7 +5266,7 @@ function editStartPrompt(own?: OwnLaunch) {
     if (readonly || closing) return;
     const choice = { prompt: input.value };
     if (own) pickOwn(own, 'kittyStartCommand', choice);
-    else { setLaunch('kittyStartCommand', choice); renderToolbar(); saveSoon(); }
+    else if (!setLaunch('kittyStartCommand', choice)) return;
     menu.close();
   });
   controls(menu.panel).append(save);
@@ -5264,17 +5287,8 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
-  const toggle = (e: Event) => { e.preventDefault(); pick(state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
+  const toggle = (e: Event) => { e.preventDefault(); setLaunch(key, state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
   node.addEventListener('contextmenu', toggle);
-  function pick(value?: UIState[K], previous?: LaunchSelection) {
-    if (readonly || closing) return;
-    setLaunch(key, value);
-    if (previous) {
-      if (key === 'kittyStartCommand') setLaunch('launchModel', previous.launchModel);
-      setLaunch('launchThinking', previous.launchThinking);
-    }
-    renderToolbar(); saveSoon();
-  }
   function display(value?: LaunchSelection[LaunchKey]) {
     if (typeof value === 'object') return `Prompt: ${value.prompt.trim().replace(/\s+/g, ' ').slice(0, 80)}`;
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
@@ -5336,7 +5350,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const add = (name?: UIState[K] & string) => {
       // Only the picked option becomes the task's own; a global pick restores what it was last launched with.
       if (own) choice(display(name), own.values()[key] === (name ?? null), () => pickOwn(own, key, name ?? null));
-      else choice(display(name), name === state[key], () => pick(name, name ? recent.get(name)?.selection : undefined));
+      else choice(display(name), name === state[key], () => setLaunch(key, name, name ? recent.get(name)?.selection : undefined));
     };
     let names: readonly (UIState[K] & string)[] | null | undefined;
     const draw = () => {

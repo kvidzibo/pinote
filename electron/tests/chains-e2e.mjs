@@ -257,7 +257,8 @@ try {
   await setAutosave(page,false);
   const source = add('Source','work'), moved = add('Moved','work'), replaced = add('Replaced','work'), keptTask = add('Kept','work');
   const { chain } = call('save_chain',{steps:[[source],[moved,replaced,keptTask]]});
-  await row(source).waitFor(); await selectTaskAction(page,source,'Edit text…');
+  await page.locator(`.chain-line[data-chain="${chain}"]`).waitFor();
+  await selectTaskAction(page,source,'Edit text…');
   await page.getByRole('dialog',{name:`Edit task ${source}`}).getByRole('button',{name:'Launch options'}).click();
   const deferred = page.getByRole('dialog',{name:'Launch options for this task'});
   const propagate = deferred.getByRole('checkbox',{name:/later steps/});
