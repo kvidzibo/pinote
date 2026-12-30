@@ -967,7 +967,7 @@ with a bar that it is reached. A dashed outline means there is no current readin
 the last one.
 
 **Settings → Window → Claude 5h limit** shows use, pace and forecast of the 5-hour limit at the top of the window:
-always, when red (default) or never. Collapsed windows and those under 160 pixels high leave it out.
+always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with a filter) leave it out.
 
 Click the gauge, the 5-hour limit at the top of the window, or **Menu → Claude usage**, for the details:
 

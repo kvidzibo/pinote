@@ -1130,6 +1130,7 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 /* The collapsed and the shortest windows keep their room for the composer and toolbar. */
 .limit-strip:has(~ #checklist[hidden]) { display: none; }
 @media (max-height: 159px) { .limit-strip { display: none; } }
+@media (max-height: 189px) { .limit-strip:has(~ #checklist > .filter-bar:not([hidden])) { display: none; } }
 @media (max-width: 599px) { .limit-strip .wide { display: none; } }
 @media (max-width: 519px) { .limit-strip .mid { display: none; } }
 

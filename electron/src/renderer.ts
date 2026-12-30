@@ -579,9 +579,9 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     const index = layers.indexOf(item); if (index < 0) return;
     for (const child of layers.slice(index + 1).reverse()) child.close();
     layers.splice(index, 1); overlay.remove();
-    // A poll or the confirmed action may have replaced the control that opened a child dialog.
+    // A poll or the confirmed action may have replaced or hidden the control that opened a child dialog.
     const parent = layers.at(-1);
-    if (prior?.isConnected && !prior.hidden) prior.focus();
+    if (prior?.isConnected && prior.getClientRects().length) prior.focus();
     else if (parent) parent.panel.focus();
     else composer.focus();
     renderSelected();
