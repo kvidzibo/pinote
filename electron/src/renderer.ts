@@ -28,7 +28,7 @@ const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklis
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; draftVersion++; fitWindow(); saveSoon();
-}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file));
+}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(creationTag));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
@@ -4335,7 +4335,9 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   }
   // Ctrl+Enter, from anywhere in the editor: save, then close once everything is saved.
   const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !unsaved()) modal.close(); })); };
-  const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, slashOnLastLine, file => storeImage(file));
+  const currentTag = () => queuedTag === undefined ? tag : queuedTag;
+  const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, slashOnLastLine,
+    file => storeImage(file), () => commandUses(currentTag()));
   liveEditors.add(editor);
   // Saved definitions are offered even without a value; clearing a value removes the field.
   const savedFields = new Map(Object.entries(task.agent_notes)), draftFields = new Map(Object.entries(draft.fields ?? {}));
@@ -4479,7 +4481,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // Disabled once saved: the text keeps the keyboard focus.
   const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement)) editor.view.focus(); }));
   actions.append(retryButton, saveButton, undoButton, button('copy', 'Copy edit draft', () => api.copy(editor.value)),
-    button('export', 'Export edit draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, queuedTag === undefined ? tag : queuedTag)));
+    button('export', 'Export edit draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
   modal.panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     if (event.key === 'Enter') { event.preventDefault(); finish(); }
@@ -4503,7 +4505,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     const locked = readonly || closing || conflict || held();
     editor.readOnly = locked; editor.acceptImages = held() && !readonly && !closing && !conflict;
     fieldsLocked = locked; lockFields();
-    const displayedTag = queuedTag === undefined ? tag : queuedTag;
+    const displayedTag = currentTag();
     showTag(tagControl, tagName, displayedTag);
     tagControl.title = `Change tag: ${displayedTag ?? 'No tag'}${queuedTag === undefined ? '' : ' (not saved)'}`; tagControl.setAttribute('aria-label', tagControl.title);
     // Stays enabled during an autosave: a tag picked meanwhile is queued behind it.
@@ -6141,6 +6143,39 @@ function hiddenCharacters(text: string): HTMLElement | undefined {
   const node = el('span', `+${characters < 1000 ? characters : `${Math.round(characters / 100) / 10}k`}`, 'character-count');
   node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`; return node;
 }
+const commandAge = (run: CommandRun) => (run.kind === 'run' ? '' : '~') + shortAge(new Date(), new Date(run.started));
+
+/** Share one newest-first lookup across the list and its filtered rows, without delaying completion. */
+function commandUses(tag: string | null) {
+  const last = call('command_history', {}, false, true).then(history => {
+    if (!history) return;
+    const runs = new Map<string, CommandRun>();
+    for (const run of history.runs) if (run.tag === tag && !runs.has(run.command)) runs.set(run.command, run);
+    return runs;
+  });
+  return (name: string) => {
+    const used = el('span', undefined, 'template-used never');
+    void last.then(runs => {
+      if (!used.isConnected) return;
+      used.parentElement!.title = '/' + name;
+      if (!runs) return;
+      const run = runs.get(name), where = tag ?? 'No tag';
+      if (!run) {
+        used.title = 'No run recorded for ' + where;
+        const dash = el('span', '—'); dash.setAttribute('aria-hidden', 'true');
+        used.append(dash, el('span', 'No run recorded', 'sr-only'));
+        return;
+      }
+      const kind = run.kind === 'run' ? 'Last started' : run.kind === 'queued' ? 'Queued' : 'Estimated run';
+      used.title = `${kind} for ${where}: ${new Date(run.started).toLocaleString()}`;
+      if (run.kind === 'queued') used.title += '\nSent while Pi was working. It may have been withdrawn.';
+      used.classList.remove('never');
+      used.append(el('span', run.kind === 'run' ? 'Last run ' : 'May have run ', 'sr-only'), commandAge(run));
+    });
+    return used;
+  };
+}
+
 /** The command shown last, until the window closes. */
 let historyCommand: string | undefined;
 /** When each slash command ran, on which tag, how long it took and what it cost. */
@@ -6151,7 +6186,6 @@ function commandHistory(): void {
   header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
   const bar = el('div', undefined, 'aux-tools'), list = el('div', undefined, 'aux-list scroll');
   let history: CommandHistory | null = null, prompts: string[] = [], tag: string | null | undefined, loading = false, stale = true, failed = false, signature = '';
-  const age = (run: CommandRun) => (run.kind === 'run' ? '' : '~') + shortAge(new Date(), new Date(run.started));
   const runsOf = (command?: string) => history?.runs.filter(run => run.command === command) ?? [];
   const current = () => historyCommand ?? history?.runs[0]?.command ?? prompts[0];
   const choose = <T,>(title: string, search: string, choices: { value: T; label: string; last?: CommandRun }[], pick: (value: T) => void) => {
@@ -6163,7 +6197,7 @@ function commandHistory(): void {
       const query = field.value.trim().toLocaleLowerCase();
       rows.replaceChildren(...choices.filter(choice => choice.label.toLocaleLowerCase().includes(query)).map(({ value, label, last }) => {
         const b = button(null, label, () => { menu.close(); pick(value); draw(); }); b.className = 'tag-choice';
-        const used = el('span', last ? age(last) : 'None recorded', 'template-used'); used.classList.toggle('never', !last);
+        const used = el('span', last ? commandAge(last) : 'None recorded', 'template-used'); used.classList.toggle('never', !last);
         b.title = label + '\n' + (last ? 'Last started ' + new Date(last.started).toLocaleString() : 'Older or unlisted runs are possible');
         b.append(el('span', label), used); return b;
       }));
@@ -6195,7 +6229,7 @@ function commandHistory(): void {
     const working = run.finished === null, started = new Date(run.started).toLocaleString();
     const time = run.kind === 'queued' ? 'Queued' : run.kind === 'estimated' ? 'Estimated' : run.finished === undefined ? '—' : (working ? 'Working · ' : '') + took(Math.max(0, (run.finished ?? Date.now()) - run.started));
     const queued = 'Sent while Pi was working. Its time and cost are not known, and it may have been withdrawn.';
-    return { working, age: age(run), time, cost: costAmount(run.usd),
+    return { working, age: commandAge(run), time, cost: costAmount(run.usd),
       ageTitle: started + (run.kind === 'queued' ? '\n' + queued : run.kind === 'estimated' ? `\nEstimated: the task ended with /${run.command} when it was started.` : ''),
       timeTitle: run.kind === 'queued' ? queued : run.kind === 'estimated' || run.finished === undefined ? 'Its time was not recorded.' : 'From the command until Pi finished, including anything you sent meanwhile.',
       costTitle: run.usd !== null ? 'Estimated agent cost, without Pi Child tasks' : working ? 'Known when Pi finishes' : 'Its cost was not recorded.' };

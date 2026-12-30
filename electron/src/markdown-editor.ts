@@ -2,7 +2,7 @@ import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateField,
 import { Decoration, EditorView, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import { IMAGE_REF, imageElement, imageHashes } from './image-refs';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
-import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, type CompletionContext } from '@codemirror/autocomplete';
+import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, type Completion, type CompletionContext } from '@codemirror/autocomplete';
 import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, ensureSyntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -111,8 +111,11 @@ function sourceHeadingDeeper(view: EditorView): boolean {
   return true;
 }
 
+type PromptUsage = (name: string) => HTMLElement;
+type PromptOption = Completion & { usage?: PromptUsage };
+
 // Pi command names start in column one. Never replace a suffix, path or argument.
-async function promptCompletions({ state, pos, view }: CompletionContext) {
+async function promptCompletions({ state, pos, view }: CompletionContext, loadUsage?: () => PromptUsage) {
   if (state.readOnly || view?.composing || state.selection.ranges.length !== 1 || !state.selection.main.empty) return null;
   const line = state.doc.lineAt(pos);
   if (!/^\/[^\s/]*$/.test(state.sliceDoc(line.from, pos)) || (pos < line.to && !/\s/.test(line.text[pos - line.from]))
@@ -123,7 +126,8 @@ async function promptCompletions({ state, pos, view }: CompletionContext) {
   // on a space or another slash, instead of waiting for another lookup.
   // Last used first, then the rest by name.
   const rank = new Map(history.map((name, index) => [name, index]));
-  const options = names.map(name => ({ label: '/' + name, sortText: String(rank.get(name) ?? 999).padStart(3, '0') + name }));
+  const usage = loadUsage?.();
+  const options: PromptOption[] = names.map(name => ({ usage, label: '/' + name, sortText: String(rank.get(name) ?? 999).padStart(3, '0') + name }));
   return { from: line.from, options, validFor: () => true };
 }
 
@@ -259,7 +263,7 @@ export class MarkdownEditor {
   /** Read-only for typing only: images pasted before still arrive (a Save waiting for them). */
   acceptImages = false;
   constructor(parent: HTMLElement, text: string, label: string, composer: boolean, changed: () => void, submit: () => void,
-    slashOnLastLine: () => boolean, storeImage?: (file: File) => Promise<string | null>) {
+    slashOnLastLine: () => boolean, storeImage?: (file: File) => Promise<string | null>, loadUsage?: () => PromptUsage) {
     for (const hash of imageHashes(text)) this.images.add(hash);
     // Pasted or dropped images (without text) are stored, then referenced at the selection.
     const paste = (view: EditorView, data: DataTransfer | null, event: Event) => {
@@ -304,7 +308,10 @@ export class MarkdownEditor {
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
       ...(composer ? [placeholder(label)] : []),
-      autocompletion({ override: [promptCompletions], defaultKeymap: false, icons: false, filterStrict: true, interactionDelay: 0 }),
+      autocompletion({
+        override: [context => promptCompletions(context, loadUsage)], defaultKeymap: false, icons: false, filterStrict: true, interactionDelay: 0,
+        addToOptions: [{ position: 70, render: ({ label, usage }: PromptOption) => usage?.(label.slice(1)) ?? null }],
+      }),
       keymap.of([
         { key: 'ArrowDown', run: moveCompletionSelection(true) },
         { key: 'ArrowUp', run: moveCompletionSelection(false) },

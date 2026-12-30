@@ -2149,9 +2149,18 @@ try {
     await writeFile(join(env.PI_CODING_AGENT_DIR,'settings.json'),JSON.stringify({prompts:[prompts]}));
     await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','audit.md'),'Audit the diff');
     for (const name of ['go','guide']) await writeFile(join(prompts,name+'.md'),'Private template text');
-    const menu = page.getByRole('listbox',{name:'Completions'}), options = menu.getByRole('option');
+    // Run times follow the selected tag (including No tag), not the global order of saved prompts.
+    const { LocalStore } = await import('../../pi/extension/local-store.ts');
+    const database = call('handshake',{}).database;
+    for (const [task,command,hours,queued] of [[added.id,'go',6,false],[added.id,'go',3,false],[progress,'go',1,false],[added.id,'audit',2,true]]) {
+      LocalStore.recordCommand(database,{id:'prompt-'+hours,task,command,args:'',started:Date.now()-hours*3600e3,queued});
+    }
+    const menu = page.getByRole('listbox',{name:'Completions'}), options = menu.getByRole('option').locator('.cm-completionLabel');
     await page.keyboard.type('/'); await menu.waitFor();
     assert.deepEqual(await options.allTextContents(),['/audit','/go','/guide']);
+    for (const name of ['/audit May have run ~2h ago','/go Last run 3h ago','/guide No run recorded']) {
+      await menu.getByRole('option',{name}).waitFor();
+    }
     await page.keyboard.type('g');
     assert.deepEqual(await options.allTextContents(),['/go','/guide']);
     await composer.press('ArrowDown'); await composer.press('Tab');
