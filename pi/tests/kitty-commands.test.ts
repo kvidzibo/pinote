@@ -82,6 +82,12 @@ test('Start priority decides between the Start command, last-line command and au
     assert.deepEqual(contextTexts(client), [winner === line ? body : text], `${label}: only a command that runs is hidden`);
     assert.deepEqual(client.editor.writes, [], label);
   }
+  // A Start command set on the task itself wins whatever the order.
+  for (const startPriority of [[line, auto, start], [auto, line, start]]) {
+    configure({ ...all, startPriority });
+    const client = await open({ ...request(text, 'review'), ownStartCommand: true });
+    assert.deepEqual(client.sent, ['/review after pinote-startup-task']); assert.deepEqual(contextTexts(client), [text]);
+  }
   // A source that does not apply gives way to the next.
   configure({ ...all, startPriority: [auto, line, start] });
   assert.deepEqual((await open(request('Task\n/audit now', 'review'))).sent, ['/audit now after pinote-startup-task']);

@@ -72,7 +72,8 @@ export type Operations = {
   // When the user last added a task with this tag and each template's title; null for never.
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; resume?: string }; result: Mutation };
+  // `ownStartCommand` marks a start command set on the task itself: it runs whatever Pi's Start priority is.
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
@@ -80,7 +81,7 @@ export type Operations = {
   chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: StartCommand; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
-    own?: (LaunchOptions & { id: number; created: string; startCommand?: StartCommand; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
+    own?: (LaunchOptions & { id: number; created: string; startCommand?: StartCommand; ownStartCommand?: true; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };

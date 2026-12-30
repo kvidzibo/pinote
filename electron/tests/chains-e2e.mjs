@@ -63,13 +63,13 @@ try {
   // Sooner than the periodic refresh, which would hide an outdated first list.
   await page.locator('.task-row',{hasText:'Added during startup'}).waitFor({timeout:5000});
   cli('done',String(JSON.parse(await readFile(early,'utf8')).id));
-  // Only picks made with the switch on reach later steps.
+  // Turning the switch on brings the options already set to later steps; picks then follow.
   await selectTaskAction(page,first,'Edit text…');
   const edit = page.getByRole('dialog',{name:`Edit task ${first}`,exact:true}), options = page.getByRole('dialog',{name:'Launch options for this task'});
   await edit.getByRole('button',{name:'Launch options',exact:true}).click();
   await options.getByRole('button',{name:/^Launch thinking:/}).click();
   await page.getByRole('button',{name:'low',exact:true}).click();
-  await options.getByRole('checkbox',{name:'Also apply changes to later steps (4 tasks)'}).check();
+  await options.getByRole('checkbox',{name:'Also apply to later steps (4 tasks)'}).check();
   await options.getByRole('button',{name:/^Start command:/}).click();
   await page.getByRole('button',{name:'Prompt…',exact:true}).click();
   const prompt = '/review {title}\nCheck the tests too.', input = page.getByRole('textbox',{name:'Prompt',exact:true});
@@ -81,7 +81,7 @@ try {
   await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).taskLaunch?.[last]?.options.kittyStartCommand?.prompt===prompt,'Prompt reaches the last step');
   const savedLaunch = JSON.parse(await readFile(stateFile,'utf8')).taskLaunch;
   assert.equal(savedLaunch[first].options.launchThinking,'low');
-  for (const id of [left,right,folderless,last]) assert.deepEqual(savedLaunch[id].options,{kittyStartCommand:{prompt}});
+  for (const id of [left,right,folderless,last]) assert.deepEqual(savedLaunch[id].options,{launchThinking:'low',kittyStartCommand:{prompt}});
   await app.evaluate(({BrowserWindow,dialog})=>{ globalThis.__dialogs=0; dialog.showOpenDialog=async()=>{globalThis.__dialogs++; return {canceled:true,filePaths:[]};}; BrowserWindow.getAllWindows()[0].hide(); });
   cli('done',String(first));
   await new Promise(r=>setTimeout(r,2500));
@@ -93,7 +93,7 @@ try {
   await page.getByRole('button',{name:'Start all 3 in Kitty: Left, Right, No folder'}).click();
   await until(async()=>(await launched()).length===2,'Both tasks with a folder start');
   assert.deepEqual(await launched(),[left,right]);
-  for (const request of await requests()) assert.deepEqual([request.startCommand,request.prompt],[{prompt},undefined]);
+  for (const request of await requests()) assert.deepEqual([request.startCommand,request.ownStartCommand,request.prompt],[{prompt},true,undefined]);
   assert.deepEqual([state(left),state(right)],['in_progress','in_progress']);
   // The task without a folder is reported, not started, and opens no folder picker.
   await until(async()=>(await page.locator('#notice').textContent()).includes('“No folder” was not started: Its tag has no folder. Start it from its row.'),'The failed start is reported');
@@ -281,6 +281,13 @@ try {
   await until(async()=>!(await load()).edits[source],'The recovered edit saves');
   const applied = (await load()).taskLaunch;
   assert.deepEqual([source,keptTask,moved,replaced].map(id=>applied[id]?.options.launchThinking),['high','low',undefined,undefined]);
+  // The switch alone fills in what a later task has not chosen itself.
+  await page.keyboard.press('Escape');
+  await selectTaskAction(page,source,'Launch options… · Launch thinking: high');
+  await page.getByRole('dialog',{name:'Launch options for this task'}).getByRole('checkbox',{name:/later steps/}).check();
+  await until(async()=>(await load()).taskLaunch[replaced]?.options.launchThinking==='high','The switch applies the options already set');
+  const filled = (await load()).taskLaunch;
+  assert.deepEqual([keptTask,moved].map(id=>filled[id]?.options.launchThinking),['low',undefined]);
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});

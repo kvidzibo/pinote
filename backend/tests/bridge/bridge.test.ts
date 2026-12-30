@@ -235,6 +235,8 @@ test('only a Kitty task handoff accepts a personal prompt name, never arguments 
   const run = { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, startCommand: 'review.私' };
   assert.doesNotThrow(() => validate(request('kitty', run)));
   validate(request('kitty', { ...run, startCommand: { prompt: '/audit\n{title}' } }));
+  validate(request('kitty', { ...run, ownStartCommand: true }));
+  assert.throws(() => validate(request('kitty', { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, ownStartCommand: true })));
   for (const startCommand of [null, { prompt: ' ' }, { prompt: 'a'.repeat(4001) }, { prompt: 'a\0b' }, { prompt: 'a', extra: true }, '', '/audit', 'audit more', '{title}', 'a\nb', 'a'.repeat(129)])
     assert.throws(() => validate(request('kitty', { ...run, startCommand })));
   assert.throws(() => validate(request('kitty', { ...run, handoff: false })));
