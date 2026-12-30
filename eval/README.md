@@ -166,15 +166,22 @@ Run it when `backend/src/judge.ts` or the chosen model changes.
 165 past stops, one run each, 2026-12-30. Higher is better, except for wrong
 `finished`, time and cost. **Opus 5.6 at low is the recommended judge.**
 
-| Model | Thinking | Right | Finished recognized | Wrong `finished` | Median time | Cost per call |
+| Model | Thinking | Right | Finished recognized | Wrong `finished` (clear mistakes) | Median time | Cost per call |
 |---|---|---:|---:|---:|---:|---:|
-| **Opus 5.6** | **low** | **151 (92%)** | **97/110** | **0** | **2.7 s** | **$0.015** |
-| Opus 5.6 | medium | 149 (90%) | 96/110 | 1 | 3.1 s | $0.015 |
-| Opus 5.6 | high | 148 (90%) | 94/110 | 0 | 3.3 s | $0.016 |
-| GPT-6.1 Terra | low | 132 (80%) | 85/110 | 2 | 4.7 s | $0.002 |
+| **Opus 5.6** | **low** | **151 (92%)** | **97/110** | **0 (0)** | **2.7 s** | **$0.015** |
+| Opus 5.6 | medium | 149 (90%) | 96/110 | 1 (0) | 3.1 s | $0.015 |
+| Opus 5.6 | high | 148 (90%) | 94/110 | 0 (0) | 3.3 s | $0.016 |
+| Sonnet 5.6 | low | 148 (90%) | 94/110 | 1 (1) | 2.8 s | $0.008 |
+| Sonnet 5.6 | medium | 146 (88%) | 93/110 | 2 (1) | 3.6 s | $0.008 |
+| Sonnet 5.6 | high | 148 (90%) | 93/110 | 0 (0) | 4.5 s | $0.010 |
+| GPT-6.1 Terra | low | 132 (80%) | 85/110 | 2 (0) | 4.7 s | $0.002 |
+| GPT-6.1 Terra | medium | 129 (78%) | 79/110 | 1 (0) | 7.0 s | $0.002 |
+| GPT-6.1 Terra | high | 126 (76%) | 79/110 | 2 (1) | 7.9 s | $0.002 |
 
-A few cases more or less are noise: compare large gaps only. An Opus agent set
-the right verdicts before the runs, which can favor Opus.
+The other wrong `finished` are defensible. A few cases more or less are noise:
+Opus and Sonnet are too close to tell apart, and Terra is clearly behind because
+it sends finished work back. More thinking helped none of them. An Opus agent
+set the right verdicts before the runs, which can favor Opus.
 
 ## Run
 
