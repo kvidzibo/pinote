@@ -709,6 +709,7 @@ function segmented<T extends string>(title: string, name: string, choices: reado
 function pathField(text: HTMLElement, ...buttons: HTMLElement[]): HTMLElement {
   const box = el('div', undefined, 'path-field'); box.append(text, ...buttons); return box;
 }
+const TASK_PLACEHOLDERS = ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}'];
 /** Placeholders `target` takes: a click inserts one at the cursor. */
 function placeholderChips(target: HTMLInputElement | HTMLTextAreaElement, names: string[]): HTMLElement {
   const box = el('div', undefined, 'placeholder-chips');
@@ -1666,7 +1667,7 @@ function configurePi(modal: Pane): void {
   const summaryNotice = el('p', 'No summaries are made until you choose a summary model.', 'tag-hint warning');
   const sections = [settingSection('Start in Kitty',
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
-    settingRow('Draft prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
+    settingRow('Draft prompt', prompt, placeholderChips(prompt, TASK_PLACEHOLDERS),
       'Placed in Pi\'s empty editor when not autostarting, but not sent. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
     settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Clicking the cat button in the toolbar or double-clicking blank space in the editor switches this too.'),
     settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')),
@@ -3929,7 +3930,6 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
     `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`, 'Apply to all states',
     async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); selectState('all'); }), readonly);
-  applyAll.append(el('span', applyAll.title));
   // Tasks chosen again keeps the state being edited.
   const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi) selectState(place); });
   const tabLine = el('div', undefined, 'action-state-tabs'); tabLine.append(...placeTabs);
@@ -4108,7 +4108,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const states = !compact ? TASK_ACTION_STATES : [selected, ...TASK_ACTION_STATES.filter(state => every && comparing && state !== selected)];
     // Drawing takes the state tabs out and back in, which loses the focus.
     const rows = states.map(previewRow), tab = stateTabs.find(tab => tab === document.activeElement);
-    topLine.replaceChildren(stateTabs[0], ...!compact && !locked() ? [el('span', 'Drag or use ← / → to reorder', 'settings-hint')] : [], ...every ? [] : [applyAll]);
+    topLine.replaceChildren(stateTabs[0], ...!compact && !locked() ? [el('span', 'Drag or use ← / → to reorder', 'settings-hint')] : []);
     stateLines.forEach((line, index) => {
       line.classList.toggle('dim', !every && TASK_ACTION_STATES[index] !== selected);
       line.replaceChildren(stateTabs[index + 1], ...compact ? [] : [rows[index]]);
@@ -4272,7 +4272,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   function draw(): void {
     const tops = [modal.panel.scrollTop, panel.scrollTop];
     const task = !multi && !archived;
-    single.hidden = createLine.hidden = scope.hidden = resetAll.hidden = !task; reset.hidden = task && every; archiveBox.hidden = !archived; multiple.hidden = !multi;
+    single.hidden = createLine.hidden = scope.hidden = resetAll.hidden = !task; reset.hidden = task && every; applyAll.hidden = !task || every;
+    archiveBox.hidden = !archived; multiple.hidden = !multi;
     const choose = (tabs: HTMLButtonElement[], chosen: number) => {
       tabs.forEach((tab, index) => { tab.setAttribute('aria-selected', String(index === chosen)); tab.tabIndex = index === chosen ? 0 : -1; tab.disabled = saving; });
       return tabs[chosen].id;
@@ -4351,7 +4352,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
       if (modal.panel.isConnected) { if (quiet) mark(); else draw(); }
     }
   }, readonly);
-  modal.footer.append(labelled(reset, 'Reset…'), labelled(resetAll, 'Reset all…'));
+  applyAll.classList.add('apply-all');
+  modal.footer.append(labelled(applyAll, applyAll.title), labelled(reset, 'Reset…'), labelled(resetAll, 'Reset all…'));
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
     Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
@@ -4380,7 +4382,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const closeButton = button('close', `Close ${title}`, () => close()), header = el('header'); header.append(el('h2', title), closeButton);
   const all = state.customActions ?? [], listed = all.some(other => other.id === existing?.id);
   const name = field('Name', from?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
-  let icon = from?.icon ?? 'play', mode = from?.mode ?? 'kitty', tags = [...(from?.tags ?? [])], busy = false, stored = false;
+  let icon = from?.icon ?? 'play', tags = [...(from?.tags ?? [])], busy = false, stored = false;
   const iconName = el('span', undefined, 'settings-hint');
   const showIcon = () => { pick.querySelector('img')!.src = customIconUrl(icon); iconName.textContent = customIconFile(icon) ? 'Your own image' : icon; };
   const pick = button({ src: customIconUrl(icon) }, 'Choose icon…', () => chooseActionIcon(icon, chosen => { icon = chosen; showIcon(); changed(); }), readonly);
@@ -4443,16 +4445,14 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
     previewTimer = setTimeout(() => void api.previewAction(lines, target(task), existing?.id === KITTY_ACTION.id).then(
-      result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}${start.input.checked && task.state !== 'in_progress' ? ' · for the task as it is, not started' : ''}`); },
+      result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${modes.chosen() === 'kitty' ? 'Kitty tab' : 'background'}${start.input.checked && task.state !== 'in_progress' ? ' · for the task as it is, not started' : ''}`); },
       error => show('', ipcMessage(error))), wait);
   };
-  const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
-  const modeButtons = ([['kitty', 'Kitty tab'], ['background', 'Background']] as const).map(([value, text]) => {
-    const b = textButton(text, () => { mode = value; showMode(); changed(); }); b.setAttribute('role', 'radio'); b.title = value === 'kitty' ? 'Run in a new Kitty tab, like Start in Kitty' : 'Run unseen; a failure is shown here';
-    b.disabled = readonly; modes.append(b); return [value, b] as const;
-  });
-  const showMode = () => { for (const [value, b] of modeButtons) b.setAttribute('aria-checked', String(value === mode)); };
-  showMode();
+  const modes = segmented('Run in', 'action-mode', [['kitty', 'Kitty tab'], ['background', 'Background']]);
+  for (const input of modes.inputs) {
+    input.checked = input.value === (from?.mode ?? 'kitty'); input.disabled = readonly;
+    input.title = input.value === 'kitty' ? 'Run in a new Kitty tab, like Start in Kitty' : 'Run unseen; a failure is shown here';
+  }
   const group = (label: string, content: HTMLElement) => { const wrapper = el('div', undefined, 'field-group'); wrapper.setAttribute('role', 'group'); wrapper.setAttribute('aria-label', label); wrapper.append(el('span', label), content); return wrapper; };
   // No tag chosen: the action is shown on every task.
   const tagList = el('div', undefined, 'action-tags'), tagNames = () => JSON.stringify(active?.tags.map(tag => tag.name));
@@ -4492,10 +4492,12 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
   panel.append(header, name.wrapper, iconGroup, commandLabel, spaces,
-    el('p', 'Placeholders: {id} {tag} {title} {text} {folder} {state} {field:Name}. Command only: {launch:model} {launch:thinking}. Each stays inside its argument. An empty value drops its argument and the flag before it, unless it names a default: {field:Name|default}.', 'settings-hint'),
-    previewGroup, group('Run in', modes), group('Only for tags', tagList), group('Show in row', rowLine), start.label, handoff.label, promptLabel,
-    el('p', 'Placed in Pi\'s empty editor when not autostarting, but not sent. Takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
-  const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked,
+    placeholderChips(command, [...TASK_PLACEHOLDERS, '{launch:model}', '{launch:thinking}']),
+    el('p', 'Each placeholder stays inside its argument. An empty value drops its argument and the flag before it, unless you give a default: {field:Name|text}.', 'settings-hint'),
+    previewGroup, group('Run in', modes.box), group('Only for tags', tagList), group('Show in row', rowLine), start.label, handoff.label,
+    promptLabel, placeholderChips(prompt, TASK_PLACEHOLDERS),
+    el('p', 'Placed in Pi\'s empty editor when not autostarting, but not sent. Leave empty to use Pi → Start in Kitty → Draft prompt.', 'settings-hint'), unknown, status);
+  const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode: modes.chosen()!, start: start.input.checked, handoff: handoff.input.checked,
     ...(prompt.value ? { prompt: prompt.value } : {}), ...(tags.length ? { tags: [...tags] } : {}) });
   const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.filter(row => !row.input.disabled).map(row => [row.state, row.input.checked])); };
   const store = async (list: CustomAction[], placed?: TaskActionId) => {
@@ -4524,7 +4526,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     close(() => host.duplicate({ ...saved, id: '', name: `${Array.from(saved.name.replace(/…$/, '')).slice(0, CUSTOM_ACTION_LIMITS.name - 5).join('')} copy` })); }, readonly));
   if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', 'Reset action', () => store(all.filter(other => other.id !== existing.id)), { danger: true }), readonly)); }
   else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, 'Delete action', () => store(all.filter(other => other.id !== existing.id)), { danger: true }), readonly));
-  bar.append(save);
+  save.classList.add('primary'); bar.append(labelled(save, 'Save'));
   check();
   // Leaving with changes asks first, like the other editors; a save leaves without asking.
   const form = () => JSON.stringify([action(''), rowChanges().map(row => row.state)]), opened = form();

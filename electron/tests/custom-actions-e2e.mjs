@@ -107,7 +107,8 @@ try {
   await editor.getByRole('combobox',{name:'Add a tag',exact:true}).selectOption('work');
   await editor.getByRole('button',{name:'Remove tag work',exact:true}).waitFor();
   await editor.getByRole('group',{name:'Show in row',exact:true}).getByRole('checkbox',{name:'Not started',exact:true}).check();
-  await editor.getByRole('radio',{name:'Background',exact:true}).click();
+  await editor.getByRole('radio',{name:'Kitty tab',exact:true}).press('ArrowRight');
+  assert.ok(await editor.getByRole('radio',{name:'Background',exact:true}).isChecked());
   // The preview fills the command in for a task with that tag, and runs nothing.
   const preview = editor.locator('.action-preview');
   await until(async()=>(await preview.locator('code').textContent()).endsWith(' sh T-1 "Run me; $(touch bad)"'),'The preview shows the command for the task');
