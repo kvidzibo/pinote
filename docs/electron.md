@@ -251,20 +251,23 @@ last tabs. Settings reopens on the tab used last.
   above the tasks, with in-progress tasks directly below them, and the window keeps
   its top edge when its height changes. **Autosave** (default on) applies to Settings and the task editor at
   once, including ones already open; turning it on saves their pending changes.
-- **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
+- **Settings → Editor → Input corner and toolbar** arranges the toolbar under the new-task editor
+  and the items at the editor's top right corner,
   with a live preview for each Enter mode. Drag an item or press **↑** / **↓** on its handle to
-  reorder it: top to bottom is left to right, and items after **Flexible space**
-  sit at the right edge. **Show** keeps an item **Always**, only while
+  reorder it: top to bottom is left to right. In the toolbar, items after **Flexible space**
+  sit at the right edge. The launch command, model and thinking level and the next-task actions
+  can be in either place; the launch values start in the corner. **Show** keeps an item **Always**, only while
   Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
   **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers, next-task actions and the filter. By default, new-task
   controls are on the left and **Queue manager**, **Claude usage**, **Filter**, **Menu** and
-  **Settings** on the right. The separate launch pickers, **Move window** and
+  **Settings** on the right. **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
-  between the two groups to move the window. Customized toolbars stay as they were. The reset button
+  between the two groups to move the window. Customized toolbars stay as they were: a launch
+  picker shown there stays in the toolbar and leaves the corner. The reset button
   beside the heading restores the default, after a confirmation. Next-task actions
-  keep their settings and follow **Launch options**. The layout is saved on this device.
+  keep their settings and move to the end of the corner. The layout is saved on this device.
 - **Row items** opens switches above the toolbar for the task ID, agent origin,
   slash command, the Actions button and every action icon. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
@@ -284,13 +287,13 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and is highlighted while one is set. The selected options also appear
-  at the top right of the new-task editor. Hover over the summary or focus it
+  below and is highlighted while one is set. The selected options appear
+  at the top right of the new-task editor, over its edge, or as toolbar buttons if you
+  move them there in Settings. Hover over the summary in the corner or focus it
   to see full names and a preview of any custom prompt. Click it to open **Launch options**.
   While a next-task action is on, the summary shows its model and thinking level instead.
   Every Start in Kitty uses them, except for options [set on the task](#launch-options-for-one-task).
   Adding a task does not copy them to it.
-  Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
   (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead
@@ -309,8 +312,8 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
-- **Next-task actions** are buttons you make in **Settings → Editor → Toolbar**, each
-  with an icon, an optional name, and a model, a thinking level or both. Click one and the
+- **Next-task actions** are buttons you make in **Settings → Editor → Input corner and
+  toolbar**, shown in either place, each with an icon, an optional name, and a model, a thinking level or both. Click one and the
   next task you add gets them as its own [launch options](#launch-options-for-one-task);
   then it turns off. One can be on at a time. It doesn't apply while its button is hidden
   or **Assign next task to agent** is on, and adding any task turns it off. Right-click one

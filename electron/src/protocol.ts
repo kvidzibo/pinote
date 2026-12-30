@@ -335,8 +335,11 @@ export type BulkActionId = typeof BULK_ACTIONS[number];
 export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
-// The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
+/** Launch values and next-task actions can stand in the new-task editor's top right corner, as these do by default. */
+export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking'] as const;
+export type LaunchItemId = typeof LAUNCH_ITEMS[number];
+// The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
+export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -349,14 +352,14 @@ export type NextActionId = `next:${string}`;
 export type NextAction = LaunchOptions & { id: NextActionId; name?: string; icon: string };
 export type ToolbarId = ToolbarItemId | NextActionId;
 export const isNextAction = (id: string): id is NextActionId => id.startsWith('next:');
-/** `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
-export type ToolbarSettings<Id = ToolbarId> = { order: Id[]; hidden: Id[]; compact: Id[]; starts?: Id[]; adds?: Id[]; next?: NextAction[] };
+/** `corner` holds the items in the editor's corner, which come first in `order`. `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
+export type ToolbarSettings<Id = ToolbarId> = { order: Id[]; corner: Id[]; hidden: Id[]; compact: Id[]; starts?: Id[]; adds?: Id[]; next?: NextAction[] };
 export type ToolbarShow = 'always' | 'starts' | 'adds' | 'hidden';
 // Older layouts also place the removed field pickers, one by one or as `fields`.
-type SavedToolbar = ToolbarSettings<ToolbarId | LayoutFieldId | 'fields'>;
-export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
+type SavedToolbar = Omit<ToolbarSettings<ToolbarId | LayoutFieldId | 'fields'>, 'corner'> & { corner?: ToolbarId[] };
+export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], corner: [...LAUNCH_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
 // The default before Launch options, with it hidden beside Add and start.
-const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
+const PREVIOUS_TOOLBAR: Omit<ToolbarSettings, 'corner'> = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
   hidden: ['launch', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
   const next = (value.next ?? []).map(action => ({ ...action }));
@@ -379,7 +382,11 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   // Added later: hidden until chosen in Settings.
   if (!withUsage.includes('rowItems')) { withUsage.push('rowItems'); hidden.add('rowItems'); }
   const starts = (value.starts ?? []).filter(current), adds = (value.adds ?? []).filter(current);
-  return { order: withUsage, hidden: [...hidden], compact, ...(starts.length && { starts }), ...(adds.length && { adds }), ...(next.length && { next }) };
+  // Before the corner had items of its own it showed every launch value; the ones also shown in the toolbar stay there.
+  const placed = value.corner ?? LAUNCH_ITEMS.filter(id => !value.order.includes(id) || value.hidden.includes(id));
+  if (!value.corner) for (const id of placed) hidden.delete(id);
+  const corner = withUsage.filter(id => placed.includes(id));
+  return { order: [...corner, ...withUsage.filter(id => !corner.includes(id))], corner, hidden: [...hidden], compact, ...(starts.length && { starts }), ...(adds.length && { adds }), ...(next.length && { next }) };
 }
 export const toolbarShow = (layout: ToolbarSettings, id: ToolbarId): ToolbarShow =>
   layout.hidden.includes(id) ? 'hidden' : layout.starts?.includes(id) ? 'starts' : layout.adds?.includes(id) ? 'adds' : 'always';
@@ -391,20 +398,21 @@ export function setToolbarShow(layout: ToolbarSettings, id: ToolbarId, show: Too
   }
   if (show !== 'always') (layout[show] ??= []).push(id);
 }
-/** Adds the action at `at`, or after the last next-task action, or else after Launch options. */
-export function addNextAction(layout: ToolbarSettings, action: NextAction, compact = true, show: ToolbarShow = 'always', at?: number): void {
-  layout.order.splice(at ?? layout.order.indexOf(layout.order.filter(isNextAction).at(-1) ?? 'launch') + 1, 0, action.id);
+/** Adds the action at `at` in the order, or at the end of the corner. */
+export function addNextAction(layout: ToolbarSettings, action: NextAction, compact = true, show: ToolbarShow = 'always', { at, corner } = { at: layout.corner.length, corner: true }): void {
+  layout.order.splice(at, 0, action.id);
+  if (corner) layout.corner.push(action.id);
   (layout.next ??= []).push(action);
   if (compact) layout.compact.push(action.id);
   setToolbarShow(layout, action.id, show);
 }
 export function removeNextAction(layout: ToolbarSettings, id: NextActionId): void {
   setToolbarShow(layout, id, 'always');
-  layout.order = layout.order.filter(other => other !== id); layout.compact = layout.compact.filter(other => other !== id);
+  layout.order = layout.order.filter(other => other !== id); layout.corner = layout.corner.filter(other => other !== id); layout.compact = layout.compact.filter(other => other !== id);
   layout.next = layout.next?.filter(action => action.id !== id);
   if (!layout.next?.length) delete layout.next;
 }
-/** The default layout. Next-task actions keep their settings and order. */
+/** The default layout. Next-task actions keep their settings and order, at the end of the corner. */
 export function resetToolbar(layout: ToolbarSettings): ToolbarSettings {
   const reset = defaultToolbar();
   for (const id of layout.order.filter(isNextAction)) {
