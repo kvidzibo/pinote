@@ -1151,6 +1151,9 @@ its usual **Undo**, then with **Undo completion**, **Link tasks…** and **Copy 
 each task of the next step in progress and starts it in its own Kitty tab; the completed
 row then leaves. It uses the Start in Kitty command, its tag limit, tab name and handoff setting, in the tag's folder.
 The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
+Right-click the button to set those options for every task it starts, and with
+**Also apply to later steps** for the tasks after them. **Differs** marks an option
+that is not the same in all of them; picking one replaces it in each.
 
 - A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
