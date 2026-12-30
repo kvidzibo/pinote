@@ -1,5 +1,6 @@
-import { Temporal } from '@js-temporal/polyfill';
-import { NoteError, canonicalInstant, strip } from './compat.ts';
+import type { Temporal } from '@js-temporal/polyfill';
+import { NoteError, strip } from './compat.ts';
+import { canonicalInstant, temporal } from './time.ts';
 
 // Local times use Node's bundled IANA time zone data, so no system date program
 // or zoneinfo files are needed. TZ, when set, must name an IANA zone; POSIX rules
@@ -34,6 +35,7 @@ export function parse_reminder_time(value: string): string {
   value=strip(value);
   const invalid='Use a date and time like 2026-09-18 14:30 (local time).';
   if(!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})?$/.test(value) || value.startsWith('0000-')) throw new NoteError(invalid);
+  const Temporal=temporal();
   let wall:Temporal.PlainDateTime;
   try {
     const iso=value.replace(' ','T');
@@ -49,7 +51,7 @@ export function parse_reminder_time(value: string): string {
   try { return canonicalInstant(instant); } catch { throw new NoteError(invalid); }
 }
 export function local_reminder_time(value: string): string {
-  const instant=Temporal.Instant.from(value);
+  const instant=temporal().Instant.from(value);
   // Absolute reminders remain usable with explicitly unsupported local zones.
   const zone=localZone()??'UTC';
   const wall=instant.toZonedDateTimeISO(zone).toPlainDateTime().toString({smallestUnit:'second'});
