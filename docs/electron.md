@@ -292,8 +292,8 @@ last tabs. Settings reopens on the tab used last.
   picker shown there stays in the toolbar and leaves the corner. The reset button
   beside the heading restores the default, after a confirmation. Next-task actions
   keep their settings and move to the end of the corner. The layout is saved on this device.
-- **Row items** opens switches above the toolbar for the task ID, agent origin,
-  slash command, the Actions button and every action icon. Each one shows or hides
+- **Row items** opens switches above the toolbar for the task ID, body
+  character count, agent origin, slash command, the Actions button and every action icon. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
   to its place in the row. An item never shown before appears in every state that
   supports it. The line above names the switch and says when no listed task has the
@@ -721,6 +721,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     full line. Narrow windows show only the icon. Uncheck it to hide the
     badge, including in multi-select. This does not affect
     which commands run.
+  - Uncheck **Body character count** under the preview, or in **Row items** on
+    the toolbar, to hide the **+N** after the title. It keeps its place in the row.
   - Uncheck **Agent origin** under the preview, or in **Row items** on the
     toolbar, to hide the robot,
     including during multi-select. You can still click the task title
