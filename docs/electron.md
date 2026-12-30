@@ -305,7 +305,7 @@ last tabs. Settings reopens on the tab used last.
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter**.
-  With a new-task tag selected, a template shows how long ago you last added a
+  With one new-task tag selected, a template shows how long ago you last added a
   task with that tag and the template's exact title; its tooltip has the date.
   This comes from task history, so typing the same title counts too, while
   tasks created by agents don't. Renaming the tag or changing the template's
@@ -921,7 +921,7 @@ Electron only.
   the visible and total number, such as `6/12`. In-progress tasks bypass the tag
   filter and always count as visible. New profiles start with every tag shown.
 - To add the same task to several tags, open the new-task tag and check the box
-  beside each one. Every checked tag gets its own separate task, with the same
+  beside each one, up to 32. Every checked tag gets its own separate task, with the same
   text, launch options and agent assignment. With **Enter adds and starts in
   Kitty** on, they start one after another. The toolbar shows how many tags are
   checked; hover over it for their names. Clicking a tag instead of its box

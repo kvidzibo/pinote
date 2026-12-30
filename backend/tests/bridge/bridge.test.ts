@@ -329,7 +329,7 @@ test('add saves one task per tag, all or none', async () => {
   assert.equal((await respond(request('add', { text: 'rollback', tags: ['New', 'Last'] }), paths)).ok, false);
   const after = await active();
   assert.deepEqual([after.notes.length, after.tags.map((tag: any) => tag.name).sort()], [2, ['Home', 'Work']]);
-  for (const params of [{}, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(1001).fill('Work')].map(tags => ({ tags }))])
+  for (const params of [{}, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.throws(() => validate(request('add', { text: 'task', ...params })));
 });
 

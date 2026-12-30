@@ -110,7 +110,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
     else if (key === 'startCommand') { if (!validStartCommand(v)) invalid(); }
     else if (key === 'own') { if (!Array.isArray(v) || v.length > 5000 || !v.every(ownLaunch)) invalid(); }
-    else if (key === 'tags') { if (!Array.isArray(v) || v.length > (op === 'add' ? 1000 : 32) || !v.every(wellFormed)) invalid(); }
+    else if (key === 'tags') { if (!Array.isArray(v) || v.length > 32 || !v.every(wellFormed)) invalid(); }
     else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }

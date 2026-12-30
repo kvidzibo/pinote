@@ -8,7 +8,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -625,10 +625,10 @@ async function addTask(start: boolean): Promise<void> {
     // Closing skips that refresh, and a failed one leaves the tasks' launch options waiting: read once more for them.
     if (launch && ids.some(id => launchCopies.has(id))) placeLaunchCopies((await call('snapshot', { view: 'active' }))?.notes);
     for (const id of ids) showSaved(id);
-    if (start) for (const id of ids) {
+    if (start) for (const [i, id] of ids.entries()) {
       const task = active?.notes.find(task => task.id === id);
       // Never launch what another client changed meanwhile.
-      if (!task || task.text.trim() !== text.trim() || !tags.includes(task.tag)) failures.push(`Task ${id} was added but not started: it is missing or changed. Check it in the list.`);
+      if (!task || task.text.trim() !== text.trim() || task.tag !== tags[i]) failures.push(`Task ${id} was added but not started: it is missing or changed. Check it in the list.`);
       else if (launch && !state.taskLaunch?.[id]) failures.push(`Task ${id} was added but not started: its launch options could not be saved.`);
       else added.push(task);
     }
@@ -5677,6 +5677,8 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       if (mode !== 'creation') { list.append(b); continue; }
       const check = settingCheckbox(selected), area = el('label', undefined, 'tag-check'), pair = el('div', undefined, 'model-pair');
       check.value = name; check.setAttribute('aria-label', name || 'No tag');
+      check.disabled = !!name && !selected && creationTags().length >= MAX_ADD_TAGS;
+      if (check.disabled) area.title = `At most ${MAX_ADD_TAGS} tags`;
       check.addEventListener('change', () => {
         pick(!name ? [] : check.checked ? [...creationTags(), name] : creationTags().filter(tag => tag !== name));
         // Always redraw: No tag stays checked until a tag replaces it.
@@ -6390,11 +6392,11 @@ function templatesMenu(): void {
     const b = button(icon, text, action); b.append(el('span', text)); actions.append(b);
   }
   body.append(list, actions); menu.panel.append(search, body);
-  const uses = new Map<Template, string>(), tags = creationTags();
+  const uses = new Map<Template, string>(), [tag, ...others] = creationTags();
   const showUse = (b: HTMLElement, template: Template) => {
     const used = uses.get(template); if (!used) return;
     const when = new Date(used);
-    b.title = `${template.name}\nLast used for ${tags.join(', ')}: ${when.toLocaleString()}`;
+    b.title = `${template.name}\nLast used for ${tag}: ${when.toLocaleString()}`;
     b.append(el('span', shortAge(new Date(), when), 'template-used'));
   };
   let rows: [HTMLElement, Template][] = [];
@@ -6413,12 +6415,11 @@ function templatesMenu(): void {
   };
   searchableList(search, list, draw);
   const templates = state.templates ?? [];
-  if (!tags.length || !templates.length) return;
-  const texts = templates.map(t => lf(t.text));
+  // Each lookup would hold up the next save, so several tags show none.
+  if (!tag || others.length || !templates.length) return;
   // Rows are kept: one may already have focus.
-  void Promise.all(tags.map(tag => call('template_uses', { tag, texts }, false, true))).then(results => {
-    // Backend timestamps are fixed-width UTC strings.
-    for (const result of results) result?.forEach((used, i) => { if (used && used > (uses.get(templates[i]!) ?? '')) uses.set(templates[i]!, used); });
+  void call('template_uses', { tag, texts: templates.map(t => lf(t.text)) }, false, true).then(result => {
+    result?.forEach((used, i) => { if (used) uses.set(templates[i]!, used); });
     for (const [b, template] of rows) showUse(b, template);
   });
 }
