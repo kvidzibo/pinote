@@ -810,7 +810,7 @@ you set.
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
 - **Name** is the tooltip and accessible name. For **Icon**, search the shipped
-  icons (most from [Lucide](https://lucide.dev)) by name, e.g. `north star` or
+  icons (many from [Lucide](https://lucide.dev)) by name, e.g. `north star` or
   `open book`. You can also choose your own SVG (UTF-8) or PNG file of at most
   256 KiB. It is copied into `electron/action-icons` beside the database. A PNG
   keeps its own colours.

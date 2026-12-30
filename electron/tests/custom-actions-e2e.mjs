@@ -88,7 +88,7 @@ try {
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Fail loudly');
   await editor.getByRole('button',{name:'Choose icon…',exact:true}).click();
   const icons = page.getByRole('dialog',{name:'Icon',exact:true});
-  await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('flask');
+  await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('flask conical');
   assert.equal(await icons.locator('.icon-grid button:visible').count(),1);
   await icons.getByRole('button',{name:'flask conical',exact:true}).click();
   // One argument per line: the script, then what it gets as $1 and $2. Nothing is parsed by a shell on the way.
