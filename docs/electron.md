@@ -1235,7 +1235,8 @@ reminder hides the whole current step. The line disappears with the last task.
 When the last open task of a [chain](usage.md#task-chains) step is completed, in any
 client, nothing starts by itself. The task stays checked in the In progress group, first with
 its usual **Undo**, then with **Undo completion**, **Link tasks…** and **Copy note** in its actions.
-**Start next** on the chain's line (**Start both** or **Start all 3** for several tasks) marks
+The cat button at the start of the chain's line, **Start next** (**Start both** or **Start all 3**,
+shown as **×2** or **×3**, for several tasks), marks
 each task of the next step in progress and starts it in its own Kitty tab; the completed
 row then leaves. It uses the Start in Kitty command, its tag limit, tab name and handoff setting, in the tag's folder.
 The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
