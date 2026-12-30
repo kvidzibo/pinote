@@ -371,6 +371,7 @@ export class MarkdownEditor {
     if (completionStatus(this.view.state) === 'active') startCompletion(this.view);
   }
   set readOnly(value: boolean) {
+    if (this.dom.getAttribute('aria-readonly') === String(value)) return;
     if (value) closeCompletion(this.view);
     this.view.dispatch({ effects: this.mode.reconfigure(EditorState.readOnly.of(value)) });
     this.dom.setAttribute('aria-readonly', String(value));

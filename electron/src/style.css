@@ -181,6 +181,12 @@ button.running { position: relative; }
 button.running:disabled { opacity: 1; }
 button.running img { visibility: hidden; }
 button.running::after { content: ''; position: absolute; width: 12px; height: 12px; border: 2px solid #89b4fa; border-right-color: transparent; border-radius: 50%; animation: action-running .8s linear infinite; }
+/* Beside a label the spinner takes the icon's place in the row. */
+button.running:is(.labelled, .tag-choice) :is(img, .no-tag) { display: none; }
+button.running:is(.labelled, .tag-choice)::after { position: static; order: -1; flex-shrink: 0; width: 16px; height: 16px; border-color: currentcolor; border-right-color: transparent; }
+/* A task change being saved. */
+.task-row[aria-busy="true"] .task-title { opacity: .6; }
+.controls[aria-busy="true"] button:not(.running) { opacity: .4; cursor: default; }
 @keyframes action-running { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { button.running::after { animation: none; } }
 .action-drag:active { cursor: grabbing; }
