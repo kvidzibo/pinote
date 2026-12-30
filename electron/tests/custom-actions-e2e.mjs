@@ -729,6 +729,46 @@ try {
   await pickOwn('Launch thinking','Use default: low');
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   await until(async()=>!(await own()) && !(await saved()).taskLaunch[other.id],'Following the default leaves the preset tasks untouched');
+  // A tag's own model and thinking level replace the global ones for its tasks, and give way to a task's own.
+  const tag = other.tag, settings = page.getByRole('dialog',{name:'Settings',exact:true}), tagLaunch = async () => (await saved()).tagLaunch;
+  const openTag = async name => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Tags',exact:true}).click();
+    await settings.locator('.tag-list').getByRole('button',{name,exact:true}).click();
+  };
+  const renameTag = async (from,to) => {
+    await openTag(from); await settings.getByLabel('Tag name',{exact:true}).fill(to); await settings.getByRole('button',{name:'Rename tag',exact:true}).click();
+    await settings.getByRole('heading',{name:to,exact:true}).waitFor(); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  };
+  await showPreset(); await until(async()=>await startIcons.count()===1,'Following Default shows no second icon');
+  await openTag(tag); await settings.getByRole('button',{name:'Launch model: Use default (example/org/astra)',exact:true}).click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click(); await settings.getByRole('button',{name:/^Launch model: other\/mini/}).waitFor();
+  await shot('tag-launch'); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  await until(async()=>!!(await tagLaunch())?.[tag],'The tag has launch options');
+  const { launchThinking: level } = (await tagLaunch())[tag]; assert.deepEqual(await tagLaunch(),{[tag]:{launchModel:'other/mini',launchThinking:level}});
+  assert.ok(level && level!=='low','The model brings its last thinking level');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]);
+  // The row shows the preset that the tag's options match, or that they come from the tag.
+  await until(async()=>/ · Preset: .+ · From tag /.test(await startButton.getAttribute('title')),'The matching preset is shown');
+  assert.doesNotMatch(await startIcons.last().getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
+  await selectTaskAction(page,other.id,'Launch options…'); await ownDialog.getByRole('button',{name:`Launch thinking: Use tag default (${level})`,exact:true}).waitFor(); await shot('tag-launch-task');
+  await pickOwn('Launch thinking','off'); await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The task has its own level');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini','off']);
+  await pickOwn('Launch thinking',`Use tag default: ${level}`); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  const setLevel = async value => {
+    await openTag(tag); await settings.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:value,exact:true}).click();
+    await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>(await tagLaunch())[tag].launchThinking===value,'The level of the tag is saved');
+  };
+  await setLevel('minimal'); await until(async()=>/tag-play/.test(await startIcons.last().getAttribute('src')),'Without a match the row shows the tag icon');
+  assert.match(await startButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal; `)); await shot('tag-launch-row');
+  await setLevel(level);
+  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
+  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
+  await renameTag(tag,'renamed'); await until(async()=>!!(await tagLaunch())?.renamed && !(await tagLaunch())[tag],'A renamed tag keeps its launch options');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]); await renameTag('renamed',tag);
+  await openTag(tag); for (const row of ['model','thinking']) await settings.getByRole('button',{name:new RegExp(`^Launch ${row}:`)}).click({button:'right'});
+  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>await tagLaunch()===undefined,'Without options the tag follows Default');
+  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low']);
+  await showPreset();
   // An existing task starts with the global launch options too.
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');

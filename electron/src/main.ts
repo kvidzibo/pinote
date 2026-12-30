@@ -28,8 +28,8 @@ import { backendCommand, supportsBackend, supportsDelegation } from './backend-c
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 const processStarted = Date.now() - processAge(process.getCreationTime());
@@ -616,12 +616,19 @@ async function boot() {
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
   let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask?: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
-  /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart.
-   * An agent's task has no options of its own: `task` is undefined. */
-  const launchSelection = (task: number | undefined, created: string, saved = state): LaunchSelection & { ownStartCommand?: true } => {
+  /** The global launch options with its tag's in their place, then the task's own; null in either means none. `created` tells tasks of different databases apart.
+   * An agent's task follows only the global ones: `task` is undefined. */
+  const launchSelection = (task: number | undefined, created: string, tag: string | null | undefined, saved = state): LaunchSelection & { ownStartCommand?: true } => {
     const { kittyStartCommand, launchModel, launchThinking } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
-    const merged = { kittyStartCommand, launchModel, launchThinking, ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
+    const merged = { kittyStartCommand, launchModel, launchThinking, ...(task !== undefined && tagLaunch(saved, tag)), ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
     return Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
+  };
+  /** For the log: which options replace the global ones. */
+  const launchSources = (task: number | undefined, created: string, tag: string | null | undefined, saved = state) => {
+    const own = task === undefined ? undefined : saved.taskLaunch?.[task], keys = [
+      ['its own options', own?.created === created ? Object.keys(own.options) : []],
+      ['its tag’s options', task === undefined ? [] : Object.keys(tagLaunch(saved, tag))]] as const;
+    return keys.filter(([, names]) => names.length).map(([source, names]) => `${source}: ${names.join(', ')}`).join('; ');
   };
   // Expansion stays in the backend, with the checked task revision.
   const actionOptions = (action: CustomAction, launch: ReturnType<typeof launchSelection>, saved = state) => {
@@ -700,14 +707,15 @@ async function boot() {
     catch { return false; }
   };
   // Saved settings only: a proposed change that fails to save must not start anything.
-  const chainParams = (ids: number[]): Operations['chain_start']['params'] => {
+  const chainParams = (ids: number[], notes: Task[] = []): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     const resolved = (launch: Parameters<typeof actionOptions>[1]) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
     const own = ids.flatMap(id => {
-      const created = saved.taskLaunch?.[id]?.created;
-      if (created === undefined) return [];
-      const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
-      log(`Chained task #${id} uses its own options: ${Object.keys(saved.taskLaunch![id].options).join(', ')}`);
+      const note = notes.find(task => task.id === id), created = note?.created_at ?? saved.taskLaunch?.[id]?.created;
+      const sources = created === undefined ? '' : launchSources(id, created, note?.tag, saved);
+      if (created === undefined || !sources) return [];
+      const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, note?.tag, saved));
+      log(`Chained task #${id} uses ${sources}`);
       return [{ id, created, ...options }];
     });
     return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
@@ -735,6 +743,13 @@ async function boot() {
           const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
           params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
         }
+        // A chained task's tag can have launch options. Read before anything is marked uncertain.
+        let chained: Task[] | undefined;
+        if (op === 'chain_start' && durableState.tagLaunch) {
+          const list = await backend.call('snapshot', { view: 'active' });
+          if (!list.ok) return list;
+          chained = (list.result as Snapshot).notes;
+        }
         if (journaled) { uncertain = true; await persist(); }
         if (grant && (liveTasks !== grant || closing || exiting)) {
           if (journaled) { uncertain = false; await persist(); }
@@ -742,7 +757,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids) : params, waited);
+        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids, chained) : params, waited);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
@@ -1075,9 +1090,9 @@ async function boot() {
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
-      const tabTitle = state.kittyTabTitle, launch = launchSelection(settled.launchTask, settled.created), options = actionOptions(action, launch);
-      const own = settled.launchTask === undefined ? undefined : state.taskLaunch?.[settled.launchTask];
-      if (own?.created === settled.created) log(`Task launch uses its own options: ${Object.keys(own.options).join(', ')}`);
+      const tabTitle = state.kittyTabTitle, launch = launchSelection(settled.launchTask, settled.created, tag), options = actionOptions(action, launch);
+      const sources = launchSources(settled.launchTask, settled.created, tag);
+      if (sources) log(`Task launch uses ${sources}`);
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
@@ -1093,7 +1108,7 @@ async function boot() {
       // A command is held to what could be saved.
       const preview = [{ ...KITTY_ACTION, id: startInKitty === true ? KITTY_ACTION.id : 'preview', command, handoff: false }];
       if (!validCustomActions(preview)) throw new Error('This command cannot be saved: check its length and characters.');
-      const { directory, created, launchTask } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(launchTask, created));
+      const { directory, created, launchTask, tag } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(launchTask, created, tag));
       if (!directory && options.command.some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       const params = { ...target as object, directory: directory ?? homedir(), handoff: false, ...options };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');

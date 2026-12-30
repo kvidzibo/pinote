@@ -499,6 +499,11 @@ type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
 export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K]; fill?: true } };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
+/** A tag's launch options, the defaults of its tasks: a missing one follows the global option, null means none. */
+type TagLaunch = Pick<TaskLaunch, 'launchModel' | 'launchThinking'>;
+export const TAG_LAUNCH_KEYS = ['launchModel', 'launchThinking'] as const satisfies (keyof TagLaunch)[];
+export const tagLaunch = (saved: Pick<UIState, 'tagLaunch'>, tag: string | null | undefined): TagLaunch =>
+  tag && saved.tagLaunch && Object.hasOwn(saved.tagLaunch, tag) ? saved.tagLaunch[tag] : {};
 export const TASK_LAUNCH_LIMIT = 5000;
 /** Tags one add can take, as in the backend. */
 export const MAX_ADD_TAGS = 32;
@@ -518,6 +523,8 @@ export type UIState = LaunchSelection & {
   clearedLaunch?: LaunchSelection;
   /** Launch options set on a task, by task. They win over the global ones above. */
   taskLaunch?: Record<string, { created: string; options: TaskLaunch }>;
+  /** Launch options set on a tag, by its name. They win over the global ones and give way to the task's own. */
+  tagLaunch?: Record<string, TagLaunch>;
   draft: string; filters: string[] | null; read: Record<string, number>;
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
