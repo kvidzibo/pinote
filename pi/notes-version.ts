@@ -107,11 +107,6 @@ export function notesVersion(path?: string) {
       return !db || db.prepare('PRAGMA user_version').get()!.user_version !== 17 ? []
         : (db.prepare("SELECT note_id FROM chain_tasks WHERE status IN ('ready','waiting')").all() as { note_id: number }[]).map(row => row.note_id);
     },
-    /** Whether a task chain has a task to start. */
-    chainReady() {
-      return !!db && db.prepare('PRAGMA user_version').get()!.user_version === 17 &&
-        !!db.prepare("SELECT 1 FROM chain_tasks WHERE status='ready' LIMIT 1").get();
-    },
     close,
   };
 }

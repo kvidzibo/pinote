@@ -1010,11 +1010,11 @@ highlighted while there is one.
 - **None** ignores the global option for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use global**.
 
-They apply to every later Start in Kitty of the task, including when a
-[chain](#task-chains) starts it, and to `{launch:model}` and
+They apply to every later Start in Kitty of the task, including **Start next** in a
+[chain](#task-chains), and to `{launch:model}` and
 `{launch:thinking}`; Resume never uses them. They stay on this computer, not in the
 shared task, and a duplicate gets a copy. Tasks assigned to an agent don't use them. For chains, an
-external backend needs Pinote 0.95.0+.
+external backend needs Pinote 0.107.0+.
 
 Start in Kitty uses the tag's default
 folder, or opens a directory chooser. Electron marks the task in progress
@@ -1036,13 +1036,13 @@ Requirements:
 
 #### Task chains
 
-To link tasks so that each starts when the one before is done:
+To link tasks that follow each other:
 
 1. Choose **Link tasks…** in a task's actions, check the other tasks and choose
    **Link**. On a task already in a chain, **Link tasks…** opens that chain instead.
 2. Arrange the steps. Each task starts with its own step: in-progress tasks
-   first, then the lowest ID. Drag a task into another step to start both
-   together, or between steps for a new one. **↑/↓** on a task's handle does the
+   first, then the lowest ID. Drag a task into another step so that one
+   click starts both, or between steps for a new one. **↑/↓** on a task's handle does the
    same. Completed tasks stay in place.
 3. Choose **Save**. Closing the panel instead changes nothing. **Unlink all**
    deletes a saved chain and keeps its tasks.
@@ -1056,17 +1056,19 @@ chain's progress and what comes next; click it to list every task as **done**,
 reminder hides the whole current step. The line disappears with the last task.
 
 When the last open task of a [chain](usage.md#task-chains) step is completed, in any
-client, Electron marks each task of the next step in progress and starts it in
-its own Kitty tab, also while its window is hidden. It uses the Start in Kitty
-command, its tag limit, tab name and handoff setting, in the tag's folder.
+client, nothing starts by itself. The task stays checked in the In progress group, first with
+its usual **Undo**, then with **Undo completion**, **Link tasks…** and **Copy note** in its actions.
+**Start next** on the chain's line (**Start both** or **Start all 3** for several tasks) marks
+each task of the next step in progress and starts it in its own Kitty tab; the completed
+row then leaves. It uses the Start in Kitty command, its tag limit, tab name and handoff setting, in the tag's folder.
 The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
 
 - A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
 - If a tag has no usable folder or Kitty rejects the launch, the task stays not
-  started and a notice names it; no folder chooser opens. Start it manually. An
+  started and a notice names it; no folder chooser opens. Start it from its row. An
   uncertain launch stays in progress and enters [recovery](#shared-tasks-separate-ui-state-and-recovery).
-- Tasks in Later, scheduled or delegated are not started. The chain waits until you start and complete them.
+- **Start next** leaves out tasks in Later, scheduled or delegated. The chain waits until you start and complete them.
 - Removing a task drops it from its chain without starting anything; start the next step manually.
 
 With a **Start command** in use, Pi runs that personal

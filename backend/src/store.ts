@@ -33,6 +33,7 @@ export interface PhoneTransfer {
 }
 export type ChainStatus = 'waiting'|'ready'|'started'|'failed';
 export interface Chain { id:Id; steps:{id:Id;title:string;state:NoteState;status:ChainStatus;error?:string}[][] }
+export interface ChainFinished { id:Id; text:string; tag:string|null; updated_at:string; accepted:boolean; progress:boolean }
 /** A task deferred on this desktop without a date, as Electron saves it: see its inLater(). */
 export interface Deferral { id:number; created:string; event:string|null }
 type Row=Record<string,any>;
@@ -442,13 +443,22 @@ export class Store {
     }
     return [...chains.values()].map(entry=>entry.chain);
   }
-  /** The next task to start, after clearing ready tasks that must now wait for the user. */
-  ready_task(later:Deferral[]):Note|null {
+  /** For each chain with a step ready to start, the task completed last in the step before it. */
+  chain_finished():Map<Id,ChainFinished> {
+    return new Map(this.query(`SELECT c.chain_id,n.id,n.text,n.tag,n.updated_at,n.agent_accepted,
+      (SELECT previous_state FROM events WHERE note_id=n.id AND action='done' ORDER BY id DESC LIMIT 1) AS previous
+      FROM chain_tasks c JOIN notes n ON n.id=c.note_id
+      WHERE n.state='done' AND c.step=(SELECT MAX(step) FROM chain_tasks WHERE chain_id=c.chain_id
+        AND step<(SELECT MIN(step) FROM chain_tasks WHERE chain_id=c.chain_id AND status='ready'))
+      ORDER BY n.updated_at`).map(({chain_id,agent_accepted,previous,...task})=>[chain_id,{...task,accepted:!!agent_accepted,progress:previous==='in_progress'} as ChainFinished]));
+  }
+  /** The next task to start, in any chain or only the given one, after clearing ready tasks that must now wait for the user. */
+  ready_task(later:Deferral[],chain:Id|null=null):Note|null {
     const deferred=new Map(later.map(entry=>[BigInt(entry.id),entry]));
     return this.transaction(()=>{
       for(const r of this.query(`SELECT c.*,n.state,n.agent_status,n.created_at,
         (SELECT occurred_at FROM events WHERE note_id=n.id AND action IN ('schedule','remind','done','rm') ORDER BY id DESC LIMIT 1) AS event
-        FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.status='ready' ORDER BY c.chain_id,c.step,c.note_id`)) {
+        FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.status='ready' AND (?1 IS NULL OR c.chain_id=?1) ORDER BY c.chain_id,c.step,c.note_id`,chain)) {
         const entry=deferred.get(r.note_id);
         if(r.state==='active'&&!r.agent_status&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
         this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=?",r.note_id);

@@ -40,6 +40,21 @@ test('schema 16 gains empty task chains and keeps its notes', t => {
   assert.deepEqual(statuses(store), [[['waiting'], ['waiting']]]);
 });
 
+test('each chain starts on its own and names the task completed last before its ready step', t => {
+  const { store, ids: [a, b, c, d, e] } = fixture(t, 5);
+  store.save_chain([[a, b], [c]]); store.save_chain([[d], [e]]);
+  const [first, second] = store.chains().map(chain => chain.id);
+  store.transition(b, 'start'); store.transition(a, 'done'); store.transition(d, 'done');
+  assert.deepEqual([...store.chain_finished()].map(([chain, task]) => [chain, task.id, task.progress]), [[second, d, false]]);
+  store.transition(b, 'done');
+  assert.deepEqual(store.chain_finished().get(first), { id: b, text: 'Task 2\nDetails', tag: null, updated_at: store.get(b).updated_at, accepted: false, progress: true });
+  assert.deepEqual([store.ready_task([], second)?.id, store.ready_task([], first)?.id], [e, c]);
+  store.transition(e, 'start');
+  assert.deepEqual([store.ready_task([], second), [...store.chain_finished().keys()]], [null, [first]]);
+  store.transition(b, 'restore');
+  assert.equal(store.chain_finished().size, 0, 'A restored task holds the next step back');
+});
+
 test('one task leads to many and many to one, each started once by one of several clients', t => {
   const { store, open, ids: [a, b, c, d] } = fixture(t, 4);
   store.save_chain([[a], [b, c], [d]]);

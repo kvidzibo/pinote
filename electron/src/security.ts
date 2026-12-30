@@ -77,7 +77,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   save_chain: { steps: v => Array.isArray(v) && v.length > 1 && v.every(step => Array.isArray(step) && step.length > 0 && step.every(id)) &&
     v.flat().length <= 1000 && new Set(v.flat()).size === v.flat().length, chain: v => v === undefined || id(v), expected: v => v === undefined || str(v, 65536) },
   remove_chain: { chain: id, expected: v => v === undefined || str(v, 65536) },
-  chain_start: { database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
+  chain_start: { chain: id, database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
     command: v => command(v), handoff: v => typeof v === 'boolean', prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
@@ -268,6 +268,8 @@ const validChain = (value: unknown) => exact(value, ['id','steps']) && id(value.
     exact(task, ['id','title','state','status', ...(task.status === 'failed' ? ['error'] : [])]) && id(task.id) && str(task.title) &&
     ['active','in_progress','scheduled','done'].includes(String(task.state)) && ['waiting','ready','started','failed'].includes(String(task.status)) &&
     (task.status !== 'failed' || str(task.error))));
+const validFinished = (value: unknown) => exact(value, ['id','text','tag','updated_at','accepted','progress']) && id(value.id) && str(value.text) && nullable(value.tag) && str(value.updated_at) &&
+  typeof value.accepted === 'boolean' && typeof value.progress === 'boolean';
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
@@ -320,6 +322,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
       !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
     if (result.chains !== undefined && (!Array.isArray(result.chains) || !result.chains.every(validChain))) return false;
+    if (result.chainFinished !== undefined && (!record(result.chainFinished) ||
+      !Object.entries(result.chainFinished).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && validFinished(value)))) return false;
     if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;

@@ -1,4 +1,4 @@
-// Task chains in the running desktop: completing a step through the CLI starts the next one in Kitty, once, with the window hidden.
+// Task chains in the running desktop: a step completed through the CLI keeps its last task listed until Start next opens the next one in Kitty, once.
 // Then a chain linked, watched and completed in the window.
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -63,17 +63,24 @@ try {
   cli('done',String(JSON.parse(await readFile(early,'utf8')).id));
   await app.evaluate(({BrowserWindow,dialog})=>{ globalThis.__dialogs=0; dialog.showOpenDialog=async()=>{globalThis.__dialogs++; return {canceled:true,filePaths:[]};}; BrowserWindow.getAllWindows()[0].hide(); });
   cli('done',String(first));
+  await new Promise(r=>setTimeout(r,2500));
+  assert.deepEqual(await launched(),[],'Completing a step starts nothing');
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].show());
+  const finishedRow = id => page.locator(`.task-row.finished[data-id="${id}"]`);
+  await finishedRow(first).waitFor();
+  assert.equal(await page.locator(`.task-row[data-id="${left}"]`).count(),0,'Tasks that can start wait behind the button');
+  await page.getByRole('button',{name:'Start all 3 in Kitty: Left, Right, No folder'}).click();
   await until(async()=>(await launched()).length===2,'Both tasks with a folder start');
   assert.deepEqual(await launched(),[left,right]);
   assert.deepEqual([state(left),state(right)],['in_progress','in_progress']);
   // The task without a folder is reported, not started, and opens no folder picker.
-  await until(async()=>(await page.locator('#notice').textContent()).includes('Task #' + folderless + ' is next in its chain but was not started: Its tag has no folder.'),'The failed start is reported');
-  assert.equal(state(folderless),'active');
+  await until(async()=>(await page.locator('#notice').textContent()).includes('“No folder” was not started: Its tag has no folder. Start it from its row.'),'The failed start is reported');
+  assert.equal(state(folderless),'active'); await page.locator(`.task-row[data-id="${folderless}"]`).waitFor(); await finishedRow(first).waitFor({state:'detached'});
   const logs = join(env.XDG_STATE_HOME,'pinote/electron'), log = await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
   assert.match(log,/Startup task list discarded: data changed\n/);
   assert.match(log,new RegExp('Chained task #' + folderless + ' was not started\\. Cause: Its tag has no folder\n'));
   assert.equal(await app.evaluate(()=>globalThis.__dialogs),0);
-  // The last step becomes ready while Pinote is closed, and starts at the next launch.
+  // The last step becomes ready while Pinote is closed, and waits for Start next after the next launch.
   await closeApp(app); app = undefined;
   for (const id of [left,right,folderless]) cli('done',String(id));
   assert.equal(state(last),'active');
@@ -86,8 +93,11 @@ try {
     taskLaunch:{ [last]:{ created:created(last), options:{ launchThinking:'high', childModel:null } }, [childOnly]:{ created:created(childOnly), options:{ childThinking:'low' } },
       [old]:{ created:created(old), options:{ launchThinking:'off', childModel:'example/child' } } } }));
   ({ app, page } = await launch());
-  await until(async()=>state(last)==='in_progress','The last step starts after a restart');
+  await page.getByRole('button',{name:'Start next in Kitty: Last'}).waitFor();
   await new Promise(r=>setTimeout(r,2500));
+  assert.deepEqual([state(last),(await launched()).length],['active',2],'A restart starts nothing');
+  await page.getByRole('button',{name:'Start next in Kitty: Last'}).click();
+  await until(async()=>state(last)==='in_progress','The last step starts');
   assert.deepEqual(await launched(),[left,right,last],'Each task starts once');
   const latest = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch')).at(-1);
   assert.deepEqual((await latest()).slice(-4),[':--model',':example/global',':--thinking',':high']);
@@ -150,8 +160,21 @@ try {
   await page.getByText('is already in another chain').waitFor(); assert.equal(await page.getByRole('dialog').count(),0);
   await page.getByRole('button',{name:'Dismiss notice'}).click(); await page.getByRole('button',{name:'Cancel selection'}).click();
 
-  // Completing the step shows the next one, started, in its place.
+  // Completing the step keeps its row, first with Undo, then with its actions, beside the start of the next step.
+  const both = page.getByRole('button',{name:'Start both in Kitty: Deploy to staging, Update the API client'}), actions = row(migrate).getByRole('button',{name:'Actions for task ' + migrate});
   await row(migrate).locator('[data-row-element="start"]').click(); await row(migrate).locator('[data-row-element="done"]').click();
+  await both.waitFor(); await shot('undo'); await row(migrate).getByRole('button',{name:/^Undo/}).focus();
+  await actions.waitFor({timeout:8000}); await shot('ready');
+  assert.ok(await actions.evaluate(node=>node===document.activeElement),'Focus never moves to the start of the next step');
+  await summary.click();
+  assert.deepEqual(await line.locator('li').evaluateAll(nodes=>nodes.map(node=>node.lastElementChild.textContent)),['done','next','next','waiting']);
+  await shot('ready-open'); await summary.click();
+  await actions.click(); await shot('ready-actions'); await row(migrate).getByRole('button',{name:'Undo completion'}).click();
+  await until(async()=>state(migrate)==='in_progress','Undo returns the task to in progress'); await both.waitFor({state:'detached'});
+  assert.deepEqual([state(staging),state(client)],['active','active']);
+  await row(migrate).locator('[data-row-element="done"]').click(); await both.click();
+  // Undo keeps its time after the start.
+  await row(migrate).getByRole('button',{name:/^Undo/}).waitFor();
   await page.getByText('Started in Kitty: Deploy to staging, Update the API client').waitFor();
   await until(async()=>await row(staging).locator('[data-row-element="done"]').count()===1 && await row(client).locator('[data-row-element="done"]').count()===1,'Both tasks of the next step are in progress');
   assert.deepEqual([state(staging),state(client),state(announce)],['in_progress','in_progress','active']);
@@ -178,6 +201,7 @@ try {
   assert.ok(await saved.getByRole('button',{name:'Unlink all'}).isDisabled());
   await page.keyboard.press('Escape');
   cli('done',String(client));
+  await page.getByRole('button',{name:'Start next in Kitty: Announce the release'}).click();
   await until(async()=>state(announce)==='in_progress','The last step starts');
   cli('done',String(announce)); await line.waitFor({state:'detached'});
   passed = true;

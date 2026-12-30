@@ -77,13 +77,13 @@ export class ReminderModel {
       // Recently completed work. Turning summaries on must not send a backlog to the model.
       if (view === 'active') for (const [id, run] of Object.entries(work)) if (run.pending && !run.running.length &&
         store.query("SELECT 1 FROM notes WHERE id=? AND state='done' AND agent_status IS NULL AND julianday(updated_at)>julianday('now','-1 day')", BigInt(id)).length) unsummarized[id] = run.finished!;
-      const folders = store.tag_folders(), chains = store.chains();
+      const folders = store.tag_folders(), chains = store.chains(), finished = view === 'active' && chains.length ? store.chain_finished() : undefined;
       const latest = new Map(store.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
       store.connection.exec('COMMIT');
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...costs };
+      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...(finished?.size ? { chainFinished: Object.fromEntries([...finished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

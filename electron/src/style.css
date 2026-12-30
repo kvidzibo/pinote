@@ -74,7 +74,17 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
   .chain-summary { padding-inline: 4px; gap: 4px; }
   .chain-bar { max-width: 12%; gap: 1px; }
   .chain-bar span { width: 7px; }
+  .chain-count { display: none; }
 }
+/* The next step waits for the user: its start is a button beside the line. */
+.chain-line.ready { display: flex; flex-wrap: wrap; align-items: center; padding-right: 3px; }
+.ready .chain-summary { flex: 1; width: 0; min-height: 28px; }
+.ready ul { flex: 0 0 100%; min-width: 0; }
+.chain-title.several { display: flex; white-space: pre; }
+.several > * { flex-shrink: 0; }
+.chain-title.several strong { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
+.chain-start { margin: 2px 0 3px 4px; }
+.chain-start.running::after { left: 11px; }
 .chain-line ul { margin: 0; padding: 0 8px 4px 35px; list-style: none; }
 .chain-line li { display: flex; align-items: center; gap: 8px; min-height: 25px; }
 .chain-line li img { width: 14px; height: 14px; flex-shrink: 0; }
@@ -604,6 +614,8 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .task-row.undoable { background: #31513b; color: #a7f3b4; }
 .task-row.undoable.removed { background: #333e50; color: #c9d4e6; }
 .task-row.undoable::after { display: none; }
+/* The task completed before a chain's waiting step stays until that step starts. */
+.finished .task-title { color: #b6bfce; cursor: default; }
 .undo-state { width: 16px; height: 16px; margin: 0 6px; flex-shrink: 0; }
 .undoable .task-title { text-decoration: line-through; text-decoration-color: rgb(255 255 255 / 35%); cursor: default; user-select: none; }
 .undoable .badge { color: inherit; opacity: .8; }
