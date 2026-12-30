@@ -17,7 +17,7 @@ import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
-import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
@@ -687,6 +687,13 @@ addStartControl.addEventListener('contextmenu', e => {
   if (addStartControl.disabled || closing) return;
   toggleEnterStarts();
 });
+// On text, a double click still selects the word.
+composer.addEventListener('dblclick', e => {
+  if (e.button !== 0 || addStartControl.disabled || closing || !composerEditor.isBlankAt(e)) return;
+  // Beside text the editor selected the nearest word; typing must not replace it.
+  composerEditor.view.dispatch({ selection: { anchor: composerEditor.view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+  toggleEnterStarts();
+});
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
 const phoneIcon = { src: customIconUrl('smartphone') };
@@ -816,7 +823,7 @@ function renderToolbar(): void {
   addStartControl.disabled = readonly || adding || !!blocked;
   addStartControl.setAttribute('aria-pressed', String(enterStarts()));
   addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
-    : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click to make Enter do this'}`;
+    : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click, or double-click blank space in the editor, to make Enter do this'}`;
   $('composer').classList.toggle('enter-starts', enterStarts());
   composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
   phoneControl.disabled = readonly && !phoneEnabled;
@@ -1211,8 +1218,6 @@ function configurePi(modal: Pane): void {
   // Pi: shared with Pi settings in pi-note.json.
   const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
-  const addEndings = el('textarea'), prepend = el('input'), append = el('textarea');
-  addEndings.spellcheck = prepend.spellcheck = append.spellcheck = false; addEndings.rows = append.rows = 2;
   const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
   const updates = segmented<TaskContextUpdates>('Context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
@@ -1233,8 +1238,53 @@ function configurePi(modal: Pane): void {
     focusHandle(priorities, focus);
   };
   const usesEndings = () => autostart.value.endsWith('ends-with');
-  const readEndings = (input = endings) => input.value.split('\n').map(line => line.trim()).filter(Boolean);
-  for (const input of [addEndings, prepend, append, name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
+  const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean), readEndings = () => lines(endings.value);
+  // Text by title ending: one card per rule, edited in place.
+  type TitleRule = { endings: string; prepend: string; append: string };
+  type TitleRuleCard = { rule: TitleRule; endings: HTMLTextAreaElement; prepend: HTMLInputElement; append: HTMLTextAreaElement; trash: HTMLButtonElement; idle: HTMLElement };
+  let titleRules: TitleRule[] = [], ruleCards: TitleRuleCard[] = [], removedRule: { rule: TitleRule; index: number } | undefined;
+  const blankRule = (rule: TitleRule) => !(rule.endings + rule.prepend + rule.append).trim();
+  const ruleList = el('div', undefined, 'title-rules'); ruleList.setAttribute('role', 'group'); ruleList.setAttribute('aria-label', 'Text by title ending');
+  const ruleMoved = el('span', undefined, 'sr-only'); ruleMoved.setAttribute('aria-live', 'polite');
+  const drawRules = (focus?: number) => {
+    const order = titleRules.map((_, index) => String(index));
+    const wire = reorderer(order, () => toggle.disabled, (_, to) => {
+      titleRules = order.map(index => titleRules[Number(index)]); drawRules();
+      const grip = ruleList.children[to].querySelector<HTMLElement>('.action-drag')!; grip.focus({ preventScroll: true }); grip.scrollIntoView({ block: 'nearest' });
+      ruleMoved.textContent = `Rule moved to position ${to + 1} of ${order.length}`; modal.edited(true);
+    });
+    ruleList.replaceChildren();
+    ruleCards = titleRules.map((rule, index) => {
+      const card = el('div', undefined, 'title-rule'); card.setAttribute('role', 'group'); card.setAttribute('aria-label', `Rule ${index + 1}`);
+      const field = <T extends HTMLInputElement | HTMLTextAreaElement>(key: keyof TitleRule, text: string, input: T, placeholder: string): T => {
+        const label = el('label', text); input.id = `setting-${++settingIds}`; label.htmlFor = input.id;
+        input.value = rule[key]; input.spellcheck = false; input.placeholder = placeholder; if (input instanceof HTMLTextAreaElement) input.rows = 1;
+        // The sticky tabs and footer must not cover a field that is focused or grows.
+        const reveal = () => input.scrollIntoView({ block: 'nearest' });
+        input.addEventListener('focus', reveal);
+        input.addEventListener('input', () => { rule[key] = input.value; update(); modal.edited(); reveal(); });
+        card.append(label, input); return input;
+      };
+      const grip = button('grip', `Reorder rule ${index + 1}`, () => undefined); grip.className = 'action-drag'; wire(String(index), `rule ${index + 1}`, card, grip); card.append(grip);
+      const endings = field('endings', 'Title ends with', el('textarea'), 'e.g. ?');
+      const trash = button('trash', 'Remove rule', () => {
+        titleRules.splice(index, 1); if (!blankRule(rule)) removedRule = { rule, index };
+        drawRules(); (blankRule(rule) ? addRule : undoRule).focus(); modal.edited(true);
+      }); card.append(trash);
+      const prepend = field('prepend', 'Prepend to task', el('input'), 'e.g. READ ONLY'), append = field('append', 'Append to task', el('textarea'), 'e.g. Do not edit files.');
+      const idle = el('p', 'Does nothing until it has text to prepend or append.', 'tag-hint'); card.append(idle);
+      ruleList.append(card); return { rule, endings, prepend, append, trash, idle };
+    });
+    update(); if (focus !== undefined) ruleCards[focus].endings.focus();
+  };
+  const addRule = labelled(button('add', 'Add title ending rule', () => { titleRules.push({ endings: '', prepend: '', append: '' }); drawRules(titleRules.length - 1); }), 'Add rule');
+  const undoRule = labelled(button('undo', 'Undo: restore the removed rule', () => {
+    const { rule, index } = removedRule!, at = Math.min(index, titleRules.length);
+    titleRules.splice(at, 0, rule); removedRule = undefined; drawRules(at); modal.edited(true);
+  }), 'Undo remove');
+  const ruleRow = settingRow('Text by title ending', ruleList, addRule, undoRule, ruleMoved);
+  ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority). Several rules require pi-note 0.140.0+.', 'tag-hint'));
+  for (const input of [name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
   for (const input of [enter, duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid endings out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
@@ -1273,7 +1323,7 @@ function configurePi(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty switches this too.'),
+    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty or double-clicking blank space in the editor switches this too.'),
     settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')),
   settingSection('Autostart',
     settingRow('When', autostart, endings, endingsHint),
@@ -1287,9 +1337,7 @@ function configurePi(modal: Pane): void {
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
-    settingRow('When title ends with', addEndings, 'Adds the text below to the task. One ending per line, any of them matches. Pi saves it in the task just before giving it to the agent, unless it is already there. Requires pi-note 0.139.0+.'),
-    settingRow('Prepend', prepend, 'Goes at the start of the title, e.g. READ ONLY. Leave empty for none.'),
-    settingRow('Append', append, 'Goes at the end of the task, before a last-line command. Leave empty for none.'),
+    ruleRow,
     settingRow('Alert prompt', alertPrompt, 'Sent with the alert when you wake the agent from a task’s watcher icon. Leave empty for the default.'),
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
@@ -1307,7 +1355,7 @@ function configurePi(modal: Pane): void {
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: readEndings(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value, watcherPrompt: alertPrompt.value.trim() ? alertPrompt.value : settings?.watcherPromptDefault ?? '',
       commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority,
-      taskAdditions: { endings: readEndings(addEndings), prepend: prepend.value.trim(), append: append.value.trim() } };
+      taskAdditions: titleRules.filter(rule => !blankRule(rule)).map(rule => ({ endings: lines(rule.endings), prepend: rule.prepend.trim(), append: rule.append.trim() })) };
   };
   /** Each wrong value: its control and why it is not saved. */
   const problems = (): [HTMLElement, string][] => {
@@ -1317,9 +1365,11 @@ function configurePi(modal: Pane): void {
       [prompt, !validKittyStartPrompt(prompt.value) && 'the start prompt takes at most 4000 characters, without control characters.'],
       [alertPrompt, !validKittyStartPrompt(alertPrompt.value) && 'the alert prompt takes at most 4000 characters, without control characters.'],
       [autoPrompt, !validKittyStartPrompt(autoPrompt.value) && 'the autostart prompt takes at most 4000 characters, without control characters.'],
-      ...[prepend, append].map((input): [HTMLElement, string | false] => [input, !validKittyStartPrompt(input.value) && 'text to add takes at most 4000 characters, without control characters.']),
-      ...[prepend, append].map((input): [HTMLElement, string | false | undefined] => [input, settings && commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.']),
-      [addEndings, settings && !validKittyEndings(readEndings(addEndings)) && 'enter 1 to 100 title endings, each up to 100 characters.'],
+      ...ruleCards.flatMap(({ rule, endings, prepend, append }, index): [HTMLElement, string | false][] => [
+        [endings, !blankRule(rule) && !validKittyEndings(lines(rule.endings)) && `rule ${index + 1} needs 1 to 100 title endings, each up to 100 characters.`],
+        ...[prepend, append].map((input): [HTMLElement, string | false] => [input, !validKittyStartPrompt(input.value) ? 'text to add takes at most 4000 characters, without control characters.'
+          : !!commandPrefix.value && input.value.trim().split('\n').at(-1)!.startsWith(commandPrefix.value) && 'Prepend and the last line of Append can’t start with the command prefix.']),
+        [append, !taskAdditionsFit(titleRules.slice(0, index + 1)) && 'the texts of all rules take at most 8000 characters together.']]),
       [endings, settings && !validKittyEndings(readEndings()) && 'enter 1 to 100 endings, each up to 100 characters.'],
       [commandPrefix, settings && !validKittyCommandPrefix(commandPrefix.value) && 'the command prefix needs 1 to 10 punctuation symbols, without spaces.'],
       [titleWidth, layout?.titleWidth], [fieldWidth, layout?.fieldWidth], [maxFields, layout?.maxFields], [barRows, layout?.bar]];
@@ -1331,7 +1381,14 @@ function configurePi(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix, addEndings, prepend, append]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    addRule.disabled = undoRule.disabled = toggle.disabled || titleRules.length >= MAX_TASK_ADDITIONS; undoRule.hidden = !removedRule;
+    for (const control of ruleList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>('input, textarea, button')) control.disabled = toggle.disabled;
+    for (const handle of ruleList.querySelectorAll<HTMLElement>('.action-drag')) handle.draggable = !toggle.disabled;
+    ruleCards.forEach(({ rule, trash, idle }, index) => {
+      const names = lines(rule.endings).join(', '); trash.title = trash.ariaLabel = `Remove rule ${index + 1}${names && `: ${names}`}`;
+      idle.hidden = !names || !!(rule.prepend + rule.append).trim();
+    });
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
@@ -1360,14 +1417,14 @@ function configurePi(modal: Pane): void {
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
       autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt; alertPrompt.value = settings.watcherPrompt; alertPrompt.placeholder = settings.watcherPromptDefault;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
-      addEndings.value = settings.taskAdditions.endings.join('\n'); prepend.value = settings.taskAdditions.prepend; append.value = settings.taskAdditions.append;
+      titleRules = settings.taskAdditions.map(rule => ({ ...rule, endings: rule.endings.join('\n') })); removedRule = undefined;
     }
     if (footer) {
       const saved = footer.footer;
       titleWidth.value = String(saved.titleWidth); fieldWidth.value = String(saved.fieldWidth); maxFields.value = String(saved.maxFields);
       fieldIcons.checked = saved.fieldIcons === true; fieldsOnNewLine.checked = saved.fieldsOnNewLine === true; bar = saved.bar;
     }
-    update(); drawPriority(); drawBar();
+    update(); drawPriority(); drawBar(); drawRules();
   };
   const load = async () => {
     [settings, footer] = await read(); fill(false);

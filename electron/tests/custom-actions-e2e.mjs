@@ -394,6 +394,19 @@ try {
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  // Double-clicking blank editor space switches the mode; on text it selects the word.
+  await draft.dblclick();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking the empty editor turns the mode on');
+  await draft.fill('Select these words');
+  await draft.dblclick({position:{x:20,y:22}});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking text keeps the mode');
+  assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'Select');
+  const { width } = await draft.boundingBox();
+  await draft.dblclick({position:{x:width-20,y:22}});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false','Double-clicking beside text turns the mode off');
+  await page.keyboard.type('!');
+  assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
+  await draft.fill('');
   // Left-clicking the green button turns the mode off without submitting the draft.
   await addStart.click({button:'right'});
   await draft.fill('Keep this draft');

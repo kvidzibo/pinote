@@ -286,14 +286,23 @@ try {
     await piSection(page,'Autostart'); await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
   }
   await piSection(page,'Agent tasks'); await kitty.getByRole('textbox',{name:'Alert prompt',exact:true}).fill('Fix it, then stop.');
-  await kitty.getByRole('textbox',{name:'When title ends with',exact:true}).fill('?\n!!'); const append = kitty.getByRole('textbox',{name:'Append',exact:true});
-  await append.fill('::review'); await kitty.getByText('can’t start with the command prefix',{exact:false}).waitFor(); await append.fill('- READ ONLY');
+  const rule = n => kitty.getByRole('group',{name:`Rule ${n}`,exact:true}), ruleField = (n,name) => rule(n).getByRole('textbox',{name,exact:true}), add = kitty.getByRole('button',{name:'Add title ending rule',exact:true});
+  assert.equal(await rule(1).count(),0,'No rules by default');
+  await add.click(); await page.keyboard.type('!!'); await ruleField(1,'Prepend to task').fill('URGENT');
+  await add.click(); await ruleField(2,'Append to task').fill('::review'); await kitty.getByText('Not saved: rule 2 needs 1 to 100 title endings',{exact:false}).waitFor();
+  await ruleField(2,'Title ends with').fill('?\n!!'); await kitty.getByText('can’t start with the command prefix',{exact:false}).waitFor(); await ruleField(2,'Append to task').fill('- READ ONLY');
+  await rule(2).getByRole('button',{name:'Reorder rule 2',exact:true}).focus(); await page.keyboard.press('ArrowUp');
+  assert.equal(await ruleField(1,'Append to task').inputValue(),'- READ ONLY');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Reorder rule 1','The moved rule keeps the focus');
+  await rule(1).getByRole('button',{name:'Remove rule 1: ?, !!',exact:true}).click(); await add.click();
+  await kitty.getByRole('button',{name:'Undo: restore the removed rule',exact:true}).click();
+  assert.deepEqual([await ruleField(1,'Append to task').inputValue(),await rule(3).count()],['- READ ONLY',1],'Undo survives adding a rule; the blank one is not saved');
   await page.screenshot({path:join(root,'kitty-alert-prompt.png')});
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
   assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartWithoutPrompt:true,autostartPrompt:'Check scope\nthen wait',
-    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.',taskAdditions:{endings:['?','!!'],prepend:'',append:'- READ ONLY'}},'Only the Kitty keys change');
+    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.',taskAdditions:[{endings:['?','!!'],prepend:'',append:'- READ ONLY'},{endings:['!!'],prepend:'URGENT',append:''}]},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
   await piSection(page,'Autostart'); assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');
