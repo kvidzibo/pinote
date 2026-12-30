@@ -287,7 +287,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'focus_kitty') return { found: await focus_task_in_kitty(BigInt(p.id), paths.database) };
   if (op === 'alert_session') {
     if (p.action === 'focus') return { found: await focus_pid_in_kitty(p.pid) };
-    await start_alerts_in_kitty(p, p.session); return { found: true };
+    await start_alerts_in_kitty(p, p.session, paths); return { found: true };
   }
   if (op === 'claude_usage') return claudeUsage(paths);
   if (op === 'command_history') {

@@ -4416,7 +4416,7 @@ function alertMenu(task: Task): void {
     const alert = watcherAlerts.get(task.id), lost = active?.lostSessions?.[task.id], next = JSON.stringify([alert, alert && alertLook(alert).long, lost, alertModel(), alertThinking()]);
     if (next === key) return; key = next;
     if (!alert || alert.waiting && alert.open && !lost) { body.replaceChildren(el('p', alert ? 'The task’s own agent gets this alert when it is idle.' : 'This alert is gone. The PR changed or an agent took it.')); menu.panel.focus(); return; }
-    const look = alertLook(alert), status = el('p', look.long, 'alert-status'), had = body.contains(document.activeElement); status.dataset.state = look.state;
+    const look = alertLook(alert), status = el('p', look.long, 'alert-status'); status.dataset.state = look.state;
     const problem = el('p', alert.messages.join('\n'), 'alert-problem'), about = el('p', compactTitle(task.text), 'alert-task');
     const kitty = choice(kittyIcon, look.state === 'needs_you' ? 'Answer in Kitty' : 'Open alert session', 'Goes to its Kitty tab', openAlertSession);
     const runs = [shortModel(alertModel()), alertThinking() && `thinking ${alertThinking()}`].filter(Boolean).join(' · ');
@@ -4427,7 +4427,7 @@ function alertMenu(task: Task): void {
     const model = labelled(button('settings', 'Change alert session model', () => { menu.close(); alertSetup([task.id]); }), 'Change model…');
     body.replaceChildren(about, problem, status, ...alert.session?.note ? [el('blockquote', alert.session.note)] : [],
       ...look.state === 'new' ? [send, own] : look.state === 'unsolved' ? [own, send, kitty] : look.state === 'queued' ? [kitty, own, choice({ src: 'icons/lucide-list-x.svg' }, 'Take out of the queue', 'Waits until you choose an agent', async () => { await api.unqueueAlert(task.id); await refreshAfterWrite(); })] : [kitty, own], ...(look.state === 'new' || look.state === 'unsolved') && alertModel() ? [model] : []);
-    if (had || !body.contains(document.activeElement)) body.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    body.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   };
   menu.update();
 }
@@ -4499,7 +4499,8 @@ async function wakeAgent(task: Task, lost?: string): Promise<void> {
   if (!alert.open) {
     // No session yet: Start in Kitty opens one, and the alert waits there for an idle agent.
     const start = customAction('kitty');
-    if (!start || !actionForTag(start, task.tag)) { report(`Task ${task.id} has no Pi session to wake. Start it in Kitty first.`); return; }
+    // An edited action may run anything: only a handoff in Kitty gives the task to an agent.
+    if (!start || start.mode !== 'kitty' || !start.handoff || !actionForTag(start, task.tag)) { report(`Task ${task.id} has no Pi session to wake. Start one for it first.`); return; }
     if (!await runCustomAction(task, start)) return;
   }
   try { await api.wakeAgent(task.id, alert.ids); } catch (error) { throw new Error(ipcMessage(error)); }

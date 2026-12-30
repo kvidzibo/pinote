@@ -77,9 +77,13 @@ export class AlertQueue {
   /** Jobs of the session before this one go back to the user first. */
   starting(): void { this.settle(); this.db.prepare('UPDATE fw_alert_session SET pid=NULL,identity=NULL,starting=?').run(Date.now() + START_MS); }
   notStarted(): void { this.db.prepare('UPDATE fw_alert_session SET starting=0').run(); }
-  /** Whether this process is the alert session: launched as one, or already registered before /reload or /new. */
+  /** Whether this process is the alert session: launched as one, or already registered before /reload or /new.
+   * A Pi that opened late does not replace the one that was opened after it. */
   register(launched: boolean, file: string | undefined, reload: boolean): boolean {
-    if (!launched && !this.mine()) return false;
+    return this.transaction(() => this.claim(launched, file, reload));
+  }
+  private claim(launched: boolean, file: string | undefined, reload: boolean): boolean {
+    if (!this.mine() && (!launched || this.session().state === 'open')) return false;
     this.db.prepare('UPDATE fw_alert_session SET pid=?,identity=?,file=?,starting=0').run(process.pid, processIdentity(process.pid) ?? null, file ?? null);
     // Another conversation cannot finish what an earlier one began. After /reload only an open question remains.
     if (reload) this.db.prepare("UPDATE fw_alert_jobs SET state='unsolved',note='The session was reloaded before it reported a result.',changed=? WHERE state='working'").run(Date.now());

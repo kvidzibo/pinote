@@ -956,7 +956,7 @@ try {
     const logged = async command => (await readFile(kittyLog,'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes(command));
     await until(async()=>(await logged('launch')).length===1,'the alert session opened in Kitty');
     const [session] = await logged('launch');
-    assert.ok(session.includes('--tab-title=Pinote alerts') && session.includes(':PINOTE_ALERT_SESSION=1') && session.includes(':--model'),session.join(' '));
+    assert.ok(session.includes('--tab-title=Pinote alerts') && session.includes(':PINOTE_ALERT_SESSION=1') && session.includes(`:XDG_STATE_HOME=${env.XDG_STATE_HOME}`) && session.includes(':--model'),session.join(' '));
     // Its Pi takes the alert and asks: the line above the composer leads to its tab.
     const states = join(env.XDG_STATE_HOME), store = (await readdir(states,{recursive:true})).find(name=>/field-events\/[^/]+\/state\.db$/.test(name));
     const db = new DatabaseSync(join(states,store)); db.exec('PRAGMA busy_timeout=5000');

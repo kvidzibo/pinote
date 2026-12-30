@@ -368,10 +368,11 @@ export async function start_manager_in_kitty(token: string, session: string | nu
 }
 
 /** Opens the one Pi session for watcher alerts. It takes them from Pinote's queue itself; the command names no task. */
-export async function start_alerts_in_kitty(launch: LaunchOptions, session?: string): Promise<void> {
+export async function start_alerts_in_kitty(launch: LaunchOptions, session: string | undefined, paths: { data: string; state: string }): Promise<void> {
   const kitty = locate('kitty'), pi = locate('pi');
   if (!kitty || !pi) throw new NoteError('The alert session requires Kitty and Pi on PATH or in their usual install locations.');
-  const run = custom_command(['/usr/bin/env', 'PINOTE_ALERT_SESSION=1', pi, ...(session ? ['--session', session] : []),
+  // An open Kitty may have another environment, and with it another queue.
+  const run = custom_command(['/usr/bin/env', 'PINOTE_ALERT_SESSION=1', `XDG_DATA_HOME=${dirname(paths.data)}`, `XDG_STATE_HOME=${dirname(paths.state)}`, pi, ...(session ? ['--session', session] : []),
     ...(launch.launchModel ? ['--model', launch.launchModel] : []), ...(launch.launchThinking ? ['--thinking', launch.launchThinking] : [])], false);
   await launchInKitty(kitty, expandHome('~'), 'Pinote alerts', run, {});
 }

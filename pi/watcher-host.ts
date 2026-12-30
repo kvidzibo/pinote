@@ -44,8 +44,8 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     alerts() {
       const alerts = automation.alerts(), ids = alerts.map(({ taskId }) => taskId);
       const open = LocalStore.openTasks(automation.database, ids), working = LocalStore.workingTasks(automation.database, ids);
-      return alerts.filter(({ taskId, session }) => !working.has(taskId) || session && session.state !== 'unsolved')
-        .map((alert) => ({ ...alert, open: open.has(alert.taskId), agentBusy: working.has(alert.taskId) }));
+      return alerts.filter(({ taskId, session }) => !working?.has(taskId) || session && session.state !== 'unsolved')
+        .map((alert) => ({ ...alert, open: open.has(alert.taskId), agentBusy: !!working?.has(alert.taskId) }));
     },
     wake: (id: number, ids: string[]) => automation.wake(id, ids),
     alertQueue: automation.queue,
