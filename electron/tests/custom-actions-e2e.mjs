@@ -886,9 +886,11 @@ try {
     await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: Off/);
     await judge.click(); await shot('judge-switch'); await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
     await until(async()=>(await saved()).taskLaunch?.[judged.id]?.options.launchJudge===true,'The switch is saved');
+    // Pi also tries again while the database is locked.
+    const record = run => until(async()=>{ LocalStore.recordRun(database,run); return true; },'The run is recorded');
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
     await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
-    LocalStore.recordRun(database,{id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); LocalStore.recordStop(database,judged.id,'judged');
+    await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
     const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict`); await icon.waitFor();
     assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
     await shot('judge-row'); await says('All fixed.');
@@ -898,9 +900,9 @@ try {
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Nothing acts on it');
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
-    LocalStore.recordRun(database,{id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
-    LocalStore.recordRun(database,{id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
     const { updated_at: revision } = note('agent','get',String(judged.id));
     call('transition',{id:judged.id,revision,state:'in_progress',action:'rm'});
   }
