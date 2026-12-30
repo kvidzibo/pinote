@@ -67,6 +67,9 @@ test('a waiting task moved after a completed step can start', t => {
   assert.deepEqual(statuses(store), [[['started'], ['ready', 'ready'], ['waiting']]]);
   store.save_chain([[a], [c], [b], [d]], chain);
   assert.deepEqual(statuses(store), [[['started'], ['ready'], ['waiting'], ['waiting']]]);
+  store.schedule(c, '2099-01-01T00:00:00.000000+00:00'); store.transition(c, 'restore');
+  store.save_chain([[a], [c], [b], [d]], chain);
+  assert.deepEqual(statuses(store)[0][1], ['waiting'], 'Saving unchanged steps offers nothing new');
 });
 
 test('one task leads to many and many to one, each started once by one of several clients', t => {

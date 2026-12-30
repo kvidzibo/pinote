@@ -669,7 +669,6 @@ async function boot() {
       const response = await callBackend('chain_start', chainParams(ids as number[])) as Result<Operations['chain_start']['result']>;
       if (!response.ok) {
         failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`);
-        if (!started.length && !failed.length) return response;
         problem = response.error.message; break;
       }
       const { changed, id, error } = response.result;

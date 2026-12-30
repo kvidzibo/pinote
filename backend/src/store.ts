@@ -381,8 +381,8 @@ export class Store {
       let status=kept?.status??(note.state==='in_progress'?'started':'waiting');
       // Removal can leave a pending launch first. Otherwise its predecessor must still be done.
       if(status==='ready'&&!(step===0?samePredecessor(id,step):completedBefore(step))) status='waiting';
-      // No completion is left to make it ready where the editor put it.
-      else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&note.state==='active'&&!note.agent_status) status='ready';
+      // No completion is left to make it ready where the editor moved it.
+      else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&!samePredecessor(id,step)&&note.state==='active'&&!note.agent_status) status='ready';
       return {id,step,status,error:kept?.error??null};
     }));
     return created=>{

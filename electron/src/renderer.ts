@@ -407,7 +407,8 @@ function indexWaiting(snapshot: Snapshot): void {
     const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !task.agent_status && !inLater(task)));
     if (ready.length) startable.set(chain.id, ready);
     const others = step.some(task => !ready.includes(task) && listedIds.has(task.id)), finished = snapshot.chainFinished?.[chain.id];
-    const begun = step.some(({ state, status }) => state !== 'done' && (status === 'started' || status === 'failed'));
+    // An agent takes its task by itself: that does not start the others.
+    const begun = step.some(({ id, state, status }) => state !== 'done' && (status === 'started' || status === 'failed') && !snapshot.notes.some(task => task.id === id && task.agent_status));
     const kept = finished && ready.length && !begun && matchesAgent({ agent_status: null });
     if (kept) finishedRows.set(finished.id, finished);
     if (kept || others) for (const task of ready) waitingIds.add(task.id);
