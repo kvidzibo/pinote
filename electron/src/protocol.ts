@@ -448,13 +448,13 @@ export type StartSource = typeof START_SOURCES[number];
 export const validStartPriority = (value: unknown): value is StartSource[] => Array.isArray(value) && value.length === START_SOURCES.length && START_SOURCES.every(source => value.includes(source));
 /** 'waiting': all released, not yet received. 'released': at least one is. 'open': a running Pi holds the task. */
 export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean; open: boolean };
-/** Text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
+/** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };
 /** Kitty settings shared with Pi in pi-note.json. */
 export type KittyShared = {
   oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
   autostart: AutostartMode; autostartSuffix: string[]; autostartWithoutPrompt: boolean; autostartPrompt: string;
-  commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[]; watcherPrompt: string; taskAdditions: TaskAdditions;
+  commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[]; watcherPrompt: string; taskAdditions: TaskAdditions[];
 };
 export type KittySettings = KittyShared & { raw: string | null; watcherPromptDefault: string };
 export function validKittyEndings(value: unknown): value is string[] {
@@ -464,7 +464,10 @@ export function validKittyEndings(value: unknown): value is string[] {
   }
   return true;
 }
-export function validTaskAdditions(value: unknown): value is TaskAdditions {
+export const MAX_TASK_ADDITIONS = 20;
+export const taskAdditionsFit = (rules: { prepend: string; append: string }[]) => rules.reduce((sum, { prepend, append }) => sum + Array.from(prepend.trim()).length + Array.from(append.trim()).length, 0) <= 8000;
+export const validTaskAdditions = (value: unknown): value is TaskAdditions[] => Array.isArray(value) && value.length <= MAX_TASK_ADDITIONS && value.every(validTaskAddition) && taskAdditionsFit(value);
+function validTaskAddition(value: unknown): boolean {
   const { endings, prepend, append } = (value ?? {}) as Record<string, unknown>;
   return validKittyEndings(endings) && typeof prepend === 'string' && !prepend.trim().includes('\n') && validKittyStartPrompt(prepend) && typeof append === 'string' && validKittyStartPrompt(append);
 }

@@ -899,6 +899,44 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
   #settings-pane-editor .setting-row > div { display: contents; }
   #settings-pane-editor .setting-row p { grid-column: 1 / -1; margin-bottom: 8px; }
 }
+/* Text by title ending: one card per rule. */
+.title-rules { display: flex; flex-direction: column; gap: 8px; }
+.setting-row > div > .title-rules { flex: 1 1 100%; min-width: 0; }
+.title-rules:empty { display: none; }
+.title-rule { display: grid; grid-template-columns: 112px minmax(0, 1fr) 32px; gap: 6px 8px; align-items: start; padding: 8px; border: 1px solid #414b5b; border-radius: 5px; }
+.panel .title-rule > label { display: block; grid-column: 1; padding-top: 7px; }
+.title-rule > :is(input, textarea) { grid-column: 2 / -1; width: 100%; min-width: 0; }
+.title-rule > textarea { resize: vertical; field-sizing: content; min-height: 34px; max-height: 220px; }
+.title-rule > label:first-of-type + textarea { grid-column: 2; }
+.title-rule > button { grid-column: 3; grid-row: 1; }
+.title-rule > p { grid-column: 2 / -1; margin: 0; }
+/* Clear of the sticky tabs and footer when typing, focusing or moving scrolls here. */
+.title-rule, .title-rule :is(input, textarea, button), .title-rules ~ button { scroll-margin-block: 60px 80px; }
+.title-rule ::placeholder { color: #a1a8b5; }
+.title-rule > .action-drag { grid-column: 1; }
+.title-rule:only-child > .action-drag { display: none; }
+.title-rule.drop-before { box-shadow: 0 -4px 0 -1px #89b4fa; }
+.title-rule.drop-after { box-shadow: 0 4px 0 -1px #89b4fa; }
+.panel .setting-row:has(> div > .title-rules) > label { padding-top: 0; }
+@media (min-width: 760px) {
+  .title-rule:not(:only-child) { grid-template-columns: 24px 104px minmax(0, 1fr) 32px; padding-left: 4px; }
+  .title-rule:not(:only-child) > label { grid-column: 2; }
+  .title-rule:not(:only-child) > :is(input, textarea, p) { grid-column: 3 / -1; }
+  .title-rule:not(:only-child) > label:first-of-type + textarea { grid-column: 3; }
+  .title-rule:not(:only-child) > button:not(.action-drag) { grid-column: 4; }
+}
+@media (max-width: 759px) {
+  .title-rule { grid-template-columns: minmax(0, 1fr) 32px; gap: 4px 8px; }
+  .title-rule > label { grid-column: 1; }
+  .panel .title-rule > label { padding-top: 4px; }
+  .title-rule > :is(input, textarea), .title-rule > label:first-of-type + textarea { grid-column: 1 / -1; }
+  .title-rule:not(:only-child) { grid-template-columns: 24px minmax(0, 1fr) 32px; }
+  .title-rule:not(:only-child) > label { grid-column: 1 / -1; }
+  .title-rule:not(:only-child) > label:first-of-type { grid-column: 2; }
+  .title-rule:not(:only-child) > button:not(.action-drag) { grid-column: 3; }
+  .title-rule > button { grid-column: 2; grid-row: 1; }
+  .title-rule > p { grid-column: 1 / -1; }
+}
 /* One on/off choice. */
 input.switch { appearance: none; width: 28px; height: 16px; margin: 0; padding: 2px; border: 0; border-radius: 9px; background: #505b6c; cursor: pointer; }
 input.switch::before { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: #dce1ea; }

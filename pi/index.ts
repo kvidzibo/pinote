@@ -324,6 +324,7 @@ export default function pinote(pi: ExtensionAPI): void {
     ready = false; shownSelection = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
+      session.isCommand = (description, prefix) => !!launchCommand(pi, description, prefix);
       if (reason === 'reload') {
         const piSession = ctx.sessionManager.getSessionId();
         children = childRuns.get(piSession); childRuns.delete(piSession);
@@ -433,7 +434,7 @@ export default function pinote(pi: ExtensionAPI): void {
         if (!control) throw new Error('Launch task changed');
         // Only interactive handoffs supply a prompt (possibly empty) or a Start command. Match the exact
         // revision shown at Start, before selecting the task changes its timestamp.
-        let settings: Autostart & { startPriority: StartSource[]; taskAdditions: TaskAdditions } | undefined, command: string | undefined, matched = false;
+        let settings: Autostart & { startPriority: StartSource[]; taskAdditions: TaskAdditions[] } | undefined, command: string | undefined, matched = false, picked = false;
         const before = (a: StartSource, b: StartSource) => settings!.startPriority.indexOf(a) < settings!.startPriority.indexOf(b);
         if (!resumed && (prompt !== undefined || startCommand) && ctx.mode === 'tui') {
           try {
@@ -449,12 +450,20 @@ export default function pinote(pi: ExtensionAPI): void {
             matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, withoutAppended(text, settings.taskAdditions, settings.commandPrefix));
             if (matched) command = undefined;
           }
+          if (startCommand && !command) {
+            picked = true;
+            if (settings && before('autostart', 'start-command') && canAutostart(settings)) {
+              const task = matched || settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }) as { text: string };
+              picked = !!task && !autostarts(settings, withoutAppended(launchDescription(task.text), settings.taskAdditions, settings.commandOnStart ? settings.commandPrefix : undefined));
+            }
+          }
         }
         // Bind before agent work: a timed-out inbox must leave the task
         // assigned and its launch explicitly releasable, never half-started.
         if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!,
           await kitty.workerTab(launchId!, session.signal));
         await session.action(view, control, command ? 'consume-command' : undefined);
+        if (picked) session.startCommand = { id: launch.task_id };
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (resumed) await kitty.claim(launch.task_id, session.signal);
           else if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
@@ -466,7 +475,7 @@ export default function pinote(pi: ExtensionAPI): void {
             if (launch.dispatch) autostart = 'context';
             else if (command) autostart = { text: command, command: 'task' };
             else {
-              if (settings && !(startCommand && before('start-command', 'autostart')) && canAutostart(settings)) {
+              if (settings && !picked && canAutostart(settings)) {
                 // Read last: a failed read drops the view, and only the draft and the card depend on it.
                 const task = matched || settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
                 if (matched || autostarts(settings, typeof task?.text === 'string' ? withoutAppended(launchDescription(task.text), settings.taskAdditions, settings.commandOnStart ? settings.commandPrefix : undefined) : undefined))
@@ -525,7 +534,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const show = await prepareStartupTask(pi, ctx, owner, id);
     // Give late startup output a second without blocking Pi's remaining discovery handlers.
     setTimeout(() => {
-      if (!current() || owner.view?.state.selectedId !== id) return;
+      if (!current() || owner.view?.state.selectedId !== id) { owner.startCommand = undefined; return; }
       show?.();
       if (remote) {
         void live.start(database(), id, remote.revision, remote.token, ctx,
@@ -544,12 +553,14 @@ export default function pinote(pi: ExtensionAPI): void {
           // Check after discovery, in Pi's dispatch order: an extension can shadow a prompt.
           const match = pi.getCommands().find(item => item.name === run.text.slice(1));
           if (match?.source !== 'prompt' || match.sourceInfo?.scope !== 'user' || match.sourceInfo.origin !== 'top-level') {
+            owner.startCommand = undefined;
             ctx.ui.notify(`Pinote: personal template ${run.text} is unavailable or shadowed. Nothing was sent.`, 'warning');
             return;
           }
         }
         launching = run.text;
         pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
+        if (run.command === 'personal') owner.startCommandSent();
       } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
@@ -568,7 +579,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (file && saved?.retainOnNew) {
       if (transfers.size >= 32) transfers.delete(transfers.keys().next().value!);
       // /new carries the selection, not a command invocation from the previous conversation.
-      delete saved.state.launchCommandHash;
+      delete saved.state.launchCommandHash; delete saved.state.startCommandId;
       transfers.set(file, saved);
     }
     ui?.detach();
@@ -698,6 +709,8 @@ export default function pinote(pi: ExtensionAPI): void {
       if (typed !== undefined && typed !== event.prompt) expanded = commandIn(typed);
       typed = undefined;
     }
+    // A prompt that beats the Start command is an ordinary one.
+    if (session?.startCommand && !session.startCommand.sent) session.startCommand = undefined;
     try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
     catch { latestContextOnly = false; } // Append-only for unreadable or invalid settings.
     const options = event.systemPromptOptions;
