@@ -206,10 +206,16 @@ try {
   assert.equal(withText('Lost while storing').length, 0); assert.equal((await composer.innerText()).trim(), 'Lost while storing', 'The text stays');
   await page.screenshot({ path:join(root,'picture-lost.png') });
   await page.keyboard.press('Enter'); await until(() => withText('Lost while storing').length === 1, 'Enter again adds the task without it');
-  // It failed before Enter: the task waits as well. A second paste that works needs no further Enter.
+  // It failed before Enter: the task waits as well, also after another picture. The same one pasted again needs no further Enter.
   await failPaste(); await failNow(); await page.locator('#notice').getByText(/This image cannot be stored/).waitFor();
-  await page.keyboard.type('Lost before Enter'); await page.keyboard.press('Enter'); await notAdded.waitFor();
+  await page.keyboard.type('Lost before Enter'); await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(20, 20); canvas.getContext('2d').fillRect(0, 0, 20, 20);
+    const data = new DataTransfer(); data.items.add(new File([await canvas.convertToBlob()], 'other.png', { type:'image/png' }));
+    document.querySelector('#draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData:data, bubbles:true, cancelable:true }));
+  });
+  await thumbnail.waitFor(); await page.keyboard.press('Enter'); await notAdded.waitFor();
   assert.equal(withText('Lost before Enter').length, 0);
+  await page.keyboard.press('Backspace'); await thumbnail.waitFor({ state:'detached' });
   await failPaste(); await failNow(); await page.locator('#notice').getByText(/This image cannot be stored/).waitFor();
   await copy(); await page.keyboard.press('Control+V'); await thumbnail.waitFor(); await page.keyboard.press('Enter');
   await until(() => withText('Lost before Enter').length === 1, 'The picture pasted again goes with the task');

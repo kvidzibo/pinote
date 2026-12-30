@@ -331,7 +331,7 @@ last tabs. Settings reopens on the tab used last.
   the next task will get, including full model names and a preview of a custom prompt.
   The summary starts with what **Enter** does: **↵** and the cat adds and starts the task,
   **↵** and a plus only adds it, **↵** and the robot assigns it to an agent. An active preset
-  follows as **Next only** or **Pinned**, or by its name alone in the narrowest windows.
+  follows as **Next only** or **Pinned**; narrow windows shorten those words before its name.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
   (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead

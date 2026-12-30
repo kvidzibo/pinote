@@ -133,9 +133,11 @@ let released: number | undefined;
 /** From here the task shows where its state puts it, even while the pointer holds the rows in place. */
 function endStart(id: number): void {
   if (!starting.delete(id)) return;
-  const task = active?.notes.find(task => task.id === id);
-  if (task && !isProgress(task)) released = scrollToId = id;
+  const task = active?.notes.find(task => task.id === id), failed = task && !isProgress(task);
+  if (failed) released = scrollToId = id;
   try { renderTasks(); } finally { released = undefined; }
+  // The filter hides it again; a notice about the failed start says more.
+  if (failed && !visible(task)) { renderToolbar(); if (notice.hidden && !closing) showSaved(id); }
 }
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
@@ -471,7 +473,7 @@ function checklistTagCounts() {
 function matchesAgent(task: Pick<Task, 'agent_status'>): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
-function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
+function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || starting.has(task.id) || matches(task)); }
 // A search asks for each task several times per key. A refresh brings new objects; an edit in place drops its entry.
 const searchTexts = new WeakMap<Pick<Task, 'text' | 'tag'>, string>();
 function found(task: Pick<Task, 'text' | 'tag'>): boolean {
@@ -590,7 +592,7 @@ function rememberCommands(before: string, after: string): void {
   const names = addedCommands(before, after);
   if (names.length) void api.rememberPrompts(names).catch(() => {});
 }
-/** The lost image the user has been told about. */
+/** The last lost image the user has been told about. */
 let toldLostImage = 0;
 /** Adds the draft as a task, one per picked tag; `start` then runs Start in Kitty on each. */
 async function addTask(start: boolean): Promise<void> {
@@ -604,7 +606,7 @@ async function addTask(start: boolean): Promise<void> {
   if (blankDraft(composerEditor.value) || readonly || closing) return;
   // Pressed again after this notice, Enter adds the text alone.
   const lost = composerEditor.lostImage;
-  if (lost && lost !== told) { toldLostImage = lost; report('Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.'); return; }
+  if (lost > told) { toldLostImage = lost; report('Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.'); return; }
   const linked = !!state.creationLinked;
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
@@ -666,7 +668,7 @@ async function addTask(start: boolean): Promise<void> {
   }
   // In turn, so the first can open the Kitty window the others join.
   for (const task of added) {
-    if (closing) { for (const { id } of added) starting.delete(id); return; }
+    if (closing) { for (const { id } of added) endStart(id); return; }
     const prior = notice.querySelector('span'), locked = readonly;
     const ran = await runCustomAction(task, customAction('kitty')!).catch(error => report(message(error)));
     endStart(task.id);

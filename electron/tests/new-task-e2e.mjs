@@ -145,6 +145,14 @@ try {
   assert.deepEqual(await ids('ordinary'), [...others, cancelled]); assert.deepEqual(await ids('pinned'), [manual.id, started]);
   await shot('start-ended');
   assert.ok(await notice.isHidden(), await notice.textContent());
+  // A filter without its tag shows it while it starts, like other started tasks, and says so once that start is cancelled.
+  await toolbar.getByRole('button',{name:/^Filter by tag:/}).click();
+  const filter = page.getByRole('dialog',{name:'Filter by tag',exact:true});
+  await filter.getByRole('checkbox',{name:/^home:/}).click(); await page.keyboard.press('Escape'); await filter.waitFor({state:'detached'});
+  const filtered = await enter('Filtered start');
+  assert.equal(await group(filtered), 'pinned'); assert.ok(await notice.isHidden(), 'It is not hidden yet');
+  await answer(false); await notice.getByText('Saved task is hidden by the tag filter.',{exact:true}).waitFor();
+  assert.equal(await page.locator(`[data-id="${filtered}"]`).count(), 0);
   assert.deepEqual(errors, []);
   console.log(`New task screenshots: ${root}`);
 } catch (error) { await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }

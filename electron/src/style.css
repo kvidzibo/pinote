@@ -442,9 +442,8 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .summary .launch-scope { flex: 0 1 auto; color: #bfdbff; }
 .enter-starts .summary .launch-scope:not(.once) { color: #bbefc2; }
 .summary .launch-scope { min-width: 28px; }
-.launch-scope > span { flex: none; }
-/* The narrowest windows have room for the preset's name only. */
-@media (max-width: 310px) { .launch-scope > span { display: none; } }
+/* A preset's name shortens after the words before it. */
+.launch-scope > span { flex: 0 1000 auto; }
 .launch-scope b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; }
 .summary:has(.launch-scope b) .kittyStartCommand:not(.compact) { min-width: 4ch; }
 .summary:has(.launch-scope b) { gap: 4px; }
