@@ -4227,7 +4227,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       icon.src = iconUrl(launchIcon); icon.alt = ''; caption.append(icon, 'Preset icon');
       toggle(caption, scoped('Show Preset icon in row', 'launch-icon', launch, (state, shown) => {
         if (shown) draft[state].launchIcon = true; else delete draft[state].launchIcon;
-      }), [limits('launch-icon'), split('launch-icon', launch)].filter(Boolean).join(' · '), 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and add Save to its right-click menu.');
+      }), [limits('launch-icon'), split('launch-icon', launch)].filter(Boolean).join(' · '), 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
     }
     if (!every && selected === 'assigned') return;
     const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;
@@ -4809,12 +4809,16 @@ async function kittyLaunchMenu(task: Task): Promise<void> {
   // A closed editor may still be saving the options picked there.
   await closedEdits.get(task.id);
   if (closing) return;
-  launchMenu([task], undefined, async save => {
+  const saved = (save: () => boolean) => {
     const now = sameTask(task);
     if (!now) { report('Task changed while its launch options were open. Reopen them to use the latest version.'); return; }
     if (actionBlocked(now, 'kitty')) { report('Task is busy. Try again in a moment.'); return; }
-    if (save()) await startAction(now, 'kitty');
-  }, customAction('kitty'), actionSettings()[taskActionState(task)].launchIcon && (() => restoreFocus(true)));
+    return save() ? now : undefined;
+  };
+  launchMenu([task], undefined, async save => {
+    const now = saved(save);
+    if (now) await startAction(now, 'kitty');
+  }, customAction('kitty'), actionSettings()[taskActionState(task)].launchIcon && (save => { if (saved(save)) restoreFocus(true); }));
 }
 /** The latest version of a task, unless it is no longer the one a launch dialog was opened for. Its folder follows the tag. */
 function sameTask(task: Task): Task | undefined {
@@ -6304,8 +6308,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   return { icon, label, node, badge, sample, compact, set: (used?: TaskLaunch) => !!effective(used) || used?.[key] === null, render, summary, ownSummary, pendingSummary, row };
 }
 /** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global.
- * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. `saved` adds a button that only does that, and runs after it. */
-function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION, saved?: false | (() => void)): void {
+ * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. `keep` adds a button that only saves, in the same way. */
+function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION, keep?: false | ((save: () => boolean) => void)): void {
   const [task] = tasks, about = tasks.length > 1 ? `these ${tasks.length} tasks` : 'this task';
   const menu = layer(task ? `Launch options for ${about}` : 'Launch options', 'launch');
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
@@ -6362,7 +6366,7 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
   launchPanel(menu, launchIcon);
   const update = own ? undefined : presetList(menu.panel, rows.map(row => row.line));
   if (own) menu.panel.append(...rows.map(row => row.line), el('p',
-    (saved ? '' : start ? tasks.length > 1 ? 'Saved with these tasks when they start. ' : 'Saved with this task when it starts. ' :
+    (keep ? '' : start ? tasks.length > 1 ? 'Saved with these tasks when they start. ' : 'Saved with this task when it starts. ' :
       'Applies every time this task starts in Kitty. ') + 'Right-click a field to use the default.', 'tag-hint'));
   if (start) {
     const commit = () => {
@@ -6373,7 +6377,7 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
     const name = action.name.replace(/…$/, '');
     dialogButtons(menu.panel, menu.close, name, () => start(commit), false, { src: customIconUrl(action.icon) });
     const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
-    if (saved) { const keep = labelled(button('save', 'Save without starting', () => { if (commit()) saved(); }), 'Save'); keep.classList.add('launch-save'); confirm.before(keep); }
+    if (keep) { const only = labelled(button('save', 'Save without starting', () => keep(commit)), 'Save'); only.classList.add('launch-save'); confirm.before(only); }
     confirm.classList.add('launch-start'); confirm.title = `${name} (Ctrl+Enter)`;
     menu.panel.addEventListener('keydown', e => { if (!e.isComposing && !e.repeat && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); confirm.click(); } });
   }

@@ -690,6 +690,15 @@ try {
   await pickAndSave('Use default: low'); await until(async()=>await startIcons.count()===1 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
   await pickAndSave('off'); await until(async()=>await startIcons.count()===2 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
   assert.equal(await readFile(kittyLog,'utf8'),kittyCalls); await shot('preset-icon-row');
+  // Like a start, Save keeps no picks for a task changed meanwhile.
+  const otherText = tasks().find(note=>note.id===other.id).text, otherTitle = text => page.locator(`.task-row[data-id="${other.id}"] .task-title`,{hasText:text}).waitFor();
+  await startButton.click({button:'right'}); await pickOwn('Launch thinking','high');
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),'Changed while open'],{env}); await otherTitle('Changed while open');
+  await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click();
+  await page.locator('#notice').getByText('Task changed while its launch options were open.').waitFor();
+  assert.equal((await saved()).taskLaunch[other.id].options.launchThinking,'off');
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),otherText],{env}); await otherTitle(otherText.split('\n')[0]);
   // A preset that the options match gives its icon as soon as it exists.
   const launchIconSrc = await startIcons.last().getAttribute('src');
   await page.locator('#toolbar .launch-drop').click(); await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
