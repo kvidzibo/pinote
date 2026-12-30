@@ -48,6 +48,6 @@ try {
   await dialog.getByText('Could not read Claude usage.').waitFor();
   await answer(reading(50, [[first, 90]])); await page.clock.fastForward(61_000); await says('5h 50%');
 
-  await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Edit task ${first}`, exact: true }).waitFor();
+  await dialog.locator('button.usage-agent').click(); await page.getByRole('dialog', { name: `Task ${first}`, exact: true }).waitFor();
   assert.deepEqual(errors, []); passed = true;
 } finally { await closeApp(app); if (passed) await rm(root, { recursive: true, force: true }); else console.log('Kept', root); }

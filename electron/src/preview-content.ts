@@ -68,6 +68,7 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   }
   const stack: HTMLElement[] = [parent];
   const code = (value: string) => report ? reportText(value, options, el('code')) : el('code', value);
+  let shift = 0;
   function tokens(items: Token[], split = true): void {
     for (let i = 0; i < items.length; i++) {
       const token = items[i], top = () => stack[stack.length - 1];
@@ -98,7 +99,7 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
         top().append(image ? imageElement(image, token.content || 'image', 'note-image') : document.createTextNode(token.content || '(image)')); continue;
       }
       if (token.type === 'code_inline') { top().append(code(token.content)); continue; }
-      if (token.type === 'fence' || token.type === 'code_block') { const pre = el('pre'); pre.append(code(token.content)); top().append(pre); continue; }
+      if (token.type === 'fence' || token.type === 'code_block') { const pre = el('pre'); if (source === 'task' && token.map) pre.dataset.line = String(token.map[0] + shift); pre.append(code(token.content)); top().append(pre); continue; }
       if (token.type === 'hr') { top().append(el('hr')); continue; }
       if (token.type === 'link_open') {
         const url = String(token.attrGet('href') ?? '');
@@ -113,6 +114,7 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
       if (allowed.has(token.tag)) {
         if (token.nesting === 1) {
           const node = document.createElement(token.tag);
+          if (source === 'task' && token.map) node.dataset.line = String(token.map[0] + shift);
           if (node instanceof HTMLOListElement && token.attrGet('start')) node.start = Number(token.attrGet('start'));
           if (token.tag === 'th' || token.tag === 'td') {
             const align = /^text-align:(left|center|right)$/.exec(String(token.attrGet('style') ?? ''));
@@ -129,7 +131,7 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   }
   const { heading, body } = parsePreview(markdown, text, source === 'task');
   if (heading) {
-    const title = el('h1');
+    const title = el('h1'); title.dataset.line = '0'; shift = 1;
     parent.append(title); stack.push(title);
     tokens(heading); stack.pop();
   }
@@ -203,6 +205,11 @@ export function fillFile(parent: HTMLElement, text: string, openLink: PreviewOpt
 }
 export const agentLabels = { assigned: 'Assigned', working: 'Working', needs_input: 'Needs input', complete: 'Agent complete' };
 
+function creatorNodes(task: Task, options: PreviewOptions): HTMLElement[] {
+  const creator = el('p', task.creator_session ? 'Pi session: ' + task.creator_session : 'Session unknown');
+  if (options.review && task.creator_session) creator.append(options.review.copy('Copy creator session', task.creator_session));
+  return [el('h3', 'Created by agent', 'creator'), creator, ...(task.related_task_id ? [el('p', 'Related task: #' + task.related_task_id)] : [])];
+}
 export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOptions): void {
   parent.replaceChildren(); options.review?.task.replaceChildren();
   const sidebar = options.review?.sidebar ?? parent;
@@ -221,18 +228,14 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
     }
     if (workerCost !== undefined) review.append(el('p', workerCostLabel(workerCost), 'worker-cost'));
     if (task.agent_feedback) review.append(el('h3', 'Your feedback'), el('p', task.agent_feedback));
-    if (task.agent_origin) {
-      const creator = el('p', task.creator_session ? 'Pi session: ' + task.creator_session : 'Session unknown');
-      if (options.review && task.creator_session) creator.append(options.review.copy('Copy creator session', task.creator_session));
-      review.append(el('h3', 'Created by agent', 'creator'), creator);
-      if (task.related_task_id) review.append(el('p', 'Related task: #' + task.related_task_id));
-    }
+    if (task.agent_origin && !options.review) review.append(...creatorNodes(task, options));
     if (review.childNodes.length) parent.append(review);
   }
   if (options.review) {
     const description = el('section', undefined, 'review-task');
     markdownDOM(task.text, description, options);
     options.review.task.append(description);
+    if (task.agent_origin) { const origin = el('section', undefined, 'review-origin'); origin.append(...creatorNodes(task, options)); options.review.task.append(origin); }
     sidebar.replaceChildren();
   }
   if (Object.keys(task.agent_notes).length || task.agent_event_id > 0) {

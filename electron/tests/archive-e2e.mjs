@@ -239,7 +239,7 @@ try {
   await page.getByRole('searchbox',{name:'Search commands…',exact:true}).fill('rev'); await page.keyboard.press('Enter');
   assert.deepEqual([await rows.count(),await commands.getByRole('button',{name:'Tag: All tags',exact:true}).count()],[1,1]);
   await commands.getByRole('button',{name:'Command: /review',exact:true}).click(); await page.getByRole('dialog',{name:'Command',exact:true}).getByRole('button',{name:'/audit',exact:true}).click();
-  await rows.first().click(); await page.getByRole('dialog',{name:`Edit task ${audit}`,exact:true}).waitFor();
+  await rows.first().click(); await page.getByRole('dialog',{name:`Task ${audit}`,exact:true}).waitFor();
   // The history also opens an archived task past the first 100 rows.
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await commands.waitFor({state:'detached'});
   use('c4',oldLog,'deep','',Date.now()-86400e3,Date.now()-86400e3+5000);

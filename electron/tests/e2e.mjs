@@ -218,7 +218,7 @@ try {
   const outgoing=[]; page.on('request',req=>{if(/^https?:/.test(req.url()))outgoing.push(req.url());});
   const openPreview = async opener => {
     await opener();
-    const preview = page.getByRole('dialog',{name:'Task preview',exact:true});
+    const preview = page.getByRole('dialog',{name:/^Task \d+$/});
     await preview.waitFor();
     return preview;
   };
@@ -322,10 +322,9 @@ try {
     assert.equal(await copy(follow).count(),0);
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
-    const details = page.getByRole('dialog',{name:'Task preview',exact:true});
+    const details = page.getByRole('dialog',{name:/^Task \d+$/});
     const back = details.getByRole('button',{name:'Back to tasks'});
-    assert.equal(await details.isVisible(),false);
-    await page.getByRole('dialog',{name:'Edit task '+follow,exact:true}).waitFor(); await page.keyboard.press('Escape');
+    await page.getByRole('region',{name:'Task '+follow+' text and details',exact:true}).waitFor(); await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
     const suggested = untaggedAgentTask('Suggested follow-up','--related-task-id',String(review));
     await row(suggested).waitFor();
     const origin = task(suggested);
@@ -355,7 +354,7 @@ try {
     await row(suggested).locator('.task-title').press('Enter');
     await details.getByText('Pi session: '+sessions[0]).waitFor();
     await details.getByText('Related task: #'+review,{exact:true}).waitFor();
-    assert.ok(await back.evaluate(n=>n===document.activeElement));
+    assert.ok(await page.getByRole('region',{name:'Task '+suggested+' text and details',exact:true}).evaluate(n=>n===document.activeElement),'The text is focused, so it scrolls and Enter edits it');
     await page.keyboard.press('Escape');
     assert.equal(await details.count(),0);
     assert.ok(await row(suggested).locator('.task-title').evaluate(n=>n===document.activeElement));
@@ -710,7 +709,7 @@ try {
           await checkCost('≥$0.375');
           workerInbox.recordManagerCost(Number(id), randomUUID(), 0.125);
           await back.hover();
-          await details.getByRole('button',{name:'Edit text…',exact:true}).focus();
+          await details.getByRole('button',{name:'Edit text (Ctrl+E)',exact:true}).focus();
           await page.keyboard.press('Tab');
           await tip.waitFor();
           assert.ok(await chip.evaluate(n => document.activeElement === n && n.getAttribute('aria-describedby') === n.nextSibling.id));
@@ -999,7 +998,7 @@ try {
 
     // Tab to a real Markdown link without activating it (and thus without network I/O).
     await resize(580,620);
-    const preview = await openPreview(() => page.locator(`[data-id="${first}"]`).getByRole('button',{name:'Preview full task',exact:true}).click());
+    const preview = await openPreview(() => page.locator(`[data-id="${first}"]`).getByRole('button',{name:'Open task',exact:true}).click());
     const link = preview.getByRole('link',{name:'Safe preview link',exact:true});
     await link.waitFor();
     let reachedLink=false;
@@ -1099,7 +1098,7 @@ try {
       assert.fail('The clipboard did not receive the expected text');
     };
     // A title selection auto-copies and stays selected for an explicit Ctrl+C.
-    const firstWord={position:{x:12,y:9}}, editor=page.getByRole('dialog',{name:/^Edit task/});
+    const firstWord={position:{x:12,y:9}}, editor=page.getByRole('dialog',{name:/^Task \d+$/});
     const wordBox=await title.boundingBox();
     await page.mouse.move(wordBox.x+2,wordBox.y+9); await page.mouse.down();
     await page.mouse.move(wordBox.x+60,wordBox.y+9,{steps:4}); await page.mouse.up();
@@ -1420,8 +1419,8 @@ try {
     assert.equal(await count.textContent(),'+7');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
-    await remove('Preview'); await remove('Pin to top'); await remove('Actions');
-    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Pin to top']) await add(label);
+    await remove('Open task'); await remove('Pin to top'); await remove('Actions');
+    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Open task','Pin to top']) await add(label);
     await add('Actions');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
@@ -1469,7 +1468,7 @@ try {
     assert.equal(await characterCount.textContent(),'+2.1k');
     assert.equal(await characterCount.getAttribute('title'),'2120 characters below the title');
     await movedBadge.click();
-    await page.getByRole('dialog',{name:'Task preview'}).waitFor();
+    await page.getByRole('dialog',{name:/^Task \d+$/}).waitFor();
     assert.equal(await suggestion.isVisible(),false);
     await page.keyboard.press('Escape');
     await characterCount.waitFor();
@@ -1513,7 +1512,7 @@ try {
     assert.ok(hidden.length>0);
     await checkRowDecoration(row);
     await action('actions').click();
-    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',delegate:'Assign to agent',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
+    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',delegate:'Assign to agent',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Open task'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
     // The same reflow runs when a live tag count changes the available width.
@@ -1537,7 +1536,7 @@ try {
     await openSettings();
     for(const name of stateTabs) {
       await tab(name).click(); await resetActions(settings,name);
-      await remove('Preview');
+      await remove('Open task');
     }
     await closeSettings(page,true);
     assert.deepEqual((await load()).in_progress,defaults.in_progress);
@@ -1611,7 +1610,7 @@ try {
     await app.evaluate(({BrowserWindow},bounds)=>BrowserWindow.getAllWindows()[0].setBounds(bounds),geometry);
   }
   {
-    const preview = await openPreview(() => page.locator(`[data-id="${first}"]`).getByRole('button',{name:'Preview full task',exact:true}).click());
+    const preview = await openPreview(() => page.locator(`[data-id="${first}"]`).getByRole('button',{name:'Open task',exact:true}).click());
     assert.equal(await page.evaluate(()=>window.compromised),undefined);
     assert.equal(await preview.locator('img[src^="http"]').count(),0);
     await page.screenshot({path:join(root,'preview.png')});
@@ -1962,12 +1961,12 @@ try {
     // Off, the task editor writes nothing until Save or Ctrl+S, and Escape asks before discarding.
     await setAutosave(page,false);
     const id = call('add',{text:'Saved only on request',tag:null}).id, task = () => call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
-    const editDialog = page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}), text = editDialog.getByRole('textbox',{name:'Task text',exact:true});
+    const editDialog = page.getByRole('dialog',{name:`Task ${id}`,exact:true}), text = editDialog.getByRole('textbox',{name:'Task text',exact:true});
     const saveChanges = editDialog.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true});
     await page.locator(`[data-id="${id}"]`).waitFor(); await selectTaskAction(page,id,'Edit text…');
     // Short windows hide the footer hint, so its text is read.
-    const hint = text => untilInPage(page, text => document.querySelector('.task-editor .edit-hint')?.textContent === text, text, `The footer hint reads ${text}`);
-    await editDialog.waitFor(); await hint('Ctrl+S: save · Enter: newline');
+    const hint = text => untilInPage(page, text => document.querySelector('.review-page .edit-hint')?.textContent === text, text, `The footer hint reads ${text}`);
+    await editDialog.waitFor(); await hint('Ctrl+S: save · Esc: stop editing');
     assert.equal(await saveChanges.isDisabled(),true,'Nothing to save yet');
     await text.fill('Typed, not saved'); await editDialog.getByText('Unsaved changes',{exact:true}).waitFor();
     await page.waitForTimeout(900);
@@ -1997,7 +1996,7 @@ try {
     await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Task tag',exact:true}).waitFor({state:'detached'});
     for(let i=0;i<100 && task().text!=='Saved once Autosave is on';i++) await page.waitForTimeout(20);
     assert.equal(task().text,'Saved once Autosave is on','Turning Autosave on saves the open editor');
-    await hint('Autosave · Enter: newline');
+    await hint('Autosave · Esc: stop editing');
     assert.equal(await saveChanges.isVisible(),false,'No Save button with Autosave');
     await page.keyboard.press('Escape'); await editDialog.waitFor({state:'detached'});
     call('transition',{id,revision:task().updated_at,state:'active',action:'rm'});
@@ -2332,7 +2331,7 @@ try {
     assert.equal(await page.locator(`[data-id="${added.id}"] .task-title`).textContent(),'Markdown source **bold** *italic* `code`');
     await selectTaskAction(page, added.id, 'Edit text…');
     assert.equal(await sourceValue(editor),source,'Loading source must not normalize it');
-    await page.getByRole('button',{name:'Copy edit draft',exact:true}).click();
+    await page.getByRole('button',{name:'Copy draft',exact:true}).click();
     assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),source);
     await editor.fill('Electron lifecycle ☘\nsecond line');
     await editor.press('Control+Enter');
@@ -2348,7 +2347,7 @@ try {
   if (part !== '1') {
     const original='Edited from Electron ☘\nkeeps ID and history';
     const snapshot=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
-    const editDialog=page.getByRole('dialog',{name:`Edit task ${added.id}`,exact:true});
+    const editDialog=page.getByRole('dialog',{name:`Task ${added.id}`,exact:true});
     const text=editDialog.getByRole('textbox',{name:'Task text',exact:true});
     const saved=async()=>editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     await selectTaskAction(page, added.id, 'Edit text…');
@@ -2396,7 +2395,7 @@ try {
     await page.getByText(/^Editor closed with unsaved local changes/).waitFor();
     await selectTaskAction(page, added.id, 'Edit text…');
     await editDialog.getByRole('button',{name:'Change tag: Work (not saved)',exact:true}).waitFor();
-    await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
     await saved(); assert.equal(snapshot().text,'Retry only when asked');
     assert.equal(snapshot().tag,'Work','Explicit retry must save text and its pending tag');
     // Tag-only failure, including clearing a tag, survives closing and reopening.
@@ -2420,7 +2419,7 @@ try {
       await page.waitForTimeout(900);
       assert.notEqual(snapshot().tag,pendingTag,'Reopening must not replay the failed tag selection');
       await editDialog.getByRole('button',{name:`Change tag: ${pendingTag ?? 'No tag'} (not saved)`,exact:true}).waitFor();
-      await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
+      await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
       await saved(); assert.equal(snapshot().tag,pendingTag);
     }
     await editDialog.getByRole('button',{name:'Change tag: Work',exact:true}).click();
@@ -2439,7 +2438,7 @@ try {
     await page.waitForFunction(()=>document.querySelector('.cm-content[aria-label="Task text"]')?.getAttribute('aria-readonly')==='true');
     assert.equal(snapshot().text,'External client wins','A late acknowledgement must never adopt an external revision');
     assert.equal(await sourceValue(text),'Local text after external race');
-    await editDialog.getByRole('button',{name:'Copy edit draft',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Copy draft',exact:true}).click();
     assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),'Local text after external race');
     await page.keyboard.press('Escape');
     await selectNativeMenu(()=>page.getByRole('button',{name:'Menu',exact:true}).click(),'drafts');
@@ -2479,7 +2478,7 @@ try {
     const pendingCreate=(await page.evaluate(()=>window.pinote.loadState())).edits[String(added.id)];
     assert.equal(pendingCreate.pendingTag,'Editor tag'); assert.equal(pendingCreate.pendingTagFolder,root,'Failed creation must retain its chosen folder');
     await writeFile(faultFile,'');
-    await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
     await editDialog.getByRole('button',{name:'Change tag: Editor tag',exact:true}).waitFor();
     assert.equal(snapshot().tag,'Editor tag');
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='Editor tag').folder,root);
@@ -2499,7 +2498,7 @@ try {
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     assert.equal((await page.evaluate(()=>window.pinote.loadState())).edits[String(added.id)].pendingTagFolderIfNew,join(tagBase,'Auto tag'));
     await writeFile(faultFile,'');
-    await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
     await editDialog.getByRole('button',{name:'Change tag: Auto tag',exact:true}).waitFor();
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='Auto tag').folder,join(tagBase,'Auto tag'));
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
@@ -2530,7 +2529,7 @@ try {
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,...size}),{width,height});
       await text.press('Control+Home');
       assert.equal(await editDialog.evaluate(panel=>panel.scrollWidth<=panel.clientWidth),true,'Editor must not clip horizontally');
-      for(const name of ['Change tag: No tag','Undo text edit (Ctrl+Z)','Copy edit draft',`Close Edit task ${added.id}`]) {
+      for(const name of ['Change tag: No tag','Undo text edit (Ctrl+Z)','Copy draft','Back to tasks']) {
         const control=editDialog.getByRole('button',{name,exact:true});
         await control.scrollIntoViewIfNeeded();
         assert.equal(await control.evaluate(node=>{const r=node.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}),true,`${name} remains reachable at ${width}x${height}`);
@@ -2810,7 +2809,7 @@ try {
   {
     // Clicking a task's tag, in its row or on its page, opens the tag picker.
     const picker = page.getByRole('dialog',{name:'Task tag',exact:true}), row = page.locator(`[data-id="${tagged.id}"]`);
-    const details = page.getByRole('dialog',{name:'Task preview',exact:true});
+    const details = page.getByRole('dialog',{name:/^Task \d+$/});
     await row.getByRole('button',{name:'Change tag: Side project',exact:true}).click();
     const focused = tag => untilInPage(page, ([id,tag]) => document.activeElement?.matches(`[data-id="${id}"] [aria-label^="Change tag: ${tag}"]`), [tagged.id,tag], `${tag} has focus`);
     await picker.locator('[data-tag="Work"]').click(); await picker.waitFor({state:'detached'}); await focused('Work');
@@ -2818,7 +2817,7 @@ try {
     await picker.getByRole('button',{name:'Create tag “Clicked”…',exact:true}).click();
     await page.getByRole('button',{name:'Create tag',exact:true}).click(); await picker.waitFor({state:'detached'}); await focused('Clicked');
     assert.equal(await details.count(),0,'The tag does not open the task');
-    await selectTaskAction(page, tagged.id, 'Preview');
+    await selectTaskAction(page, tagged.id, 'Open task');
     await details.getByRole('button',{name:'Change tag: Clicked',exact:true}).click();
     await picker.getByRole('button',{name:/^No tag:/}).click(); await picker.waitFor({state:'detached'});
     await details.locator('.badge').waitFor({state:'detached'});
@@ -3126,32 +3125,32 @@ try {
     await page.keyboard.press('Enter');
     await preview.getByRole('button',{name:'Copy note',exact:true}).click();
     assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),latest.text);
-    await preview.getByRole('button',{name:'Edit text…',exact:true}).click();
-    const editor = page.getByRole('dialog',{name:`Edit task ${first}`,exact:true});
+    await preview.getByRole('button',{name:'Edit text (Ctrl+E)',exact:true}).click();
+    const editor = preview.getByRole('textbox',{name:'Task text',exact:true});
     await editor.waitFor(); await page.keyboard.press('Escape'); await editor.waitFor({state:'detached'});
-    assert.ok(await preview.isVisible(),'Closing the editor returns to the preview');
+    assert.ok(await preview.isVisible(),'Escape stops editing and keeps the page');
     const cli=spawnSync(resolve('../backend/bin/note'),['--no-notify','done',String(first)],{env,encoding:'utf8'}); assert.equal(cli.status,0,cli.stderr);
     await preview.waitFor({state:'detached'});
     await page.locator(`[data-id="${first}"]`).waitFor({state:'detached'});
 
-    // An ordinary task is started and completed from its page, which shows a title once unless the header cuts it.
+    // An ordinary task is started and completed from its page, which shows its title once: in the text, then in the header after scrolling.
     const plain = call('add',{text:'Water the beds\n\nTwice a week.',tag:null}), row = page.locator(`[data-id="${plain.id}"]`);
-    const heading = preview.locator('.review-task > h1'), primary = preview.locator('.controls button.primary');
+    const heading = preview.locator('.review-title'), primary = preview.locator('.controls button.primary');
     await row.waitFor(); await openPreview(()=>row.locator('[data-row-element="preview"]').click());
-    assert.equal(await heading.isVisible(),false);
+    assert.equal(await heading.textContent(),'Water the beds'); await preview.locator('header h2').waitFor({state:'hidden'});
     assert.equal(await preview.locator('.agent-review, .agent, aside > *').count(),0);
     await preview.locator('.controls').getByText('Not started',{exact:true}).waitFor();
     await preview.getByRole('button',{name:'Assign to agent',exact:true}).waitFor();
     assert.equal(await primary.getAttribute('aria-label'),'Start');
     const saved = call('snapshot',{view:'active'}).notes.find(n=>n.id===plain.id);
     call('edit',{id:plain.id,revision:saved.updated_at,text:'Water the beds '.repeat(20)+'\n\nTwice a week.'});
-    await heading.waitFor();
+    await heading.getByText('Water the beds Water the beds').waitFor();
     // A saved edit shows without waiting for the next poll, which a hidden document skips.
     await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});});
-    await preview.getByRole('button',{name:'Edit text…',exact:true}).click();
-    const plainEditor = page.getByRole('dialog',{name:`Edit task ${plain.id}`,exact:true}).getByRole('textbox',{name:'Task text'});
+    await preview.getByRole('button',{name:'Edit text (Ctrl+E)',exact:true}).click();
+    const plainEditor = page.getByRole('dialog',{name:`Task ${plain.id}`,exact:true}).getByRole('textbox',{name:'Task text'});
     await plainEditor.fill('Water the pots\n\nTwice a week.'); await plainEditor.press('Control+Enter');
-    await preview.getByRole('heading',{name:'Water the pots',exact:true}).waitFor({timeout:5000});
+    await heading.getByText('Water the pots',{exact:true}).waitFor({timeout:5000});
     await page.evaluate(()=>{delete document.hidden;});
     // Literal text keeps whitespace that the header collapses.
     const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
@@ -3196,7 +3195,7 @@ try {
   await page.keyboard.type(' — still writable');
   assert.equal(await sourceValue(failedCloseEditor),'Private draft before failed close — still writable');
   await chmod(stateDir,0o700);
-  await page.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
+  await page.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
   await page.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await failedCloseEditor.fill('Private draft before failed close — still writable; app close flushes');
   await page.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
@@ -3572,7 +3571,7 @@ try {
   assert.ok(newerDraft.length<=65536,'Newer text must satisfy the per-draft bound');
   assert.ok(Buffer.byteLength(JSON.stringify(newerCapacity))>contentLimit,'Newer text must exceed the aggregate content budget');
   await writeFile(faultFile,'slow-add');
-  const capacityComposer=reopened.getByRole('textbox',{name:'Add a task…',exact:true});
+  const capacityComposer=reopened.getByRole('textbox',{name:'Add a task…',exact:true,includeHidden:true});
   await capacityComposer.fill(tinyDraft);
   await capacityComposer.press('Enter');
   let addDispatched=false;

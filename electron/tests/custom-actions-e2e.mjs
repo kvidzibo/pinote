@@ -486,7 +486,7 @@ try {
 
   // One option set on the task wins; the others follow the global ones. The editor opens the same dialog.
   await selectTaskAction(page,task.id,'Edit text…');
-  const taskEditor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
+  const taskEditor = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
   for (const row of await ownDialog.locator('.launch-row').all()) await row.click({button:'right'});
   await pickOwn('Launch thinking','high');
   assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','high']);
@@ -664,7 +664,7 @@ try {
     await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
     LocalStore.recordRun(call('handshake',{}).database,{id:'run',task:worked.id,file,started:at-845_000,finished:at,usd:0.123});
     await page.locator(`.task-row[data-id="${worked.id}"]`).waitFor();
-    await selectTaskAction(page,worked.id,'Preview');
+    await selectTaskAction(page,worked.id,'Open task');
     const details = page.locator('.review-page');
     const retry = details.getByRole('button',{name:'Retry summary',exact:true}); await retry.waitFor();
     assert.match(await details.locator('.run-time.final').textContent(),/^00:14:05 · finished /);
