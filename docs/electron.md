@@ -106,6 +106,13 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 [Command history](#command-history), [Claude usage](#claude-usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
+- **Task order:** **Settings → Window → Task list** sorts the checklist: **Oldest
+  first** (default), **Newest first** or **Last changed first**, which counts edits,
+  tag changes, starts, due reminders and agent updates. **Group by tag** keeps tasks
+  with the same tag together, tags A to Z and tasks without a tag last. Pinned and
+  in-progress tasks keep their own lists, sorted too, with agent-managed tasks after
+  the in-progress ones you started. Linked tasks stay together. Later, Archive and
+  other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
   tag holds the typed text, within the tag filter, and marks the match in each
@@ -224,8 +231,12 @@ last tabs. Settings reopens on the tab used last.
     code fence, `/` stays at the cursor instead of jumping into code.
 - Type `/` at the start of a line outside fenced code to see Pi prompt
   templates, last used first and the rest by name. Saving a task with a new
-  command line counts as use. Keep typing to narrow the list. Use **↑/↓** and **Tab** or click
-  to insert a command like `/go`, or press **Esc** to dismiss. In the composer,
+  command line counts as use. In the composer and task editor, the time beside
+  each command shows when it last ran on the selected tag. `~` marks a queued
+  or estimated run that may not have happened; `—` means no run was recorded.
+  Hover over a time for the date and tag. Keep typing to narrow the list.
+  Use **↑/↓** and **Tab** or click to insert a command like `/go`, or press
+  **Esc** to dismiss. In the composer,
   **Enter** accepts the highlighted suggestion. Press **Enter** again to add
   the task. In the task editor, **Enter** still inserts a newline. Choosing a
   name never runs Pi.
@@ -517,7 +528,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**
   means **Agent complete**. In Progress shows manual tasks first, then these
-  three managed statuses together, preserving task order within each group.
+  three managed statuses together, keeping the chosen task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
@@ -588,7 +599,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
-  **Later or reminder…**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
+  **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
   **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and **Remove to archive** in red. The
   hovered or focused action is named below. **Start** and **Preview** are left out
@@ -604,13 +615,23 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   its own history and no reminders or Pi sessions. Older action menus get
   **Duplicate task** after **Copy note**. If you use an external backend,
   duplication requires Pinote 0.42.0+.
+- **Pin to top** keeps a task above all others, started or not, with a pin in its
+  row; click the pin, or choose **Unpin from top**, to release it. With many tasks,
+  the pinned ones scroll on their own. Pinning a [linked task](#task-chains) pins its whole
+  chain. The tag filter and Find still apply. Electron saves pins in
+  `electron/state.json`, not in the task, and forgets them once the task is
+  completed, archived or scheduled. **Settings → Window → Pinned tasks**
+  puts them directly above the other tasks (default) or at the top of the window,
+  with the empty space below them. It changes nothing when the list fills the
+  window or with **Editor at top**.
 - Right-click a row action (other than Preview): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
-  after a state change. Completed, archived and filtered-out tasks still
-  disappear, the first two after their [Undo](#controls) row. Changing the filter
-  or search restores the usual order.
+  after a state change. With **Group by tag** or a non-default sort order, a new
+  task joins where it belongs. Completed, archived and filtered-out tasks still
+  disappear, the first two after their [Undo](#controls) row. Pinning a task, or
+  changing the filter, search or task order, restores the usual order.
 - **Settings → Actions** configures the row and the action menu of
   **Not started**, **Assigned to manager**, **In progress** and
   **Marked for deletion** tasks. It opens on **All states**: each edit changes
@@ -659,12 +680,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
-    **Actions**.
+    **Actions**, the pin of a pinned task last.
   - Actions with an active state also offer **Always**, **If active** or
     **If not active** while **Row** is checked. **Launch options** is active when
     the task has its own options, **Preview** when it has an unread agent
     update, **Later or reminder** when it has a reminder, **Link tasks** when
-    it is linked, and a background custom action while its command runs.
+    it is linked, **Pin to top** when it is pinned (its default), and a background custom
+    action while its command runs.
     The preview always shows these icons, and the menu is not affected.
   - **Apply to all states…**, shown while one state is chosen, copies its
     whole layout to the others. Each keeps its own first button where the selected state
@@ -1025,11 +1047,11 @@ highlighted while there is one.
 - **None** ignores the global option for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use global**.
 
-They apply to every later Start in Kitty of the task, including when a
-[chain](#task-chains) starts it, and to `{launch:model}` and
+They apply to every later Start in Kitty of the task, including **Start next** in a
+[chain](#task-chains), and to `{launch:model}` and
 `{launch:thinking}`; Resume never uses them. They stay on this computer, not in the
 shared task, and a duplicate gets a copy. Tasks assigned to an agent don't use them. For chains, an
-external backend needs Pinote 0.95.0+.
+external backend needs Pinote 0.107.0+.
 
 Start in Kitty uses the tag's project
 folder, or opens a directory chooser. Electron marks the task in progress
@@ -1051,13 +1073,13 @@ Requirements:
 
 #### Task chains
 
-To link tasks so that each starts when the one before is done:
+To link tasks that follow each other:
 
 1. Choose **Link tasks…** in a task's actions, check the other tasks and choose
    **Link**. On a task already in a chain, **Link tasks…** opens that chain instead.
 2. Arrange the steps. Each task starts with its own step: in-progress tasks
-   first, then the lowest ID. Drag a task into another step to start both
-   together, or between steps for a new one. **↑/↓** on a task's handle does the
+   first, then the lowest ID. Drag a task into another step so that one
+   click starts both, or between steps for a new one. **↑/↓** on a task's handle does the
    same. Completed tasks stay in place.
 3. Choose **Save**. Closing the panel instead changes nothing. **Unlink all**
    deletes a saved chain and keeps its tasks.
@@ -1071,17 +1093,19 @@ chain's progress and what comes next; click it to list every task as **done**,
 reminder hides the whole current step. The line disappears with the last task.
 
 When the last open task of a [chain](usage.md#task-chains) step is completed, in any
-client, Electron marks each task of the next step in progress and starts it in
-its own Kitty tab, also while its window is hidden. It uses the Start in Kitty
-command, its tag limit, tab name and handoff setting, in the tag's folder.
+client, nothing starts by itself. The task stays checked in the In progress group, first with
+its usual **Undo**, then with **Undo completion**, **Link tasks…** and **Copy note** in its actions.
+**Start next** on the chain's line (**Start both** or **Start all 3** for several tasks) marks
+each task of the next step in progress and starts it in its own Kitty tab; the completed
+row then leaves. It uses the Start in Kitty command, its tag limit, tab name and handoff setting, in the tag's folder.
 The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
 
 - A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
 - If a tag has no usable folder or Kitty rejects the launch, the task stays not
-  started and a notice names it; no folder chooser opens. Start it manually. An
+  started and a notice names it; no folder chooser opens. Start it from its row. An
   uncertain launch stays in progress and enters [recovery](#shared-tasks-separate-ui-state-and-recovery).
-- Tasks in Later, scheduled or delegated are not started. The chain waits until you start and complete them.
+- **Start next** leaves out tasks in Later, scheduled or delegated. The chain waits until you start and complete them.
 - Removing a task drops it from its chain without starting anything; start the next step manually.
 
 With a **Start command** in use, Pi runs that personal
@@ -1188,7 +1212,7 @@ external changes within about a second and refuses stale saves. A closed Pi sess
 a due reminder, an edited `config.toml`, or a missing tag folder can take up to
 10 seconds to show.
 
-Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
+Restarting restores the new-task tag, task templates, tag filters, task order, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
 settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.

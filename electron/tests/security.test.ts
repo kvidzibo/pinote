@@ -191,7 +191,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), exportFolder: '/home/me/notes' }));
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
+  for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
   for (const extra of [
+    ...[null, 'title', 1].map(taskSort => ({ taskSort })), { groupByTag: 'true' },
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
     ...[null, 'last', 1].map(slashOnLastLine => ({ slashOnLastLine })),
     ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })), ...[1, null, 'relative', '/a\nb'].map(exportFolder => ({ exportFolder })),
@@ -235,8 +237,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'kitty' ? ['kitty', 'focus', 'launch', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'schedule' ? ['schedule', 'pin'] : id === 'kitty' ? ['kitty', 'focus', 'launch', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -376,7 +378,7 @@ test('row icon conditions are validated, kept and copied to other states', () =>
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
-  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'field:Child', 'preview', 'actions']);
+  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'field:Child', 'preview', 'pin', 'actions']);
   active.row = ['field:Child', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag'];
   active.styles = { 'field:Child': 'icon', 'field:Notes': 'text', 'task-tag': 'both' };
   const accepts = (patch: object) => validState({ ...initialState(), taskActions: { ...settings, active: { ...active, ...patch } } });
@@ -417,13 +419,13 @@ test('queued tasks inherit the old active layout once, including styles and hidd
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive']);
+  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','assigned','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
     const ids: TaskActionId[] = [...(state === 'marked' ? ['unmark'] as const : []), ...TASK_ACTION_IDS];
     assert.deepEqual(taskActionIds(state), ids);
-    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'marked' ? 'unmark' : state === 'in_progress' ? 'done' : 'start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
+    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'marked' ? 'unmark' : state === 'in_progress' ? 'done' : 'start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'pin', 'actions'], when: { pin: 'active' } });
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
   const previous = defaultTaskActions();
@@ -436,7 +438,7 @@ test('task action defaults and normalization migrate both legacy formats without
     for (const state of TASK_ACTION_STATES) {
       assert.deepEqual(migrated[state].order, migratedOrder([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
-      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions']);
+      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'pin', 'actions']);
     }
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
   }
@@ -444,16 +446,20 @@ test('task action defaults and normalization migrate both legacy formats without
   const ungrouped = (state: string): TaskActionId[] => ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag',...(state === 'marked' ? ['unmark'] as const : []),'preview','custom:a1'];
   const shipped = defaultTaskActions(), moved = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) { shipped[state].order = ungrouped(state); moved[state].order = ungrouped(state); moved[state].order.splice(0, 2, 'resume', 'kitty'); }
+  const unpinned = structuredClone(shipped);
+  for (const state of TASK_ACTION_STATES) { unpinned[state].row = unpinned[state].row.filter(id => id !== 'pin'); delete unpinned[state].when; }
   const custom = [{ id: 'a1' }] as CustomAction[];
   for (const state of TASK_ACTION_STATES) {
     assert.deepEqual(normalizeTaskActions(shipped, custom)[state].order, [...taskActionIds(state).slice(0, -1), 'custom:a1', 'archive'], 'Archive stays last');
-    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order.flatMap(id => id === 'kitty' ? ['kitty', 'focus', 'launch', 'link'] : [id]));
+    const { row, when } = normalizeTaskActions(unpinned, custom)[state];
+    assert.deepEqual([row.slice(-2), when], [['pin', 'actions'], { pin: 'active' }], 'A layout from before pinning shows the pin of pinned tasks');
+    assert.deepEqual(normalizeTaskActions(moved, custom)[state].order, moved[state].order.flatMap(id => id === 'kitty' ? ['kitty', 'focus', 'launch', 'link'] : id === 'schedule' ? ['schedule', 'pin'] : [id]));
   }
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
     const source = old[state === 'assigned' ? 'active' : state];
-    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: [source.primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
+    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: [source.primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'pin', 'actions'], when: { pin: 'active' } });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';
@@ -743,6 +749,13 @@ test('an Archive layout keeps the required items and takes new items and fields 
     ...['task-text', 'details', 'duplicate', 'field:Unplaced'].map(id => ({ ...defaults, hidden: [id] })),
     { ...defaults, styles: { 'task-tag': 'large' } }, { ...defaults, styles: { summary: 'icon' } },
   ]) assert.ok(!accepts(invalid), JSON.stringify(invalid)?.slice(0, 200));
+});
+
+test('The checklist accepts a completed chain task with a long description', () => {
+  const completed = { id: 1, text: 'Title\n' + 'x'.repeat(20_000), tag: null, updated_at: 'revision', accepted: false, progress: true };
+  assert.ok(validEnvelope('snapshot', { protocol: 1, ok: true, result: {
+    notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, chainFinished: { 1: completed },
+  } }));
 });
 
 test('Archive snapshots check who worked on tasks and for how long', () => {

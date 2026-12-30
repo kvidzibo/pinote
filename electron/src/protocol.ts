@@ -6,6 +6,7 @@ import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
+import type { TaskSort } from './task-order.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -21,10 +22,14 @@ export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
 export type { ChildUsage, TaskRun };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
-/** `ready` tasks are about to start; `failed` ones could not and wait for a manual start. */
+/** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+/** The task completed last before a chain's ready step. `accepted`: with its agent's report; `progress`: it was in progress. */
+export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
+/** What starting tasks of a chain came to; `problem` ended it early. */
+export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -70,8 +75,8 @@ export type Operations = {
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
-  // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
-  chain_start: { params: LaunchOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
+  // Starts one ready task of these in its tag's folder; unchanged when none is left. Only the main process sends it.
+  chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
     own?: (LaunchOptions & { id: number; created: string; startCommand?: string; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
@@ -101,7 +106,7 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
 // The default menu order: edit, run and copy actions, then Archive.
-export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
+export const TASK_ACTION_IDS = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -195,7 +200,7 @@ export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskRowCondition = 'active' | 'inactive';
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -205,16 +210,18 @@ export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => 
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
 const UNGROUPED_ORDER = ['kitty','focus','launch','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
 export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
-const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
+const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', pin: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
 export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
-const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
+const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'pin', 'actions'];
+/** Pin to top marks pinned rows only, until the user chooses otherwise. */
+const defaultConditions = (): TaskActionPreferences['when'] => ({ pin: 'active' });
 /** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
-  active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active) },
-  assigned: { order: taskActionIds('assigned'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.assigned) },
-  in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress) },
-  marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked) },
+  active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active), when: defaultConditions() },
+  assigned: { order: taskActionIds('assigned'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.assigned), when: defaultConditions() },
+  in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress), when: defaultConditions() },
+  marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked), when: defaultConditions() },
 });
 export const findCustomAction = (id: string, actions?: readonly CustomAction[]) =>
   actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
@@ -266,7 +273,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
 export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
-    const order = known(preferences.order);
+    const order = known(preferences.order), unpinned = !order.includes('pin');
     // Insert missing built-ins without moving actions already placed.
     if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
     if (!order.includes('link')) order.splice(order.indexOf('kitty') + 1, 0, 'link');
@@ -294,7 +301,14 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     if (builtin.filter(id => id !== 'unmark').join() === UNGROUPED_ORDER.join() && (!marked || builtin.at(-2) === 'unmark') && order.slice(0, builtin.length).join() === builtin.join())
       order.splice(0, order.length, ...taskActionIds(marked ? 'marked' : 'active').slice(0, -1), ...order.slice(builtin.length), 'archive');
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
-    const conditions = preferences.when ?? {}, when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
+    // Layouts saved before pinning get it as shipped.
+    const conditions = { ...preferences.when };
+    if (unpinned) {
+      if (!order.includes('pin')) order.splice(order.indexOf('schedule') + 1, 0, 'pin');
+      if (!row.includes('pin')) row.splice(row.includes('actions') ? row.indexOf('actions') : row.length, 0, 'pin');
+      Object.assign(conditions, defaultConditions());
+    }
+    const when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
     return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
       ...(Object.keys(styles).length && { styles }) };
@@ -376,8 +390,10 @@ export type UIState = LaunchSelection & {
   draft: string; filters: string[] | null; read: Record<string, number>;
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
+  /** Desktop-only: the creation time of each task pinned to the top. */
+  pins?: Record<string, string>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -484,7 +500,10 @@ export type WindowStartup = { position?: { x: number; y: number }; size?: { widt
 /** Where a clicked image opens: Pinote's image window, inside the window showing it, or the system image viewer. */
 export const IMAGE_VIEWS = ['window', 'overlay', 'system'] as const;
 export type ImageView = typeof IMAGE_VIEWS[number];
-export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
+/** Where pinned tasks go when the list leaves empty space: right above the other tasks, or at the top of the window. */
+export const PIN_PLACES = ['above', 'top'] as const;
+export type PinPlace = typeof PIN_PLACES[number];
+export type WindowSettings = { startup: WindowStartup; imageView: ImageView; pinPlace: PinPlace; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -535,7 +554,7 @@ export type PinoteApi = BackendApi & {
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
-  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView): Promise<void>;
+  windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView, pinPlace: PinPlace): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
   /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */
@@ -574,8 +593,8 @@ export type PinoteApi = BackendApi & {
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
-  /** The main process started these chained tasks in Kitty; `problem` names those it could not start, or is empty. */
-  onChainLaunched(callback: (started: number[], problem: string) => void): void;
+  /** Starts these tasks of a chain, if they are ready, each in its own Kitty tab. */
+  startChain(ids: number[]): Promise<Result<ChainStart>>;
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;

@@ -5,7 +5,7 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -13,10 +13,11 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, strays } from './action-order';
+import { sortTasks, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
-import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { claudeUsage } from './claude-usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
@@ -24,11 +25,11 @@ import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
+const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; draftVersion++; fitWindow(); saveSoon();
-}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file));
+}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(creationTag));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
@@ -88,14 +89,15 @@ let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
 let editEpoch = 0, readEpoch = 0; // readEpoch: the edit epoch of the last snapshot shown.
-// Top: editor and toolbar, in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
+// Top: editor and toolbar, pinned and in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
 function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
-  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
+  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
   restoreScroll();
 }
+function placePins({ pinPlace }: Pick<WindowSettings, 'pinPlace'>): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); }
 function restoreScroll(): void {
   ordinary.scrollTop = state.scroll?.ordinary ?? 0;
   pinned.scrollTop = state.scroll?.pinned ?? 0;
@@ -124,18 +126,29 @@ function track<T>(promise: Promise<T>): Promise<T> {
   void promise.then(() => pending.delete(promise), () => pending.delete(promise));
   return promise;
 }
+/** Tells the pinned and in-progress groups how much height the rest of the list needs. */
+function shareHeight(): void {
+  if (!kept.childElementCount) return;
+  const [keptRows, others, progress] = [kept, ordinary, pinned].map(list => {
+    const first = list.firstElementChild as HTMLElement | null, last = list.lastElementChild as HTMLElement | null;
+    return first && last ? last.offsetTop + last.offsetHeight - first.offsetTop + 5 : 0;
+  });
+  const rest = others + (filterBar.offsetHeight ? filterBar.offsetHeight + 4 : 0);
+  kept.style.setProperty('--rest', `${rest + progress}px`); pinned.style.setProperty('--rest', `${rest + keptRows}px`);
+}
 function fitWindow(): void {
   if (!active) return;
+  shareHeight();
   const shownNotice = notice.hidden ? 0 : notice.offsetHeight + 5;
   // Collapsed: the composer and toolbar inside the window's padding and border; a dialog gets the height it had before.
   const laterOpen = layers.some(l => l.kind === 'later' || l.kind === 'schedule');
   if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, laterOpen ? 320 : layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
   // A row waiting with Undo keeps its place after its task has left the list.
-  const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
+  const waiting = [...new Set([...undoable.keys(), ...finishedRows.keys()])].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -352,7 +365,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
   }
 }
 function target(task: Task) { return { id: task.id, revision: task.updated_at }; }
-function isProgress(task: Task): boolean { return task.state === 'in_progress'; }
+function isProgress(task: Pick<Task, 'state'>): boolean { return task.state === 'in_progress'; }
 function matches(task: Pick<Task, 'tag'>): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
 // Scheduling, completion or removal (even if restored between polls) ends a
@@ -365,6 +378,9 @@ function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
   return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
+const isPinned = (task: Task) => state.pins?.[task.id] === task.created_at;
+/** A chain is pinned as a whole, so its completed task follows the others. */
+const chainPinned = (id: number) => chainOf(id)?.steps.flat().some(step => active!.notes.some(task => task.id === step.id && isPinned(task))) ?? false;
 function checklistTagCounts() {
   const counts = new Map<string, { count: number; progress: number }>();
   for (const task of active?.notes ?? []) {
@@ -377,7 +393,7 @@ function checklistTagCounts() {
   }
   return counts;
 }
-function matchesAgent(task: Task): boolean {
+function matchesAgent(task: Pick<Task, 'agent_status'>): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
@@ -395,14 +411,26 @@ const chainOf = (id: number): Chain | undefined => active?.chains?.find(chain =>
 const currentStep = (chain: Chain) => chain.steps.findIndex(step => step.some(task => task.state !== 'done'));
 // Rebuild once per checklist render, not once per row or window measurement.
 const waitingIds = new Set<number>();
+/** The tasks each chain can start now, and the completed task whose row waits with them until then. */
+const startable = new Map<number, ChainTask[]>(), finishedRows = new Map<number, ChainFinished>();
+const isFinished = (task: Task | ChainFinished): task is ChainFinished => 'accepted' in task;
 function indexWaiting(snapshot: Snapshot): void {
-  waitingIds.clear();
+  waitingIds.clear(); startable.clear(); finishedRows.clear();
   if (!snapshot.chains?.length) return;
   const listedIds = new Set(snapshot.notes.filter(listed).map(task => task.id));
   for (const chain of snapshot.chains) {
     const current = currentStep(chain);
+    if (current < 0) continue;
+    const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !task.agent_status && !inLater(task)));
+    if (ready.length) startable.set(chain.id, ready);
+    const others = step.some(task => !ready.includes(task) && listedIds.has(task.id)), finished = snapshot.chainFinished?.[chain.id];
+    // An agent takes its task by itself: that does not start the others.
+    const begun = step.some(({ id, state, status }) => state !== 'done' && (status === 'started' || status === 'failed') && !snapshot.notes.some(task => task.id === id && task.agent_status));
+    const kept = finished && ready.length && !begun && matchesAgent({ agent_status: null });
+    if (kept) finishedRows.set(finished.id, finished);
+    if (kept || others) for (const task of ready) waitingIds.add(task.id);
     // Without a visible current task, the line cannot stand in for the waiting ones.
-    if (current < 0 || !chain.steps[current].some(task => listedIds.has(task.id))) continue;
+    else if (!ready.some(task => listedIds.has(task.id))) continue;
     for (const step of chain.steps.slice(current + 1)) for (const task of step) {
       if (task.status === 'waiting') waitingIds.add(task.id);
     }
@@ -423,13 +451,14 @@ function filterName(): string {
   const tags = state.filters === null ? '' : except.length ? names(except) : names(state.filters) || 'In progress only';
   return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
 }
-/** Draws a changed filter or search in the usual order, even while the pointer holds the rows in place. */
-function refilter(): void {
+/** Draws the usual order, even while the pointer holds the rows in place. */
+function settleTasks(): void {
   const held = pointerInside;
   pointerInside = false;
   try { renderTasks(); } finally { pointerInside = held; }
-  renderToolbar();
 }
+/** Draws a changed filter or search. */
+function refilter(): void { settleTasks(); renderToolbar(); }
 /** Shows the tasks with these tags; null shows all. */
 function filterTags(tags: string[] | null): void {
   state.filters = allTags(tags) ? null : tags;
@@ -505,7 +534,7 @@ async function addTask(start: boolean): Promise<void> {
 let adding = false;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
-let taskActions: { task: Task; source: HTMLElement; syncOverflow: () => void } | undefined;
+let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOverflow: () => void } | undefined;
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
@@ -724,7 +753,7 @@ const usage = claudeUsage({ request: api.claudeUsage, button, enabled: () => sta
   } });
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
-{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); ordinary.before(filterBar); }
+{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); }
 async function toggleChecklist(): Promise<void> {
   const next = !collapsed; if (next) closeFind(false);
   // Set before main answers: a fit sent meanwhile must already use the new state's height.
@@ -1517,46 +1546,75 @@ function configureWindow(modal: Pane): void {
   const size = group('Starting size', 'Size', 'window-size', [['Width', 'width', 280], ['Height', 'height', 120]],
     ['Kept on screen. Positions are desktop coordinates. Your window manager may still tile or move the window.']);
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
-  for (const input of views.inputs) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
+  for (const input of [...views.inputs, ...places.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch();
+  for (const input of [...sorting.inputs, byTag]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const orderChanged = () => sorting.chosen() !== (state.taskSort ?? 'oldest') || byTag.checked !== (state.groupByTag === true);
+  const fillOrder = () => { for (const input of sorting.inputs) input.checked = input.value === (state.taskSort ?? 'oldest'); byTag.checked = state.groupByTag === true; };
+  // The order is part of the saved state, so it needs no loaded or valid window settings.
+  const saveOrder = async () => {
+    const previous = [state.taskSort, state.groupByTag] as const, chosen = sorting.chosen()!;
+    // The defaults are not written.
+    state.taskSort = chosen === 'oldest' ? undefined : chosen; state.groupByTag = byTag.checked || undefined;
+    try { await persist(); } catch (error) { [state.taskSort, state.groupByTag] = previous; throw error; }
+    // The new order shows at once, from its first task.
+    settleTasks(); for (const list of [kept, ordinary, pinned]) list.scrollTop = 0;
+  };
+  const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
+  placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
-  modal.panel.append(settingSection('At startup', position.row, size.row),
+  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace);
+  modal.panel.append(
+    settingSection('Task list',
+      settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
+      settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
+      settingRow('Pinned tasks', places.box, placeHint)),
+    settingSection('At startup', position.row, size.row),
     settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const off = !settings || saving && !autosave() || readonly;
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
-    for (const input of views.inputs) input.disabled = off;
+    for (const input of [...views.inputs, ...places.inputs]) input.disabled = off;
+    for (const input of [...sorting.inputs, byTag]) input.disabled = readonly || saving && !autosave();
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
-    save.disabled = off || saving || !!problem;
+    save.disabled = readonly || saving || !orderChanged() && (off || !!problem);
     modal.busy(saving);
-    modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView));
+    modal.dirty(orderChanged() || windowChanged());
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
-    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; }
+    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; }
     update();
   };
   // After an autosave the inputs are kept: they hold what was saved, or newer edits.
-  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; if (keep) update(); else fill(); },
+  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; placePins(loaded); if (keep) update(); else fill(); },
     error => { failure = `Could not load window settings: ${ipcMessage(error)}`; update(); });
   const save = button('save', 'Save window settings', async () => {
-    if (!settings || saving || stopped() || !position.valid() || !size.valid()) return;
+    if (saving || stopped()) return;
     // Inputs edited during an autosave keep their values, even if Autosave is turned off meanwhile.
     saving = true; failure = ''; update(); const quiet = autosave();
-    const startup: WindowStartup = {};
-    const fixedPosition = position.value(), fixedSize = size.value();
-    if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
-    if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-    try { await api.saveWindowSettings(startup, views.chosen()!); await load(quiet || autosave()); }
-    catch (error) { failure = ipcMessage(error); }
+    try {
+      if (orderChanged()) await saveOrder();
+      // Window settings may have finished loading during the order save.
+      if (!settings) { await load(); return; }
+      if (!windowChanged() || !position.valid() || !size.valid()) return;
+      const startup: WindowStartup = {};
+      const fixedPosition = position.value(), fixedSize = size.value();
+      if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
+      if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
+      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!);
+      await load(quiet || autosave());
+    } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
-  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fill(); } }));
-  void load();
+  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillOrder(); fill(); } }));
+  fillOrder(); void load();
 }
 // The link is switched and its pairing code replaced at once, so the tab is never dirty.
 function configurePhone(modal: Pane): void {
@@ -1904,8 +1962,9 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
-      const b = button(id === 'preview' && unread(task) ? 'unread' : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
-      b.classList.add('row-action'); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
+      const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
+      const b = button(id === 'preview' && unread(task) ? 'unread' : pinnedCheck ? pinnedIcon : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
+      b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
       if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
         if (!mark) b.classList.add(isProgress(task) ? 'in-progress-check' : 'empty-check');
@@ -1978,11 +2037,14 @@ function fitTaskRows(): void {
         remaining -= width;
       }
     }
-    for (const action of actions.reverse()) {
-      if (content.scrollWidth <= content.clientWidth) break;
+    const hideAction = (action: HTMLElement) => {
+      if (content.scrollWidth <= content.clientWidth) return;
       action.hidden = true;
       if (overflow) overflow.hidden = false;
-    }
+    };
+    // The pin of a pinned task tells it apart, so it goes last.
+    const pin = actions.find(action => action.classList.contains('pinned-check'));
+    for (const action of actions.reverse()) if (action !== pin) hideAction(action);
     // Many icon-only fields can still crowd out the title and menu after every action moved.
     for (const label of labels.reverse()) {
       if (content.scrollWidth <= content.clientWidth) break;
@@ -1992,6 +2054,7 @@ function fitTaskRows(): void {
     if (characterCount && content.scrollWidth > content.clientWidth) characterCount.hidden = true;
     if (taskId && content.scrollWidth > content.clientWidth) taskId.hidden = true;
     if (command && content.scrollWidth > content.clientWidth) command.hidden = true;
+    if (pin) hideAction(pin);
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
@@ -2155,7 +2218,7 @@ function editChain(tasks: Task[], chain?: Chain): void {
     warning.hidden = !warning.textContent;
     list.inert = changed;
     save.disabled = readonly || changed || gap || steps.length < 2; unlink.disabled = readonly || changed || !chain;
-    hint.textContent = steps.length < 2 ? 'Use at least two steps' : chain ? '' : 'Start step 1 manually';
+    hint.textContent = steps.length < 2 ? 'Use at least two steps' : '';
   };
   function draw(): void {
     list.replaceChildren(gap(0), ...steps.flatMap((step, at) => {
@@ -2166,7 +2229,7 @@ function editChain(tasks: Task[], chain?: Chain): void {
     sync();
   }
   const bar = controls(modal.panel); bar.classList.add('dialog-buttons', 'chain-footer'); bar.append(hint, unlink, save);
-  bar.before(el('p', 'Drag tasks between steps. A step starts when the one above is done.', 'tag-hint'), list, warning, status);
+  bar.before(el('p', 'Drag tasks between steps. Start step 1 yourself, then each next step when the one above is done.', 'tag-hint'), list, warning, status);
   draw(); modal.update = sync; fitWindow();
 }
 async function sendToPhone(): Promise<void> {
@@ -2778,17 +2841,18 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
 // One line under a chain's current tasks stands for the whole chain.
 const chainLines = new Map<number, { node: HTMLElement; key: string }>(), openChains = new Set<number>();
 function chainLine(chain: Chain): HTMLElement {
-  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, expanded]);
+  const ready = startable.get(chain.id) ?? [], starting = startingChains.has(chain.id);
+  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, expanded, ready, starting, readonly]);
   chainLines.set(chain.id, line);
   if (line.key === key) return line.node;
-  const { node } = line, focused = node.contains(document.activeElement);
-  line.key = key; node.className = 'chain-line'; node.dataset.chain = String(chain.id);
+  const { node } = line, focused = node.contains(document.activeElement), startFocused = focused && document.activeElement!.classList.contains('chain-start');
+  line.key = key; node.className = `chain-line${ready.length ? ' ready' : ''}`; node.dataset.chain = String(chain.id);
   const all = chain.steps.flat(), current = currentStep(chain), open = chain.steps[current].filter(task => task.state !== 'done').length;
   const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
   const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress' && task.status !== 'started';
-  const nextStep = current + 1;
-  const next = (chain.steps[nextStep] ?? []).filter(pending).map(task => compactTitle(task.title)).join(', ');
-  const lead = ` · next${open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
+  const nextStep = ready.length ? current : current + 1;
+  const titles = (ready.length ? ready : (chain.steps[nextStep] ?? []).filter(pending)).map(task => compactTitle(task.title)), next = titles.join(', ');
+  const lead = ` · next${!ready.length && open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
   const summary = button(null, next ? done + lead + next : done, () => {
     if (expanded) openChains.delete(chain.id); else openChains.add(chain.id);
     renderTasks();
@@ -2797,13 +2861,20 @@ function chainLine(chain: Chain): HTMLElement {
   const bar = el('span', undefined, 'chain-bar'), text = el('span', done, 'chain-title');
   bar.classList.toggle('dense', all.length > 12);
   bar.append(...all.map(task => el('span', undefined, task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : undefined)));
-  if (next && !expanded) text.append(lead, el('strong', next));
+  if (ready.length && !expanded) {
+    // Each title is cut on its own, so a long one does not hide the others.
+    text.replaceChildren(el('span', `${done} · `, 'chain-count'), el('span', 'next: '), ...titles.flatMap((title, index) => [...(index ? [el('span', ', ')] : []), el('strong', title)]));
+    text.classList.toggle('several', titles.length > 1);
+  } else if (next && !expanded) text.append(lead, el('strong', next));
   summary.append(bar, text, el('span', expanded ? '▾' : '▸', 'tag-chevron'));
   node.replaceChildren(summary);
+  const name = ready.length === 1 ? 'Start next' : ready.length === 2 ? 'Start both' : `Start all ${ready.length}`;
+  const start = ready.length ? labelled(button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain, ready), readonly || starting), name) : undefined;
+  if (start) { start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start); }
   if (expanded) {
     const list = el('ul');
     for (const [at, step] of chain.steps.entries()) for (const task of step) {
-      const label = task.state === 'done' ? 'done' : at === current || !pending(task) ? 'now' : at === nextStep ? 'next' : 'waiting';
+      const label = task.state === 'done' ? 'done' : ready.includes(task) ? 'next' : at === current || !pending(task) ? 'now' : at === nextStep ? 'next' : 'waiting';
       const item = el('li', undefined, label), image = el('img'), title = el('span', compactTitle(task.title), 'chain-title');
       image.src = iconUrl(label === 'done' ? 'done' : label === 'now' ? 'start' : linkIcon); image.alt = '';
       title.title = task.error ? `${title.textContent}\nNot started: ${task.error}` : title.textContent!;
@@ -2811,19 +2882,92 @@ function chainLine(chain: Chain): HTMLElement {
     }
     node.append(list);
   }
-  if (focused) summary.focus({ preventScroll: true });
+  if (focused) (startFocused && start && !start.disabled ? start : summary).focus({ preventScroll: true });
   return node;
+}
+const startingChains = new Set<number>();
+/** Starts the tasks that are next in the chain, each in its own Kitty tab. */
+async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
+  if (startingChains.has(chain.id)) return;
+  const held = chainLines.get(chain.id)?.node.contains(document.activeElement);
+  const title = (id: number) => compactTitle(ready.find(task => task.id === id)?.title ?? `task #${id}`);
+  startingChains.add(chain.id); renderTasks();
+  let result: ChainStart | null = null;
+  try { result = await submit(true, () => api.startChain(ready.map(task => task.id))); await refreshAfterWrite(); }
+  finally { startingChains.delete(chain.id); renderTasks(); }
+  if (!result) return;
+  const { started, failed, problem } = result;
+  const text = [...(started.length ? [`Started in Kitty: ${started.map(title).join(', ')}`] : []),
+    ...failed.map(({ id, error }) => `“${title(id)}” was not started: ${error} Start it from its row.`),
+    ...(problem ? [problem] : !started.length && !failed.length ? ['Nothing was started: the chain has changed.'] : [])].join('\n');
+  const warned = !!problem || failed.length > 0 || !started.length, current = notice.querySelector('span');
+  if (notice.hidden || !current || notice.dataset.kind === 'information' && notice.querySelectorAll('button').length < 2) report(text, warned ? 'warning' : 'information');
+  else {
+    // Keep earlier failures and any live recovery or Undo controls.
+    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
+    launches.prepend(text + '\n'); current.prepend(launches); if (warned) setNoticeKind('warning'); fitWindow();
+  }
+  // The button has gone: go on in the first task it was for.
+  if (!held || document.activeElement !== document.body && !chainLines.get(chain.id)?.node.contains(document.activeElement)) return;
+  const row = rowNodes.get(started[0] ?? failed[0]?.id);
+  (row?.querySelector<HTMLElement>('[role="checkbox"]') ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
+}
+/** The start of a completed task's row: its state, tag and title. */
+function doneContent(task: Pick<Task, 'text' | 'tag'>, icon: Icon): HTMLElement {
+  const content = el('div', undefined, 'task-content'), mark = el('img', undefined, 'undo-state'), title = el('span', compactTitle(task.text), 'task-title');
+  mark.src = iconUrl(icon); mark.alt = ''; title.title = task.text;
+  content.append(mark, ...(task.tag ? [tagBadge(task.tag)] : []), title);
+  return content;
+}
+function finishedRow(task: ChainFinished): HTMLElement {
+  const row = el('article', undefined, 'task-row progress finished'), content = doneContent(task, 'done');
+  row.dataset.id = String(task.id); row.setAttribute('aria-label', 'Completed'); row.append(content);
+  if (bulkBar.hidden) {
+    if (chainPinned(task.id)) {
+      const pin = button(pinnedIcon, `Task ${task.id}: Unpin from top`, () => togglePin(task));
+      pin.classList.add('row-action', 'checkbox', 'pinned-check'); pin.dataset.rowElement = 'pin'; content.append(pin);
+    }
+    const more = button('more', `Actions for task ${task.id}`, () => { if (taskActions?.task.id === task.id) closeTaskActions(); else openFinishedActions(task, more); });
+    more.dataset.rowElement = 'actions'; content.append(more);
+  }
+  return row;
+}
+function openFinishedActions(task: ChainFinished, source: HTMLElement): void {
+  const pinned = chainPinned(task.id);
+  const items = [
+    button('undo', 'Undo completion', () => undoFinished(task), readonly),
+    button(pinned ? { src: 'icons/lucide-pin-off.svg' } : actionChoices.pin.icon, pinned ? 'Unpin from top' : 'Pin to top', () => { closeTaskActions(); togglePin(task); }),
+    button(linkIcon, 'Link tasks…', () => { closeTaskActions(); const chain = chainOf(task.id); if (chain) editChain([], chain); }, readonly),
+    button('copy', 'Copy note', () => { closeTaskActions(); return api.copy(task.text); }),
+  ];
+  for (const item of items) item.dataset.group = 'finished';
+  showTaskActions(task, source, items);
+}
+async function undoFinished(task: ChainFinished): Promise<void> {
+  closeTaskActions();
+  if (busyTasks.has(task.id)) return;
+  const restoreFocus = holdRowFocus(task.id);
+  busyTasks.add(task.id);
+  try { await restoreArchived({ id: task.id, state: task.progress ? 'in_progress' : 'active' }, task.updated_at, task.accepted ? 'accept' : 'done'); }
+  finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); }
 }
 function renderTasks(): void {
   if (!active) return;
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
+  const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
+  const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
+  // A completed task keeps its place among the others, which are listed by ID.
+  for (const task of finishedRows.values()) if (found(task)) {
+    const at = listing.findIndex(other => other.id > task.id);
+    listing.splice(at < 0 ? listing.length : at, 0, task);
+  }
   let restoreActionFocus: number | undefined;
   if (opened) {
-    const task = active.notes.find(t => t.id === opened.task.id && visible(t));
-    const key = task && rowKey(task);
+    const task = listing.find(t => t.id === opened.task.id);
+    const key = task && keyOf(task);
     if (!task || rowKeys.get(task.id) !== key || exiting.has(task.id)) {
       if (rowNodes.get(opened.task.id)?.contains(document.activeElement)) restoreActionFocus = opened.task.id;
       closeTaskActions(false);
@@ -2833,27 +2977,30 @@ function renderTasks(): void {
   // Capture placement before replacing row content; state and controls still update.
   const placement = new Map<number, { parent: HTMLElement; index: number }>();
   const chainPlacement = new Map<number, { parent: HTMLElement; index: number }>();
-  if (pointerInside) for (const parent of [ordinary, pinned]) {
+  if (pointerInside) for (const parent of [kept, ordinary, pinned]) {
     Array.from(parent.children).forEach((row, index) => {
       if (row instanceof HTMLElement && row.dataset.chain) chainPlacement.set(Number(row.dataset.chain), { parent, index });
       if (row instanceof HTMLElement && row.dataset.id) placement.set(Number(row.dataset.id), { parent, index });
     });
   }
-  const ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
-  for (const task of active.notes) {
-    if (!visible(task)) continue;
+  const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
+  for (const task of sortTasks(listing, state.taskSort, state.groupByTag)) {
+    const finished = isFinished(task);
     wanted.add(task.id);
+    // It stays: only its time for Undo keeps another row.
+    if (finished && !undoable.has(task.id) && exiting.delete(task.id)) rowKeys.delete(task.id);
     // The next task of a chain takes the place of the one before it.
     const chain = chainPlacement.size && !placement.has(task.id) ? chainOf(task.id) : undefined, place = chain && chainPlacement.get(chain.id);
     if (place) placement.set(task.id, place);
-    const key = rowKey(task);
+    const key = keyOf(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
-    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
-    if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
-    const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
-    if (parent === ordinary) ordinaryRows.push(row);
-    else if (task.agent_status) managedRows.push(row);
+    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
+    const parent = placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
+    if (parent === kept) keptRows.push(row);
+    else if (parent === ordinary) ordinaryRows.push(row);
+    else if (!finished && task.agent_status) managedRows.push(row);
     else manualRows.push(row);
   }
   const progressRows = manualRows.concat(managedRows);
@@ -2862,10 +3009,10 @@ function renderTasks(): void {
   }
   const chains = (active.chains ?? []).filter(chain => currentStep(chain) >= 0).map(chain => ({
     chain, ids: new Set(chain.steps.flat().map(task => task.id)),
-    current: new Set(chain.steps[currentStep(chain)].map(task => task.id)),
+    current: new Set([...chain.steps[currentStep(chain)], ...chain.steps.flat().filter(task => finishedRows.has(task.id))].map(task => task.id)),
   }));
   // Tasks of a chain stay together, where its first one is.
-  for (const rows of [ordinaryRows, progressRows]) for (const { ids } of chains) {
+  for (const rows of [keptRows, ordinaryRows, progressRows]) for (const { ids } of chains) {
     const own = rows.filter(row => ids.has(Number(row.dataset.id))), at = rows.indexOf(own[0]);
     if (own.length < 2) continue;
     const others = rows.filter(row => !own.includes(row)); rows.splice(0, rows.length, ...others.slice(0, at), ...own, ...others.slice(at));
@@ -2874,7 +3021,7 @@ function renderTasks(): void {
   function reconcile(parent: HTMLElement, rows: HTMLElement[]): void {
     let cursor: ChildNode | null = parent.firstChild;
     for (const row of rows) {
-      while (cursor instanceof HTMLElement && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
+      while (cursor instanceof HTMLElement && cursor !== row && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
       if (row === cursor) cursor = cursor.nextSibling;
       // Unlike insertBefore, moveBefore keeps focus; TypeScript's DOM types lack it.
       else if (row.isConnected) {
@@ -2885,20 +3032,26 @@ function renderTasks(): void {
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
-  if (pointerInside) for (const rows of [ordinaryRows, progressRows]) {
-    rows.sort((a, b) => (placement.get(Number(a.dataset.id))?.index ?? Infinity) - (placement.get(Number(b.dataset.id))?.index ?? Infinity));
+  if (pointerInside) for (const rows of [keptRows, ordinaryRows, progressRows]) {
+    const heldAt = (row: HTMLElement) => placement.get(Number(row.dataset.id))?.index ?? Infinity, sorted = [...rows];
+    rows.sort((a, b) => heldAt(a) - heldAt(b));
+    // A new row goes last; in an order other than oldest first, it joins where it belongs.
+    if ((state.taskSort ?? 'oldest') !== 'oldest' || state.groupByTag) sorted.forEach((row, index) => {
+      if (heldAt(row) !== Infinity) return;
+      rows.splice(rows.indexOf(row), 1); rows.splice(index ? rows.indexOf(sorted[index - 1]) + 1 : 0, 0, row);
+    });
   }
   const lines = new Set<number>();
-  const bottomUp = (state.composerAtTop ? [...progressRows, ...ordinaryRows] : [...ordinaryRows, ...progressRows]).reverse();
+  const bottomUp = [...keptRows, ...state.composerAtTop ? [...progressRows, ...ordinaryRows] : [...ordinaryRows, ...progressRows]].reverse();
   for (const { chain, ids, current } of chains) {
     const last = bottomUp.find(row => current.has(Number(row.dataset.id))) ?? bottomUp.find(row => ids.has(Number(row.dataset.id)));
     if (!last) continue;
-    const list = ordinaryRows.includes(last) ? ordinaryRows : progressRows, line = chainLine(chain);
-    line.classList.toggle('progress', last.classList.contains('progress'));
+    const list = [keptRows, ordinaryRows, progressRows].find(rows => rows.includes(last))!, line = chainLine(chain);
+    line.classList.toggle('progress', last.classList.contains('progress') || finishedRows.has(Number(last.dataset.id)));
     list.splice(list.indexOf(last) + 1, 0, line); lines.add(chain.id);
   }
   for (const [id, { node }] of chainLines) if (!lines.has(id)) { node.remove(); chainLines.delete(id); }
-  reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
+  reconcile(kept, keptRows); reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
   if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
@@ -2907,10 +3060,10 @@ function renderTasks(): void {
     if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
     ordinary.append(empty);
   }
-  checklist.classList.toggle('mixed', ordinaryRows.length > 0);
+  checklist.classList.toggle('mixed', keptRows.length + ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
   if (!bulkBar.hidden) {
-    for (const id of selectedTasks) if (!wanted.has(id)) selectedTasks.delete(id);
+    for (const id of selectedTasks) if (!wanted.has(id) || finishedRows.has(id)) selectedTasks.delete(id);
     syncSelection();
   }
   renderSelected(); fitWindow(); fitTaskRows();
@@ -2938,21 +3091,28 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   if (!kept) { row.dataset.id = String(task.id); rowNodes.set(task.id, row); ordinary.append(row); }
   if (taskActions?.task.id === task.id) closeTaskActions();
   exiting.add(task.id);
-  const done = action !== 'rm', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
-  state.src = iconUrl(done ? 'done' : 'remove'); state.alt = '';
-  const leave = () => { undoable.delete(task.id); leaveRow(task.id, row, 'leaving'); };
+  const done = action !== 'rm', content = doneContent(task, done ? 'done' : 'remove');
+  const leave = () => {
+    undoable.delete(task.id); syncPins();
+    const finished = finishedRows.get(task.id);
+    if (!finished || !found(finished)) { leaveRow(task.id, row, 'leaving'); return; }
+    // Its chain waits for the user to start what comes next. Focus goes to its actions, never to that start.
+    const held = row.contains(document.activeElement);
+    renderTasks();
+    if (held) rowNodes.get(task.id)?.querySelector<HTMLElement>('[data-row-element="actions"]')?.focus({ preventScroll: true });
+  };
   const timer = setTimeout(leave, UNDO_MS);
   const undo = labelled(button('undo', `Undo: restore task ${task.id}`, async () => {
     clearTimeout(timer); undo.disabled = true;
     // A failure has been reported: the row leaves, and the archive still holds the task.
     if (!await restoreArchived(task, revision, action)) leave();
   }), 'Undo');
-  content.append(state, ...(task.tag ? [tagBadge(task.tag)] : []), el('span', compactTitle(task.text), 'task-title'), undo);
+  content.append(undo);
   row.className = `task-row undoable${done ? '' : ' removed'}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
   if (!kept) row.scrollIntoView({ block: 'nearest' });
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
-async function restoreArchived(task: Task, revision: string, action: UndoAction): Promise<boolean> {
+async function restoreArchived(task: Pick<Task, 'id' | 'state'>, revision: string, action: UndoAction): Promise<boolean> {
   // Never undo a later completion that happened between two polls.
   const id = task.id;
   if (action === 'accept') {
@@ -3025,11 +3185,8 @@ function closeTaskActions(restoreFocus = true): void {
 }
 function openTaskActions(task: Task, source: HTMLElement): void {
   const row = rowNodes.get(task.id);
-  if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
-  closeTaskActions(false);
-  const overflow = new Map<HTMLElement, HTMLButtonElement>();
-  const bar = el('div', undefined, 'task-actions'), name = el('div', undefined, 'task-action-name'); name.setAttribute('aria-hidden', 'true');
-  bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
+  if (!row) return;
+  const overflow = new Map<HTMLElement, HTMLButtonElement>(), items: HTMLButtonElement[] = [];
   const settings = checklistActions()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
@@ -3044,8 +3201,18 @@ function openTaskActions(task: Task, source: HTMLElement): void {
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
     if (id === 'launch') showOwnLaunch(b, taskLaunch(task));
     b.dataset.group = taskActionGroup(id);
-    bar.append(b);
+    items.push(b);
   }
+  showTaskActions(task, source, items, overflow);
+}
+/** Opens a row's action bar. `overflow` pairs a button in the row with its copy here, shown while the row hides it. */
+function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, items: HTMLButtonElement[], overflow = new Map<HTMLElement, HTMLButtonElement>()): void {
+  const row = rowNodes.get(task.id);
+  if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
+  closeTaskActions(false);
+  const bar = el('div', undefined, 'task-actions'), name = el('div', undefined, 'task-action-name'); name.setAttribute('aria-hidden', 'true');
+  bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
+  bar.append(...items);
   // The name shows at once in the line below, in place of the delayed tooltip.
   for (const b of bar.querySelectorAll('button')) b.title = '';
   const closer = button('close', 'Close task actions', () => closeTaskActions()); bar.append(closer);
@@ -3117,7 +3284,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
-  schedule: { icon: 'schedule', label: 'Later or reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
+  schedule: { icon: 'schedule', label: 'Later or reminder…' }, pin: { icon: { src: customIconUrl('pin') }, label: 'Pin to top' }, tag: { icon: 'tag', label: 'Change tag…' },
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
@@ -3130,7 +3297,9 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
+const pinnedIcon: IconSource = { src: 'icons/pin-filled.svg' };
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
+  if (id === 'pin' && isPinned(task)) return { id, icon: { src: 'icons/lucide-pin-off.svg' }, label: 'Unpin from top' };
   if (id === 'done' && task.agent_status) return { id: 'force_done', icon: 'force_done', label: 'Force complete' };
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
@@ -3147,6 +3316,7 @@ function activeMeaning(id: TaskActionId): string | undefined {
   if (id === 'launch') return 'the task has its own launch options';
   if (id === 'preview') return 'the task has an unread agent update';
   if (id === 'schedule') return 'the task has a reminder';
+  if (id === 'pin') return 'the task is pinned to the top';
   if (id === 'link') return 'the task is linked to others';
   return customAction(id)?.mode === 'background' ? 'its command is running' : undefined;
 }
@@ -3154,6 +3324,7 @@ function actionActive(task: Task, id: TaskActionId): boolean {
   if (id === 'launch') return !!Object.keys(taskLaunch(task)).length;
   if (id === 'preview') return unread(task);
   if (id === 'schedule') return !!(task.reminder_due_at ?? task.remind_at);
+  if (id === 'pin') return isPinned(task);
   if (id === 'link') return !!chainOf(task.id);
   return runningActions.has(`${id}:${task.id}`);
 }
@@ -3969,6 +4140,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
+    case 'pin': if (!actionBlocked(task, action)) togglePin(task); break;
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
@@ -4195,7 +4367,9 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   }
   // Ctrl+Enter, from anywhere in the editor: save, then close once everything is saved.
   const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !unsaved()) modal.close(); })); };
-  const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, slashOnLastLine, file => storeImage(file));
+  const currentTag = () => queuedTag === undefined ? tag : queuedTag;
+  const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, slashOnLastLine,
+    file => storeImage(file), () => commandUses(currentTag()));
   liveEditors.add(editor);
   // Saved definitions are offered even without a value; clearing a value removes the field.
   const savedFields = new Map(Object.entries(task.agent_notes)), draftFields = new Map(Object.entries(draft.fields ?? {}));
@@ -4339,7 +4513,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // Disabled once saved: the text keeps the keyboard focus.
   const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement)) editor.view.focus(); }));
   actions.append(retryButton, saveButton, undoButton, button('copy', 'Copy edit draft', () => api.copy(editor.value)),
-    button('export', 'Export edit draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, queuedTag === undefined ? tag : queuedTag)));
+    button('export', 'Export edit draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
   modal.panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     if (event.key === 'Enter') { event.preventDefault(); finish(); }
@@ -4363,7 +4537,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     const locked = readonly || closing || conflict || held();
     editor.readOnly = locked; editor.acceptImages = held() && !readonly && !closing && !conflict;
     fieldsLocked = locked; lockFields();
-    const displayedTag = queuedTag === undefined ? tag : queuedTag;
+    const displayedTag = currentTag();
     showTag(tagControl, tagName, displayedTag);
     tagControl.title = `Change tag: ${displayedTag ?? 'No tag'}${queuedTag === undefined ? '' : ' (not saved)'}`; tagControl.setAttribute('aria-label', tagControl.title);
     // Stays enabled during an autosave: a tag picked meanwhile is queued behind it.
@@ -4541,6 +4715,28 @@ function recoverDrafts(): void {
     if (!Object.keys(state.edits).length) list.append(el('p', 'No private edit drafts.'));
   };
   draw();
+}
+/** Pins a task to the top, or unpins it, with every task of its chain. */
+function togglePin(task: Pick<Task, 'id'>): void {
+  const restoreFocus = holdRowFocus(task.id), pin = !(chainPinned(task.id) || active!.notes.some(note => note.id === task.id && isPinned(note))), ids = new Set(chainOf(task.id)?.steps.flat().map(step => step.id) ?? [task.id]);
+  const pins = { ...state.pins };
+  // Unpinning also forgets a completed step, which would pin its chain again.
+  for (const id of ids) delete pins[id];
+  if (pin) for (const { id, created_at } of active!.notes) if (ids.has(id)) pins[id] = created_at;
+  state.pins = pins; saveSoon();
+  settleTasks(); restoreFocus();
+}
+/** A task linked to a pinned one is pinned too. Tasks that left the active list are forgotten, unless they can still be undone. */
+function syncPins(): void {
+  if (!state.pins) return;
+  const old = state.pins, own = new Set(active!.notes.filter(isPinned).map(task => task.id));
+  const pinnedChains = (active!.chains ?? []).filter(chain => chain.steps.some(step => step.some(task => own.has(task.id))));
+  const linked = new Set(pinnedChains.flatMap(chain => chain.steps.flat().map(task => task.id)));
+  const pins = Object.fromEntries(active!.notes.filter(task => own.has(task.id) || linked.has(task.id)).map(task => [task.id, task.created_at]));
+  for (const id of [...undoable.keys(), ...busyTasks]) if (old[id]) pins[id] ??= old[id];
+  if (JSON.stringify(pins) === JSON.stringify(old)) return;
+  if (Object.keys(pins).length) state.pins = pins; else delete state.pins;
+  saveSoon();
 }
 async function setLater(tasks: Task[], hide: boolean): Promise<boolean> {
   if (readonly || closing || !active || !tasks.length || tasks.some(t => busyTasks.has(t.id))) return false;
@@ -5984,6 +6180,39 @@ function hiddenCharacters(text: string): HTMLElement | undefined {
   const node = el('span', `+${characters < 1000 ? characters : `${Math.round(characters / 100) / 10}k`}`, 'character-count');
   node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`; return node;
 }
+const commandAge = (run: CommandRun) => (run.kind === 'run' ? '' : '~') + shortAge(new Date(), new Date(run.started));
+
+/** Share one newest-first lookup across the list and its filtered rows, without delaying completion. */
+function commandUses(tag: string | null) {
+  const last = call('command_history', {}, false, true).then(history => {
+    if (!history) return;
+    const runs = new Map<string, CommandRun>();
+    for (const run of history.runs) if (run.tag === tag && !runs.has(run.command)) runs.set(run.command, run);
+    return runs;
+  });
+  return (name: string) => {
+    const used = el('span', undefined, 'template-used never');
+    void last.then(runs => {
+      if (!used.isConnected) return;
+      used.parentElement!.title = '/' + name;
+      if (!runs) return;
+      const run = runs.get(name), where = tag ?? 'No tag';
+      if (!run) {
+        used.title = 'No run recorded for ' + where;
+        const dash = el('span', '—'); dash.setAttribute('aria-hidden', 'true');
+        used.append(dash, el('span', 'No run recorded', 'sr-only'));
+        return;
+      }
+      const kind = run.kind === 'run' ? 'Last started' : run.kind === 'queued' ? 'Queued' : 'Estimated run';
+      used.title = `${kind} for ${where}: ${new Date(run.started).toLocaleString()}`;
+      if (run.kind === 'queued') used.title += '\nSent while Pi was working. It may have been withdrawn.';
+      used.classList.remove('never');
+      used.append(el('span', run.kind === 'run' ? 'Last run ' : 'May have run ', 'sr-only'), commandAge(run));
+    });
+    return used;
+  };
+}
+
 /** The command shown last, until the window closes. */
 let historyCommand: string | undefined;
 /** When each slash command ran, on which tag, how long it took and what it cost. */
@@ -5994,7 +6223,6 @@ function commandHistory(): void {
   header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
   const bar = el('div', undefined, 'aux-tools'), list = el('div', undefined, 'aux-list scroll');
   let history: CommandHistory | null = null, prompts: string[] = [], tag: string | null | undefined, loading = false, stale = true, failed = false, signature = '';
-  const age = (run: CommandRun) => (run.kind === 'run' ? '' : '~') + shortAge(new Date(), new Date(run.started));
   const runsOf = (command?: string) => history?.runs.filter(run => run.command === command) ?? [];
   const current = () => historyCommand ?? history?.runs[0]?.command ?? prompts[0];
   const choose = <T,>(title: string, search: string, choices: { value: T; label: string; last?: CommandRun }[], pick: (value: T) => void) => {
@@ -6006,7 +6234,7 @@ function commandHistory(): void {
       const query = field.value.trim().toLocaleLowerCase();
       rows.replaceChildren(...choices.filter(choice => choice.label.toLocaleLowerCase().includes(query)).map(({ value, label, last }) => {
         const b = button(null, label, () => { menu.close(); pick(value); draw(); }); b.className = 'tag-choice';
-        const used = el('span', last ? age(last) : 'None recorded', 'template-used'); used.classList.toggle('never', !last);
+        const used = el('span', last ? commandAge(last) : 'None recorded', 'template-used'); used.classList.toggle('never', !last);
         b.title = label + '\n' + (last ? 'Last started ' + new Date(last.started).toLocaleString() : 'Older or unlisted runs are possible');
         b.append(el('span', label), used); return b;
       }));
@@ -6038,7 +6266,7 @@ function commandHistory(): void {
     const working = run.finished === null, started = new Date(run.started).toLocaleString();
     const time = run.kind === 'queued' ? 'Queued' : run.kind === 'estimated' ? 'Estimated' : run.finished === undefined ? '—' : (working ? 'Working · ' : '') + took(Math.max(0, (run.finished ?? Date.now()) - run.started));
     const queued = 'Sent while Pi was working. Its time and cost are not known, and it may have been withdrawn.';
-    return { working, age: age(run), time, cost: costAmount(run.usd),
+    return { working, age: commandAge(run), time, cost: costAmount(run.usd),
       ageTitle: started + (run.kind === 'queued' ? '\n' + queued : run.kind === 'estimated' ? `\nEstimated: the task ended with /${run.command} when it was started.` : ''),
       timeTitle: run.kind === 'queued' ? queued : run.kind === 'estimated' || run.finished === undefined ? 'Its time was not recorded.' : 'From the command until Pi finished, including anything you sent meanwhile.',
       costTitle: run.usd !== null ? 'Estimated agent cost, without Pi Child tasks' : working ? 'Known when Pi finishes' : 'Its cost was not recorded.' };
@@ -6316,8 +6544,12 @@ async function poll(): Promise<void> {
         if (!kept.has(Number(key)) && !busyTasks.has(Number(key))) { delete state.later[key]; saveSoon(); }
       }
     }
+    syncPins();
     for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
-    if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
+    if (creationTag && !next.tags.some(t => t.name === creationTag)) {
+      // An external rename or deletion can change the tag without blurring the composer.
+      creationTag = null; saveSoon(); composerEditor.refreshCompletions();
+    }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
@@ -6332,7 +6564,7 @@ async function poll(): Promise<void> {
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
 // Focus stays in the row after an action, so a held Enter would go on to complete or open the task.
 document.addEventListener('keydown', e => {
-  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row')) { e.preventDefault(); e.stopPropagation(); }
+  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row, .chain-line')) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
@@ -6423,17 +6655,6 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
-api.onChainLaunched((started, problem) => void track(refresh()).finally(() => {
-  const titles = started.map(id => { const task = active?.notes.find(note => note.id === id); return task ? compactTitle(task.text) : `task #${id}`; });
-  const message = [titles.length ? `Started in Kitty: ${titles.join(', ')}` : '', problem].filter(Boolean).join('\n');
-  const current = notice.querySelector('span');
-  if (notice.hidden || !current) report(message, problem ? 'warning' : 'information');
-  else {
-    // Keep earlier failures and any live recovery or Undo controls.
-    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
-    launches.prepend(message + '\n'); current.prepend(launches); if (problem) setNoticeKind('warning'); fitWindow();
-  }
-}));
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;
@@ -6477,6 +6698,7 @@ async function init(): Promise<void> {
   // Without a saved warning, the notice already says why the drafts could not be loaded.
   if (state.warning) recoveryWarning(state.warning); else showLock();
   fitWindow(); renderToolbar();
+  void api.windowSettings().then(placePins, () => undefined);
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
   // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.
