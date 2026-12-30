@@ -390,7 +390,7 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking'] as const;
 export type LaunchItemId = typeof LAUNCH_ITEMS[number];
 // The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
-export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
+export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'recentTags', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -445,6 +445,8 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
     if (hidden.has('addStart')) hidden.add('launch');
     for (const list of [starts, adds]) if (list.includes('addStart')) list.push('launch');
   }
+  // Recent tags use the free space, also in layouts saved without them.
+  if (!withUsage.includes('recentTags')) withUsage.splice(withUsage.indexOf('space'), 0, 'recentTags');
   // Before the corner had items of its own it showed every launch value; the ones also shown in the toolbar stay there.
   const placed = value.corner ?? LAUNCH_ITEMS.filter(id => !value.order.includes(id) || value.hidden.includes(id));
   if (!value.corner) for (const id of placed) hidden.delete(id);
@@ -567,7 +569,7 @@ export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' 
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
-export type MenuAction = 'select' | 'find' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'usage' | 'later' | 'scheduled' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'filter' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'usage' | 'later' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;

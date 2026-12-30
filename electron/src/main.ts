@@ -240,8 +240,8 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
       icon: nativeImage.createFromPath(join(__dirname, 'icons', 'menu', `${icon}-symbolic.png`)), click: () => { selected = id; } });
     const separator: Electron.MenuItemConstructorOptions = { type: 'separator' };
     const menu = Menu.buildFromTemplate([
-      item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, separator,
-      item('later', 'Later', 'preferences-system-notifications'), item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'),
+      item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, item('filter', 'Filter by tag…', 'view-filter'), separator,
+      item('later', 'Later and reminders', 'preferences-system-notifications'),
       item('archive', 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Usage', 'claude-usage'), separator,
       collapsed ? item('collapse', 'Expand checklist', 'view-expand') : item('collapse', 'Collapse checklist', 'view-collapse'),
       phoneOn ? item('phoneOff', 'Stop phone connection', 'smartphone') : item('phoneOn', 'Allow phone connection', 'smartphone'), separator,
@@ -452,6 +452,9 @@ async function boot() {
   const height = collapsed ? collapsedHeight : fullSize.height;
   const y = Math.max(area.y, Math.min(position?.y ?? area.y + area.height - height - 25, area.y + area.height - height));
   const bottom = y + height, keepTop = fixedTop;
+  // Without a menu of its own, Electron's default one stays active: Ctrl+W quits Pinote and Ctrl+R reloads it, dropping unsaved typing.
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' },
+    { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] }]));
   window = new BrowserWindow({ width: fullSize.width, height, x, y,
     minWidth: 280, minHeight: collapsed ? COLLAPSED.least : 120, type: 'utility', frame: false, show: false, title: 'Pinote Electron', backgroundColor: '#232832', alwaysOnTop: true,
     webPreferences: { preload: join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false, devTools: !app.isPackaged },

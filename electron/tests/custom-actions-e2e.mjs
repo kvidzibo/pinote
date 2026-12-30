@@ -534,7 +534,7 @@ try {
   assert.doesNotMatch(await nextSummary.getAttribute('aria-label'),/other\/mini/);
   // Even in add-only mode the task keeps the override. No Kitty launch.
   await max.click(); await addStart.click();
-  assert.match(await nextSummary.textContent(),/Add only · Next: Max/);
+  assert.match(await nextSummary.textContent(),/^Next only: Max/);
   const plain = await enter('Added in blue'); await addStart.click();
   assert.equal(await launches(),1);
   assert.equal(await max.getAttribute('aria-pressed'),'false');

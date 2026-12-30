@@ -95,7 +95,7 @@ keep it when running single files inside a Pi session. Each Kitty scenario has i
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the agent queue and `--part=3` layout,
 workflow and editor checks. Each CI suite runs once. At 800×600 CI runs part 1,
-the image suite and the Manager suite in parallel on separate displays. The
+the image and new-task suites, and the Manager suite, in parallel on separate displays. The
 smaller screen exercises window bounds and viewer fit.
 At 1280×900 CI runs four sequences: part 2; custom actions, watchers then
 autosave; part 3 (including narrow-window checks); and fields then phone.

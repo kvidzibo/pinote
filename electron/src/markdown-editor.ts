@@ -298,6 +298,11 @@ export class MarkdownEditor {
   // Pastes still being stored, and the ranges they will replace (mapped through later edits).
   private pasting = new Set<Promise<void>>();
   private targets = new Set<Range>();
+  // Images that could not be stored, by type and size, with the number of that failure.
+  private lost = new Map<string, number>();
+  private losses = 0;
+  /** The number of the last failure to store an image; 0 once each one was pasted again or the text was cleared. */
+  get lostImage(): number { return Math.max(0, ...this.lost.values()); }
   /** Read-only for typing only: images pasted before still arrive (a Save waiting for them). */
   acceptImages = false;
   constructor(parent: HTMLElement, text: string, label: string, composer: boolean, changed: () => void, submit: () => void,
@@ -316,8 +321,9 @@ export class MarkdownEditor {
       // Every file of the paste is accepted now; insertion keeps their order.
       const stored = files.map(file => storeImage(file));
       const work: Promise<void> = (async () => {
-        for (const pending of stored) {
-          const ref = await pending;
+        for (const [index, pending] of stored.entries()) {
+          const ref = await pending, file = `${files[index].type}:${files[index].size}`;
+          if (ref) this.lost.delete(file); else this.lost.set(file, ++this.losses);
           if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
         }
       })().finally(() => { this.targets.delete(target); this.pasting.delete(work); });
@@ -365,6 +371,7 @@ export class MarkdownEditor {
       ]),
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
+        if (!update.state.doc.length) this.lost.clear();
         // Text typed over a pending paste's selection stays; the image then goes after it.
         for (const target of this.targets) {
           let replaced = false;

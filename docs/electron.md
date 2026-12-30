@@ -125,8 +125,8 @@ focus it with the keyboard, to see a checkmark; click it to complete the task.
 Click the text, or press **Enter** on it, to open the task's [page](#task-page),
 whoever wrote it. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
-The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
-scheduled reminders, [Archive](#archive) (grouped by day, with a search, a time range and
+The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**,
+**Filter by tag…**, **Later and reminders**, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
 [Command history](#command-history), [Usage](#usage),
@@ -149,7 +149,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 - **Escape** closes what is open: a page, menu, search or selection. With
   nothing open it hides a notice, then clears the new-task tag; of several
   tags it first keeps one. It never quits;
-  use **Menu → Quit Pinote** or close the window.
+  use **Menu → Quit Pinote** or close the window. **Ctrl+W**, **Ctrl+Q** and
+  **Ctrl+R** do nothing (on macOS the usual app shortcuts apply).
 - **Keyboard focus** stays in the row after an action changes the task: on
   **Complete** after Start, and on **Undo** after Complete.
 - **Undo:** a task completed or archived from its row stays about five seconds
@@ -289,14 +290,19 @@ last tabs. Settings reopens on the tab used last.
   Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
   **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers, presets and the filter. By default, new-task
-  controls are on the left and **Queue manager**, **Usage**, **Filter**, **Menu** and
+  controls and **Recent tags** are on the left and **Queue manager**, **Usage**, **Filter**, **Menu** and
   **Settings** on the right. **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
   between the two groups to move the window. Customized toolbars stay as they were: a launch
-  picker shown there stays in the toolbar and leaves the corner. The reset button
+  picker shown there stays in the toolbar and leaves the corner. **Recent tags** is added
+  before their **Flexible space**. The reset button
   beside the heading restores the default, after a confirmation. Presets
   keep their settings and move to the end of the corner. The layout is saved on this device.
+- **Recent tags** offers up to five tags in the toolbar's free space, in the order of the
+  tag list and without the ones already picked. Click one to pick only that tag and go on
+  typing. The free space decides how many show, and the gaps between them still move the
+  window. Their places don't change while the pointer is over them, and Find hides them.
 - **Row items** opens switches above the toolbar for the task ID, body
   character count, agent origin, slash command, the Actions button and every action icon. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
@@ -323,6 +329,9 @@ last tabs. Settings reopens on the tab used last.
   [set on the task](#launch-options-for-one-task). Adding a task normally leaves
   those fields linked to Default. Hover over the summary or focus it to see what
   the next task will get, including full model names and a preview of a custom prompt.
+  The summary starts with what **Enter** does: **↵** and the cat adds and starts the task,
+  **↵** and a plus only adds it, **↵** and the robot assigns it to an agent. An active preset
+  follows as **Next only** or **Pinned**; narrow windows shorten those words before its name.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
   (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead
@@ -361,8 +370,9 @@ last tabs. Settings reopens on the tab used last.
 - **Enter adds and starts in Kitty** (cat icon) switches what **Enter** does in the
   new-task editor. It is blue while Enter only adds. When the editor is
   green, Enter adds the draft with its tag,
-  then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
-  or you cancel the folder chooser, the task stays in the list. Click the button, or
+  then runs [Start in Kitty](#start-in-kitty) on it. The task shows with the tasks in
+  progress at once. If you cancel the folder chooser or it does not start, it moves to the
+  tasks not started. Click the button, or
   double-click blank space in the editor, to switch; the draft is not submitted.
   Double-clicking text still selects the word. The button is unavailable
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
@@ -472,6 +482,8 @@ once and shown on its own line; the text keeps a short
   to 2560 px). Stored images are limited to 4 MiB.
 - **Editing:** the picture behaves as one character: **Backspace** or **Delete**
   removes it and **Undo** restores it while the editor stays open.
+- **Failures:** a new task whose image could not be stored stays in the editor when you
+  press **Enter**. Paste the image again, or press **Enter** once more to add the task without it.
 - **Deletion:** an image is deleted from the database when no task, draft or
   template uses it. Archived tasks keep their images; task history does not, so older text may
   show **Image unavailable**.
@@ -700,7 +712,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
   after a state change. With **Group by tag** or a non-default sort order, a new
-  task joins where it belongs. Completed, archived and filtered-out tasks still
+  task joins where it belongs. A task added with Start in Kitty joins the tasks in progress,
+  and leaves them if that start fails. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row. Pinning a task, or
   changing the filter, search or task order, restores the usual order.
 - **Settings → Actions** configures the row and the action menu of
@@ -783,7 +796,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the chosen state, **Restore default actions for all states…** every one. Both ask first.
   Editing settings never runs an action. These preferences affect Electron only.
 - **Later or reminder… → Move to Later** hides the task from the Electron checklist,
-  including Find, tag counts and the in-progress section. **Menu → Later** opens as a
+  including Find, tag counts and the in-progress section. **Menu → Later and reminders** opens as a
   page over the task list; **Back to tasks** or Escape returns to it. Its **No date** tab
   lists these tasks regardless of the tag filter. Use the return arrow to bring one
   back, or the bell to set a reminder. The brief **Undo** after a move also brings it back.
@@ -791,7 +804,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   its progress, tag and fields and stays visible to the CLI and Pi. Scheduling,
   completing or archiving it elsewhere also takes it out of **No date**, even
   if it is restored before Electron next opens.
-- **Later → Scheduled** (also **Menu → Scheduled reminders**) shows dated reminders.
+- **Menu → Later and reminders → Scheduled** shows dated reminders.
   Changing a reminder to **No date** cancels its timer. To schedule a task, choose
   **Later or reminder…** and use the local date-time picker with quick times (**+1 h**,
   **Today 18:00** until then, **Tomorrow 09:00** and the next **Mon 09:00**). It opens
