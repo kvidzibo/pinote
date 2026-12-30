@@ -153,7 +153,7 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
   `closed`, in that order. Unset without a PR.
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
-prefills an empty editor with its **Start prompt**, or sends the separate
+prefills an empty editor with its **Draft prompt**, or sends the separate
 [autostart **Prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
 prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, or

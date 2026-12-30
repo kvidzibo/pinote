@@ -141,7 +141,7 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .action-setting { display: grid; grid-template-columns: 28px minmax(0, 1fr) 50px 50px; gap: 4px; align-items: center; min-height: 36px; border-top: 2px solid transparent; border-bottom: 2px solid transparent; }
 .action-setting.headings { min-height: 24px; color: #b6bfce; font-size: 11px; }
 .action-setting.headings span:nth-last-child(-n+2) { text-align: center; }
-.action-setting input[type="checkbox"] { width: 16px; height: 16px; margin: auto; accent-color: #89b4fa; }
+.action-setting .check { margin: auto; }
 .action-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .action-name img { width: 16px; height: 16px; flex-shrink: 0; }
 .action-name span { overflow-wrap: anywhere; }
@@ -268,7 +268,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .row-styles .action-name { overflow-wrap: anywhere; }
 .row-styles .field-icon { margin: 0; }
 .row-styles select { flex-shrink: 0; }
-.panel .row-styles input { flex: none; width: 16px; height: 16px; }
 .required-element { color: #b6bfce; font-size: 10px; text-align: center; }
 .settings-heading { display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0; font-size: 14px; font-weight: 600; }
 .settings-heading button { margin-left: auto; }
@@ -280,15 +279,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 :is(.action-settings, #settings-pane-editor) .action-setting { min-height: 34px; padding-inline: 4px; box-shadow: inset 0 -1px #343e4d; }
 :is(.action-settings, #settings-pane-editor) .headings { min-height: 26px; font-size: 12px; box-shadow: inset 0 -1px #465163; }
 .action-drag img { opacity: .55; }
-@media (forced-colors: none) {
-  .action-setting input[type="checkbox"] { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
-  .action-setting input[type="checkbox"]:checked { background: #97bcfa; border-color: #97bcfa; }
-  .action-setting input[type="checkbox"]:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
-  .action-setting input[type="checkbox"]:indeterminate, .row-styles input:indeterminate { background: #97bcfa; border-color: #97bcfa; }
-  .action-setting input[type="checkbox"]:indeterminate::after { content: ''; width: 8px; height: 2px; background: #222b38; border: 0; transform: none; }
-  .action-setting input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
-  .action-setting input[type="checkbox"]:focus-visible { outline-offset: 2px; }
-}
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
 /* The button's padding and border replace the badge's margin, so the row keeps its layout. */
 button.badge { box-sizing: content-box; justify-content: flex-start; min-height: 20px; padding: 0 2px; }
@@ -474,7 +464,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .session-picker button { width: 100%; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; padding: 7px; }
 .session-picker img { flex: none; }
 .panel .setting-toggle { flex-direction: row; align-items: center; }
-.setting-toggle input { width: 16px; height: 16px; margin: 0; accent-color: #89b4fa; }
+.setting-toggle input:where(:not(.check, .switch)) { width: 16px; height: 16px; margin: 0; accent-color: #89b4fa; }
 .controls { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
 .window-fields { display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .panel .window-fields label { flex-direction: row; align-items: center; gap: 5px; }
@@ -954,27 +944,32 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 }
 .settings-list { margin: 0; padding-left: 18px; color: #b6bfce; font-size: 11px; line-height: 1.7; }
 /* A row: the label on the left, its control and hints on the right. Narrow windows stack them. */
-.setting-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; align-items: start; }
+.setting-row { --label-top: 6px; display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; align-items: start; }
 .tag-layout .setting-row { grid-template-columns: 125px minmax(0, 1fr); }
-.panel .setting-row > label { display: block; padding-top: 6px; overflow-wrap: anywhere; }
+.panel .setting-row > label { display: block; padding-top: var(--label-top); overflow-wrap: anywhere; }
 .setting-row > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; min-height: 30px; }
 .setting-row > div > p { flex: 1 1 100%; margin: 0; }
 .setting-row .controls { flex-shrink: 1; }
 .setting-row > div > :is(input, textarea, .path-field, .watcher-chips, .watcher-param, .field-bar), .setting-row > div > .switch + :is(p, span) { flex: 1 1 12em; min-width: 0; }
 .setting-row > div > :is(input[type="number"], input.short, input.switch) { flex: 0 0 auto; }
+/* Level with the label's first line, however long the hint beside it. */
+.setting-row > div > .switch { align-self: start; margin-top: calc(var(--label-top) + 1px); }
+.setting-row > div > .switch + :is(p, span) { align-self: start; margin-top: var(--label-top); }
+.setting-row > div > .switch ~ * { grid-column: 1 / -1; }
 .setting-row input[type="number"], .setting-row input.short { width: 7em; }
 .setting-row textarea { resize: vertical; }
 .setting-row select { width: auto; max-width: 100%; }
 @media (max-width: 959px) {
-  .tag-layout .setting-row { grid-template-columns: minmax(0, 1fr); }
-  .tag-layout .setting-row > label { padding-top: 0; }
+  .tag-layout .setting-row { --label-top: 0px; grid-template-columns: minmax(0, 1fr); }
+  .tag-layout .setting-row:has(> div > .switch) { grid-template-columns: minmax(0, 1fr) auto; }
+  .tag-layout .setting-row > div:has(> .switch) { display: contents; }
 }
 @media (max-width: 759px) {
-  .setting-row { grid-template-columns: minmax(0, 1fr); }
-  .panel .setting-row > label { padding-top: 0; }
+  .setting-row { --label-top: 0px; grid-template-columns: minmax(0, 1fr); }
+  .setting-row:has(> div > .switch) { grid-template-columns: minmax(0, 1fr) auto; }
+  .setting-row > div:has(> .switch) { display: contents; }
   .setting-row > label:empty { display: none; }
   .settings-pane .setting-row .segmented label { padding-inline: 6px; font-size: 12px; }
-  #settings-pane-editor .setting-row:has(.switch) { grid-template-columns: minmax(0, 1fr) 32px; }
   #settings-pane-editor .setting-row > div { display: contents; }
   #settings-pane-editor .setting-row p { grid-column: 1 / -1; margin-bottom: 8px; }
 }
@@ -1023,6 +1018,16 @@ input.switch:checked { background: #89b4fa; }
 input.switch:checked::before { background: #232832; transform: translateX(12px); }
 input.switch:disabled { opacity: .5; cursor: default; }
 input.switch:focus-visible { outline-offset: 2px; }
+/* One of several choices. */
+input.check { flex: none; width: 16px; height: 16px; margin: 0; }
+@media (forced-colors: none) {
+  input.check { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
+  input.check:is(:checked, :indeterminate) { background: #97bcfa; border-color: #97bcfa; }
+  input.check:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+  input.check:indeterminate::after { content: ''; width: 8px; height: 2px; background: #222b38; border: 0; transform: none; }
+  input.check:disabled { opacity: .5; cursor: default; }
+  input.check:focus-visible { outline-offset: 2px; }
+}
 /* One of two or three short choices. */
 .segmented { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
 .panel .segmented label { position: relative; flex-direction: row; align-items: center; min-height: 28px; padding: 4px 10px; border-radius: 3px; }
