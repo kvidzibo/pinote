@@ -14,7 +14,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, strays } from './action-order';
-import { sortTasks, type TaskSort } from './task-order';
+import { sortByKey, sortTasks, type ArchiveSort, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
@@ -2587,9 +2587,10 @@ function taskTotal(panel: HTMLElement) {
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':'); };
+const agentTime = (run: TaskRun) => run.running.reduce((sum, started) => sum + Date.now() - started, run.worked);
 /** Agent time on an ordinary task, without the time it waited for the user. */
 function workTime(run: TaskRun): { text: string; description: string } {
-  const time = duration(run.running.reduce((sum, started) => sum + Date.now() - started, run.worked));
+  const time = duration(agentTime(run));
   if (run.running.length || run.finished === null) return { text: time, description: 'Agent working: ' + time };
   const at = new Date(run.finished), today = at.toDateString() === new Date().toDateString();
   return { text: time + ' · finished ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString()),
@@ -6251,6 +6252,7 @@ function configureWatchers(modal: Pane): void {
 }
 /** Every field can be shown in the Archive: "Show in task list" is about the checklist. */
 const archiveFields = () => new Map(fieldDefinitions.map(field => [layoutFieldId(field.name), field]));
+const archiveSort = () => state.archiveSort ?? 'archived';
 const archiveLayout = (layout = state.archiveLayout) => normalizeArchiveLayout(layout, [...archiveFields().keys()]);
 /** Each report is read once: a search goes through all of them with every key. */
 const readReports = new Map<string, ReturnType<typeof reportLines>>();
@@ -6307,12 +6309,26 @@ function archiveMatch(task: Task, query: string): { from: string; text: string; 
   if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query), report: true };
   for (const [name, value] of Object.entries(task.agent_notes)) for (const part of fieldSearchTexts(name, value)) { const text = line(part); if (text) return { from: name, text }; }
 }
-const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? run.running.reduce((sum, started) => sum + Date.now() - started, run.worked) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
+const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? agentTime(run) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
 const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
 const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
+/** The row item showing what the Archive is sorted by, so the order can be read from the rows. */
+const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
+/** Archived tasks, given latest archived first, in the chosen order. */
+function sortArchive(tasks: Task[], sort: ArchiveSort, { taskRuns, workerTimes, workerCosts }: Snapshot): Task[] {
+  if (sort === 'archived') return tasks;
+  return sortByKey(tasks, ({ id, text, tag, created_at }) => {
+    if (sort === 'created') return Date.parse(created_at);
+    if (sort === 'title') return compactTitle(text);
+    if (sort === 'tag') return tag;
+    const run = taskRuns?.[id], worker = sort === 'time' ? workerTimes?.[id] : workerCosts?.[id];
+    const own = sort === 'time' ? run && agentTime(run) : run?.usd;
+    return own == null && worker == null ? null : (own ?? 0) + (worker ?? 0);
+  });
+}
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
-type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
   const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
@@ -6330,7 +6346,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = task.text; return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
-    if (id === 'archived-at') { const time = el('span', at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) ?? '', 'archive-time'); time.title = status; return time; }
+    if (id === 'archived-at') { const time = el('span', (data.dated ? at?.toLocaleDateString() : at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) ?? '', 'archive-time'); time.title = status; return time; }
     if (id === 'details') return button(data.expanded ? 'hide_details' : 'show_details', data.expanded ? 'Hide details' : 'Show details', () => data.toggle?.());
     if (id === 'duplicate') return button('duplicate', 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled);
     if (id === 'summary') {
@@ -6554,14 +6570,19 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
   if (view === 'archive') {
     const bar = el('div', undefined, 'aux-tools'), range = segmented('Archived within', 'archive-range', [['0', 'All'], ['1', '1d'], ['7', '7d']]);
+    const sorting = el('select'); sorting.title = 'Sort archive by'; sorting.setAttribute('aria-label', sorting.title);
+    sorting.append(new Option('Archived', 'archived'), new Option('Created', 'created'), new Option('Title', 'title'), new Option('Tag', 'tag'), new Option('Agent time', 'time'), new Option('Agent cost', 'cost'));
+    sorting.value = archiveSort();
     search.type = 'search'; search.placeholder = 'Find in archive…'; search.setAttribute('aria-label', 'Find in archive');
-    // Another search or range starts at the top of its own list.
+    // Another search, range or order starts at the top of its own list.
     const find = () => { clearTimeout(typing); typed = search.value.trim(); days = Number(range.chosen()); limit = page; list.scrollTop = 0; draw(); };
     search.addEventListener('input', () => { clearTimeout(typing); typing = window.setTimeout(find, 150); });
     range.inputs[0].checked = true; range.box.addEventListener('change', find);
+    // The default is not written. A choice that cannot be saved still applies until Pinote closes.
+    sorting.addEventListener('change', () => { state.archiveSort = sorting.value === 'archived' ? undefined : sorting.value as ArchiveSort; find(); void persist().catch(() => undefined); });
     older.setAttribute('role', 'status'); older.hidden = true;
     older.append(el('span'), textButton('Search all', () => { range.inputs[0].checked = true; find(); search.focus(); }));
-    bar.append(search, range.box); modal.panel.append(bar, older); search.focus();
+    bar.append(search, sorting, range.box); modal.panel.append(bar, older); search.focus();
     header.append(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
     fitWindow();
     const close = modal.close; modal.close = () => { clearTimeout(typing); readReports.clear(); close(); };
@@ -6580,12 +6601,13 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
       if (view === 'archive') { const status = el('p', failed ? 'The archive could not be read. Trying again…' : 'Loading archive…', 'empty'); status.setAttribute('role', 'status'); list.append(status); }
       return;
     }
-    const query = folded(typed.replace(/\s+/g, ' ')), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout();
+    const query = folded(typed.replace(/\s+/g, ' ')), layout = view === 'archive' ? archiveLayout() : defaultArchiveLayout(), sort = archiveSort();
+    layout.hidden = layout.hidden.filter(id => id !== ARCHIVE_SORT_ITEMS[sort]);
     if (searchedFields !== fieldRevision) { searchedFields = fieldRevision; searchTexts = new WeakMap(); }
     const searchText = (task: Task) => { let text = searchTexts.get(task); if (text === undefined) searchTexts.set(task, text = archiveSearchText(task)); return text; };
     const found = !query ? source : source.filter(t => searchText(t).includes(query) || !layout.hidden.includes('task-id') && ('#' + t.id).includes(query));
     const inRange = !days ? found : found.filter(t => t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000);
-    const notes = inRange.slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
+    const notes = (view === 'archive' ? sortArchive(inRange, sort, snapshot!) : inRange).slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
     older.hidden = !hidden;
     if (hidden) { const text = hidden === 1 ? '1 older task matches.' : `${hidden} older tasks match.`; if (older.firstElementChild!.textContent !== text) older.firstElementChild!.textContent = text; }
     const markdown = active?.config.markdownPreview !== false;
@@ -6595,7 +6617,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -6613,11 +6635,11 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     const top = list.scrollTop; list.replaceChildren(); let lastDay = '';
     for (const task of notes) {
       const toggle = () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); };
-      if (view === 'archive') {
-        const day = task.archived_at ? archiveDay(new Date(task.archived_at)) : 'Unknown date';
+      if (view === 'archive' && (sort === 'archived' || sort === 'created')) {
+        const at = sort === 'created' ? task.created_at : task.archived_at, day = at ? archiveDay(new Date(at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -6675,7 +6697,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
       else if (layers.includes(modal)) {
         snapshot = result;
         // The task to show may be past the first rows.
-        if (show !== undefined) limit = Math.max(page, result.notes.findIndex(t => t.id === show) + 1);
+        if (show !== undefined) limit = Math.max(page, sortArchive(result.notes, archiveSort(), result).findIndex(t => t.id === show) + 1);
         draw();
         if (show !== undefined) { list.querySelector(`[data-task="${show}"]`)?.scrollIntoView(); show = undefined; }
       }
