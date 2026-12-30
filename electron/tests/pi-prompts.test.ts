@@ -74,11 +74,15 @@ test('argument hints come from the frontmatter of the template Pi would use', as
   await file('prompts/plain.md', hint("[task] or 'notes'").replaceAll('\n', '\r\n'));
   await file('prompts/docs.md', '---\ndescription: Example\n---\nargument-hint: body');
   await file('prompts/bare.md', 'argument-hint: body');
+  await file('prompts/empty.md', '---\n---\nargument-hint: body\n---\n');
+  await file('prompts/block.md', hint('>-\n  [topic]'));
+  await file('prompts/comment.md', hint('"[topic #1]" # optional'));
   await file('prompts/shared.md', hint('default'));
   await file('listed/shared.md', hint("'listed'"));
   await file('settings.json', JSON.stringify({ prompts: ['listed'] }));
   assert.deepEqual(await piPrompts(), [
-    { name: 'audit', hint: '[--cl] [scope]' }, { name: 'bare', hint: '' }, { name: 'docs', hint: '' },
+    { name: 'audit', hint: '[--cl] [scope]' }, { name: 'bare', hint: '' }, { name: 'block', hint: '' },
+    { name: 'comment', hint: '[topic #1]' }, { name: 'docs', hint: '' }, { name: 'empty', hint: '' },
     { name: 'plain', hint: "[task] or 'notes'" }, { name: 'shared', hint: 'listed' },
   ]);
 });

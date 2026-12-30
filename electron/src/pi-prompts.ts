@@ -1,6 +1,6 @@
 import { open, opendir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, matchesGlob, relative, resolve } from 'node:path';
+import { basename, dirname, join, matchesGlob, relative, resolve } from 'node:path';
 import { getAgentDir, validPromptName } from '../../pi/config-path.js';
 import type { PiPrompt } from './protocol.ts';
 
@@ -24,9 +24,12 @@ async function argumentHint(path: string): Promise<string> {
     const file = await open(path);
     try {
       const { buffer, bytesRead } = await file.read(Buffer.alloc(4096), 0, 4096, 0);
-      const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(buffer.toString('utf8', 0, bytesRead))?.[1] ?? '';
-      const value = /^argument-hint:[ \t]+(.*?)[ \t]*$/m.exec(frontmatter)?.[1] ?? '';
-      return (/^(["'])(.*)\1$/.exec(value)?.[2] ?? value).replace(/\s+/g, ' ').trim().slice(0, 200);
+      const text = buffer.toString('utf8', 0, bytesRead).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+      const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+      const value = end < 0 ? '' : /^argument-hint:[ \t]+(.*)$/m.exec(text.slice(4, end))?.[1] ?? '';
+      // One line, quoted or plain, without its YAML comment. Multi-line values show no hint.
+      if (/^[>|]/.test(value)) return '';
+      return (/^(["'])(.*?)\1[ \t]*(?:#.*)?$/.exec(value)?.[2] ?? value.replace(/(?:^|[ \t])#.*$/, '')).trim().slice(0, 200);
     } finally { await file.close(); }
   } catch {
     return '';
@@ -38,7 +41,7 @@ async function promptFiles(): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   let agent: string;
   try { agent = resolve(getAgentDir()); } catch { return files; }
-  const paths = new Set<string>();
+  const own = join(agent, 'prompts'), paths = new Set([own]);
   const included = new Set<string>(), excluded = new Set<string>();
   const patterns: string[] = [];
   for (const entry of await promptSettings(agent)) {
@@ -53,8 +56,6 @@ async function promptFiles(): Promise<Map<string, string>> {
     else if (prefix === '+') included.add(path);
     else if (!/[*?]/.test(value)) paths.add(path);
   }
-  // Last, as in Pi: a listed template wins over one here with the same name.
-  paths.add(join(agent, 'prompts'));
 
   function add(path: string) {
     const file = basename(path);
@@ -64,7 +65,9 @@ async function promptFiles(): Promise<Map<string, string>> {
     // Pi applies ! patterns to the filename, agent-relative path and absolute path.
     const rel = relative(agent, path);
     if (!included.has(path) && patterns.some(p => matchesGlob(file, p) || matchesGlob(rel, p) || matchesGlob(path, p))) return;
-    if (!files.has(name)) files.set(name, path);
+    // As in Pi, a listed template wins over one in the agent's own folder.
+    const found = files.get(name);
+    if (!found || dirname(found) === own) files.set(name, path);
   }
 
   let remaining = 4096;
