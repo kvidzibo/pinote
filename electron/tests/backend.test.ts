@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import type { CallTiming } from '../src/backend.ts';
 
 test('incomplete mutation success is an unknown outcome, never a confirmed save', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pinote-backend-response-'));
@@ -28,11 +29,16 @@ test('late parameters are read once the queued calls have finished', async () =>
     const module = join(root, 'backend.mjs'), executable = join(root, 'backend'), log = join(root, 'log');
     await build({ entryPoints:[fileURLToPath(new URL('../src/backend.ts', import.meta.url))], outfile:module, bundle:true, platform:'node', format:'esm' });
     const { Backend } = await import(pathToFileURL(module).href);
-    await writeFile(executable, `#!${process.execPath}\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>{require('node:fs').appendFileSync(${JSON.stringify(log)},s+'\\n');process.stdout.write('{"protocol":1,"ok":true,"result":{"changed":false}}');});`, { mode: 0o700 });
-    const backend = new Backend(executable);
+    await writeFile(executable, `#!${process.execPath}\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>{require('node:fs').appendFileSync(${JSON.stringify(log)},s+'\\n');const call=Number(process.env.PINOTE_TIMING);process.stderr.write('pinote-timing '+JSON.stringify({call:JSON.parse(s).params.chain===9?call:call-1,readyAt:Date.now(),lockMs:10,dispatchMs:1,writeMs:1})+'\\n');process.stdout.write('{"protocol":1,"ok":true,"result":{"changed":false}}');});`, { mode: 0o700 });
+    const timings: CallTiming[] = [];
+    const backend = new Backend(executable, process.env, [], (timing: CallTiming) => timings.push(timing));
     let chain: unknown = 1;
     const first = backend.call('remove_chain', { chain: 9 }), second = backend.call('remove_chain', () => ({ chain }));
     chain = 2; await first; await second;
+    assert.equal(timings.length, 2);
+    assert.ok(timings[1].queueMs >= timings[0].runMs);
+    assert.equal(timings[0].lockMs, 10);
+    assert.equal(timings[1].lockMs, undefined, 'Diagnostics for a different call are ignored');
     assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line).params), [{ chain: 9 }, { chain: 2 }]);
     const bad = await backend.call('remove_chain', () => ({ chain: 'x' }));
     assert.ok(!bad.ok && bad.error.code === 'invalid');

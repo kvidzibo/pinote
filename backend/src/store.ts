@@ -3,6 +3,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled, log } from './runtime.ts';
 import { NoteError, strip, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import { timestamp } from './time.ts';
+import { lockStarted, lockEnded } from './timings.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
@@ -71,7 +72,11 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==17n) {
+      // The first read can wait for a writer in another process.
+      const started=lockStarted();
+      let version:SQLInputValue|undefined;
+      try { version=this.row('PRAGMA user_version')!.user_version; } finally { lockEnded(started); }
+      if(version!==17n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
@@ -99,7 +104,8 @@ export class Store {
     checkCancelled();
     // Acquire reader exclusion before work, so COMMIT cannot wait on another
     // reader and then succeed after cancellation. Journal mode stays unchanged.
-    this.connection.exec('BEGIN EXCLUSIVE');
+    const started=lockStarted();
+    try { this.connection.exec('BEGIN EXCLUSIVE'); } finally { lockEnded(started); }
     try {
       checkCancelled();
       const result=action();

@@ -5,6 +5,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { resolveAbsolutePath } from '../../pi/notes-version.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { lockStarted, lockEnded } from './timings.ts';
 
 export const VERSION = '0.106.1';
 // Bridge input. Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
@@ -117,13 +118,16 @@ export async function withDisplayLock<T>(paths: Paths, blocking: boolean, action
   // (fcntl on POSIX, LockFileEx on Windows); closing or process death releases it.
   const lock = new DatabaseSync(path);
   try {
-    for (;;) {
-      checkCancelled();
-      try { lock.exec('BEGIN EXCLUSIVE'); heldLocks.add(lock); break; }
-      catch (error) { if ((error as { errcode?: number }).errcode !== 5) throw new Error('Cannot acquire Pinote display lock.'); }
-      if (!blocking) throw new BusyError('Pinote is busy. Please try again.');
-      await delay(25, undefined, { signal: cancellation.signal });
-    }
+    const started = lockStarted();
+    try {
+      for (;;) {
+        checkCancelled();
+        try { lock.exec('BEGIN EXCLUSIVE'); heldLocks.add(lock); break; }
+        catch (error) { if ((error as { errcode?: number }).errcode !== 5) throw new Error('Cannot acquire Pinote display lock.'); }
+        if (!blocking) throw new BusyError('Pinote is busy. Please try again.');
+        await delay(25, undefined, { signal: cancellation.signal });
+      }
+    } finally { lockEnded(started); }
     checkCancelled();
     return await action();
   } finally { heldLocks.delete(lock); lock.close(); }

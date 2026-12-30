@@ -18,6 +18,8 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
+import { perfLog, processAge, timedMethods } from './perf.ts';
+import { version } from '../package.json';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
@@ -28,8 +30,9 @@ import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
+const processStarted = Date.now() - processAge(process.getCreationTime());
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
 app.setName('pinote-electron');
@@ -45,14 +48,17 @@ let dataDir = ''; let logFile = ''; let readonly = false;
 let uncertain = false; let closing = false; let exiting = false; let exporting = false;
 type WatcherHost = typeof import('../../pi/watcher-host.ts');
 let watchers: Promise<Awaited<ReturnType<WatcherHost['startFieldWatchers']>> | undefined> | undefined;
-let watchersStop: Promise<void> | undefined; let watchersStopped = false;
+let watchersStop = false;
 // Folders picked in this session or saved as the tag base folder; only these can become it.
 const approvedFolders = new Set<string>();
 // Bounded and never rejects: quitting must not hang on a watcher.
-const stopWatchers = () => watchersStop ??= Promise.race([
-  Promise.resolve(watchers).then(started => started?.close()).catch(() => log('Pinote field watchers did not stop cleanly.')),
-  new Promise<void>(done => setTimeout(done, 5000)),
-]).then(() => { watchersStopped = true; });
+const stopWatchers = () => {
+  watchersStop = true;
+  return Promise.race([
+    Promise.resolve(watchers).then(started => started?.close()).catch(() => log('Pinote field watchers did not stop cleanly.')),
+    new Promise<void>(done => setTimeout(done, 5000)),
+  ]);
+};
 let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let tasks = Promise.resolve();
 // Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
 // The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
@@ -90,6 +96,42 @@ const log = (message: string) => {
 const failures = countRepeats(log);
 // The cause never includes an error's message, which can hold task text.
 const logFailure = (message: string, error: unknown) => failures.log(`${message} Cause: ${describeFailure(error)}`);
+
+const perf = perfLog({ version, run: randomUUID().slice(0, 8), failed: error => logFailure('Performance log entries were lost.', error),
+  names: ['ok', 'timeout', 'oversized', 'invalid', 'conflict', 'busy', 'internal', 'unknown', 'Browser', 'Tab', 'Utility', 'Zygote', 'Sandbox helper', 'GPU', ...OPERATIONS, 'open', ...Object.getOwnPropertyNames(LiveStore.prototype)] });
+// Milliseconds from process start; logged as one line once the first list is drawn and the window shown.
+const startupMs: { handshakeMs?: number; readyMs?: number; shownMs?: number; listMs?: number } = {}; let startupLogged = false;
+const logStartup = (quitting = false) => {
+  if (startupLogged || !quitting && (startupMs.shownMs === undefined || startupMs.listMs === undefined)) return;
+  startupLogged = true;
+  perf.record('startup', { ms: startupMs.listMs, ...startupMs });
+};
+const started = (step: keyof typeof startupMs, at = Date.now()) => { startupMs[step] ??= at - processStarted; logStartup(); };
+void app.whenReady().then(() => started('readyMs'));
+const EVENT_LOOP_MS = 250;
+let looped = performance.now();
+// A tick that comes late waited for something that held up the main process.
+setInterval(() => { const now = performance.now(); perf.sample('event-loop', Math.max(0, now - looped - EVENT_LOOP_MS)); looped = now; }, EVENT_LOOP_MS).unref();
+type CpuSample = { created: number; seconds: number };
+let lastSample = performance.now(), cpuSamples = new Map<number, CpuSample>();
+const logMinute = () => {
+  try {
+    const now = performance.now(), wall = Date.now(), next = new Map<number, CpuSample>();
+    for (const { type, pid, creationTime: created, cpu, memory } of app.getAppMetrics()) {
+      const seconds = cpu.cumulativeCPUUsage;
+      const previous = cpuSamples.get(pid);
+      const same = previous?.created === created;
+      const elapsed = same ? now - lastSample : Math.max(1, wall - created);
+      // The built-in percentage is zero on its first reading of a process.
+      const cpuPercent = seconds === undefined ? cpu.percentCPUUsage : Math.max(0, seconds - (same ? previous.seconds : 0)) * 100_000 / elapsed;
+      if (seconds !== undefined) next.set(pid, { created, seconds });
+      perf.record('process', { type, pid, cpuPercent, memoryKb: memory.workingSetSize });
+    }
+    cpuSamples = next; lastSample = now;
+  } catch (error) { logFailure('Cannot sample Electron process usage.', error); }
+  perf.summarize();
+};
+setInterval(logMinute, 60_000).unref();
 
 async function atomic(path: string, content: unknown) {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -233,9 +275,10 @@ async function boot() {
   const bundles = join(app.isPackaged ? process.resourcesPath : __dirname, 'pinote-backend');
   const bundle = join(bundles, 'bridge.mjs');
   const command = backendCommand(bundle);
-  const backend = new Backend(command.executable, process.env, command.args);
-  const summaries = new Backend(command.executable, process.env, command.args), usage = new Backend(command.executable, process.env, command.args);
+  const connect = () => new Backend(command.executable, process.env, command.args, timing => perf.record('backend', timing));
+  const backend = connect(), summaries = connect(), usage = connect();
   const hello = await backend.call('handshake', {});
+  started('handshakeMs');
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
   if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.65.0+ with protocol 1.');
@@ -251,6 +294,7 @@ async function boot() {
   app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   logFile = join(profile, 'app.log');
+  perf.open(join(profile, 'perf.log'));
   const chainNotes = notesVersion(database);
   const localData = notesVersion(database + '.local.db');
   const localVersion = () => { try { return LocalStore.path(database, false) ? localData.read() : 'none'; } catch { return undefined; } };
@@ -440,6 +484,7 @@ async function boot() {
     })().catch(() => log('Cannot show recovery controls; recovered drafts remain in memory. Do not force quit before recovering them.'));
   });
   window.on('ready-to-show', () => { window?.show(); window?.focus(); });
+  window.once('show', () => started('shownMs'));
   window.once('show', () => setTimeout(() => {
     if (!window) return;
     const current = window.getBounds(); changingSize = true;
@@ -673,7 +718,9 @@ async function boot() {
       }
       // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
       const journaled = mutating(op) && op !== 'image_prune';
+      const queued = performance.now();
       const work = tasks.then(async () => {
+        const waited = performance.now() - queued;
         if (grant && (liveTasks !== grant || closing || exiting)) throw new Error('Live tasks unavailable.');
         if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
         // Drafts last written to disk keep their images too, sampled after any write in flight.
@@ -689,7 +736,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids) : params);
+        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids) : params, waited);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
@@ -780,9 +827,10 @@ async function boot() {
       phoneSaving = true;
       try {
         const paired = phone.key, stops = phoneStops;
-        const store = await LiveStore.open(database);
+        const opened = performance.now();
+        const store = await LiveStore.open(database).finally(() => perf.sample('live', performance.now() - opened, 'open'));
         if (stops !== phoneStops || !phoneOn || closing || exiting) { store.close(); return phoneStatus(); }
-        const grant: LiveTasks = new LiveTasks(store, paired, (op, params) => {
+        const grant: LiveTasks = new LiveTasks(timedMethods(store, (name, ms) => perf.sample('live', ms, name)), paired, (op, params) => {
           if (liveTasks !== grant || closing || exiting || readonly || state.warning) throw new Error('Live tasks unavailable.');
           return callBackend(op, params, grant);
         });
@@ -1232,7 +1280,18 @@ async function boot() {
       exiting = true; window?.destroy(); app.quit(); return true;
     },
   };
-  for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
+  perf.allow(Object.keys(handlers));
+  for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, async (event,...args) => {
+    trusted(event);
+    const called = performance.now();
+    try { return await handler(event,...args); }
+    finally { perf.sample('ipc', performance.now() - called, name); }
+  });
+  ipcMain.on('perf', (event, records: unknown) => {
+    try { trusted(event); } catch { return; }
+    const drawn = perf.fromPage(records);
+    if (drawn !== undefined) started('listMs', drawn);
+  });
   const loaded = window.loadURL(`${origin}/index.html`);
   // Starting them earlier would delay the first list.
   watchers = loaded.then(startWatchers, () => undefined);
@@ -1242,12 +1301,21 @@ async function boot() {
   setInterval(() => void routeAlerts(), 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
+let quitFlushed = false, quitting: Promise<void> | undefined;
+const flushOnQuit = () => quitting ??= (watchers ? stopWatchers() : Promise.resolve()).then(async () => {
+  logStartup(true); perf.summarize();
+  // Don't make a stalled disk prevent quitting.
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([perf.flush(), new Promise(done => { deadline = setTimeout(done, 1000); })]);
+  clearTimeout(deadline);
+  quitFlushed = true;
+});
 app.on('will-quit', event => {
-  if (!watchers || watchersStopped) return;
+  if (quitFlushed) return;
   event.preventDefault();
-  void stopWatchers().then(() => app.quit());
+  void flushOnQuit().then(() => app.quit());
 });
 app.on('quit', () => failures.close());
-process.on('uncaughtException', error => { logFailure('Unexpected Electron failure; check saved state before retrying.', error); void stopWatchers().then(() => app.exit(1)); });
+process.on('uncaughtException', error => { logFailure('Unexpected Electron failure; check saved state before retrying.', error); void flushOnQuit().then(() => app.exit(1)); });
 process.on('unhandledRejection', error => { logFailure('Unexpected Electron operation failure; check saved state before retrying.', error); });
-void boot().catch(error => { log(error instanceof Error ? error.message : 'Cannot start Pinote Electron'); void stopWatchers().then(() => app.exit(1)); });
+void boot().catch(error => { log(error instanceof Error ? error.message : 'Cannot start Pinote Electron'); void flushOnQuit().then(() => app.exit(1)); });

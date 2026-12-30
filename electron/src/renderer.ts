@@ -1,4 +1,5 @@
 import { MarkdownEditor, compactTitle } from './markdown-editor';
+import { addPerf, sendPerf, timeDraw, watchPage } from './perf-page';
 import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
@@ -1029,7 +1030,8 @@ function renderNextActions(): void {
   }
   composerHint.replaceChildren(el('span', used ? `Enter ${enterMode()} with ${nextActionName(used)}` : `Enter adds${enterStarts() ? ' and starts' : ''}`), el('span', ' · Shift+Enter newline'));
 }
-function renderToolbar(): void {
+function renderToolbar(): void { timeDraw('toolbar', drawToolbar); }
+function drawToolbar(): void {
   const pickers = Object.values(launchPickers), used = usedNextAction();
   for (const picker of pickers) picker.render(used);
   // The summary in the editor is what the next task gets, so a next-task action that is on replaces its options there.
@@ -3405,7 +3407,8 @@ async function undoFinished(task: ChainFinished): Promise<void> {
   try { await restoreArchived({ id: task.id, state: task.progress ? 'in_progress' : 'active' }, task.updated_at, task.accepted ? 'accept' : 'done'); }
   finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); }
 }
-function renderTasks(): void {
+function renderTasks(): void { timeDraw('tasks', drawTasks); }
+function drawTasks(): void {
   if (!active) return;
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
@@ -7310,15 +7313,20 @@ async function tick(): Promise<void> {
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
+  const started = performance.now();
+  let snapshotMs = 0, drawMs: number | undefined, completionsMs: number | undefined;
+  let reads = 0, tasks = 0, ok = false;
   try {
     let epoch: number, version: string | undefined, next: Snapshot | null;
     // A write during the read makes it stale: read again, as others may be waiting for this poll.
     do {
-      epoch = editEpoch;
+      epoch = editEpoch; reads++;
       refreshedAt = performance.now(); shownVersion = undefined;
       // Read before the snapshot: a change made meanwhile is then seen at the next tick.
       version = await dataVersion();
-      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]); if (!next) return;
+      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]);
+      snapshotMs = performance.now() - started;
+      if (!next) return;
     } while (epoch !== editEpoch);
     readEpoch = epoch;
     const old = active;
@@ -7350,14 +7358,25 @@ async function poll(): Promise<void> {
     }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
-    if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
+    if (missing.length) {
+      const asked = performance.now();
+      const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true);
+      completionsMs = performance.now() - asked;
+      for (const id of done ?? []) animateDone(id);
+    }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation. A task finished since the read is not restored.
     if (epoch === editEpoch) for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
+    const drawing = performance.now();
     renderTasks(); renderToolbar();
-    if (!scrollReady) { restoreScroll(); scrollReady = true; }
+    if (!scrollReady) { restoreScroll(); scrollReady = true; addPerf('first-list', {}); sendPerf(); }
     for (const modal of [...layers]) modal.update?.();
-  } finally { polling = undefined; }
+    drawMs = performance.now() - drawing; tasks = next.notes.length; ok = true;
+  } finally {
+    polling = undefined;
+    const ms = performance.now() - started;
+    addPerf('refresh', { ms, snapshotMs, completionsMs, drawMs, processMs: ms - snapshotMs - (completionsMs ?? 0) - (drawMs ?? 0), tasks, reads, ok });
+  }
 }
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
 // Focus stays in the row after an action, so a held Enter would go on to complete or open the task.
@@ -7601,6 +7620,7 @@ function finishClosing(): void {
     while (pending.size) await Promise.allSettled([...pending]);
     // Read-only recovery may still contain newer, unsaved text. A failed save must block close.
     await persist(draftSaveFailed); await persistChain;
+    sendPerf();
     if (!await api.finishClose([...(settingsForClose?.unsaved ?? [])])) {
       setClosing(false);
       if (focused?.isConnected) focused.focus();
@@ -7637,4 +7657,5 @@ async function init(): Promise<void> {
   void track(pruneTaskLaunch());
   setInterval(() => { if (!document.hidden && !closing) void track(tick()); }, 1000);
 }
+watchPage();
 void track(init()).catch(e => report(message(e)));

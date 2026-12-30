@@ -183,6 +183,16 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
   assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.106.1', protocol: 1, database: paths.database } });
+  process.env.PINOTE_TIMING = '42';
+  const timed = processRequest(JSON.stringify(request('handshake')));
+  delete process.env.PINOTE_TIMING;
+  assert.equal(timed.status, 0);
+  assert.equal(timed.stdout, r.stdout, 'Timing leaves protocol 1 unchanged');
+  const line = /^pinote-timing (.+)\n$/.exec(timed.stderr);
+  assert.ok(line);
+  const { call, readyAt, lockMs, dispatchMs, writeMs } = JSON.parse(line[1]);
+  assert.equal(call, 42);
+  for (const value of [readyAt, lockMs, dispatchMs, writeMs]) assert.ok(Number.isFinite(value) && value >= 0);
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
