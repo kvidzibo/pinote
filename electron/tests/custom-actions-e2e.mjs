@@ -266,13 +266,18 @@ try {
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  // The composer shows compact global choices above the text, even without toolbar pickers.
+  // The composer's corner shows compact global choices over its top edge.
   const summary = page.locator('#draft-host').getByRole('button',{name:'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low',exact:true});
   assert.deepEqual(await summary.locator('span > span').allTextContents(),['/review','org/astra','low']);
   const editorBox = await page.locator('#draft-host').boundingBox(), summaryBox = await summary.boundingBox();
-  assert.ok(summaryBox.y >= editorBox.y && summaryBox.y+summaryBox.height <= (await page.locator('#draft').boundingBox()).y);
+  const textBox = await page.locator('#draft .cm-line').first().boundingBox();
+  assert.ok(summaryBox.y >= editorBox.y && Math.abs(textBox.y+textBox.height/2-editorBox.y-editorBox.height/2)<2,'The text keeps the middle');
   assert.ok(Math.abs(editorBox.x+editorBox.width-summaryBox.x-summaryBox.width)<8);
   await summary.click(); await launchDialog.waitFor();
+  for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
+  assert.equal(await page.locator('.draft-options').count(),0,'Clearing the last option hides the summary');
+  for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
+  assert.ok(await summary.isVisible(),'Restoring the options restores their summary');
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   // A typed prompt shows its own text.
   await summary.click(); await startCommand.click();
@@ -285,10 +290,17 @@ try {
   await startCommand.click(); await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
   await until(async()=>(await saved()).kittyStartCommand==='review','The command replaces the prompt');
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  // A custom toolbar may still show the separate pickers.
+  // Launch values can stand in the toolbar instead, as separate pickers.
+  const place = async (name,corner) => {
+    const inCorner = () => page.locator('.toolbar-settings-list').evaluate((list,label)=>{
+      const rows=[...list.children]; return rows.indexOf(list.querySelector(`[aria-label="${label}"]`).closest('[data-element]'))<rows.findIndex(row=>row.dataset.element==='#toolbar');
+    },`Reorder ${name}`);
+    await page.getByRole('button',{name:`Reorder ${name}`,exact:true}).focus();
+    while (await inCorner()!==corner) await page.keyboard.press(corner?'ArrowUp':'ArrowDown');
+  };
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  for (const name of ['Start command','Launch model','Launch thinking']) await page.getByLabel(`When to show ${name}`,{exact:true}).selectOption('always');
-  await until(async()=>!(await saved()).toolbar.hidden.includes('launchThinking'),'The pickers are saved in the toolbar');
+  for (const name of ['Start command','Launch model','Launch thinking']) await place(name,false);
+  await until(async()=>(await saved()).toolbar?.corner.length===0,'The pickers are saved in the toolbar');
   await page.keyboard.press('Escape');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   assert.equal(await startCommand.textContent(),'/review');
@@ -481,20 +493,23 @@ try {
   await page.getByRole('dialog',{name:'Model',exact:true}).getByRole('button',{name:'other/mini',exact:true}).click();
   await page.getByLabel('When to show Max',{exact:true}).selectOption('starts');
   await shot('next-task-action');
-  await until(async()=>(await saved()).toolbar.starts?.length===1,'The action is saved');
+  await place('Launch model',true);
+  await until(async()=>(await saved()).toolbar.starts?.length===1 && (await saved()).toolbar.corner.length===2,'The action is saved in the corner');
   const { id: nextId, ...nextSaved } = (await saved()).toolbar.next[0];
   assert.deepEqual(nextSaved,{icon:'rocket',name:'Max',launchThinking:'max',launchModel:'other/mini'});
+  await card.getByLabel('Name',{exact:true}).focus();
   await page.keyboard.press('Escape'); await card.waitFor({state:'detached'});
   assert.ok(await page.getByRole('button',{name:'Edit Max',exact:true}).evaluate(node=>node===document.activeElement),'Escape closes the card first');
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  const max = page.locator('#toolbar .next-action'), hint = page.locator('.composer-hint');
+  const max = page.locator('.draft-options .next-action'), hint = page.locator('.composer-hint');
   assert.equal(await max.count(),0,'Hidden while Enter only adds');
   await addStart.click(); await max.click();
   assert.equal(await max.getAttribute('aria-pressed'),'true');
   assert.equal(await hint.textContent(),'Enter starts with Max · Shift+Enter newline');
   await shot('next-task-on');
-  const nextSummary = page.locator('.draft-options button');
-  assert.match(await nextSummary.getAttribute('aria-label'),/Launch model: other\/mini · Launch thinking: max$/,'The summary shows what the next task gets');
+  const nextSummary = page.locator('.draft-options .summary');
+  assert.equal(await nextSummary.textContent(),'mini▾');
+  assert.match(await nextSummary.getAttribute('aria-label'),/Launch model: other\/mini \(Max, next task only\) · Launch thinking: max \(Max, next task only\)$/,'The summary shows what the next task gets');
   await writeFile(kittyLog,'');
   const strong = await enter('Needs the strong model');
   await until(async()=>await launches()===1,'The task starts');
@@ -517,6 +532,7 @@ try {
   await until(async()=>!(await saved()).toolbar.next,'The action is removed');
   await page.getByRole('button',{name:'Undo: restore the removed action',exact:true}).click();
   await until(async()=>(await saved()).toolbar.next?.[0].id===nextId && (await saved()).toolbar.starts?.[0]===nextId,'Undo restores it with its place');
+  await place('Launch model',false); await until(async()=>(await saved()).toolbar.corner.join()===nextId,'Only the action stays in the corner');
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   // Another client's edit right after the add is not launched.
   const holdAdd = () => app.evaluate(({ipcMain})=>{
@@ -647,7 +663,6 @@ try {
     ['None','other/mini','example/org/astra','example/claude-opus-5-6']);
   await astra.click();
   assert.equal(await thinking.textContent(),'off','Astra remembers its latest use across commands');
-  assert.match(await page.locator('.draft-options button').innerText(),/off/);
   await startCommand.click();
   const review = commandPicker.getByRole('button',{name:'/review',exact:true});
   await review.waitFor();
@@ -665,7 +680,7 @@ try {
   // A right-click clears a picker; another restores just that picker, also after a restart or a clear with None.
   await startCommand.click({button:'right'});
   assert.equal(await startCommand.textContent(),'');
-  await until(async()=>(await saved()).clearedLaunch?.kittyStartCommand==='review','The cleared command is saved');
+  await until(async()=>!(await saved()).kittyStartCommand && (await saved()).clearedLaunch?.kittyStartCommand==='review','The cleared command is saved');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   await thinking.click();
   await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'None',exact:true}).click();
@@ -676,14 +691,12 @@ try {
   await thinking.click({button:'right'});
   assert.equal(await thinking.textContent(),'low');
   assert.equal(await launchModel.textContent(),'org/astra');
-  assert.ok(await summary.isVisible(),'Restoring the options restores their summary');
   await writeFile(kittyLog,'');
   assert.equal(current().agent_notes.Model,'one/opus:high');
   await launchModel.click({button:'right'});
   await thinking.click();
   await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'None',exact:true}).click();
   await startCommand.click({button:'right'});
-  assert.ok(await page.locator('.draft-options').isHidden(),'Clearing the last option hides the summary');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
   assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');

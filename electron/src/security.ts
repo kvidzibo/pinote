@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { LAUNCH_ITEMS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -165,7 +165,7 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
-  const optional = ['starts', 'adds', 'next'].filter(key => record(value) && Object.hasOwn(value, key));
+  const optional = ['corner', 'starts', 'adds', 'next'].filter(key => record(value) && Object.hasOwn(value, key));
   if (!exact(value, ['order', 'hidden', 'compact', ...optional]) || !Array.isArray(value.order) || value.order.length > MAX_TOOLBAR_ITEMS) return false;
   const next = value.next ?? [];
   if (!Array.isArray(next) || next.length > MAX_NEXT_ACTIONS || !next.every(validNextAction)) return false;
@@ -173,7 +173,7 @@ function validToolbar(value: unknown): boolean {
   const fields = value.order.filter(validLayoutField);
   const allowed = [...TOOLBAR_ITEMS, 'launch', ...(fields.length ? fields : ['fields']), ...actions], order = value.order;
   const shows = [value.hidden, value.starts ?? [], value.adds ?? []], optionalItems = allowed.filter(id => !TOOLBAR_REQUIRED.includes(id));
-  return uniqueList(order, allowed) && order.includes('settings') && new Set(actions).size === actions.length && actions.every(id => order.includes(id)) &&
+  return uniqueList(order, allowed) && order.includes('settings') && uniqueList(value.corner ?? [], [...LAUNCH_ITEMS, ...actions].filter(id => order.includes(id))) && new Set(actions).size === actions.length && actions.every(id => order.includes(id)) &&
     shows.every(list => uniqueList(list, optionalItems)) && uniqueList(shows.flat(), optionalItems) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields, ...actions]);
 }
 const validNextAction = (value: unknown): value is NextAction => record(value) &&

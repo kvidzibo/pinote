@@ -675,7 +675,7 @@ test('toolbars saved with the removed field pickers still load without them', ()
   for (const toolbar of [legacy, individual]) {
     assert.ok(validState({ ...initialState(), toolbar }));
     const layout = normalizeToolbar(toolbar);
-    assert.deepEqual(layout.order.slice(0, 3), ['space', 'phone', 'settings']);
+    assert.deepEqual(layout.order.slice(layout.corner.length).slice(0, 3), ['space', 'phone', 'settings']);
     assert.ok(![...layout.order, ...layout.hidden, ...layout.compact].some(id => id.startsWith('field')));
   }
   assert.ok(!validState({ ...initialState(), toolbar: { ...individual, compact: ['field:Missing'] } }));
@@ -689,7 +689,7 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['startCommand', 'launchModel', 'launchThinking', 'settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'addStart', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], corner: ['startCommand', 'launchModel', 'launchThinking'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
   const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
@@ -704,12 +704,17 @@ test('toolbar settings keep Settings shown and take items added since they were 
   assert.deepEqual(normalizeToolbar(split(['addStart'])), defaults);
   assert.deepEqual(normalizeToolbar(split(['addStart', 'launch'])).hidden, [...defaults.hidden, 'addStart']);
   assert.deepEqual(normalizeToolbar(saved({ compact: ['tag'] })), saved({ compact: ['tag'] }));
+  // The corner always showed the launch values: those not in the toolbar as well stay there.
+  const { corner, order: placed, hidden } = saved({ hidden: [...previous.hidden, 'launchModel'] });
+  assert.deepEqual([corner, placed[0], hidden.includes('launchModel')], [['launchModel'], 'launchModel', false]);
+  const empty = normalizeToolbar({ ...defaults, corner: [] }); assert.deepEqual(empty.corner, []); assert.deepEqual(normalizeToolbar(empty), empty);
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));
   for (const invalid of [
     { ...defaults, order: defaults.order.filter(id => id !== 'settings') }, { ...defaults, hidden: ['settings'] }, { ...defaults, hidden: ['space'] },
     { ...defaults, compact: ['menu'] }, { ...defaults, order: [...defaults.order, 'tag'] }, { ...defaults, order: ['settings', 'quit'] },
+    { ...defaults, corner: ['tag'] }, { ...defaults, corner: ['launchModel', 'launchModel'] }, { ...defaults, order: ['settings'] },
     { order: defaults.order, hidden: [] }, { ...defaults, extra: true }, [], null,
     { ...defaults, hidden: ['field:Missing'] }, { ...defaults, order: ['settings', 'field:'] },
     { ...defaults, order: ['settings', 'field:Bad\nName'] }, { ...defaults, order: ['settings', 'field:' + 'x'.repeat(65)] },
@@ -721,13 +726,13 @@ test('next-task actions are checked and survive a toolbar reset', () => {
   const accepts = (toolbar: unknown) => validState({ ...initialState(), toolbar });
   const action = { id: 'next:0123456789ab', name: 'Max', icon: 'rocket', launchModel: 'example/nova', launchThinking: 'max' } as const;
   const layout = defaultToolbar(); addNextAction(layout, { ...action }, false, 'starts');
-  assert.equal(layout.order[layout.order.indexOf('addStart') + 1], action.id);
+  assert.deepEqual([layout.order[3], layout.corner[3]], [action.id, action.id]);
   assert.ok(accepts(layout)); assert.deepEqual(normalizeToolbar(layout), layout);
   for (const invalid of [
     { ...layout, next: undefined }, { ...layout, next: [action, action] }, { ...layout, order: defaultToolbar().order }, { ...layout, hidden: [...layout.hidden, action.id] },
     { ...layout, adds: ['settings'] }, ...[{ icon: 'nope' }, { name: ' ' }, { launchModel: 'bad' }, { launchThinking: 'huge' }, { id: 'next:x' }, { extra: 1 }].map(change => ({ ...layout, next: [{ ...action, ...change }] })),
   ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
-  const moved = { ...layout, order: [action.id, ...defaultToolbar().order], hidden: [] };
+  const moved = { ...layout, order: [...defaultToolbar().order, action.id], corner: [], hidden: [] };
   assert.deepEqual(resetToolbar(moved), layout);
   removeNextAction(layout, action.id); assert.deepEqual(layout, defaultToolbar());
 });
