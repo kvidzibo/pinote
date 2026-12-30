@@ -204,6 +204,19 @@ try {
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await ownPage.waitFor({state:'detached'});
   assert.ok(await row(own.id).locator('.task-title').evaluate(node => node === document.activeElement), 'Leaving returns to the task');
 
+  // A tag picked after its save failed in the editor replaces that one, instead of being undone by a later retry.
+  await row(own.id).locator('.task-title').click(); await page.keyboard.press('Control+e'); await text.waitFor();
+  await ownPage.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
+  await hold('tag','invalid'); await tags.locator('[data-tag="fresh"]').click(); await held(); await release();
+  await page.getByText('Not saved — retry',{exact:true}).waitFor(); await page.keyboard.press('Escape'); await tags.waitFor({state:'detached'});
+  await ownPage.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).waitFor(); await page.keyboard.press('Escape');
+  await ownPage.getByRole('button',{name:'Continue editing',exact:true}).waitFor();
+  await ownPage.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
+  await tags.getByRole('searchbox').fill('newer'); await tags.getByRole('button',{name:/^Create tag/}).click(); await create.click();
+  await until(() => get(own.id).tag === 'newer', 'The newer tag is saved');
+  await ownPage.getByRole('button',{name:'Continue editing',exact:true}).waitFor({state:'hidden'});
+  await page.keyboard.press('Escape'); await ownPage.waitFor({state:'detached'});
+
   // Editing starts at the line being read, and reading goes on at the edited line, also inside one long block.
   const numbered = Array.from({length:120}, (_, i) => 'Line ' + (i + 1)), fenced = ['~~~', ...numbered, '~~~'];
   for (const body of [numbered, fenced]) {

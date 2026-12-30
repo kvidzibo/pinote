@@ -341,9 +341,18 @@ function call<K extends RendererOperation>(name: K, params: Operations[K]['param
   const { id, revision } = params as { id?: number; revision?: string };
   return sent.then(result => {
     const saved = result as { id?: number; revision?: string } | null, draft = state.edits[String(id)];
-    if (draft && saved?.revision && saved.id === id && draft.revision === revision) { draft.revision = saved.revision; saveSoon(); }
+    if (draft && saved?.revision && saved.id === id && draft.revision === revision) {
+      draft.revision = saved.revision; saveSoon();
+      if (name === 'tag' || name === 'create_tag') dropPending(id!, 'pendingTag', 'pendingTagFolder', 'pendingTagFolderIfNew');
+    }
     return result;
   });
+}
+/** A choice made since replaces the one in a kept draft. A draft with nothing else left goes. */
+function dropPending(id: number, ...keys: ('pendingTag' | 'pendingTagFolder' | 'pendingTagFolderIfNew' | 'pendingLaunch' | 'pendingLaunchTargets')[]): void {
+  const draft = state.edits[String(id)]; if (!draft) return;
+  for (const key of keys) delete draft[key];
+  if (Object.keys(draft).every(key => key === 'text' || key === 'revision') && draft.text === active?.notes.find(t => t.id === id)?.text) delete state.edits[String(id)];
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit))) { report('Nothing was saved: Pinote is locked or closing. Copy your text to keep it.'); return null; }
@@ -2708,7 +2717,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const id = initial.id;
   closeTaskActions(false);
   const wasUnread = unread(initial);
-  if (wasUnread) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
+  // Editing from the row hides the agent fields, so their update stays unread.
+  if (wasUnread && !options.edit) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
   const page = layer('Task ' + id, 'review', id);
   page.overlay.classList.add('review-page');
   const header = page.panel.querySelector('header')!, title = el('h2');
@@ -2745,7 +2755,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const strip = el('div', undefined, 'edit-strip'); strip.setAttribute('role', 'status'); strip.hidden = true;
   strip.append(el('span', 'Unsaved changes kept on this computer.'), resume, recover);
   const news = labelled(button('unread', 'Agent fields updated', () => { news.hidden = true; sidebar.querySelector('.agent')?.scrollIntoView({ block: 'start' }); }), 'Agent fields updated'); news.classList.add('fields-news');
-  news.hidden = !(wasUnread && !initial.agent_report && Object.keys(initial.agent_notes).length && !trigger.includes('preview'));
+  news.hidden = !(wasUnread && !initial.agent_report && !trigger.includes('preview'));
   reportBody.tabIndex = 0; reportBody.setAttribute('role', 'region'); reportBody.setAttribute('aria-label', 'Task ' + id + ' text and details');
   reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
   bar.before(reply.box);
@@ -5410,6 +5420,7 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
   if (count) state.taskLaunch = all;
   else delete state.taskLaunch;
+  dropPending(task.id, 'pendingLaunch', 'pendingLaunchTargets');
   renderTasks(); renderToolbar(); saveSoon();
   for (const item of [...layers]) if (item.kind === 'review') item.update?.();
   return true;
