@@ -354,13 +354,15 @@ last tabs. Settings reopens on the tab used last.
   thinking. Pi limits the level to what the model supports. The compact model
   name omits the provider and `claude-`. The list comes from `pi --list-models`
   in your home folder; project-only providers may not appear.
-- All model pickers, including **Summary** and **Alert session**, show recently
+- **Judge** (gavel) switches the [judge](#judge) on or off; it is off by default.
+  Right-click a task's own switch to follow Default again.
+- All model pickers, including **Summary**, **Judge** and **Alert session**, show recently
   selected models first. Picking a model recalls its last thinking level. With
   no history, the level stays as shown. Changing Thinking updates that memory
   without moving the model up or changing another picker's current setting.
   **Use default** inherits without changing memory. Press **Esc** or **Enter**
   in an empty search to keep the current selection.
-- **Presets** override any combination of the three fields. Use **New preset**
+- **Presets** override any combination of the four fields. Use **New preset**
   in Launch options or **Settings → Editor**. Right-click a preset or use the
   pencil to edit it. A preset copies just its overrides to each new task. Later
   edits or removal don't change those tasks. To see which preset a task matches, turn on
@@ -1145,6 +1147,37 @@ summaries always run with thinking off. **None** clears the Summary model.
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
 
+### Judge
+
+When the agent of a task with **Judge** on stops, a separate model decides once whether it is
+finished. Pinote only shows the verdict: an icon in the task's row, with the reason on hover, and a
+line on the task page. Nothing else happens yet.
+
+| Verdict | Meaning |
+| --- | --- |
+| Finished | Everything asked for is done, and nothing is running or open |
+| Agent can go on | Something is missing or still running that the agent can do alone |
+| Needs you | You have to decide, answer or read something |
+
+To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
+**Judge** in [Launch options](#composer-and-editor), for all tasks or [for one](#launch-options-for-one-task).
+Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict.
+The model receives what a [summary model](#agent-time-cost-and-summary) receives, and the state of the
+task's PRs and worktrees.
+
+- The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and the
+  checks of all linked PRs have finished. That needs the [PR watchers](../pi/README.md);
+  a PR they don't check is waited for, also with a saved watcher script from before pi-note 0.148.0.
+- Failed checks and merge conflicts count as **Agent can go on**, without asking the model.
+- A verdict is dimmed as outdated once the agent works again or an open PR gets another commit.
+- A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
+  to an agent are never judged.
+- When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
+  three times. The desktop's `app.log` says what was judged, what it waits for and why it failed.
+- Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits.
+
+Requires pi-note 0.148.0+ in the task's session and, with an external backend, Pinote 0.117.0+.
+
 ### Resume in Kitty
 
 **Resume in Kitty…** appears next to **Start in Kitty…** when the task has
@@ -1216,7 +1249,7 @@ this computer. Resume and tasks assigned to an agent don't use them.
 #### Launch options for one task
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
-start command, model and thinking level for that task alone. Each option you set
+start command, model, thinking level and [Judge](#judge) for that task alone. Each option you set
 wins over the tag's options and Default; the button is highlighted while there is one. A
 [preset](#composer-and-editor) copies its overrides here.
 
@@ -1235,7 +1268,7 @@ changes nothing. With **Preset icon** on, **Save** keeps them without starting.
 
 - **Use default**, the initial choice, follows Default and shows its current value. It is
   **Use tag default** where the task's tag sets that option.
-- **None** (command), **Pi default** (model) or **Model default** (thinking)
+- **None** (command), **Pi default** (model), **Model default** (thinking) or **Off** (Judge)
   ignores the corresponding default, also the tag's, for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use default**.
 - In a chain, turn on **Also apply to later steps** to copy this task's options to
@@ -1358,6 +1391,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
+| Judge model | None by default, so no task is judged. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

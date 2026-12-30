@@ -1,5 +1,5 @@
 // Decide whether a task's agent is really finished, from the messages a summary would use.
-import { askModel } from './ask-model.ts';
+import { askPriced } from './ask-model.ts';
 import { jsonStringify } from './runtime.ts';
 import { NoteError } from './store.ts';
 import { conversation, type Run } from './task-summary.ts';
@@ -33,7 +33,7 @@ Reply with only this JSON: {"reason": "one or two sentences: what is left to do,
 
 /** What Pinote knows about the work without asking the agent. It never asks about failed or running checks. */
 export interface Work {
-  pull_requests: { url: string; state: 'open' | 'merged' | 'closed'; checks: 'passed' | 'none' }[];
+  pull_requests: { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none' }[];
   worktrees: { path: string; merged: boolean }[];
 }
 export interface Verdict { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string }
@@ -48,15 +48,15 @@ export function parseVerdict(answer: string): Verdict {
 
 /** Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
 export async function judge(model: string, { task, fields, work, runs }: { task: string; fields: Record<string, unknown>; work: Work; runs: Run[] },
-  options: { thinking?: string; extension?: string } = {}): Promise<Verdict> {
+  options: { thinking?: string; extension?: string } = {}): Promise<Verdict & { usd: number | null; thinking: string }> {
   // Without a reply in the newest run, an earlier one would pass for the outcome. A crash leaves only progress, or a note in the agent's name.
   const newest = runs.toSorted((a, b) => a.finished - b.finished).slice(-1), last = (await conversation(newest)).at(-1);
   if (last?.from !== 'agent' || last.interrupted) throw new NoteError('The agent has not replied yet.');
-  let answer: string;
-  try { answer = await askModel(model, PROMPT, jsonStringify({ task, fields, work, conversation: await conversation(runs) }), { timeout: 60_000, maxTokens: 500, ...options }); }
+  let answer: Awaited<ReturnType<typeof askPriced>>;
+  try { answer = await askPriced(model, PROMPT, jsonStringify({ task, fields, work, conversation: await conversation(runs) }), { timeout: 60_000, maxTokens: 500, ...options }); }
   catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
-    throw new NoteError('The judge model did not answer.'); // Its message can quote the conversation.
+    throw new NoteError('The judge model did not answer.', { cause: error }); // Its message can quote the conversation.
   }
-  return parseVerdict(answer);
+  return { ...parseVerdict(answer.text), usd: answer.usd, thinking: answer.thinking };
 }

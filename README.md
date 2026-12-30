@@ -97,7 +97,7 @@ for desktop actions.
 
 See the [development guide](docs/development.md) for tests and architecture.
 See the [judge results](eval/README.md#results) for how well models tell whether an
-agent has finished a task.
+agent has finished a task, as the [judge](docs/electron.md#judge) does.
 
 ## License
 

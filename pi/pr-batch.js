@@ -19,6 +19,10 @@ export function prDiff({ additions, deletions }) {
     return Number.isSafeInteger(additions) && additions >= 0 && Number.isSafeInteger(deletions) && deletions >= 0
         ? { diff: { additions, deletions } } : {};
 }
+/** Managers get the whole observation; other results only name the commit they are about. */
+export function headOnly({ observation, ...result }) {
+    return observation?.head ? { ...result, observation: { head: observation.head } } : result;
+}
 /** Seconds between checks: the watcher's `interval` setting, kept within the scheduler's 10–86,400 range. */
 export function recheckSeconds(event) {
     const interval = event?.params?.interval;

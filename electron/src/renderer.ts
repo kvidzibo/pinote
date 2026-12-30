@@ -8,7 +8,7 @@ import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
 import { LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -923,6 +923,7 @@ const launchPickers = {
     'Most recently selected first. Choosing a model restores its last thinking level.'),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
     'Model default keeps the model’s level. Off disables thinking when supported.'),
+  launchJudge: launchPicker('launchJudge', 'Judge', 'lucide-gavel', '', ''),
 };
 const launchIcon = { src: 'icons/launch-options.svg' }, tagLaunchIcon = { src: 'icons/tag-play.svg' };
 // The editor's top right corner: next-task actions, and launch values, where each run of them is one of these buttons.
@@ -1084,9 +1085,10 @@ const enterMode = (): EnterMode => enterStarts() ? 'starts' : 'adds';
 const shortModel = (model: string) => model.slice(model.indexOf('/') + 1).replace('claude-', '');
 const presetOptions = ({ id, name, icon, ...options }: NextAction): TaskLaunch => options;
 const nextActionWorks = (action: NextAction) => Object.keys(presetOptions(action)).length > 0;
-const nextActionName = ({ name, kittyStartCommand: command, launchModel: model, launchThinking: thinking }: NextAction) => name ||
+const nextActionName = ({ name, kittyStartCommand: command, launchModel: model, launchThinking: thinking, launchJudge: judge }: NextAction) => name ||
   [typeof command === 'string' ? '/' + command : command ? 'Prompt' : command === null ? 'No command' : '',
     model ? shortModel(model) : model === null ? 'Pi default' : '',
+    judge ? 'judged' : judge === null ? 'not judged' : '',
     thinking === 'off' ? 'no thinking' : thinking ? model ? thinking : thinking + ' thinking' : thinking === null ? 'Model default' : ''].filter(Boolean).join(' ') || 'New preset';
 const presetById = (id?: NextActionId) => id && state.toolbar?.next?.find(action => action.id === id && nextActionWorks(action));
 function pinPreset(id: NextActionId): void {
@@ -1757,8 +1759,14 @@ function configurePi(modal: Pane): void {
   const alertRow = button({ src: 'icons/lucide-cpu.svg' }, 'Alert session model', () =>
     settingsModel('Alert session', alertChoice, alertLevel, picks, picked => { alertChoice = picked; showAlertChoice(); update(); modal.edited(true); }));
   alertRow.className = 'launch-row'; alertRow.setAttribute('aria-haspopup', 'dialog'); alertRow.append(alertName, el('span', '▾', 'tag-chevron'));
-  for (const control of [alertAuto, alertLevel, summaryLevel, summaries]) control.addEventListener('change', () => {
-    const model = control === alertLevel ? alertChoice : control === summaryLevel ? summary : undefined;
+  let judge: string | undefined;
+  const judgeName = el('span', undefined, 'launch-value'), judgeLevel = thinkingSelect('Thinking: ', 'Default (low)'); judgeLevel.setAttribute('aria-label', 'Judge thinking');
+  const showJudge = () => { judgeName.textContent = judge ?? 'None'; judgeRow.title = judgeRow.ariaLabel = 'Judge model: ' + judgeName.textContent; judgeLevel.hidden = !judge; };
+  const judgeRow = button({ src: 'icons/lucide-cpu.svg' }, 'Judge model', () =>
+    settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
+  judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
+  for (const control of [alertAuto, alertLevel, summaryLevel, summaries, judgeLevel]) control.addEventListener('change', () => {
+    const model = control === alertLevel ? alertChoice : control === summaryLevel ? summary : control === judgeLevel ? judge : undefined;
     if (model) picks.push({ model, thinking: levelOf(control as HTMLSelectElement), selected: false });
     update(); modal.edited(true);
   });
@@ -1900,7 +1908,8 @@ function configurePi(modal: Pane): void {
     settingRow('Alert prompt', alertPrompt, 'Sent with every alert, to the alert session or the task’s own agent. Leave empty for the default.'),
     ruleRow,
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
-    settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions don’t work here.')),
+    settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions don’t work here.'),
+    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It receives the same text as the summary model, plus the state of the task’s PRs and worktrees. Models added by Pi extensions work here. None: no task is judged.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -1952,7 +1961,7 @@ function configurePi(modal: Pane): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
-    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = !stateLoaded || held || readonly;
     alertAuto.disabled ||= !alertChoice;
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
@@ -1962,7 +1971,7 @@ function configurePi(modal: Pane): void {
     modal.note(failed || (settings && footer ? '' : 'Loading…'), !!failed);
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || !!picks.length || alertsChanged() || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || !!picks.length || alertsChanged() || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1971,7 +1980,7 @@ function configurePi(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2022,16 +2031,17 @@ function configurePi(modal: Pane): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
-    const nextEnter = enter.checked, nextSummaries = summaries.checked || undefined, nextSummary = summary;
+    const nextEnter = enter.checked, nextSummaries = summaries.checked || undefined, nextSummary = summary, nextJudge = judge;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextEnter !== !!state.enterStarts ||
-          nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || picks.length || alertsChanged()) {
+          nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, pinnedPreset: state.pinnedPreset, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking };
+          enterStarts: state.enterStarts, pinnedPreset: state.pinnedPreset, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         if (!nextEnter) delete state.pinnedPreset;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
+        state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
         const [auto, model, thinking] = alertDraft();
         try { await persist({ alerts: alertsChanged() ? { auto, model, thinking } : undefined, picks }); }
         catch (error) { Object.assign(state, previous); throw error; }
@@ -2439,6 +2449,23 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
   return badge;
 }
 
+const verdictLabels: Record<TaskVerdict['verdict'], string> = { finished: 'Finished', send_back: 'Agent can go on', needs_user: 'Needs you' };
+/** What the judge made of the agent's last stop. Shown only: nothing acts on it. */
+function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
+  const badge = el('span', undefined, 'verdict ' + verdict);
+  badge.classList.toggle('outdated', outdated);
+  badge.title = `Judge${outdated ? ' (outdated)' : ''}: ${verdictLabels[verdict]}\n${reason}`;
+  badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', badge.title.replace('\n', '. '));
+  return badge;
+}
+function verdictLine(judged: TaskVerdict): HTMLElement {
+  const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
+  badge.removeAttribute('title'); badge.removeAttribute('role'); badge.removeAttribute('aria-label'); badge.setAttribute('aria-hidden', 'true');
+  text.append(el('strong', `Judge${outdated ? ' (outdated)' : ''}: ${verdictLabels[verdict]}. `), reason);
+  line.title = [model ? `${model} · ${thinking} thinking` : 'From the PR checks, without a model', usd === null ? '' : '$' + usd.toFixed(3), new Date(at).toLocaleString()].filter(Boolean).join(' · ');
+  line.append(badge, text);
+  return line;
+}
 type RunState = { working: boolean; since: number };
 /** What the agent of a task you started does, by its recorded runs: it works, or it has stopped and waits for you. */
 function runState(task: Task): RunState | undefined {
@@ -2590,6 +2617,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   // The command belongs to the title, but whose turn it is comes first.
   const chip = title.nextElementSibling, turn = chip?.matches('.command-chip') && chip.nextElementSibling;
   if (turn && turn.matches('.run-state')) turn.after(chip!);
+  const judged = sample ? undefined : active?.verdicts?.[task.id];
+  if (judged) content.insertBefore(verdictBadge(judged), content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
   const lost = !sample && active?.lostSessions?.[task.id];
   const alert = sample ? undefined : watcherAlerts.get(task.id);
   if (alert) {
@@ -3250,7 +3279,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const metrics = reviewMetrics(page.panel);
   header.replaceChildren(back, el('span', '#' + id), title, tagSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
-  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), taskText = el('div');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
@@ -3263,7 +3292,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   reportBody.tabIndex = 0; reportBody.setAttribute('role', 'region'); reportBody.setAttribute('aria-label', 'Task ' + id + ' text and details');
   reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
   bar.before(reply.box);
-  reportBody.append(strip, news, progress, summary, taskText);
+  reportBody.append(strip, news, verdict, progress, summary, taskText);
   const scroller = () => reportBody.scrollHeight > reportBody.clientHeight ? reportBody : content;
   /** The first line of the text in sight. */
   const readingLine = () => {
@@ -3350,6 +3379,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(id, active?.agentRuns?.[id], work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
+    const judged = active?.verdicts?.[id], judgedKey = JSON.stringify(judged ?? null);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(judged ? [verdictLine(judged)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id)]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
@@ -3706,7 +3737,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id]]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -6366,9 +6397,11 @@ function editStartPrompt(own?: OwnLaunch) {
 }
 function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor: string, hint: string) {
   const icon = { src: `icons/${iconName}.svg` }, name = label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase());
+  // Judge is on or off: a click changes it without a list.
+  const isSwitch = key === 'launchJudge';
   const node = button(icon, label, () => open());
   node.className = 'launch-picker composer-field';
-  node.setAttribute('aria-haspopup', 'dialog');
+  if (!isSwitch) node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
   const makeBadge = () => {
     const badge = el('span', undefined, key), image = el('img'); image.src = icon.src; image.alt = '';
@@ -6396,20 +6429,22 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     const text = prompt.trim().replace(/\s+/g, ' ');
     return text.length > 80 ? `${text.slice(0, 80)}…` : text;
   };
-  const unset = key === 'kittyStartCommand' ? 'None' : key === 'launchModel' ? 'Pi default' : 'Model default';
+  const unset = key === 'kittyStartCommand' ? 'None' : key === 'launchModel' ? 'Pi default' : isSwitch ? 'Off' : 'Model default';
   function display(value?: LaunchSelection[LaunchKey]) {
     if (typeof value === 'object') return `Prompt: ${preview(value.prompt)}`;
+    if (value === true) return state.judgeModel ? 'On' : 'On · no judge model';
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : unset;
   }
   const short = (value: NonNullable<LaunchSelection[LaunchKey]>) => {
     if (typeof value === 'object') return preview(value.prompt);
-    return key.endsWith('Model') ? shortModel(value) : display(value);
+    if (isSwitch) return label;
+    return typeof value === 'string' && key.endsWith('Model') ? shortModel(value) : display(value);
   };
   const effective = (used?: TaskLaunch) => used?.[key] === undefined ? state[key] : used[key] ?? undefined;
   function drawBadge(badge: HTMLElement, used?: TaskLaunch, differs = false) {
     const next = effective(used);
     badge.classList.toggle('unset', !next && !differs); badge.classList.toggle('replaced', differs || used?.[key] !== undefined);
-    badge.lastElementChild!.textContent = differs ? 'Differs' : next ? used && typeof next === 'object' ? 'Prompt' : short(next) : used ? unset : name;
+    badge.lastElementChild!.textContent = differs ? 'Differs' : next ? used && typeof next === 'object' ? 'Prompt' : short(next) : used ? isSwitch ? `${label} off` : unset : name;
   }
   /** A copy for Settings, without the next-task action that is on; a value that is not set shows its name. */
   const sample = () => { const badge = makeBadge(); drawBadge(badge); return badge; };
@@ -6435,16 +6470,16 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   /** Its line in Launch options. */
   function row(own?: OwnLaunch) {
     const line = button(icon, label, () => open(own)), value = el('span', undefined, 'launch-value');
-    line.className = 'launch-row'; line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); choose(own); } : toggle);
+    line.className = 'launch-row'; if (!isSwitch) line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); choose(own); } : toggle);
     line.append(el('span', name));
-    line.append(value, el('span', '▾', 'tag-chevron'));
+    line.append(value, ...isSwitch ? [] : [el('span', '▾', 'tag-chevron')]);
     const drawOwn = (own: OwnLaunch) => {
       const picked = own.values()[key], base = inherited(own), differs = own.differs(key);
       line.disabled = readonly;
       line.classList.toggle('chosen', differs || picked !== undefined);
       line.title = `${label}: ${differs ? 'Differs between tasks · Right-click to use default' : picked === undefined ? `Use ${base.source.toLowerCase()} (${base.differs ? 'differs between tasks' : display(base.value)})` : `${display(picked ?? undefined)} · Right-click to use default`}`;
       line.setAttribute('aria-label', line.title);
-      value.textContent = differs ? 'Differs' : picked === undefined ? `${base.source}: ${base.differs ? 'Differs' : base.value ? short(base.value) : unset}` : display(picked ?? undefined);
+      value.textContent = differs ? 'Differs' : picked === undefined ? `${base.source}: ${base.differs ? 'Differs' : base.value && !isSwitch ? short(base.value) : display(base.value)}` : display(picked ?? undefined);
     };
     const draw = () => {
       if (own) { drawOwn(own); return; }
@@ -6455,6 +6490,10 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     return { line, draw };
   }
   async function open(own?: OwnLaunch) {
+    if (isSwitch) {
+      choose(own, currentLaunch(own)[key] && !own?.differs(key) ? null : true);
+      layers.at(-1)?.update?.(); return;
+    }
     const value = own ? own.values()[key] : state[key] ?? null;
     const list = launchList(label, icon, searchFor, hint);
     const resets = () => {
@@ -6482,7 +6521,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   }
   const compact = (options: TaskLaunch) => {
     const value = options[key];
-    return value === undefined ? [] : [value ? typeof value === 'object' ? 'Prompt' : short(value) : unset];
+    return value === undefined ? [] : [value ? typeof value === 'object' ? 'Prompt' : short(value) : isSwitch ? `${label} off` : unset];
   };
   return { icon, label, node, badge, sample, compact, set: (next: NextLaunch) => next.differs(key) || !!effective(next.options) || next.options?.[key] === null, render, summary, ownSummary, pendingSummary, row };
 }
@@ -6778,8 +6817,9 @@ function launchList(title: string, icon: IconSource, searchFor: string, hint: st
   } };
 }
 type LaunchList = ReturnType<typeof launchList>;
+type ModelRole = 'Summary' | 'Alert session' | 'Judge';
 function modelRows(picker: LaunchList, history: ModelChoice[], resets: () => void, chosen: TaskLaunch[LaunchKey], active: Thinking,
-  pick: (model: string, level: Thinking, selected: boolean) => void, role?: 'Summary' | 'Alert session') {
+  pick: (model: string, level: Thinking, selected: boolean) => void, role?: ModelRole) {
   const recent = new Map(history.map(item => [item.model, item]));
   let names: string[] | null | undefined;
   const group = (title: string, models: string[]) => {
@@ -6800,13 +6840,13 @@ function modelRows(picker: LaunchList, history: ModelChoice[], resets: () => voi
       if (!role) { b.append(el('span', name, 'model-level')); continue; }
       const pair = el('div', undefined, 'model-pair');
       const change = button(null, `Choose ${model} and set thinking · ${name}`, () => {
-        const selected = chosen === model, about = role === 'Summary' ? 'summaries' : 'alerts';
+        const selected = chosen === model, about = role === 'Alert session' ? 'alerts' : role === 'Judge' ? 'the judge' : 'summaries';
         const levels = launchList(`${role} thinking`, { src: 'icons/lucide-brain.svg' }, 'thinking levels',
           selected ? `Change the current thinking level for ${about}.` : `Choosing a level also selects this model for ${about}.`, model);
         const value = selected ? active : level;
         const apply = (level: Thinking) => { picker.close(); pick(model, level, !selected); };
         levels.draw(() => {
-          levels.reset(role === 'Summary' ? 'Default (low)' : 'Pi default', !value, () => apply(undefined));
+          levels.reset(role === 'Alert session' ? 'Pi default' : 'Default (low)', !value, () => apply(undefined));
           for (const effort of THINKING_LEVELS) if (levels.match(effort)) levels.choice(effort, effort === value, () => apply(effort));
         });
       });
@@ -6823,11 +6863,11 @@ function modelRows(picker: LaunchList, history: ModelChoice[], resets: () => voi
   });
   void api.piModels().catch(() => null).then(found => { names = found; picker.refresh(); });
 }
-function settingsModel(role: 'Summary' | 'Alert session', chosen: string | undefined, level: HTMLSelectElement, picks: ModelPick[], set: (model?: string) => void) {
+function settingsModel(role: ModelRole, chosen: string | undefined, level: HTMLSelectElement, picks: ModelPick[], set: (model?: string) => void) {
   const picker = launchList(`${role} model`, { src: 'icons/lucide-cpu.svg' }, 'Pi models',
     'Choose a model to use the level shown, or click its Thinking level to choose both.');
   modelRows(picker, modelHistory(picks), () => {
-    if (role === 'Summary') picker.reset('None', !chosen, () => { level.value = ''; set(); });
+    if (role !== 'Alert session') picker.reset('None', !chosen, () => { level.value = ''; set(); });
   }, chosen, levelOf(level), (model, thinking, selected) => {
     picks.push({ model, thinking, selected }); level.value = thinking ?? ''; set(model);
   }, role);

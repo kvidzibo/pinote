@@ -444,7 +444,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .summary .kittyStartCommand { flex-shrink: 100000; min-width: 7ch; max-width: 24ch; }
 .summary .kittyStartCommand:not(.compact) img, .draft-options .compact > span { display: none; }
 .summary .launchModel { min-width: calc(17px + 5ch); }
-.summary .launchThinking, .summary .compact { flex-shrink: 0; min-width: auto; }
+.summary .launchThinking, .summary .launchJudge, .summary .compact { flex-shrink: 0; min-width: auto; }
 .summary .replaced, .summary .launch-scope.once { color: #fff; }
 .summary .launch-scope { flex: 0 1 auto; color: #bfdbff; }
 .enter-starts .summary .launch-scope:not(.once) { color: #bbefc2; }
@@ -803,6 +803,14 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .agent-status.needs_input { --agent-icon: url(icons/lucide-message-square.svg); background: #50402d; color: #ffd399; }
 .agent-status.complete { --agent-icon: url(icons/lucide-eye.svg); background: #234740; color: #a0efda; }
 .agent-status:is(.needs_input, .complete)::before { width: 14px; height: 14px; }
+.verdict { flex: none; width: 16px; height: 16px; margin-inline: 6px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--verdict-icon) center/contain no-repeat; }
+.verdict.finished { --verdict-icon: url(icons/lucide-circle-check-big.svg); color: #a0efda; }
+.verdict.send_back { --verdict-icon: url(icons/lucide-undo-2.svg); color: #ffd399; }
+.verdict.needs_user { --verdict-icon: url(icons/lucide-message-circle-question-mark.svg); color: #8adafa; }
+.verdict.outdated { opacity: .45; }
+.verdict-line { display: flex; align-items: flex-start; gap: 6px; color: #b2bfd3; }
+.verdict-line .verdict { margin: 2px 0 0; }
+.verdict-line strong { color: #f3f5f8; }
 .lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; }
 .lost-session, .resume-all { background: #50402d; }
 /* Who has a watcher alert: amber is nobody, blue the alert session, solid amber a question, red not fixed. */
