@@ -46,7 +46,7 @@ const launchOptions = {
   launchModel: (v: unknown) => v === undefined || validLaunchModel(v),
   launchThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
-const ownLaunch: Record<string, (v: unknown) => boolean> = { ...launchOptions, id, created: v => str(v, 128),
+const ownLaunch: Record<string, (v: unknown) => boolean> = { ...launchOptions, id, created: v => str(v, 128), tag: nullable,
   startCommand: v => v === undefined || validStartCommand(v), ownStartCommand: v => v === undefined || v === true,
   piLaunch: v => v === undefined || v === true };
 const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Object.hasOwn(v, 'created') &&

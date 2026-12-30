@@ -713,10 +713,11 @@ async function boot() {
     const own = ids.flatMap(id => {
       const note = notes.find(task => task.id === id), created = note?.created_at ?? saved.taskLaunch?.[id]?.created;
       const sources = created === undefined ? '' : launchSources(id, created, note?.tag, saved);
-      if (created === undefined || !sources) return [];
+      if (created === undefined || !sources && !note) return [];
       const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, note?.tag, saved));
-      log(`Chained task #${id} uses ${sources}`);
-      return [{ id, created, ...options }];
+      if (sources) log(`Chained task #${id} uses ${sources}`);
+      // The tag can change before the backend starts the task: it then refuses these options.
+      return [{ id, created, ...(note && supportsBackend(identity.version, 116) && { tag: note.tag }), ...options }];
     });
     return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),

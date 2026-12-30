@@ -1166,7 +1166,8 @@ const shownItems = (settings: ToolbarSettings, mode: EnterMode) => settings.orde
   return (show === 'always' || show === mode) && (!isNextAction(id) || settings.next!.some(action => action.id === id && nextActionWorks(action)));
 });
 /** The items the corner shows now: a launch value only while the next task gets one. */
-function currentCorner(settings: ToolbarSettings, next = nextLaunch()): ToolbarId[] {
+function currentCorner(settings: ToolbarSettings): ToolbarId[] {
+  const next = nextLaunch();
   return shownItems(settings, enterMode()).filter(id => settings.corner.includes(id) && (isNextAction(id) || launchPickers[id as LaunchItemId].set(next)));
 }
 /** The items the toolbar shows now. A collapsed checklist always offers its way back, Assign stays while it is on, and presets that do not fit stay reachable in Launch options. */
@@ -6383,7 +6384,9 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
         { model: value, thinking: last ? last.thinking : current.launchThinking ?? undefined, selected: true });
     } else {
       const model = current.launchModel;
-      const remember = key === 'launchThinking' && value !== undefined && model && !own?.differs('launchModel');
+      // Tasks that start with different models have none to remember the level for.
+      const mixed = own && (own.differs('launchModel') || own.values().launchModel === undefined && tagDefault(own.tags?.() ?? [], 'launchModel').differs);
+      const remember = key === 'launchThinking' && value !== undefined && model && !mixed;
       changeLaunch(own, { [key]: value }, remember ? { model, thinking: (value ?? undefined) as Thinking, selected: false } : undefined);
     }
   };
