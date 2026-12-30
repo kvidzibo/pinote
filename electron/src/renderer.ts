@@ -1451,7 +1451,7 @@ function configurePi(modal: Pane): void {
     settingRow('Send a prompt', sendPrompt, 'Off: Pi starts with the task context alone.'), autoPromptRow,
     settingRow('Last-line command', commandOnStart, 'Only use with trusted tasks. Pi runs a command starting the last line, ignoring CLI-appended previews, and omits the command from the agent’s task text. Older pi-note releases may run commands from earlier lines or include those previews when matching.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
-    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Older pi-note releases use the default order.')),
+    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. A start command set on a task always goes first. Older pi-note releases use the default order.')),
   settingSection('Sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
@@ -4603,7 +4603,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   const header = modal.panel.querySelector('header')!;
   header.querySelector('h2')!.textContent = `Edit task #${task.id}`;
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), set: (options, changes) => {
+  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
     const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
     const pending = editDraft(options, targets);
@@ -5269,7 +5269,7 @@ function insertTemplate(template: Template): void {
 type LaunchKey = keyof LaunchSelection;
 /** One task's launch options, as a dialog reads and changes them. */
 type OwnLaunch = { values: () => TaskLaunch; set: (options: TaskLaunch, key: LaunchKey) => void };
-type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void };
+type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void; targets: () => LaunchTargets | undefined };
 function laterLaunchTasks(task: Task): Task[] {
   const chain = chainOf(task.id);
   if (!active || !chain) return [];
@@ -5297,9 +5297,9 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   };
   put(task, options);
   if (targets) for (const note of laterLaunchTasks(task)) {
-    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at);
-    if (!keys.length) continue;
     const next = { ...taskLaunch(note) };
+    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at && !(targets[key].fill && next[key] !== undefined));
+    if (!keys.length) continue;
     for (const key of keys) {
       const value = targets[key]?.value;
       if (value === undefined) delete next[key];
@@ -5510,17 +5510,28 @@ function launchMenu(task?: Task, edit?: LaunchEdit): void {
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
   if (later.length) {
     const label = el('label', undefined, 'setting-toggle');
-    label.append(apply, el('span', `Also apply changes to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
+    label.append(apply, el('span', `Also apply to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
     menu.panel.append(label);
   }
+  const target = (options: TaskLaunch, key: LaunchKey, tasks: Task[], fill = false) => ({ [key]: { tasks: Object.fromEntries(tasks.map(note => [note.id, note.created_at])), value: options[key], ...(fill && { fill: true }) } });
+  const save = (options: TaskLaunch, changes?: LaunchTargets) => { if (edit) edit.set(options, changes); else if (task) setTaskLaunch(task, options, changes); };
   const own: OwnLaunch | undefined = task && {
     values: edit?.values ?? (() => taskLaunch(task)),
-    set: (options, key) => {
-      const changes = apply.checked ? { [key]: { tasks: Object.fromEntries(later.map(note => [note.id, note.created_at])), value: options[key] } } : undefined;
-      if (edit) edit.set(options, changes);
-      else setTaskLaunch(task, options, changes);
-    },
+    set: (options, key) => save(options, apply.checked ? target(options, key, later) : undefined),
   };
+  // Turning it on brings what the task already has to later tasks that have no choice of their own.
+  apply.addEventListener('change', () => {
+    if (!apply.checked) return;
+    const options = own!.values(), changes: LaunchTargets = {};
+    for (const key of Object.keys(options) as LaunchKey[]) {
+      // An unsaved pick for later tasks counts as their choice; an unsaved Use global leaves them all without one.
+      const queued = edit?.targets()?.[key], picked = queued && !queued.fill;
+      if (picked && queued.value !== undefined) continue;
+      const tasks = picked ? later : later.filter(note => taskLaunch(note)[key] === undefined);
+      if (tasks.length) Object.assign(changes, target(options, key, tasks, !picked));
+    }
+    if (Object.keys(changes).length) save(options, changes);
+  });
   const rows = Object.values(launchPickers).map(picker => picker.row(own));
   menu.panel.append(...rows.map(row => row.line), el('p', own ? 'Used by every Start in Kitty of this task. Unset options use the global ones.' : 'Used by every Start in Kitty. A task’s own launch options take priority.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
