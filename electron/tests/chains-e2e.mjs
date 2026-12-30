@@ -267,6 +267,7 @@ try {
     await deferred.getByRole('button',{name:/^Launch thinking:/}).click();
     await page.getByRole('button',{name:level,exact:true}).click();
   }
+  await propagate.check(); // Keeps the unsaved pick for later tasks.
   await page.keyboard.press('Escape');
   await closeApp(app); app = undefined;
   const load = async () => JSON.parse(await readFile(stateFile,'utf8')), pending = await load();
@@ -274,6 +275,10 @@ try {
   // One task moves to the same step; another ID no longer identifies the original task.
   call('save_chain',{chain,steps:[[source,moved],[replaced,keptTask]]});
   pending.edits[source].pendingLaunchTargets.launchThinking.tasks[replaced] = 'old';
+  // A choice made after the switch copied an option, before the draft was saved, stays.
+  const keptCreated = pending.edits[source].pendingLaunchTargets.launchThinking.tasks[keptTask];
+  pending.edits[source].pendingLaunchTargets.launchModel = { tasks:{ [keptTask]:keptCreated }, value:'example/copied', fill:true };
+  pending.taskLaunch = { ...pending.taskLaunch, [keptTask]:{ created:keptCreated, options:{ launchModel:'example/own' } } };
   await writeFile(stateFile,JSON.stringify(pending));
   ({app,page} = await launch());
   await selectTaskAction(page,source,'Edit text…');
@@ -281,6 +286,7 @@ try {
   await until(async()=>!(await load()).edits[source],'The recovered edit saves');
   const applied = (await load()).taskLaunch;
   assert.deepEqual([source,keptTask,moved,replaced].map(id=>applied[id]?.options.launchThinking),['high','low',undefined,undefined]);
+  assert.equal(applied[keptTask].options.launchModel,'example/own');
   // The switch alone fills in what a later task has not chosen itself.
   await page.keyboard.press('Escape');
   await selectTaskAction(page,source,'Launch options… · Launch thinking: high');

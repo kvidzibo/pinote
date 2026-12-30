@@ -183,7 +183,7 @@ const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> =
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
 const validLaunchTargets = (value: unknown) => record(value) && Object.entries(value).every(([key, change]) =>
-  launchKeys.includes(key) && record(change) && Object.keys(change).every(k => k === 'tasks' || k === 'value') &&
+  launchKeys.includes(key) && record(change) && Object.keys(change).every(k => k === 'tasks' || k === 'value' || k === 'fill' && change.fill === true) &&
   (!Object.hasOwn(change, 'value') || validTaskLaunch({ [key]: change.value })) &&
   record(change.tasks) && Object.keys(change.tasks).length <= TASK_LAUNCH_LIMIT &&
   Object.entries(change.tasks).every(([task, created]) => /^[1-9]\d*$/.test(task) && id(Number(task)) && str(created, 128)));

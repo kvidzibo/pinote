@@ -4593,7 +4593,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   const header = modal.panel.querySelector('header')!;
   header.querySelector('h2')!.textContent = `Edit task #${task.id}`;
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), set: (options, changes) => {
+  const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
     const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
     const pending = editDraft(options, targets);
@@ -5259,7 +5259,7 @@ function insertTemplate(template: Template): void {
 type LaunchKey = keyof LaunchSelection;
 /** One task's launch options, as a dialog reads and changes them. */
 type OwnLaunch = { values: () => TaskLaunch; set: (options: TaskLaunch, key: LaunchKey) => void };
-type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void };
+type LaunchEdit = { values: () => TaskLaunch; set: (options: TaskLaunch, changes?: LaunchTargets) => void; targets: () => LaunchTargets | undefined };
 function laterLaunchTasks(task: Task): Task[] {
   const chain = chainOf(task.id);
   if (!active || !chain) return [];
@@ -5287,9 +5287,9 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   };
   put(task, options);
   if (targets) for (const note of laterLaunchTasks(task)) {
-    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at);
-    if (!keys.length) continue;
     const next = { ...taskLaunch(note) };
+    const keys = (Object.keys(targets) as LaunchKey[]).filter(key => targets[key]?.tasks[note.id] === note.created_at && !(targets[key].fill && next[key] !== undefined));
+    if (!keys.length) continue;
     for (const key of keys) {
       const value = targets[key]?.value;
       if (value === undefined) delete next[key];
@@ -5503,7 +5503,7 @@ function launchMenu(task?: Task, edit?: LaunchEdit): void {
     label.append(apply, el('span', `Also apply to later steps (${later.length} ${later.length === 1 ? 'task' : 'tasks'})`));
     menu.panel.append(label);
   }
-  const target = (options: TaskLaunch, key: LaunchKey, tasks: Task[]) => ({ [key]: { tasks: Object.fromEntries(tasks.map(note => [note.id, note.created_at])), value: options[key] } });
+  const target = (options: TaskLaunch, key: LaunchKey, tasks: Task[], fill = false) => ({ [key]: { tasks: Object.fromEntries(tasks.map(note => [note.id, note.created_at])), value: options[key], ...(fill && { fill: true }) } });
   const save = (options: TaskLaunch, changes?: LaunchTargets) => { if (edit) edit.set(options, changes); else if (task) setTaskLaunch(task, options, changes); };
   const own: OwnLaunch | undefined = task && {
     values: edit?.values ?? (() => taskLaunch(task)),
@@ -5514,8 +5514,11 @@ function launchMenu(task?: Task, edit?: LaunchEdit): void {
     if (!apply.checked) return;
     const options = own!.values(), changes: LaunchTargets = {};
     for (const key of Object.keys(options) as LaunchKey[]) {
-      const tasks = later.filter(note => taskLaunch(note)[key] === undefined);
-      if (tasks.length) Object.assign(changes, target(options, key, tasks));
+      // An unsaved pick for later tasks counts as their choice; an unsaved Use global leaves them all without one.
+      const queued = edit?.targets()?.[key], picked = queued && !queued.fill;
+      if (picked && queued.value !== undefined) continue;
+      const tasks = picked ? later : later.filter(note => taskLaunch(note)[key] === undefined);
+      if (tasks.length) Object.assign(changes, target(options, key, tasks, !picked));
     }
     if (Object.keys(changes).length) save(options, changes);
   });

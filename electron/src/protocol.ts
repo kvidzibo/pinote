@@ -377,8 +377,8 @@ export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
-/** Each propagated pick is independent of later edits to the source task. No value means Use global. */
-export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K] } };
+/** Each propagated pick is independent of later edits to the source task. No value means Use global; `fill` keeps a choice the later task has when saving. */
+export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K]; fill?: true } };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
 export const TASK_LAUNCH_LIMIT = 5000;
