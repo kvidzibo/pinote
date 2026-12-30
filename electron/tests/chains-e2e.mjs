@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
+import { setAutosave } from './autosave.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
@@ -252,6 +253,33 @@ try {
   await until(async()=>state(announce)==='in_progress','The last step starts');
   cli('done',String(announce)); await line.waitFor({state:'detached'});
   await until(async()=>!(await pins()).length,'Completed tasks are no longer pinned');
+  // A task-only pick must not erase the earlier, unsaved choice for later tasks.
+  await setAutosave(page,false);
+  const source = add('Source','work'), moved = add('Moved','work'), replaced = add('Replaced','work'), keptTask = add('Kept','work');
+  const { chain } = call('save_chain',{steps:[[source],[moved,replaced,keptTask]]});
+  await row(source).waitFor(); await selectTaskAction(page,source,'Edit text…');
+  await page.getByRole('dialog',{name:`Edit task ${source}`}).getByRole('button',{name:'Launch options'}).click();
+  const deferred = page.getByRole('dialog',{name:'Launch options for this task'});
+  const propagate = deferred.getByRole('checkbox',{name:/later steps/});
+  for (const [checked,level] of [[true,'low'],[false,'high']]) {
+    await propagate.setChecked(checked);
+    await deferred.getByRole('button',{name:/^Launch thinking:/}).click();
+    await page.getByRole('button',{name:level,exact:true}).click();
+  }
+  await page.keyboard.press('Escape');
+  await closeApp(app); app = undefined;
+  const load = async () => JSON.parse(await readFile(stateFile,'utf8')), pending = await load();
+  assert.equal(pending.taskLaunch?.[keptTask],undefined,'A draft does not change later tasks yet');
+  // One task moves to the same step; another ID no longer identifies the original task.
+  call('save_chain',{chain,steps:[[source,moved],[replaced,keptTask]]});
+  pending.edits[source].pendingLaunchTargets.launchThinking.tasks[replaced] = 'old';
+  await writeFile(stateFile,JSON.stringify(pending));
+  ({app,page} = await launch());
+  await selectTaskAction(page,source,'Edit text…');
+  await page.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)'}).click();
+  await until(async()=>!(await load()).edits[source],'The recovered edit saves');
+  const applied = (await load()).taskLaunch;
+  assert.deepEqual([source,keptTask,moved,replaced].map(id=>applied[id]?.options.launchThinking),['high','low',undefined,undefined]);
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});

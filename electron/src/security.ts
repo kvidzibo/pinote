@@ -177,14 +177,16 @@ function validLaunchSelection(value: Record<string, unknown>) {
     (!Object.hasOwn(value, 'kittyStartCommand') || validStartCommand(value.kittyStartCommand));
 }
 const launchKeys = ['kittyStartCommand','launchModel','launchThinking'];
-const validLaunchTargets = (value: unknown) => record(value) && Object.entries(value).every(([key, targets]) =>
-  launchKeys.includes(key) && record(targets) && Object.keys(targets).length <= TASK_LAUNCH_LIMIT &&
-  Object.entries(targets).every(([task, created]) => /^[1-9]\d*$/.test(task) && id(Number(task)) && str(created, 128)));
 const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> => record(value) && validLaunchSelection(value) &&
   Object.keys(value).every(k => launchKeys.includes(k));
 // Null turns a global option off for one task.
 const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
   Object.keys(value).every(key => launchKeys.includes(key));
+const validLaunchTargets = (value: unknown) => record(value) && Object.entries(value).every(([key, change]) =>
+  launchKeys.includes(key) && record(change) && Object.keys(change).every(k => k === 'tasks' || k === 'value') &&
+  (!Object.hasOwn(change, 'value') || validTaskLaunch({ [key]: change.value })) &&
+  record(change.tasks) && Object.keys(change.tasks).length <= TASK_LAUNCH_LIMIT &&
+  Object.entries(change.tasks).every(([task, created]) => /^[1-9]\d*$/.test(task) && id(Number(task)) && str(created, 128)));
 export function validState(value: unknown): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
