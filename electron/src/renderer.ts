@@ -6261,7 +6261,7 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
   const update = own ? undefined : presetList(menu.panel, rows.map(row => row.line));
   if (own) menu.panel.append(...rows.map(row => row.line), el('p',
     (start ? tasks.length > 1 ? 'Saved with these tasks when they start.' : 'Saved with this task when it starts.' :
-      tasks.length > 1 ? 'Applies each time these tasks start in Kitty.' : 'Applies every time this task starts in Kitty.') + ' Right-click a field to use the default.', 'tag-hint'));
+      'Applies every time this task starts in Kitty.') + ' Right-click a field to use the default.', 'tag-hint'));
   if (start) {
     const commit = () => {
       if (readonly || closing || !menu.panel.isConnected || !store(staged, stagedTargets, Object.keys(staged) as LaunchKey[])) return false;
