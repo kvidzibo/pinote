@@ -153,7 +153,7 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
   `closed`, in that order. Unset without a PR.
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
-prefills an empty editor with its **Start prompt**, or sends the separate
+prefills an empty editor with its **Draft prompt**, or sends the separate
 [autostart **Prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
 prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, or
@@ -311,6 +311,10 @@ and keeps the full task text. If the template is unavailable or shadowed,
 Pi warns instead of running a different command. Right-click the picker or
 choose **None** to return to the behavior below.
 
+With **Prompt…** instead of a template, Pi sends your text as a user message
+at the same priority, without interpreting commands or placeholders (desktop
+0.178.0+, pi-note 0.141.0+). Resume never sends it again.
+
 In **Settings → Pi → Autostart**, enable **Last-line command**
 (`"commandOnStart": true` in `pi-note.json`). It is off by default.
 `commandPrefix` defaults to `/`.
@@ -342,7 +346,7 @@ highest first. The default is:
 "startPriority": ["start-command", "last-line-command", "autostart"]
 ```
 
-- `start-command`: a template is selected in the **Start command** picker.
+- `start-command`: a template or a typed prompt is selected in the **Start command** picker.
 - `last-line-command`: **Last-line command** is on and the last line is
   an available command. If something else wins, the line stays in the agent’s
   task text.

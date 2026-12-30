@@ -1859,10 +1859,10 @@ try {
     await page.screenshot({path:join(root,'kitty-started-before-launch.png')});
     await app.evaluate(()=>globalThis.__kittyStartProbe.resolve({protocol:1,ok:true,result:{changed:true}}));
     await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"] [data-row-element="done"]`)?.disabled,id);
-    // A tab name and start prompt are saved here; custom-actions-e2e.mjs follows them to the launch.
+    // A tab name and draft prompt are saved here; custom-actions-e2e.mjs follows them to the launch.
     {
       const kitty = page.locator('#settings-pane-kitty'), name = kitty.getByRole('textbox',{name:'Tab name',exact:true});
-      const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true});
+      const prompt = kitty.getByRole('textbox',{name:'Draft prompt',exact:true});
       const save = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
       await openSettingsTab(page,'kitty');
       await name.waitFor(); for(let i=0;i<200 && await name.isDisabled();i++) await page.waitForTimeout(10);
@@ -1899,7 +1899,7 @@ try {
   // leaving saves first, asking only about what could not be saved. Off, the task editor writes only on Save.
   {
     const kitty = page.locator('#settings-pane-kitty'), name = kitty.getByRole('textbox',{name:'Tab name',exact:true});
-    const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true}), kittySave = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
+    const prompt = kitty.getByRole('textbox',{name:'Draft prompt',exact:true}), kittySave = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
     const editorPane = page.locator('#settings-pane-editor'), kittyTab = page.locator('#settings-tab-kitty');
     const autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true}), editorSave = editorPane.getByRole('button',{name:'Save new task editor settings',exact:true});
     const discard = page.getByRole('dialog',{name:'Discard changes?',exact:true}), load = () => page.evaluate(()=>window.pinote.loadState());

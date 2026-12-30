@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { validPromptName } from './config-path.js';
+import { type StartCommand, validStartCommand } from './config-path.js';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
@@ -370,7 +370,7 @@ export default function pinote(pi: ExtensionAPI): void {
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string; dispatch?: true; launch_id?: string } | undefined;
       let resumed: typeof launch; // The task Electron resumed this session for.
-      let prompt: string | undefined, startCommand: string | undefined, liveToken: string | undefined, launchId: string | undefined;
+      let prompt: string | undefined, startCommand: StartCommand | undefined, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -396,7 +396,7 @@ export default function pinote(pi: ExtensionAPI): void {
             prompt = editorText(draft);
           }
           if (parsed.startCommand !== undefined) {
-            if (prompt !== undefined || parsed.live || parsed.launch_id || !validPromptName(parsed.startCommand)) throw new Error('Invalid start command');
+            if (prompt !== undefined || parsed.live || parsed.launch_id || !validStartCommand(parsed.startCommand)) throw new Error('Invalid start command');
             startCommand = parsed.startCommand;
           }
           launchId = parsed.launch_id;
@@ -463,7 +463,7 @@ export default function pinote(pi: ExtensionAPI): void {
         if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!,
           await kitty.workerTab(launchId!, session.signal));
         await session.action(view, control, command ? 'consume-command' : undefined);
-        if (picked) session.startCommand = { id: launch.task_id };
+        if (picked && typeof startCommand === 'string') session.startCommand = { id: launch.task_id };
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (resumed) await kitty.claim(launch.task_id, session.signal);
           else if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
@@ -481,7 +481,8 @@ export default function pinote(pi: ExtensionAPI): void {
                 if (matched || autostarts(settings, typeof task?.text === 'string' ? withoutAppended(launchDescription(task.text), settings.taskAdditions, settings.commandOnStart ? settings.commandPrefix : undefined) : undefined))
                   autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
               }
-              if (autostart === undefined && startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };
+              if (autostart === undefined && startCommand) autostart = typeof startCommand === 'string'
+                ? { text: `/${startCommand}`, command: 'personal' } : { text: startCommand.prompt };
             }
           }
         }

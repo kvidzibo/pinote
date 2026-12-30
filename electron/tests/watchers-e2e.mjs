@@ -260,10 +260,12 @@ try {
   const endings = kitty.getByRole('textbox',{name:'Endings',exact:true});
   assert.equal(await endings.inputValue(),'?');
   const autoPrompt = kitty.getByRole('textbox',{name:'Prompt',exact:true});
-  const withoutPrompt = kitty.getByRole('checkbox',{name:'Without prompt',exact:true});
-  assert.equal(await withoutPrompt.isChecked(),false,'Autostart without a prompt is opt-in');
+  const sendPrompt = kitty.getByRole('checkbox',{name:'Send a prompt',exact:true});
+  assert.equal(await sendPrompt.isChecked(),true,'Autostart without a prompt is opt-in');
   assert.equal(await autoPrompt.inputValue(),'?');
-  await withoutPrompt.check(); await page.locator('#settings-tab-kitty.unsaved').waitFor();
+  await autoPrompt.fill('\u202e'); await sendPrompt.uncheck(); assert.equal(await autoPrompt.count(),0,'Off hides the prompt');
+  await sendPrompt.check(); assert.equal(await autoPrompt.inputValue(),'?','Hiding an invalid prompt restores the saved value');
+  await autoPrompt.fill('Check scope\nthen wait'); await sendPrompt.uncheck(); await page.locator('#settings-tab-kitty.unsaved').waitFor();
   await piSection(page,'Sessions'); await choice('Latest only').check(); await piSection(page,'Autostart');
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[false,'/'],'Command autostart is opt-in');
   const priority = kitty.getByRole('group',{name:'Start priority',exact:true}), priorityOrder = () => priority.locator('[data-element]').evaluateAll(rows=>rows.map(row=>row.dataset.element));
@@ -276,10 +278,14 @@ try {
   await kitty.getByText('Not saved: the command prefix needs',{exact:false}).waitFor();
   assert.equal(await kittySave.isDisabled(),true);
   await prefix.fill('::');
-  await autoPrompt.fill('Check scope\nthen wait');
   await piSection(page,'Sessions'); await oneTask.check(); await choice('Close Pi and its pane').check(); await piSection(page,'Autostart'); await autostart.selectOption({label:'If the title ends with'}); await endings.fill(' !! ');
-  for (const width of [280,420]) {
+  const level = control => control.evaluate(node=>{
+    const label=document.createRange(), box=node.getBoundingClientRect(); label.selectNodeContents(node.labels[0]);
+    const line=label.getClientRects()[0]; return Math.abs(line.top+line.height/2-box.top-box.height/2)<=1;
+  });
+  for (const width of [760,280,420]) {
     await resize(width);
+    assert.equal(await level(invoke),true,`A switch with a long hint is level with its label at ${width}px`);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
     await piSection(page,'Sessions'); await choice('Latest only').scrollIntoViewIfNeeded();
     await page.screenshot({path:join(root,`kitty-${width}.png`)});
@@ -305,9 +311,8 @@ try {
     commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.',taskAdditions:[{endings:['?','!!'],prepend:'',append:'- READ ONLY'},{endings:['!!'],prepend:'URGENT',append:''}]},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
-  await piSection(page,'Autostart'); assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');
-  assert.equal(await autoPrompt.inputValue(),'Check scope\nthen wait');
-  await piSection(page,'Start in Kitty'); assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
+  await piSection(page,'Autostart'); assert.deepEqual([await sendPrompt.isChecked(),await autoPrompt.count()],[false,0],'The saved prompt-free setting loads');
+  await piSection(page,'Start in Kitty'); assert.equal(await kitty.getByRole('textbox',{name:'Draft prompt',exact:true}).inputValue(),'is task clear?');
   await piSection(page,'Sessions');
   assert.equal(await choice('Latest only').isChecked(),true,'The saved context mode loads');
   assert.equal(await choice('Close Pi and its pane').isChecked(),true,'The saved completion loads');
@@ -331,7 +336,8 @@ try {
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
   await removed.uncheck();
-  await page.locator('#settings-tab-kitty').click(); await piSection(page,'Sessions'); await choice('Close Pi').check(); await choice('Append only').check(); await piSection(page,'Autostart'); await withoutPrompt.uncheck();
+  await page.locator('#settings-tab-kitty').click(); await piSection(page,'Sessions'); await choice('Close Pi').check(); await choice('Append only').check(); await piSection(page,'Autostart'); await sendPrompt.check();
+  assert.equal(await autoPrompt.inputValue(),'Check scope\nthen wait','Re-enabling shows the saved prompt');
   await kittySave.click(); await settingsSaved(page,'Kitty');
   await page.locator('#settings-tab-watchers').click();
   assert.equal(await removed.isChecked(),false,'The unsaved watcher draft is kept');
