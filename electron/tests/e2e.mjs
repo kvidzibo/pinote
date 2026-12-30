@@ -175,7 +175,7 @@ const selectNativeMenu = async (opener, id) => {
 // Polls an asynchronous page check: page.waitForFunction tests its predicate synchronously, so a promise always passes.
 // The search and its list are used from the keyboard. In a manager, Enter only focuses and typing in the list does nothing.
 const searchListKeys = async (page, search, list, manager) => {
-  const buttons = list.getByRole('button').or(list.getByRole('checkbox')), focused = async (node, message) => assert.ok(await node.evaluate(n=>n===document.activeElement),message);
+  const buttons = list.getByRole('button').or(list.locator('button[role="checkbox"]')), focused = async (node, message) => assert.ok(await node.evaluate(n=>n===document.activeElement),message);
   await search.fill(''); await search.press('ArrowDown'); await focused(buttons.first(),'Down enters the list');
   await page.keyboard.press('ArrowUp'); await focused(buttons.last(),'Up wraps to the last row');
   await page.keyboard.press('ArrowDown'); await focused(buttons.first(),'Down wraps to the first row');

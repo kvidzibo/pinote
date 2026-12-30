@@ -1205,6 +1205,61 @@ try {
     assert.equal(await drop.count(),0);
     await page.evaluate(state=>window.pinote.saveState(state),original);
   }
+  {
+    // Each checked tag gets its own task, started in turn with the next-task action. One that cannot start does not hold back the rest.
+    const picker = page.getByRole('dialog',{name:'New-task tag',exact:true}), several = page.getByRole('button',{name:'New-task tags: work, misc',exact:true});
+    const openPicker = () => page.locator('#toolbar .creation-tag').click();
+    const reload = async () => { await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor(); };
+    await reload();
+    await openPicker(); await picker.locator('[data-tag="work"]').click();
+    await openPicker(); await page.keyboard.type('misc');
+    for (const key of ['ArrowDown','ArrowLeft','Space']) await page.keyboard.press(key);
+    assert.ok(await picker.getByRole('checkbox',{name:'misc',exact:true}).evaluate(node=>node.checked && node===document.activeElement),'The keyboard checks a tag and stays on it');
+    await picker.getByRole('searchbox').fill('');
+    assert.deepEqual(await picker.getByRole('checkbox',{checked:true}).evaluateAll(nodes=>nodes.map(node=>node.value).sort()),['misc','work']);
+    await shot('new-task-tags');
+    await page.keyboard.press('Escape'); await several.waitFor();
+    assert.ok(await draft.evaluate(node=>node===document.activeElement),'The draft comes next');
+    await until(async()=>(await saved()).creationTag?.length===2,'The tags are saved');
+    await reload(); await several.waitFor(); await shot('new-task-tags-picked');
+    if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();
+    await app.evaluate(({ipcMain})=>{
+      const run = ipcMain._invokeHandlers.get('run-action');
+      ipcMain.removeHandler('run-action');
+      ipcMain.handle('run-action',()=>{ ipcMain.removeHandler('run-action'); ipcMain.handle('run-action',run); return {protocol:1,ok:false,error:{code:'busy',message:'Not now'}}; });
+    });
+    await writeFile(kittyLog,''); await max.click(); await enter('One task per tag');
+    const each = tasks().filter(note=>note.text==='One task per tag').sort((a,b)=>a.id-b.id);
+    assert.deepEqual(each.map(note=>note.tag),['work','misc']);
+    await page.locator('#notice').getByText(`Task ${each[0].id} was added but not started in Kitty: busy: Not now`,{exact:true}).waitFor();
+    await until(async()=>await launches()===1,'The other task starts');
+    assert.ok((await readFile(kittyLog,'utf8')).includes(`"--cwd=${elsewhereProject}"`),'It starts in the folder of its own tag');
+    for (const {id} of each) assert.deepEqual((await saved()).taskLaunch[id].options,{launchModel:'other/mini',launchThinking:'max'});
+    // Linked tasks follow each other in the checked order: only the first starts.
+    await openPicker(); await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).check(); await shot('new-task-tags-linked');
+    await page.keyboard.press('Escape'); await page.getByRole('button',{name:'New-task tags, linked: work → misc',exact:true}).waitFor();
+    const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
+    await assign.click(); await draft.fill('Linked tasks'); await page.keyboard.press('Enter');
+    await page.locator('#notice').getByText(/^Not added: linked tasks wait for each other/).waitFor(); await assign.click();
+    await writeFile(kittyLog,''); await enter('Linked tasks');
+    const links = tasks().filter(note=>note.text==='Linked tasks').sort((a,b)=>a.id-b.id);
+    assert.deepEqual(links.map(note=>note.tag),['work','misc']);
+    await until(async()=>await launches()===1 && tasks().find(note=>note.id===links[0].id).state==='in_progress','The first linked task starts');
+    assert.equal(tasks().find(note=>note.id===links[1].id).state,'active');
+    assert.ok(call('snapshot',{view:'active'}).chains.some(chain=>JSON.stringify(chain.steps.map(step=>step.map(task=>task.id)))===JSON.stringify(links.map(note=>[note.id]))));
+    await shot('new-task-tags-chain');
+    const chainLine = page.locator('.chain-line').filter({hasText:'Linked tasks'});
+    assert.equal(await chainLine.locator('.badge').textContent(),'misc','The waiting task shows its tag');
+    await chainLine.locator('.chain-summary').click();
+    assert.deepEqual(await chainLine.locator('li').allTextContents(),['workLinked tasksnow','miscLinked tasksnext']);
+    await chainLine.scrollIntoViewIfNeeded(); await shot('new-task-tags-chain-open');
+    // One right-click goes back to a single tag.
+    const single = page.getByRole('button',{name:'New-task tag: work',exact:true});
+    await page.locator('#toolbar .creation-tag').click({button:'right'}); await single.waitFor();
+    await openPicker(); await picker.getByRole('checkbox',{name:'misc',exact:true}).check();
+    assert.equal(await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).isChecked(),false,'A new selection starts unlinked');
+    await page.keyboard.press('Escape'); await several.click({button:'right'}); await single.waitFor();
+  }
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
   if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();

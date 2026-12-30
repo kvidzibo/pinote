@@ -1,4 +1,4 @@
-import { validLimitMinutes, LAUNCH_ITEMS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { validLimitMinutes, LAUNCH_ITEMS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -27,6 +27,7 @@ function agentText(v: unknown): boolean {
 const revision = (v: unknown) => typeof v === 'string' && !!v && v.length <= 128 && !/[\p{C}\p{Z}]/u.test(v.replaceAll(' ', ''));
 const session = (v: unknown) => typeof v === 'string' && v.length <= 256 && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(v);
 const nullable = (v: unknown) => v === null || str(v);
+const tagNames = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= MAX_ADD_TAGS && [...v].every(tag => str(tag, 256) && tag !== '');
 const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const absolute = (v: unknown) => typeof v === 'string' && v.startsWith('/') && !/[\p{Cs}\x00]/u.test(v) && str(v);
 const exact = (v: unknown, keys: string[]): v is Record<string, unknown> => record(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
@@ -58,7 +59,7 @@ export function validManagerParams(value: unknown): value is Operations['manager
 }
 const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
-  add: { text: taskText, tag: nullable, assign: v => v === undefined || typeof v === 'boolean' },
+  add: { text: taskText, tag: v => v === undefined || nullable(v), tags: v => v === undefined || tagNames(v), link: v => v === undefined || typeof v === 'boolean', assign: v => v === undefined || typeof v === 'boolean' },
   pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   agent_action: { id, revision,
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
@@ -101,6 +102,7 @@ export function validParams(op: unknown, value: unknown): op is Operation {
   if (op === 'manager') return validManagerParams(value);
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
   if (op === 'agent_action' && (value.action === 'reply' || value.action === 'changes' ? value.message === undefined : Object.hasOwn(value, 'message'))) return false;
+  if (op === 'add' && ((value.tag === undefined) === (value.tags === undefined) || value.link !== undefined && value.tags === undefined || value.link && value.assign)) return false;
   const spec = specs[op as Exclude<Operation, 'manager'>];
   return Object.keys(value).every(k => Object.hasOwn(spec, k)) && Object.entries(spec).every(([k, check]) => check(value[k]));
 }
@@ -206,13 +208,14 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown, saving = false): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
-  if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
+  if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && !tagNames(Array.isArray(value.creationTag) ? value.creationTag : [value.creationTag])) return false;
   // Saved by versions with new-task field pickers.
   const creationFields = value.creationFields;
   if (Object.hasOwn(value, 'creationFields') && (!record(creationFields) || Object.keys(creationFields).length > 64 ||
     !Object.entries(creationFields).every(([name, picked]) => str(name, 256) && str(picked, 1024)))) return false;
+  if (Object.hasOwn(value, 'creationLinked') && typeof value.creationLinked !== 'boolean') return false;
   if (Object.hasOwn(value, 'collapsed') && typeof value.collapsed !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerStartAsMarkdown') && typeof value.composerStartAsMarkdown !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerAtTop') && typeof value.composerAtTop !== 'boolean') return false;
@@ -412,6 +415,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
+  if (operation === 'add' && result.ids !== undefined && !(Array.isArray(result.ids) && [...result.ids].every(id) && result.ids[0] === result.id)) return false;
   if (operation === 'add' || operation === 'duplicate') return result.changed && id(result.id);
   if (operation === 'duplicate_open') return id(result.id) && (!result.changed || typeof result.revision === 'string');
   return operation !== 'create_tag' || (typeof result.tag === 'string' && result.tag.length > 0);

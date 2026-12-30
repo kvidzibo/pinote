@@ -182,7 +182,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.113.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.114.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -315,6 +315,24 @@ test('delegation rejects malformed messages, worker actions and assignment overr
   for (const assign of [1, 'true', null]) assert.throws(() => validate(request('add', { text: 'task', tag: null, assign })));
   assert.throws(() => validate(request('edit', { ...task, text: 'task', assign: true })));
   assert.equal(existsSync(paths.data), false);
+});
+
+test('add saves one task per tag, all or none', async () => {
+  await call('create_tag', { name: 'Work', folder: null });
+  const active = () => call('snapshot', { view: 'active' });
+  const { id, ids } = await call('add', { text: 'task', tags: ['work', 'Home', 'WORK'], assign: true });
+  assert.equal(id, ids[0]);
+  assert.deepEqual((await active()).notes.map((note: any) => [note.id, note.text, note.tag, note.agent_status]).sort(),
+    [[ids[0], 'task', 'Work', 'assigned'], [ids[1], 'task', 'Home', 'assigned']]);
+  const store = new Store(paths.database);
+  store.connection.exec("CREATE TRIGGER fail_last BEFORE INSERT ON events WHEN NEW.tag='Last' BEGIN SELECT RAISE(ABORT,'failed event'); END"); store.close();
+  assert.equal((await respond(request('add', { text: 'rollback', tags: ['New', 'Last'] }), paths)).ok, false);
+  const after = await active();
+  assert.deepEqual([after.notes.length, after.tags.map((tag: any) => tag.name).sort()], [2, ['Home', 'Work']]);
+  const linked = await call('add', { text: 'linked', tags: ['Home', 'Work'], link: true });
+  assert.deepEqual((await active()).chains.map((chain: any) => chain.steps.map((step: any[]) => step.map(task => [task.id, task.status]))), [linked.ids.map((task: bigint) => [[task, 'waiting']])]);
+  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tags: ['Work', 'Home'], link: true, assign: true }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
+    assert.throws(() => validate(request('add', { text: 'task', ...params })));
 });
 
 test('assigned tasks cannot bypass delegation through handoff or ordinary Start', async () => {
