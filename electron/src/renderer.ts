@@ -29,7 +29,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
-  state.draft = composerEditor.value; draftVersion++; fitWindow(); saveSoon();
+  state.draft = composerEditor.value; fitWindow(); saveSoon();
 }, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(creationTag));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
@@ -86,7 +86,6 @@ const rowKeys = new Map<number, string>();
 const exiting = new Set<number>();
 let scrollToId: number | undefined;
 let scrollReady = false;
-let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
 let editEpoch = 0, readEpoch = 0; // readEpoch: the edit epoch of the last snapshot shown.
@@ -241,7 +240,7 @@ function button(icon: IconSource | null, label: string, action: (event: MouseEve
   return b;
 }
 function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | null): void {
-  label.textContent = name || 'No tag'; control.classList.toggle('no-tag', !name);
+  put(label, { textContent: name || 'No tag' }); control.classList.toggle('no-tag', !name);
 }
 function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
@@ -275,7 +274,7 @@ function saveSoon(): void {
 function persist(recovery = false, templates?: Template[], laterChange?: { tasks: Task[]; hide: boolean }, phoneOnce?: boolean): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
-  const copy: UIState = JSON.parse(JSON.stringify({ ...state, creationTag, collapsed }));
+  const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), creationTag, collapsed }));
   const work = persistChain.then(async () => {
     const list = templates ?? state.templates;
     if (list) copy.templates = JSON.parse(JSON.stringify(list)); else delete copy.templates;
@@ -323,7 +322,7 @@ async function pruneImages(): Promise<void> {
     for (let tail = persistChain; ; tail = persistChain) { await tail; if (tail === persistChain) break; }
     if (draftSaveFailed || readonly || closing) return;
     if (imageAdds || statePending) { pruneQueued = true; return; }
-    const keep = new Set(imageHashes(state.draft));
+    const keep = new Set(imageHashes(savedDraft()));
     for (const editor of liveEditors) for (const hash of editor.imageHashes) keep.add(hash);
     for (const draft of Object.values(state.edits)) for (const hash of imageHashes(draft.text)) keep.add(hash);
     for (const template of state.templates ?? []) for (const hash of imageHashes(template.text)) keep.add(hash);
@@ -489,7 +488,26 @@ const autosave = () => state.autosave !== false;
 function setComposerDraft(text: string): void {
   state.draft = text; composerEditor.setText(text);
   composerEditor.view.dispatch({ selection: { anchor: text.length } });
-  draftVersion++; fitWindow(); saveSoon();
+  fitWindow(); saveSoon();
+}
+/** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
+let pendingAdds: { text: string; assign: boolean; failed?: boolean }[] = [];
+let restoredDrafts = 0;
+function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(untouchedDraft(draft) ? [] : [draft])].join('\n\n'); }
+const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds.map(add => add.text), state.draft) : state.draft;
+const untouchedDraft = (text: string) => !text || text === newComposerDraft();
+/** Nothing to add: no text, or only the `#` a new Markdown draft starts with. */
+function blankDraft(text: string): boolean { return !text.trim() || (state.composerStartAsMarkdown === true && /^#\s*$/.test(text)); }
+/** Once no add is under way, puts the texts that were not added back into the composer, in order and above anything typed since. */
+function restoreDrafts(): void {
+  if (!pendingAdds.length || pendingAdds.some(add => !add.failed)) return;
+  const text = pendingAdds.map(add => add.text).join('\n\n');
+  // A toolbar without the switch never assigns.
+  assignNext ||= toolbar.contains(assignControl) && pendingAdds.some(add => add.assign);
+  pendingAdds = []; restoredDrafts++;
+  if (untouchedDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
+  composerEditor.prepend(`${text}\n\n`);
+  state.draft = composerEditor.value; fitWindow(); saveSoon();
 }
 /** Puts the commands this save added first in the `/` suggestions. */
 function rememberCommands(before: string, after: string): void {
@@ -499,22 +517,32 @@ function rememberCommands(before: string, after: string): void {
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
 async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
+  const restored = restoredDrafts;
   await composerEditor.imagesSettled();
+  // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
+  if (restored !== restoredDrafts) return;
   // The tag or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
-  if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
-  const text = composerEditor.value, tag = creationTag, version = draftVersion;
-  adding = true; renderToolbar();
+  if (blankDraft(composerEditor.value) || readonly || closing) return;
+  const text = composerEditor.value, tag = creationTag, assign = assignNext;
+  // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
+  const pending: typeof pendingAdds[number] = { text, assign };
+  adding++; pendingAdds.push(pending); assignNext = false;
+  setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Mutation | null = null, added: Task | undefined;
   try {
-    result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
+    try { result = await call('add', { text, tag, ...(assign && { assign: true }) }); }
+    finally {
+      if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
+      else pending.failed = true;
+      restoreDrafts();
+    }
     if (!result) return;
+    saveSoon();
     rememberCommands('', text);
-    assignNext = false;
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
-    if (version === draftVersion) setComposerDraft(newComposerDraft());
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
     scrollToId = result.id;
@@ -526,13 +554,13 @@ async function addTask(start: boolean): Promise<void> {
       added = undefined; report(`Task ${result.id} was added but not started: it is missing or changed. Check it in the list.`);
     }
   } finally {
-    adding = false; renderToolbar();
+    adding--; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
     if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
   }
   if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
 }
-let adding = false;
+let adding = 0;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
 let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOverflow: () => void } | undefined;
@@ -662,9 +690,30 @@ function placeholderChips(target: HTMLInputElement | HTMLTextAreaElement, names:
 }
 /** An icon button that also shows `text`. */
 function labelled(control: HTMLButtonElement, text: string): HTMLButtonElement { control.append(el('span', text)); control.classList.add('labelled'); return control; }
+/** Shows a spinner on the control until its action settles; clicks meanwhile do nothing. It stays enabled, so it keeps focus. */
+async function whileBusy(control: HTMLButtonElement, action: () => unknown): Promise<void> {
+  if (control.getAttribute('aria-busy') === 'true') return;
+  control.setAttribute('aria-busy', 'true'); control.classList.add('running');
+  try { await action(); } finally { control.removeAttribute('aria-busy'); control.classList.remove('running'); }
+}
+/** Marks tasks as being saved, in their rows and preview, or as settled. */
+function setBusy(ids: number[], busy: boolean): void {
+  for (const id of ids) if (busy) busyTasks.add(id); else busyTasks.delete(id);
+  renderTasks();
+  for (const item of [...layers]) if (item.kind === 'review' && ids.includes(item.taskId!)) item.update?.();
+}
+/** Sets only what differs: writing the same value again still costs a layout. */
+function put<T extends object>(node: T, values: Partial<T>): void {
+  for (const key in values) if (node[key] !== values[key]) node[key] = values[key]!;
+}
+/** The same for a control's tooltip and accessible name. */
+function putLabel(control: HTMLElement, label: string): void {
+  if (control.title !== label) control.title = label;
+  if (control.getAttribute('aria-label') !== label) control.setAttribute('aria-label', label);
+}
 /** Cancel, then the named action: red when it destroys something. */
 function dialogButtons(panel: HTMLElement, cancel: () => void, label: string, action: () => unknown, danger = false, icon: IconSource = danger ? 'trash' : 'done'): void {
-  const bar = controls(panel), confirm = labelled(button(icon, label, action), label), dismiss = textButton('Cancel', cancel);
+  const bar = controls(panel), confirm = labelled(button(icon, label, () => whileBusy(confirm, action)), label), dismiss = textButton('Cancel', cancel);
   bar.classList.add('dialog-buttons'); dismiss.classList.add('labelled'); confirm.classList.add(danger ? 'danger' : 'primary');
   bar.append(dismiss, confirm);
 }
@@ -697,6 +746,15 @@ const launchPickers = {
 const launchIcon = { src: 'icons/launch-options.svg' };
 const launchControl = button(null, 'Launch options', () => launchMenu());
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
+const draftOptions = el('div', undefined, 'draft-options');
+const optionsButton = button(null, 'Launch options', () => launchMenu());
+optionsButton.removeAttribute('title'); optionsButton.setAttribute('aria-haspopup', 'dialog');
+optionsButton.append(...Object.values(launchPickers).map(picker => picker.badge), el('span', '▾', 'tag-chevron'));
+const optionsTip = el('div', undefined, 'options-tip'); optionsTip.setAttribute('aria-hidden', 'true');
+draftOptions.append(optionsButton, optionsTip);
+const revealOptions = () => draftOptions.classList.remove('dismissed');
+draftOptions.addEventListener('pointerenter', revealOptions);
+optionsButton.addEventListener('focus', revealOptions);
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
@@ -720,11 +778,24 @@ addStartControl.addEventListener('contextmenu', e => {
   if (addStartControl.disabled || closing) return;
   toggleEnterStarts();
 });
+// The blank strip beside the summary is editor padding, outside CodeMirror's content.
+const editorBox = composerEditor.view.dom;
+function placeDraftCaret(e: MouseEvent): void {
+  const view = composerEditor.view, y = Math.max(e.clientY, view.scrollDOM.getBoundingClientRect().top + 1);
+  view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y }, false) } });
+}
+editorBox.addEventListener('mousedown', e => {
+  if (e.target !== editorBox || e.button !== 0) return;
+  e.preventDefault(); placeDraftCaret(e); composer.focus();
+});
 // On text, a double click still selects the word.
-composer.addEventListener('dblclick', e => {
-  if (e.button !== 0 || addStartControl.disabled || closing || !composerEditor.isBlankAt(e)) return;
-  // Beside text the editor selected the nearest word; typing must not replace it.
-  composerEditor.view.dispatch({ selection: { anchor: composerEditor.view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+editorBox.addEventListener('dblclick', e => {
+  if (e.button !== 0 || addStartControl.disabled || closing) return;
+  if (e.target !== editorBox) {
+    if (!composer.contains(e.target as Node) || !composerEditor.isBlankAt(e)) return;
+    // Beside text the editor selected the nearest word; typing must not replace it.
+    placeDraftCaret(e);
+  }
   toggleEnterStarts();
 });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
@@ -847,19 +918,25 @@ function placeToolbar(fit = true): void {
 function renderToolbar(): void {
   const pickers = Object.values(launchPickers);
   for (const picker of pickers) picker.render();
-  launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
-  launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
-  launchControl.setAttribute('aria-label', 'Launch options');
+  const chosen = pickers.filter(picker => !picker.badge.hidden);
+  const details = ['Launch options', ...chosen.map(picker => picker.summary())];
+  launchControl.classList.toggle('chosen', !!chosen.length);
+  launchControl.title = details.join(' · ');
+  optionsButton.setAttribute('aria-label', launchControl.title);
+  optionsTip.textContent = details.join('\n');
+  // Removing the last option also lets the dialog return focus to the editor.
+  if (!chosen.length) draftOptions.remove();
+  else if (!draftOptions.isConnected) $('draft-host').append(draftOptions);
   for (const item of layers) if (item.kind === 'launch') item.update?.();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
   resumeAllControl.title = `Resume ${closedCount} closed Pi sessions in Kitty`; resumeAllControl.setAttribute('aria-label', resumeAllControl.title);
   drawRowItems();
-  assignControl.disabled = readonly || adding;
+  assignControl.disabled = readonly || !!adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
-  addStartControl.disabled = readonly || adding || !!blocked;
+  addStartControl.disabled = readonly || !!adding || !!blocked;
   addStartControl.setAttribute('aria-pressed', String(enterStarts()));
   addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
     : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click, or double-click blank space in the editor, to make Enter do this'}`;
@@ -1148,7 +1225,7 @@ function configureComposer(modal: Pane): void {
     settingRow('Start as Markdown', toggle, 'New drafts start with # and heading formatting. Existing text is kept.'),
     settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
     settingRow('Slash behavior', slash, 'In the title, / stays at the cursor. Below it, Last line starts a command at the end, reusing a blank line, empty bullet or empty heading.'),
-    settingRow('Autosave', automatic, 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.')));
+    settingRow('Autosave', automatic, 'Save settings and task edits as you go. When off, use Save or Ctrl+S. Tags, Data and Phone apply changes immediately either way. Watchers always asks before saving.')));
   const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of inputs) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
@@ -2667,7 +2744,9 @@ function openReview(initial: Task, trigger: string): void {
     metrics.update(id, active?.agentRuns?.[id], work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly, busyTasks.has(id)]);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly]);
+    // Busy controls stay mounted, so a failed action keeps focus on its button.
+    bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     if (key !== rendered) {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
@@ -2677,10 +2756,12 @@ function openReview(initial: Task, trigger: string): void {
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink, openFile,
         review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
-      reply.update(task); drawControls(task);
+      drawControls(task);
       fitTitle();
       if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) back.focus();
     }
+    const tag = header.querySelector<HTMLButtonElement>('.badge');
+    if (tag) put(tag, { disabled: actionBlocked(task, 'tag') });
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? '');
     if (!prs) return;
@@ -2712,8 +2793,8 @@ function handleManagerWake(wake: Mutation['managerWake'], priorNotice: HTMLEleme
 
 async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
   if (busyTasks.has(task.id)) return false;
-  const review = layers.find(l => l.kind === 'review' && l.taskId === task.id);
-  busyTasks.add(task.id);
+  const review = layers.find(l => l.kind === 'review' && l.taskId === task.id), restoreFocus = holdRowFocus(task.id);
+  setBusy([task.id], true);
   try {
     const priorNotice = notice.querySelector('span');
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
@@ -2725,7 +2806,7 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
     if (action !== 'accept' && action !== 'force_done') showSaved(task.id);
     handleManagerWake(result.managerWake, priorNotice);
     return true;
-  } finally { busyTasks.delete(task.id); renderTasks(); if (review?.panel.isConnected) review.update?.(); }
+  } finally { setBusy([task.id], false); restoreFocus(); }
 }
 async function delegate(task: Task): Promise<void> {
   if (task.agent_status) {
@@ -2810,7 +2891,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
   if (managed) status.textContent = status.title;
   bar.replaceChildren(status);
   const add = (icon: IconSource, label: string, run: () => unknown) => {
-    const control = labelled(button(icon, label, run, readonly || busyTasks.has(task.id)), label);
+    const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly), label);
     bar.append(control); return control;
   };
   const addSend = (label: string) => { const send = add({ src: customIconUrl('send') }, label, reply.send); send.classList.add('primary'); reply.attach(send); };
@@ -2836,6 +2917,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
+  if (busyTasks.has(task.id)) row.setAttribute('aria-busy', 'true');
   row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
   return row;
 }
@@ -3155,7 +3237,15 @@ async function changeState(task: Task, action: Transition): Promise<boolean> {
   if (!result) return false;
   if ((action === 'done' || action === 'rm') && result.changed && result.revision) offerUndo(task, action, result.revision);
   marked.delete(task.id);
+  if (action === 'start') showStarted(task, result.revision);
   return true;
+}
+/** Shows a saved start at once; the next snapshot brings the rest. */
+function showStarted(task: Task, revision: string | undefined): void {
+  const at = active?.notes.findIndex(other => other.id === task.id && other.updated_at === task.updated_at) ?? -1;
+  if (at < 0 || !revision) return;
+  active!.notes[at] = { ...active!.notes[at], state: 'in_progress', updated_at: revision };
+  renderTasks(); renderToolbar();
 }
 /** Keeps focus in a task's row while its state or tag changes: the returned function brings it back to the redrawn row,
  *  unless focus has moved elsewhere. `force` overrides that. */
@@ -3178,12 +3268,12 @@ function holdRowFocus(id: number, action?: Transition): (force?: boolean) => voi
 async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
   const restoreFocus = holdRowFocus(task.id, action);
-  busyTasks.add(task.id); renderTasks();
+  setBusy([task.id], true);
   try {
     if (!await changeState(task, action)) return;
     await refreshAfterWrite();
     if (action === 'restore') showSaved(task.id);
-  } finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); layers.find(l => l.kind === 'review' && l.taskId === task.id)?.update?.(); }
+  } finally { setBusy([task.id], false); restoreFocus(); }
 }
 function closeTaskActions(restoreFocus = true): void {
   const opened = taskActions;
@@ -4320,6 +4410,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
     if (start && !isProgress(launchTask)) {
       const started = await call('transition', { ...target(launchTask), action: 'start', state: launchTask.state });
       if (!started || readonly) return;
+      showStarted(launchTask, started.revision);
       const current = await reread(launchTask.id, started.revision);
       if (!current) return;
       launchTask = current;
@@ -4397,8 +4488,8 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   const adders = new Map<string, { typed: () => boolean; add: () => boolean }>();
   let fieldsLocked = false;
   const lockFields = () => {
-    for (const input of fieldList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) input.readOnly = fieldsLocked;
-    for (const control of fieldList.querySelectorAll<HTMLButtonElement>('button')) control.disabled = fieldsLocked;
+    for (const input of fieldList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) put(input, { readOnly: fieldsLocked });
+    for (const control of fieldList.querySelectorAll<HTMLButtonElement>('button')) put(control, { disabled: fieldsLocked });
   };
   const fieldList = el('div', undefined, 'edit-fields'); fieldList.setAttribute('role', 'group'); fieldList.setAttribute('aria-label', 'Agent fields');
   fieldList.append(el('h3', 'Agent fields'));
@@ -4560,31 +4651,28 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     fieldsLocked = locked; lockFields();
     const displayedTag = currentTag();
     showTag(tagControl, tagName, displayedTag);
-    tagControl.title = `Change tag: ${displayedTag ?? 'No tag'}${queuedTag === undefined ? '' : ' (not saved)'}`; tagControl.setAttribute('aria-label', tagControl.title);
+    putLabel(tagControl, `Change tag: ${displayedTag ?? 'No tag'}${queuedTag === undefined ? '' : ' (not saved)'}`);
     // Stays enabled during an autosave: a tag picked meanwhile is queued behind it.
-    tagControl.disabled = launchButton.disabled = locked;
+    put(tagControl, { disabled: locked }); put(launchButton, { disabled: locked });
     const launch = queuedLaunch ?? taskLaunch(task);
     showOwnLaunch(launchButton, launch);
-    launchButton.title = ['Launch options', ...launchSummary(launch), ...pendingLaunchSummary(queuedTargets)].join(' · ') + (queuedLaunch === undefined || autosave() ? '' : ' (not saved)'); launchButton.setAttribute('aria-label', launchButton.title);
-    undoButton.disabled = locked || !undoDepth(editor.view.state);
-    retryButton.hidden = !paused || conflict || readonly;
-    retryButton.disabled = saving || !!requested || closing;
-    saveButton.hidden = autosave() || paused || conflict || readonly;
-    saveButton.disabled = saving || !!requested || closing || !unsaved();
-    hint.textContent = autosave() ? 'Autosave · Enter: newline' : 'Ctrl+S: save · Enter: newline';
+    putLabel(launchButton, ['Launch options', ...launchSummary(launch), ...pendingLaunchSummary(queuedTargets)].join(' · ') + (queuedLaunch === undefined || autosave() ? '' : ' (not saved)'));
+    put(undoButton, { disabled: locked || !undoDepth(editor.view.state) });
+    put(retryButton, { hidden: !paused || conflict || readonly, disabled: saving || !!requested || closing });
+    put(saveButton, { hidden: autosave() || paused || conflict || readonly, disabled: saving || !!requested || closing || !unsaved() });
+    put(hint, { textContent: autosave() ? 'Autosave · Enter: newline' : 'Ctrl+S: save · Enter: newline' });
     // Turning Autosave on saves what is pending; turning it off stops a pending save.
     if (mode !== autosave()) {
       mode = autosave(); clearTimeout(timer);
       if (mode && !saving && !paused && !readonly && !closing && !conflict && dirty()) scheduleSave();
     }
-    warning.hidden = !readonly && !conflict && !paused;
-    warning.textContent = readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
+    put(warning, { hidden: !readonly && !conflict && !paused, textContent: readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
       : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then close and use draft recovery to reconcile with the latest task.'
-      : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '';
+      : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '' });
     // A save that worked shows nothing, and with Autosave neither does one under way or about to start: only what
     // stops it is shown. `data-pending` marks those two hidden states for the tests.
     const writing = saving || !!requested, pending = !readonly && !conflict && (writing || !paused && unsaved() && !cleared()), quiet = autosave();
-    status.textContent = readonly || conflict ? 'Saving paused' : writing ? (quiet ? '' : 'Saving…') : cleared() ? 'Not saved — text is empty' : paused ? 'Not saved — retry' : unsaved() && !quiet ? 'Unsaved changes' : '';
+    put(status, { textContent: readonly || conflict ? 'Saving paused' : writing ? (quiet ? '' : 'Saving…') : cleared() ? 'Not saved — text is empty' : paused ? 'Not saved — retry' : unsaved() && !quiet ? 'Unsaved changes' : '' });
     status.toggleAttribute('data-pending', pending);
     if (readonly || conflict) clearTimeout(timer);
   }
@@ -4769,7 +4857,8 @@ async function setLater(tasks: Task[], hide: boolean): Promise<boolean> {
   if (single && !scheduled && !active.notes.some(t => t.id === single.id && t.updated_at === single.updated_at)) {
     report('This task changed. Reopen it to use the latest version.'); return false;
   }
-  for (const task of tasks) busyTasks.add(task.id);
+  const ids = tasks.map(task => task.id), focus = single && holdRowFocus(single.id);
+  setBusy(ids, true);
   try {
     // Write the hiding preference before cancelling a real timer. If releasing
     // the reminder fails, leave it scheduled and withdraw the preference.
@@ -4783,8 +4872,7 @@ async function setLater(tasks: Task[], hide: boolean): Promise<boolean> {
     if (!hide) showSaved(tasks[0].id);
     return true;
   } finally {
-    for (const task of tasks) busyTasks.delete(task.id);
-    renderTasks(); renderToolbar();
+    setBusy(ids, false); focus?.(); renderToolbar();
     if (scheduled) await refresh();
   }
 }
@@ -4821,11 +4909,12 @@ function schedule(task: Task): void {
   const title = modal.panel.querySelector('h2')!; title.className = 'task-title'; title.textContent = compactTitle(task.text);
   if (!inLater(task)) {
     const later = el('div', undefined, 'reminder-footer no-date');
-    later.append(el('p', 'No date · bring back manually'), labelled(button(laterIcon, 'Move to Later', async () => {
+    const move = labelled(button(laterIcon, 'Move to Later', () => whileBusy(move, async () => {
       if (!await setLater([task], true)) return;
       modal.close();
       if (task.state !== 'scheduled') laterNotice([task]);
-    }, readonly), 'Move to Later'));
+    }), readonly), 'Move to Later');
+    later.append(el('p', 'No date · bring back manually'), move);
     modal.panel.append(later);
   }
   // An existing reminder keeps its time; a new one starts at tomorrow 09:00.
@@ -4844,25 +4933,28 @@ function schedule(task: Task): void {
     if (setText.textContent !== label) { setText.textContent = set.title = label; set.setAttribute('aria-label', label); }
   };
   modal.panel.append(presets, when.wrapper, bar);
-  const setText = el('span'), set = button('schedule', 'Remind', async () => {
+  const setText = el('span'), set = button('schedule', 'Remind', () => whileBusy(set, async () => {
     if (busyTasks.has(task.id)) return;
-    busyTasks.add(task.id);
+    setBusy([task.id], true);
     try {
       const result = await call('schedule', { ...target(task), when: when.input.value });
       if (!result) return;
       modal.close();
-    } finally { busyTasks.delete(task.id); }
+    } finally { setBusy([task.id], false); }
     await refresh();
-  });
+  }));
   set.classList.add('labelled', 'primary'); set.append(setText); bar.append(delay, set);
   // The time can pass while the dialog is open.
   when.input.addEventListener('input', describe); modal.update = describe; describe();
-  if (task.state === 'scheduled') set.before(button('reset', 'Release reminder now', async () => {
-    if (busyTasks.has(task.id)) return;
-    busyTasks.add(task.id);
-    try { if (await changeState(task, 'restore')) { modal.close(); await refresh(); } }
-    finally { busyTasks.delete(task.id); }
-  }, readonly));
+  if (task.state === 'scheduled') {
+    const release = button('reset', 'Release reminder now', () => whileBusy(release, async () => {
+      if (busyTasks.has(task.id)) return;
+      setBusy([task.id], true);
+      try { if (await changeState(task, 'restore')) { modal.close(); await refresh(); } }
+      finally { setBusy([task.id], false); }
+    }), readonly);
+    set.before(release);
+  }
   fitWindow();
   // Chromium scrolls a focused date control into view even with preventScroll.
   // Keep the no-date action visible when the picker needs to scroll.
@@ -4881,13 +4973,22 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   const list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', mode === 'filter' ? 'Tag filters' : 'Tags');
   menu.panel.append(search, list);
-  const choose = async (name: string) => {
+  const choose = async (name: string, choice: HTMLButtonElement) => {
     if (mode === 'filter') {
       const shown = state.filters ?? everyTag();
       filterTags(shown.includes(name) ? shown.filter(t => t !== name) : [...shown, name]); draw();
     } else if (mode === 'creation') { creationTag = name || null; saveSoon(); renderToolbar(); menu.close(); composer.focus(); }
-    else if (selectTag) { if (await selectTag(name || null)) { menu.close(); await refresh(); } }
-    else if (task) { const result = await call('tag', { ...target(task), tag: name || null }); if (result) { menu.close(); await refresh(); restoreFocus?.(); } }
+    else if (selectTag) await whileBusy(choice, async () => { if (await selectTag(name || null)) { menu.close(); await refresh(); } });
+    else if (task) await whileBusy(choice, async () => {
+      if (busyTasks.has(task.id)) return;
+      setBusy([task.id], true);
+      try {
+        if (!await call('tag', { ...target(task), tag: name || null })) return;
+        // The row is already redrawn, so closing focused the composer. A menu dismissed meanwhile leaves focus alone.
+        if (menu.panel.isConnected) { menu.close(); restoreFocus?.(true); }
+        await refreshAfterWrite();
+      } finally { setBusy([task.id], false); restoreFocus?.(); }
+    });
   };
   let lastDraw = '';
   function draw(): void {
@@ -4908,7 +5009,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
       const { count = 0, progress = 0 } = tagCounts.get(name) ?? {};
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
-      const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name), mode === 'task' && readonly);
+      const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name, b), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;
       if (!name) b.querySelector('img')!.replaceWith(el('span', '#', 'no-tag'));
       b.append(el('span', name || 'No tag', 'tag-name'));
@@ -4997,9 +5098,9 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
   const folderField = el('div', 'Project folder', 'folder-field'); folderField.append(pathField(folderLabel, chooseFolder, clearFolder));
   modal.panel.append(folderField, folderHint);
   modal.update = showFolder; showFolder();
-  let saving = false;
-  const submit = labelled(button('done', 'Create tag', async () => {
-      if (saving) return; saving = true;
+  const submit = labelled(button('done', 'Create tag', () => whileBusy(submit, async () => {
+      if (attachTask && busyTasks.has(attachTask.id)) return;
+      if (attachTask) setBusy([attachTask.id], true);
       try {
         // The name is read once so the folder always matches the tag submitted.
         const typed = name.input.value, chosen = follow ? null : folder;
@@ -5011,9 +5112,9 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
           return;
         }
         const result = await call('create_tag', { name: typed, folder: chosen, ...(folderIfNew ? { folderIfNew } : {}), ...(attachTask ? target(attachTask) : {}) });
-        if (result) { await refresh(); const savedName = result.tag ?? typed.trim(); modal.close(); await after?.(savedName); }
-      } finally { saving = false; }
-    }, readonly), 'Create');
+        if (result) { await refresh(); if (attachTask) setBusy([attachTask.id], false); const savedName = result.tag ?? typed.trim(); modal.close(); await after?.(savedName); }
+      } finally { if (attachTask && busyTasks.has(attachTask.id)) setBusy([attachTask.id], false); }
+    }), readonly), 'Create');
   submit.classList.add('primary'); controls(modal.panel).append(submit);
   name.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); } });
   name.input.focus();
@@ -5182,7 +5283,7 @@ function taskLaunch(task: Task): TaskLaunch {
 }
 // Match save-state: the main process owns the histories and drops them if drafts need the space.
 function launchFits(proposed: UIState): boolean {
-  const next = { ...proposed, creationTag, collapsed, warning: '', launchHistory: undefined, promptHistory: undefined };
+  const next = { ...proposed, draft: savedDraft(), creationTag, collapsed, warning: '', launchHistory: undefined, promptHistory: undefined };
   if (new Blob([JSON.stringify(next)]).size <= MAX_STATE_PAYLOAD_BYTES) return true;
   report('Not enough draft storage to save these launch options.');
   return false;
@@ -5297,6 +5398,11 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
+  const badge = el('span', undefined, key), compact = el('span');
+  if (key !== 'kittyStartCommand') {
+    const image = el('img'); image.src = icon.src; image.alt = ''; badge.append(image);
+  }
+  badge.append(compact);
   const toggle = (e: Event) => { e.preventDefault(); setLaunch(key, state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
   node.addEventListener('contextmenu', toggle);
   function display(value?: LaunchSelection[LaunchKey]) {
@@ -5311,7 +5417,8 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const value = state[key], cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
     node.classList.toggle('chosen', !!value);
-    caption.textContent = value ? short(value) : '';
+    badge.hidden = !value;
+    compact.textContent = caption.textContent = value ? short(value) : '';
     node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
   }
@@ -5395,7 +5502,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     }
     draw();
   }
-  return { icon, label, node, render, summary, ownSummary, pendingSummary, row };
+  return { icon, label, node, badge, render, summary, ownSummary, pendingSummary, row };
 }
 /** Task actions save immediately; the editor queues the same changes until Save. */
 function launchMenu(task?: Task, edit?: LaunchEdit): void {
@@ -6693,6 +6800,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
+  if (optionsTip.checkVisibility({ visibilityProperty: true })) { draftOptions.classList.add('dismissed'); return; }
   if (taskActions) { closeTaskActions(); return; }
   if (rowItemsBar) { closeRowItems(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }

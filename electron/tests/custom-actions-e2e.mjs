@@ -268,6 +268,14 @@ try {
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   assert.equal(await launchOptions.getAttribute('title'),'Launch options · Start command: /review · Launch model: example/org/astra · Launch thinking: low');
+  // The composer shows compact global choices above the text, even without toolbar pickers.
+  const summary = page.locator('#draft-host').getByRole('button',{name:await launchOptions.getAttribute('title'),exact:true});
+  assert.deepEqual(await summary.locator('span > span').allTextContents(),['/review','org/astra','low']);
+  const editorBox = await page.locator('#draft-host').boundingBox(), summaryBox = await summary.boundingBox();
+  assert.ok(summaryBox.y >= editorBox.y && summaryBox.y+summaryBox.height <= (await page.locator('#draft').boundingBox()).y);
+  assert.ok(Math.abs(editorBox.x+editorBox.width-summaryBox.x-summaryBox.width)<8);
+  await summary.click(); await launchDialog.waitFor();
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   // Start in Kitty and its options look like one button.
   const splitColours = () => page.locator('#add-start, #launch-options').evaluateAll(nodes=>nodes.map(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }));
   const splitIs = async (background,border,message) => assert.deepEqual(await splitColours(),[[background,border],[background,border]],message);
@@ -400,11 +408,13 @@ try {
   await draft.dblclick();
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking the empty editor turns the mode on');
   await draft.fill('Select these words');
-  await draft.dblclick({position:{x:20,y:22}});
+  const { width, height } = await draft.boundingBox();
+  await draft.dblclick({position:{x:20,y:height/2}});
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking text keeps the mode');
   assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'Select');
-  const { width } = await draft.boundingBox();
-  await draft.dblclick({position:{x:width-20,y:22}});
+  await page.locator('#draft-host .cm-editor').click({position:{x:5,y:10}});
+  assert.ok(await page.evaluate(()=>getSelection().isCollapsed),'Clicking beside the options places the caret instead of keeping the selected word');
+  await draft.dblclick({position:{x:width-20,y:height/2}});
   assert.equal(await addStart.getAttribute('aria-pressed'),'false','Double-clicking beside text turns the mode off');
   await page.keyboard.type('!');
   assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
@@ -576,6 +586,7 @@ try {
     ['None','other/mini','example/org/astra','example/claude-opus-5-6']);
   await astra.click();
   assert.equal(await thinking.textContent(),'off','Astra remembers its latest use across commands');
+  assert.match(await page.locator('.draft-options button').innerText(),/off/);
   await startCommand.click();
   const review = commandPicker.getByRole('button',{name:'/review',exact:true});
   await review.waitFor();
@@ -604,12 +615,14 @@ try {
   await thinking.click({button:'right'});
   assert.equal(await thinking.textContent(),'low');
   assert.equal(await launchModel.textContent(),'org/astra');
+  assert.ok(await summary.isVisible(),'Restoring the options restores their summary');
   await writeFile(kittyLog,'');
   assert.equal(current().agent_notes.Model,'one/opus:high');
   await launchModel.click({button:'right'});
   await thinking.click();
   await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'None',exact:true}).click();
   await startCommand.click({button:'right'});
+  assert.ok(await page.locator('.draft-options').isHidden(),'Clearing the last option hides the summary');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
   assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');

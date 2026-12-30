@@ -279,13 +279,16 @@ try {
   assert.equal(await kittySave.isDisabled(),true);
   await prefix.fill('::');
   await piSection(page,'Sessions'); await oneTask.check(); await choice('Close Pi and its pane').check(); await piSection(page,'Autostart'); await autostart.selectOption({label:'If the title ends with'}); await endings.fill(' !! ');
-  const level = control => control.evaluate(node=>{
+  const level = (control, lineHeight = '') => control.evaluate((node,lineHeight)=>{
+    const row=node.closest('.setting-row'); row.style.lineHeight=lineHeight;
     const label=document.createRange(), box=node.getBoundingClientRect(); label.selectNodeContents(node.labels[0]);
-    const line=label.getClientRects()[0]; return Math.abs(line.top+line.height/2-box.top-box.height/2)<=1;
-  });
+    const line=label.getClientRects()[0]; row.style.removeProperty('line-height');
+    return Math.abs(line.top+line.height/2-box.top-box.height/2)<=1;
+  },lineHeight);
   for (const width of [760,280,420]) {
     await resize(width);
     assert.equal(await level(invoke),true,`A switch with a long hint is level with its label at ${width}px`);
+    assert.equal(await level(invoke,'24px'),true,`A switch stays level with a taller line box at ${width}px`);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
     await piSection(page,'Sessions'); await choice('Latest only').scrollIntoViewIfNeeded();
     await page.screenshot({path:join(root,`kitty-${width}.png`)});

@@ -1670,6 +1670,10 @@ try {
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:280,height:300}));
     await page.waitForFunction(()=>innerWidth===280);
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'Input settings must fit narrow windows');
+    assert.deepEqual(await settings.locator('.toolbar-settings-list .action-name > span').evaluateAll(names=>names.filter(({firstChild:text})=>{
+      const range=document.createRange();
+      return [...text.data.matchAll(/\S+/g)].some(({0:word,index})=>{ range.setStart(text,index); range.setEnd(text,index+word.length); return range.getClientRects().length>1; });
+    }).map(name=>name.textContent)),[],'Toolbar item names wrap only between words in narrow windows');
     const sidebar = page.getByRole('tablist',{name:'Settings sections'});
     assert.equal(await sidebar.getAttribute('aria-orientation'),'vertical');
     assert.ok(await sidebar.evaluate(n=>n.scrollHeight>n.clientHeight && n.getBoundingClientRect().right<=document.querySelector('#settings-pane-editor').getBoundingClientRect().left));
@@ -1687,6 +1691,26 @@ try {
     await page.screenshot({path:join(root,'composer-settings-narrow.png')});
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:520,height:400}));
     await page.screenshot({path:join(root,'composer-settings.png')});
+    const handles = settings.locator('.toolbar-settings-list .action-drag');
+    const style = settings.getByLabel('New-task tag style',{exact:true});
+    for (const [width,height,pinned] of [[399,480,false],[400,401,true],[520,400,false]]) {
+      await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,...size}),{width,height});
+      await page.waitForFunction(size=>innerWidth===size.width&&innerHeight===size.height,{width,height});
+      assert.equal(await style.evaluate(node=>{
+        const name=node.closest('.action-setting').querySelector('.action-name').getBoundingClientRect();
+        return node.getBoundingClientRect().top>=name.bottom;
+      }),width<400,`Style below the name at ${width} px`);
+      await handles.last().evaluate(node=>node.scrollIntoView({block:'end'}));
+      assert.equal(await settings.evaluate(pane=>{
+        const frame=pane.getBoundingClientRect(), preview=pane.querySelector('.toolbar-preview').getBoundingClientRect();
+        return preview.top>=frame.top && preview.bottom<=frame.bottom;
+      }),pinned,`Toolbar preview above a scrolled list at ${width} × ${height}`);
+      assert.ok(await handles.first().evaluate(node=>{
+        node.scrollIntoView();
+        const {x,y,width,height}=node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(x+width/2,y+height/2));
+      }),`Toolbar item clear of the preview at ${width} × ${height}`);
+    }
     await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).uncheck(); await save();
     assert.equal(await sourceValue(composer),'','Disabling clears only the untouched starter');
     await waitSavedDraft('');
@@ -3266,7 +3290,7 @@ try {
     assert.equal(await reopened.locator('#ordinary').evaluate(node=>node.scrollTop),scroll);
     await reopened.screenshot({path:join(root,'restart-restored.png')});
     await composer().press('Enter');
-    await reopened.waitForFunction(()=>document.querySelector('#draft .cm-placeholder'));
+    await reopened.locator('.task-title').filter({hasText:'Restart keeps the draft and its tag'}).waitFor();
     const addedAfterRestart=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Restart keeps the draft and its tag');
     assert.equal(addedAfterRestart?.tag,'Work');
     // Moving the collapsed window to the top must not clamp its hidden expanded rectangle.
@@ -3569,13 +3593,14 @@ try {
   await reopened.keyboard.type(' MUST NOT BE ACCEPTED');
   assert.equal(await sourceValue(recoveryEditor),recoveryText);
   await reopened.getByText(/Draft cache could not be saved:/).waitFor();
-  assert.equal(await sourceValue(capacityComposer),newerDraft,'Unknown outcome must retain the newer draft');
+  const bothDrafts=`${tinyDraft}\n\n${newerDraft}`;
+  assert.equal(await sourceValue(capacityComposer),bothDrafts,'Unknown outcome must retain the submitted and the newer draft');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
   await reopened.getByText(/Could not finish closing:/).waitFor();
   assert.equal(app.process().exitCode,null,'Rejected read-only recovery save must keep the app alive');
   assert.equal(reopened.isClosed(),false,'Rejected read-only recovery save must keep the window open');
   assert.equal(await reopened.evaluate(()=>document.body.inert),false,'Failed recovery close must restore interaction');
-  assert.equal(await sourceValue(capacityComposer),newerDraft,'Failed recovery close must preserve newer text');
+  assert.equal(await sourceValue(capacityComposer),bothDrafts,'Failed recovery close must preserve both texts');
   assert.equal(await capacityComposer.evaluate(input=>input.getAttribute('aria-readonly')==='true'),true,'Unknown outcome must still require explicit acknowledgement');
   await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click();
   await reopened.waitForFunction(()=>document.querySelector('#draft').getAttribute('aria-readonly')==='false');

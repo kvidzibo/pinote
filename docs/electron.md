@@ -139,7 +139,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
-**Editor**, **Window** and **Data** for the app, and **Kitty**, **Watchers**
+**Editor**, **Window** and **Data** for the app, and **Pi**, **Watchers**
 and **Phone** for what Pinote connects to. In narrow windows the sidebar
 shows icons with tooltips instead of names. Scroll the sidebar or focus a
 tab and use ↑ / ↓ to switch sections. Home and End go to the first and
@@ -196,7 +196,9 @@ last tabs. Settings reopens on the tab used last.
 
 ### Composer and editor
 
-- **Enter** adds a task; **Shift+Enter** inserts a newline.
+- **Enter** adds a task; **Shift+Enter** inserts a newline. The field clears at once
+  for the next task. If the task cannot be added, its text returns above
+  anything typed since.
 - Both style Markdown **source** live (headings, bold, italic, code); markers
   stay visible and stored text is never rewritten by styling.
 - The first newline after a plain single-line task turns it into `# Task`
@@ -280,8 +282,11 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and is highlighted while one is set. Every Start in Kitty
-  uses them, except for options [set on the task](#launch-options-for-one-task). Adding a task does not copy them to it.
+  below and is highlighted while one is set. The selected options also appear
+  at the top right of the new-task editor. Hover over the summary or focus it
+  to see full names and a preview of any custom prompt. Click it to open **Launch options**.
+  Every Start in Kitty uses them, except for options [set on the task](#launch-options-for-one-task).
+  Adding a task does not copy them to it.
   Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
@@ -1264,7 +1269,7 @@ Recovery:
 - **An uncertain write** blocks further writes and is **never automatically
   retried**. Inspect saved tasks and any new Kitty tab first, then use
   “I checked, unlock Pinote”. Until then the new-task field is locked;
-  its text can still be copied. Unlocking does not
+  its text, including a task whose add was uncertain, can still be copied. Unlocking does not
   replay the operation.
 - If the renderer fails and recovery cannot be saved, a native dialog keeps the
   app alive to retry or copy recovered state; quitting without saving requires an
