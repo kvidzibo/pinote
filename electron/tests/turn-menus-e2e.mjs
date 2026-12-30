@@ -4,10 +4,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { settingsSaved } from './autosave.mjs';
@@ -42,9 +41,8 @@ const record = (id, task, started, finished) => LocalStore.recordRun(database,{i
 record('ended',waiting,now-30*minute,now-12*minute); record('running',working,now-4*minute,null);
 
 let app, page, passed = false;
-const options = { executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 };
 const launch = async () => {
-  app = await _electron.launch(options);
+  app = await launchApp({ env });
   page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await row(waiting).waitFor();
 };
 const row = id => page.locator(`#checklist .task-row[data-id="${id}"]`), badge = id => row(id).locator('.run-state');
@@ -96,6 +94,8 @@ try {
   assert.ok(await tagButton().evaluate(node=>node===document.activeElement),'Focus returns to the control');
   await row(plain).getByRole('button',{name:/^Change tag:/}).click(); at = await beside(menu('Task tag'),row(plain),'above',420); assert.ok(at.x+at.width>=870,'At the right edge');
   // The menu follows its row when the list changes.
+  // Under the pointer a started task keeps its place, so a refresh between adding and starting it would move nothing.
+  await page.evaluate(()=>document.documentElement.dispatchEvent(new PointerEvent('pointerleave')));
   const before = (await box(row(plain))).y; add('Started elsewhere','harbor',true);
   await until(async()=>(await box(row(plain))).y!==before,'The list changes'); await beside(menu('Task tag'),row(plain),'above',420);
   await shot('row-tags'); await page.keyboard.press('Escape');
@@ -148,7 +148,7 @@ try {
   // A collapsed window has no room beside its controls.
   const last = JSON.parse(await readFile(join(saved,'state.json'),'utf8')); assert.equal(last.taskActions.in_progress.hideRunState,true);
   await writeFile(join(saved,'state.json'),JSON.stringify({...last,collapsed:true}));
-  app = await _electron.launch(options); page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  app = await launchApp({ env }); page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   await tagButton().click(); await centred(menu('New-task tag')); await shot('collapsed');
   passed = true;
 } finally {

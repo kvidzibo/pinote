@@ -1,0 +1,216 @@
+// Started tasks whose Pi sessions have closed, watcher alerts and the alert session: what each opens in Kitty.
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { saveFailure } from './diagnostics.mjs';
+import { launchApp } from './launch.mjs';
+import { closeApp } from './close-app.mjs';
+import { bridgeCaller } from './bridge-call.mjs';
+import { LocalStore } from '../../pi/extension/local-store.ts';
+import { initialState } from '../src/protocol.ts';
+
+assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
+assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+const root = await mkdtemp(join(tmpdir(), 'pinote-sessions-e2e-'));
+const bin = join(root,'bin'), project = join(root,'project'), kittyLog = join(root,'kitty.log');
+const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
+  HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
+  XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory',
+  PATH: `${bin}:${process.env.PATH}`, KITTY_LISTEN_ON:'unix:@pinote-e2e', TEST_KITTY_LOG: kittyLog, TEST_KITTY_LS: join(root,'kitty-ls.json') };
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
+for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+await mkdir(bin); await mkdir(project);
+// Kitty only records what it was asked to do.
+await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`,{mode:0o700});
+await writeFile(env.TEST_KITTY_LS,'[]');
+await writeFile(join(bin,'pi'),`#!/bin/sh
+[ "$*" = "--list-models" ] || exit 1
+echo 'provider   model       context  max-out  thinking  images'
+echo 'example    org/astra   200K     32K      yes       no'
+`,{mode:0o700});
+const iconFile = join(root,'own.svg');
+await writeFile(iconFile,'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#f38ba8"/></svg>');
+// A narrow fixed size, like the window in use: the saved geometry disables the content-height fit.
+await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
+await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
+const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
+const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
+await writeFile(stateFile,JSON.stringify({...initialState(),taskSummaries:true,summaryModel:'example/org/astra',summaryThinking:'high',modelHistory:[{model:'example/org/astra',thinking:'high'}]}));
+await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),'{}');
+const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
+const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
+const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
+call('create_tag',{name:'work',folder:project});
+// Both tasks have been worked on in one session, and one of them in another too.
+const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
+const [other,paused] = [[one],[one,two]].map(sessions=>{
+  let item = note('agent','create','--text=Resume me','--tag=work');
+  for (const session of sessions) item = note('agent','start',String(item.id),'--expected-updated-at',item.updated_at,'--pi-session-id',session);
+  call('transition',{id:item.id,revision:item.updated_at,state:item.state,action:'reset'});
+  return note('agent','get',String(item.id));
+});
+
+let app, passed = false; const errors = [];
+try {
+  app = await launchApp({ env });
+  const page = await app.firstWindow();
+  page.on('pageerror',e=>errors.push(String(e)));
+  await page.locator('#draft[aria-readonly="false"]').waitFor();
+  const shot = name => page.screenshot({path:join(root,`${name}.png`)});
+
+  // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
+  const lostTask = note('agent','start',String(paused.id),'--expected-updated-at',paused.updated_at);
+  const carried = 'c1234567-89ab-4cde-8fab-0123456789ab';
+  const openTask = (pid,moved=false) => {
+    const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
+    db.exec('PRAGMA busy_timeout=2000');
+    db.exec('DELETE FROM task_sessions');
+    for (const [session,used] of [[carried,2],[one,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(lostTask.id,session,iconFile,pid,used);
+    if (moved) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,3)').run(other.id,carried,iconFile,process.pid);
+    db.close();
+  };
+  LocalStore.open(join(env.XDG_DATA_HOME,'pinote/notes.db'),true).close();
+  openTask(process.pid);
+  const plug = page.locator('.lost-session'), lostRow = page.locator(`.task-row.progress[data-id="${lostTask.id}"]`);
+  await lostRow.waitFor(); assert.equal(await plug.count(),0);
+  // A running Pi moved the session to another task: a second copy opens only when confirmed.
+  openTask(2147483647,true);
+  await lostRow.getByRole('button',{name:`Pi session still open without task ${lostTask.id} — resume in Kitty…`,exact:true}).waitFor();
+  await writeFile(kittyLog,'');
+  await plug.click();
+  const second = page.getByRole('dialog',{name:'Session still open',exact:true});
+  await second.getByRole('button',{name:'Open second copy',exact:true}).waitFor();
+  await shot('live-session');
+  await page.keyboard.press('Escape'); await second.waitFor({state:'detached'});
+  assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
+  openTask(2147483647);
+  await lostRow.getByRole('button',{name:`Pi session closed — resume task ${lostTask.id} in Kitty`,exact:true}).waitFor();
+  assert.equal(await plug.count(),1);
+  assert.equal(await plug.getAttribute('aria-label'),`Pi session closed — resume task ${lostTask.id} in Kitty`);
+  await until(()=>plug.locator('img').evaluate(img=>img.naturalWidth>0),'plug icon loaded');
+  assert.ok(await lostRow.locator('.task-content').evaluate(content=>content.scrollWidth<=content.clientWidth),'the plug fits a narrow row');
+  await shot('lost-session');
+  await writeFile(kittyLog,'');
+  await plug.click();
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the plug asked for a tab');
+  assert.equal(await page.getByRole('dialog',{name:'Resume in Kitty',exact:true}).count(),0);
+  const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
+  assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
+  openTask(process.pid);
+  await plug.waitFor({state:'detached'});
+  // A watcher alert waits on the row. Its icon hands it to the running Pi, or resumes a closed one without a draft.
+  {
+    const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), settings = await readFile(settingsFile,'utf8'), script = join(root,'build-status.mjs');
+    await writeFile(script,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build'+value,message:'Build failed'}}));\n`,{mode:0o700});
+    await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:script,enabled:true,fields:['Build']}]}));
+    const flagged = note('agent','get',String(lostTask.id));
+    note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
+    const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} · task ${lostTask.id}`,exact:true}), nobody = alertIcon('nobody works on it, choose an agent');
+    const choose = async (icon,name) => { await icon.click(); await page.locator('.alert-choice',{hasText:name}).click(); };
+    await nobody.waitFor({timeout:45_000}); await shot('watcher-alert');
+    // An agent still in its turn may be fixing it already: the alert waits for the turn to end.
+    const turn = working => LocalStore.recordTurn(join(env.XDG_DATA_HOME,'pinote/notes.db'),working);
+    turn(true); await nobody.waitFor({state:'detached'});
+    turn(false); await nobody.waitFor();
+    // The first use asks for a model, then opens the alert session once and queues the alert.
+    await writeFile(kittyLog,'');
+    await choose(nobody,'Send to alert session');
+    const alertModels = page.getByRole('dialog',{name:'Alert session model',exact:true});
+    await alertModels.getByRole('button',{name:/Choose example\/org\/astra and set thinking · high/}).click();
+    await page.getByRole('dialog',{name:'Alert session thinking',exact:true}).getByRole('button',{name:'minimal',exact:true}).click();
+    await shot('alert-setup');
+    await page.getByRole('dialog',{name:'Alert session',exact:true}).getByRole('button',{name:'Send alert',exact:true}).click();
+    const queued = alertIcon('next in the alert session’s queue'); await queued.waitFor();
+    const logged = async command => (await readFile(kittyLog,'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes(command));
+    await until(async()=>(await logged('launch')).length===1,'the alert session opened in Kitty');
+    const [session] = await logged('launch');
+    assert.ok(session.includes('--tab-title=Pinote alerts') && session.includes(':PINOTE_ALERT_SESSION=1') && session.includes(`:XDG_STATE_HOME=${env.XDG_STATE_HOME}`) && session.includes(':--model'),session.join(' '));
+    assert.equal(session[session.indexOf(':--thinking')+1],':minimal');
+    assert.equal((await saved()).summaryThinking,'high','Alert thinking does not change Summary');
+    // Its Pi takes the alert and asks: the line above the composer leads to its tab.
+    const states = join(env.XDG_STATE_HOME), store = (await readdir(states,{recursive:true})).find(name=>/field-events\/[^/]+\/state\.db$/.test(name));
+    const db = new DatabaseSync(join(states,store)); db.exec('PRAGMA busy_timeout=5000');
+    db.prepare('UPDATE fw_alert_session SET pid=?,identity=NULL,starting=0').run(process.pid);
+    db.exec("UPDATE fw_alert_jobs SET state='needs_you',note='Keep which side?'"); db.close();
+    const listing = await readFile(env.TEST_KITTY_LS,'utf8').catch(()=>undefined);
+    await writeFile(env.TEST_KITTY_LS,JSON.stringify([{tabs:[{windows:[{id:42,foreground_processes:[{pid:process.pid,cmdline:['pi']}]}]}]}]));
+    await page.locator('.alert-part',{hasText:'asks you'}).waitFor(); await shot('alert-asks');
+    await page.getByRole('button',{name:'Answer the alert session in Kitty',exact:true}).click();
+    await until(async()=>(await logged('focus-window')).some(args=>args.includes('--match=id:42')),'the line opened the session');
+    if (listing === undefined) await rm(env.TEST_KITTY_LS); else await writeFile(env.TEST_KITTY_LS,listing);
+    // The user gives it to the task's own agent instead.
+    await writeFile(kittyLog,'');
+    await choose(alertIcon('the alert session needs your answer'),'Wake the task’s own agent');
+    await lostRow.getByRole('button',{name:`Build failed — waiting for the agent on task ${lostTask.id}`,exact:true}).and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');
+    assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
+    openTask(2147483647);
+    await choose(nobody,'Wake the task’s own agent');
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
+    const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+    assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
+    // 'Send all alerts' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
+    const sendAll = async () => {
+      await page.getByRole('button',{name:'Settings',exact:true}).first().click(); await page.locator('#settings-tab-kitty').click(); await page.locator('#pi-tab-3').click();
+      await page.locator('.setting-row',{hasText:'Send all alerts'}).locator('input').first().click({force:true});
+      await page.getByText('Autosave on: all changes saved.').filter({visible:true}).waitFor(); await page.keyboard.press('Escape'); await page.locator('#settings-tab-kitty').waitFor({state:'detached'});
+    };
+    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
+    const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
+    await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
+    build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
+    await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
+    await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
+    await writeFile(settingsFile,settings); openTask(process.pid);
+    await plug.waitFor({state:'detached'});
+  }
+  // One button resumes every closed session. One that cannot start does not stop the others and is named.
+  {
+    call('create_tag',{name:'unplaced',folder:null});
+    const closed = ['d','e','e','f'].map((letter,index)=>{
+      const item = note('agent','create',`--text=Closed ${index}`,`--tag=${index ? 'work' : 'unplaced'}`);
+      return { ...note('agent','start',String(item.id),'--expected-updated-at',item.updated_at), session:`${letter}1234567-89ab-4cde-8fab-0123456789ab` };
+    });
+    const [noFolder,,shared,last] = closed;
+    await app.evaluate(({dialog})=>{ dialog.showOpenDialog = async()=>({canceled:true,filePaths:[]}); });
+    await writeFile(kittyLog,'');
+    const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
+    db.exec('PRAGMA busy_timeout=2000');
+    for (const {id,session} of closed) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,1)').run(id,session,iconFile,2147483647);
+    db.close();
+    const all = page.getByRole('button',{name:'Resume 3 closed Pi sessions in Kitty',exact:true});
+    await all.waitFor(); await shot('resume-all');
+    await all.click();
+    await page.locator('#notice').getByText(`Not resumed: #${noFolder.id}: no folder chosen`,{exact:true}).waitFor();
+    const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
+      .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
+    assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
+      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
+    await page.locator('.resume-all').waitFor({state:'detached'});
+    // A Pi that opens the session on its task again while the folder is picked keeps it: no second copy.
+    await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);
+    await writeFile(kittyLog,'');
+    await page.locator(`.task-row[data-id="${noFolder.id}"] .lost-session`).click();
+    await until(()=>app.evaluate(()=>!!globalThis.pickFolder),'The folder is asked for');
+    const opened = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
+    opened.exec('PRAGMA busy_timeout=2000');
+    opened.prepare('UPDATE task_sessions SET pid=? WHERE task_id=?').run(process.pid,noFolder.id);
+    opened.close();
+    await app.evaluate(()=>globalThis.pickFolder());
+    await page.locator('#notice').getByText(`conflict: Task #${noFolder.id} not resumed: its session was opened meanwhile`,{exact:true}).waitFor();
+    assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
+  }
+  assert.deepEqual(errors,[]);
+  console.log(process.env.PINOTE_E2E_KEEP ? `Sessions e2e passed; screenshots in ${root}` : 'Sessions e2e passed'); passed = true;
+} catch (error) {
+  await saveFailure(app, root);
+  console.error(`Sessions e2e failed; artifacts in ${root}`);
+  throw error;
+} finally {
+  const closed = await closeApp(app);
+  // A failure keeps its artifacts for inspection and CI upload.
+  if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+}

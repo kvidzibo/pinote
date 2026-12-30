@@ -447,23 +447,25 @@ test('a deadline interrupting the last wave gives it a full check on retry even 
 test('PRs deadline bounds concurrency and returns queued errors without losing success', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'field-handler-deadline-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const gh = join(directory, 'gh');
-  const log = join(directory, 'calls');
-  writeFileSync(gh, `#!${process.execPath}
-const fs = require('node:fs');
-const number = process.argv[4];
-fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({ number, time: Date.now() }) + '\\n');
-if (number === '1') {
-  process.stdout.write(JSON.stringify({ state: 'MERGED', mergeable: 'MERGEABLE', statusCheckRollup: [], headRefOid: 'a'.repeat(40) }));
-} else {
-  process.on('SIGTERM', () => {});
-  setInterval(() => {}, 1000);
-}
+  const gh = join(directory, 'gh'), log = join(directory, 'calls'), limits = join(directory, 'limits.cjs');
+  writeFileSync(gh, `#!/bin/sh
+echo "$3" >> "$CALL_LOG"
+[ "$3" = 1 ] && echo '${JSON.stringify({ state: 'MERGED', mergeable: 'MERGEABLE', statusCheckRollup: [], headRefOid: 'a'.repeat(40) })}' && exit
+trap '' TERM
+exec /bin/sleep 60
 `);
   chmodSync(gh, 0o700);
+  // The script's own time limits, 20 s for each PR and 25 s in all, run out this much sooner.
+  const speed = 4;
+  writeFileSync(limits, `const child = require('node:child_process'), { promisify } = require('node:util');
+const run = promisify(child.execFile), { timeout } = AbortSignal;
+child.execFile = Object.assign(() => {}, { [promisify.custom]: (file, args, options) => run(file, args, { ...options, timeout: options.timeout / ${speed} }) });
+AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms / ${speed});
+require('node:module').syncBuiltinESMExports();
+`);
   const script = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
   const started = Date.now();
-  const result = spawnSync(process.execPath, [script], {
+  const result = spawnSync(process.execPath, ['--require', limits, script], {
     input: JSON.stringify({ version: 1, event: 'check', taskId: 1, field: 'PRs',
       value: Array.from({ length: 12 }, (_, i) => `https://github.com/owner/repo/pull/${i + 1}`).join('\n'),
       previousValue: null, eventId: 'deadline', reportCause: true }),
@@ -472,17 +474,17 @@ if (number === '1') {
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0);
-  assert.ok(Date.now() - started < 29_000);
+  assert.ok(Date.now() - started < 29_000 / speed);
   const output = JSON.parse(result.stdout);
   assert.equal(output.state, 'multiple');
   assert.equal(output.items.length, 12);
   assert.equal(output.items[0].state, 'merged');
   assert.ok(output.items.slice(1).every((item: { state: string; cause: string }) => item.state === 'error' && item.cause === 'timeout'));
   assert.equal(output.recheckAfterSeconds, 60);
-  const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
   assert.equal(calls.length, 9); // one fast success, four 20s timeouts, four aborted at 25s
-  assert.equal(calls.filter((call) => call.time - started < 19_000).length, 5);
   const requests = readFileSync(join(directory, 'github-requests.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(requests.filter(({ at }) => Date.parse(at) - started < 19_000 / speed).length, 5);
   assert.deepEqual(requests.map(({ event, item }) => [event, item]), calls.map((_, i) => ['check', i + 1]),
     'Log each actual attempt, including timeouts but not queued items that never ran');
 });

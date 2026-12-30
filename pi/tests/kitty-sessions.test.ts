@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { LocalStore } from '../extension/local-store.ts';
+import { kittySession } from './kitty-session.ts';
+
+test('Resume in Kitty selects its task only in the resumed session, without a turn', async t => {
+  const { cli, open } = kittySession(t);
+  const create = (text: string) => cli('agent', 'create', `--text=${text}`, '--tag=Project');
+  const get = (id: number) => cli('agent', 'get', String(id));
+  const task = create('Resume me?'), other = create('Other');
+  const first = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const session = first.ctx.sessionManager.getSessionId();
+  const request = (extra = {}) => ({ task_id: task.id, updated_at: get(task.id).updated_at, resume: session, ...extra });
+  const resume = (entries: any[], launch: unknown, id = session) => open(launch, structuredClone(entries), 'startup', '', 'tui', id);
+  // Already restored: only the draft is inserted.
+  const before = get(task.id);
+  const kept = await resume(first.entries, request({ draft: 'continue' }));
+  assert.equal(kept.selection().selectedId, task.id);
+  assert.deepEqual(kept.editor.writes, ['continue']);
+  assert.deepEqual(get(task.id), before);
+  // Completed, then restored: the session has nothing selected.
+  await kept.choose('Clear');
+  const cleared = structuredClone(kept.entries);
+  for (const action of ['done', 'restore']) execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', action, String(task.id)]);
+  assert.equal((await resume(cleared, undefined)).selection().selectedId, null);
+  for (const [bad, id] of [[request(), undefined], [request({ prompt: 'go' }), session], [request({ updated_at: 'stale', draft: 'continue' }), session]] as const) {
+    const ignored = await resume(cleared, bad, id ?? crypto.randomUUID());
+    assert.equal(ignored.selection().selectedId, null);
+    assert.equal(ignored.notices.length, 1);
+    assert.deepEqual(ignored.editor.writes, []);
+    assert.equal(get(task.id).state, 'active');
+  }
+  const turns = (client: typeof first) => client.entries.filter(entry => entry.options?.triggerTurn).length + client.sent.length;
+  const resumed = await resume(cleared, request({ draft: 'continue' }));
+  assert.equal(resumed.selection().selectedId, task.id);
+  assert.equal(get(task.id).state, 'in_progress');
+  assert.deepEqual([resumed.notices, resumed.editor.writes, resumed.cards().at(-1)?.id], [[], ['continue'], task.id]);
+  assert.equal(turns(resumed), cleared.filter((entry: any) => entry.options?.triggerTurn).length);
+  // Another task selected since gives way, and is kept when the handoff is stale.
+  await resumed.choose('Clear'); await resumed.choose('Other');
+  assert.equal(resumed.selection().selectedId, other.id);
+  assert.equal((await resume(resumed.entries, request({ updated_at: 'stale' }))).selection().selectedId, other.id);
+  assert.equal((await resume(resumed.entries, request())).selection().selectedId, task.id);
+});
+
+test('agent runs on an ordinary task record their time and cost, without waiting time or another task', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Measured', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
+  const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
+  const spend = (total: number) => client.entries.push({ type: 'message', message: { role: 'assistant', usage: { totalTokens: 10, cost: { total } } } });
+  const runs = () => LocalStore.taskRuns(database), working = () => [...LocalStore.workingTasks(database, [task.id, other.id])!];
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
+  spend(9);
+  await fire('agent_start');
+  assert.deepEqual(runs()[task.id].running, [now]);
+  assert.deepEqual(working(), [task.id]);
+  now += 5000; spend(0.25);
+  await fire('agent_start'); // A retry or queued follow-up continues the same run.
+  now += 1000; await fire('agent_settled');
+  assert.deepEqual(working(), []);
+  now += 60_000; await fire('agent_start');
+  now += 2000; spend(0.5); await client.choose('Clear'); await client.choose('Other');
+  assert.deepEqual(working(), [other.id], 'the turn follows the selected task');
+  now += 1000; await client.choose('Clear'); // Its agent works on, as after completing the task elsewhere.
+  now += 2000; spend(1); await fire('agent_settled');
+  assert.deepEqual(runs(), {
+    [task.id]: { worked: 8000, running: [], finished: 1_068_000, usd: 0.75, partial: false, pending: true },
+    [other.id]: { worked: 3000, running: [], finished: 1_071_000, usd: 1, partial: false, pending: true },
+  });
+});
+
+test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Delegated', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
+  const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
+  const report = (id: string, ...costs: (number | undefined)[]) => client.entries.push({ type: 'custom', customType: 'pi-child-stats', id, data: { tasks: costs.map((cost, at) => ({ taskId: at + 1, cost })) } });
+  report('before', 9);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await fire('agent_start'); await fire('agent_settled');
+  report('late', 0.25, 0.5); t.mock.timers.tick(250); // Pi Child settles after Pinote.
+  await fire('agent_start'); await fire('agent_settled'); t.mock.timers.tick(250);
+  assert.deepEqual(LocalStore.taskChildren(database), { [task.id]: { count: 2, usd: 0.75, partial: false } });
+  await fire('agent_start'); await fire('agent_settled'); report('unpriced', undefined);
+  await client.choose('Clear'); await client.choose('Other');
+  await fire('agent_start'); report('other', 1); report('repeated', 1); await fire('agent_settled');
+  assert.deepEqual(LocalStore.taskChildren(database), { [task.id]: { count: 3, usd: 0.75, partial: true }, [other.id]: { count: 1, usd: 1, partial: false } });
+  await fire('agent_start'); await fire('agent_settled');
+  await client.handlers.get('session_shutdown')!({ reason: 'reload' }, client.ctx);
+  await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
+  report('after reload', 2); t.mock.timers.tick(250);
+  assert.deepEqual(LocalStore.taskChildren(database)[other.id], { count: 2, usd: 3, partial: false });
+});
+
+test('the desktop learns which started tasks lost every Pi session, until one is resumed', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const { Store } = await import('../../backend/src/store.ts');
+  const database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Keep going', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  const sessions = () => LocalStore.lostSessions(database, notes.notes().filter(n => n.state === 'in_progress').map(n => n.id));
+  const lost = () => sessions().lostSessions;
+  const quit = (client: typeof first, reason = 'quit') => client.handlers.get('session_shutdown')!({ reason }, client.ctx);
+  const first = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const session = first.ctx.sessionManager.getSessionId();
+  assert.equal(lost(), undefined);
+  await quit(first, 'reload');
+  assert.equal(lost(), undefined, 'the process keeps the task through /reload');
+  await first.handlers.get('session_start')!({ reason: 'reload' }, first.ctx);
+  await quit(first);
+  assert.equal(lost(), undefined, 'Pi cannot reopen a session it never saved');
+  writeFileSync(first.ctx.sessionManager.getSessionFile(), '');
+  assert.deepEqual(lost(), { [task.id]: session });
+  const resumed = await open(undefined, structuredClone(first.entries), 'startup', '', 'tui', session);
+  assert.equal(resumed.selection().selectedId, task.id);
+  assert.equal(lost(), undefined);
+  await resumed.choose('Clear');
+  assert.deepEqual(sessions(), { lostSessions: { [task.id]: session }, liveSessions: [session] }, 'the session stays open without a task');
+  await resumed.choose('Other');
+  assert.equal(resumed.selection().selectedId, other.id);
+  assert.deepEqual(sessions(), { lostSessions: { [task.id]: session }, liveSessions: [session] }, 'the session moved to another task');
+  await quit(resumed);
+  assert.deepEqual(sessions(), { lostSessions: { [task.id]: session, [other.id]: session } });
+  // Another process resumes the session without a task.
+  const pid = Object.getOwnPropertyDescriptor(process, 'pid')!;
+  Object.defineProperty(process, 'pid', { ...pid, value: process.ppid });
+  try {
+    LocalStore.openTask(database, session, first.ctx.sessionManager.getSessionFile(), null);
+    assert.deepEqual(sessions(), { lostSessions: { [task.id]: session, [other.id]: session }, liveSessions: [session] });
+    LocalStore.openTask(database, session, first.ctx.sessionManager.getSessionFile(), undefined);
+    assert.equal(sessions().liveSessions, undefined);
+  } finally { Object.defineProperty(process, 'pid', pid); }
+  // /new carries the task into a conversation the task itself doesn't list.
+  const before = await open(undefined, structuredClone(resumed.entries), 'startup', '', 'tui', session);
+  const carried = await open(undefined, [], 'new');
+  assert.equal(carried.selection().selectedId, other.id);
+  assert.equal(lost()?.[other.id], undefined);
+  writeFileSync(carried.ctx.sessionManager.getSessionFile(), '');
+  await quit(carried); await quit(before);
+  assert.equal(lost()?.[other.id], carried.ctx.sessionManager.getSessionId());
+  // A held lock neither blocks Pi nor leaves the previous session marked open.
+  const held = await open(undefined, structuredClone(resumed.entries), 'startup', '', 'tui', session);
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
+  lock.exec('BEGIN IMMEDIATE');
+  const started = performance.now();
+  await held.handlers.get('agent_start')!({}, held.ctx);
+  await quit(held, 'new');
+  assert.ok(performance.now() - started < 1000);
+  lock.exec('ROLLBACK');
+  assert.equal(lost()?.[other.id], undefined, 'the close was not written');
+  held.ctx.sessionManager.getSessionId = () => 'next'; held.entries.length = 0;
+  await held.handlers.get('session_start')!({ reason: 'new' }, held.ctx);
+  assert.equal(held.selection().selectedId, null);
+  assert.ok(lost()?.[other.id]);
+  lock.exec('BEGIN IMMEDIATE');
+  await held.choose('Other');
+  assert.equal(held.selection().selectedId, other.id);
+  assert.ok(lost()?.[other.id]);
+  lock.exec('ROLLBACK');
+  for (let i = 0; i < 40 && lost()?.[other.id]; i++) await new Promise(done => setTimeout(done, 50));
+  assert.equal(lost()?.[other.id], undefined, 'the selection is written once the lock clears');
+  // A worker's exit is final for its Manager, but its session still holds the task.
+  const inbox = LocalStore.open(database)!, id = notes.add('Delegated', { assign: true }), launch_id = crypto.randomUUID();
+  t.after(() => inbox.close());
+  const updated_at = notes.get(id).updated_at;
+  notes.reserveDispatch(id, updated_at, launch_id, 'manager');
+  inbox.reserve(launch_id, Number(id), updated_at, 'manager', true);
+  const worker = await open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
+  const key = worker.ctx.sessionManager.getSessionId();
+  writeFileSync(worker.ctx.sessionManager.getSessionFile(), '');
+  assert.equal(lost()?.[String(id)], undefined);
+  await quit(worker);
+  assert.equal(lost()?.[String(id)], key);
+  const again = await open(undefined, structuredClone(worker.entries), 'startup', '', 'tui', key);
+  assert.equal(again.selection().selectedId, Number(id));
+  assert.equal(notes.get(id).agent_status, 'working');
+  assert.equal(lost()?.[String(id)], undefined);
+  assert.ok(inbox.exited(Number(id), launch_id, 'manager', key));
+});
+
+test('Electron Unassign keeps only the current worker selected, live and on resume, without its manager', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const { Store } = await import('../../backend/src/store.ts');
+  const database = join(temp, 'data/pinote/notes.db');
+  const notes = new Store(database), inbox = LocalStore.open(database, true)!;
+  t.after(() => { notes.close(); inbox.close(); });
+  const id = notes.add('Continue without the manager', { assign: true }), manager = crypto.randomUUID();
+  const revision = () => notes.get(id).updated_at;
+  const dispatch = async () => {
+    const launch_id = crypto.randomUUID(), updated_at = revision();
+    notes.reserveDispatch(id, updated_at, launch_id, manager);
+    inbox.reserve(launch_id, Number(id), updated_at, manager, true);
+    return open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
+  };
+  const prior = await dispatch();
+  notes.agentAction(id, 'requeue', revision());
+  const current = await dispatch();
+  const worker = current.ctx.sessionManager.getSessionId();
+  const saved = structuredClone(current.entries);
+  const bridge = join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend');
+  const input = JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: Number(id), revision: revision(), action: 'unassign' } });
+  assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  assert.deepEqual(cli('agent', 'executions').tasks, []);
+  assert.equal(notes.managerCounts().occupied, 0);
+  const unassigned = revision();
+  await current.choose(); // Refresh the open tab without selecting anything.
+  const check = (client: typeof current) => {
+    const { selectedId, dispatchedId, worker } = client.selection();
+    assert.deepEqual([selectedId, dispatchedId, worker], [Number(id), undefined, undefined]);
+    assert.equal(client.entries.filter(e => e.options?.triggerTurn).length, 1, 'no new turn');
+  };
+  check(current);
+  assert.equal(revision(), unassigned);
+  notes.transition(id, 'reset');
+  notes.transition(id, 'start');
+  const restarted = revision();
+  const resumed = await open(undefined, structuredClone(saved), 'startup', '', 'tui', worker);
+  check(resumed);
+  assert.equal(resumed.cards().at(-1)?.id, Number(id));
+  assert.equal(revision(), restarted);
+  assert.equal(inbox.notifications(manager).some(e => e.launch_id === saved.find(e => e.customType === 'pinote-launch').data.launch_id), false);
+  assert.equal((await open(undefined, saved, 'fork')).selection().selectedId, null);
+  assert.equal((await open(undefined, prior.entries, 'startup', '', 'tui', prior.ctx.sessionManager.getSessionId())).selection().selectedId, null);
+});

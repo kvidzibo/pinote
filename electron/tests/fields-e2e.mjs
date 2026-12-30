@@ -4,9 +4,8 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -36,7 +35,7 @@ const notes = () => note('agent','get',String(task.id)).agent_notes;
 
 let app, passed = false; const errors = [];
 try {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -560,7 +559,7 @@ try {
   // A read-only window: every footer says so, and Fields and Watchers cannot be edited.
   await writeFile(settingsFile,JSON.stringify({ footer:{ fields:[{name:'Notes'}] } }));
   assert.ok(await closeApp(app)); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'{');
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const locked = await app.firstWindow(); locked.on('pageerror',e=>errors.push(String(e)));
   await locked.getByRole('button',{name:'Settings',exact:true}).click();
   for (const id of ['tags','templates','fields','actions','editor','window','data','kitty','watchers','phone']) {
