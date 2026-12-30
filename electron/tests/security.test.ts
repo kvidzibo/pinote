@@ -381,6 +381,19 @@ test('body character count visibility is validated, kept and copied without losi
   assert.ok(settings.marked.row.includes('more-lines'));
 });
 
+test('the preset icon is off by default, validated, and copied only between the states that show it', () => {
+  const settings = defaultTaskActions();
+  assert.ok(!settings.active.launchIcon);
+  settings.active.launchIcon = true;
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active: { ...settings.active, launchIcon: 'yes' } } }));
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(TASK_ACTION_STATES.map(state => !!settings[state].launchIcon), [true, false, true, false]);
+  applyTaskActions(settings, 'marked');
+  assert.equal(settings.active.launchIcon, true);
+});
+
 test('row icon conditions are validated, kept and copied to other states', () => {
   const settings = defaultTaskActions();
   settings.active.when = { launch: 'active', preview: 'inactive' };

@@ -346,7 +346,8 @@ last tabs. Settings reopens on the tab used last.
 - **Presets** override any combination of the three fields. Use **New preset**
   in Launch options or **Settings → Editor**. Right-click a preset or use the
   pencil to edit it. A preset copies just its overrides to each new task. Later
-  edits or removal don't change those tasks.
+  edits or removal don't change those tasks. To see which preset a task matches, turn on
+  [**Preset icon**](#launch-options-for-one-task).
   - **Click** for the next task only (blue), even when Enter only adds. Click
     again to cancel. A one-time choice takes precedence over a pin for one add.
   - **Double-click**, press **Shift+Enter** or use the pin button to keep a
@@ -740,6 +741,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     which commands run.
   - Uncheck **Body character count** under the preview, or in **Row items** on
     the toolbar, to hide the **+N** after the title. It keeps its place in the row.
+  - **Preset icon**, off by default, shows a task's
+    [launch preset](#launch-options-for-one-task) beside **Start in Kitty…** or, once
+    started, **Complete**. **Assigned** and **Marked** rows never show it.
   - Uncheck **Agent origin** under the preview, or in **Row items** on the
     toolbar, to hide the robot,
     including during multi-select. You can still click the task title
@@ -1170,9 +1174,17 @@ start command, model and thinking level for that task alone. Each option you set
 wins over Default; the button is highlighted while there is one. A
 [preset](#composer-and-editor) copies its overrides here.
 
+Turn on **Preset icon** in **Settings → Actions** to see these options in the task list.
+The **Start in Kitty…** button, and **Complete** once the task is started, then has a second
+icon: that of the preset the task matches, or the launch icon if none does. A preset matches
+when every field it sets equals what the task launches with; of several, the one that sets
+the most fields wins. Tasks that only follow Default have no second icon, and neither do rows
+too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
+can then uncheck **Row** for **Launch options**, which would show the same.
+
 To choose them and start in one step, right-click the task's **Start in Kitty…**
 button. They are saved when you click **Start in Kitty** (Ctrl+Enter); **Cancel**
-changes nothing.
+changes nothing. With **Preset icon** on, **Save** keeps them without starting.
 
 - **Use default**, the initial choice, follows Default and shows its current value.
 - **None** (command), **Pi default** (model) or **Model default** (thinking)
