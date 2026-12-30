@@ -1,13 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
+import { LocalStore } from '../../pi/extension/local-store.ts';
 
 export type BackupSettings = { folder: string | null; automatic: boolean; cleanup: boolean; daily: number; weekly: number };
 export type Snapshot = { name: string; time: number; manual: boolean; bytes: number };
 const defaults: BackupSettings = { folder: null, automatic: false, cleanup: false, daily: 7, weekly: 4 };
-const files = ['notes.db', 'state.json', 'window.json'];
+const desktop = ['state.json', 'window.json'];
+// Snapshots from older versions have no local history.
+const history = 'notes.db.local.db';
+const files = ['notes.db', history, ...desktop];
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const day = (time: number) => new Date(time).toISOString().slice(0, 10);
 
@@ -37,6 +41,11 @@ function expired(entries: Snapshot[], settings: BackupSettings) {
 // the backup root, live source and new snapshot outside this exception.
 function skipUnreadableSnapshot(error: unknown) {
   if (!['ENOENT', 'EACCES', 'EPERM', 'EIO'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+}
+
+async function copyDatabase(from: string, to: string) {
+  const source = new DatabaseSync(from, { readOnly: true });
+  try { await backup(source, to); } finally { source.close(); }
 }
 
 async function digest(dir: string, names: string[]) {
@@ -139,7 +148,8 @@ export class Backups {
     // After an unchanged check, avoid copying a large database every timer tick.
     let signature: string | undefined;
     if (previous) {
-      const paths = [this.database, this.database + '-wal', ...files.slice(1).map(name => join(this.root, 'electron', name))];
+      const local = LocalStore.path(this.database, false);
+      const paths = [this.database, this.database + '-wal', ...local ? [local, local + '-wal'] : [], ...desktop.map(name => join(this.root, 'electron', name))];
       const stamps = await Promise.all(paths.map(path => lstat(path).then(s => [s.ino, s.size, s.ctimeMs]).catch(error => {
         if (!missing(error)) throw error;
       })));
@@ -150,9 +160,19 @@ export class Backups {
     const temp = await mkdtemp(join(folder, '.pinote-'));
     let destination: string | undefined;
     try {
-      const source = new DatabaseSync(this.database, { readOnly: true });
-      try { await backup(source, join(temp, 'notes.db')); } finally { source.close(); }
-      for (const name of files.slice(1)) {
+      // History first: every task it names is then also in the later copy of the tasks.
+      const local = LocalStore.path(this.database, false);
+      if (local) {
+        const copy = join(temp, history);
+        await copyDatabase(local, copy);
+        // In WAL mode, just reading a snapshot would add files to it and make it look damaged.
+        const db = new DatabaseSync(copy);
+        try { db.exec('PRAGMA journal_mode=DELETE'); } finally { db.close(); }
+        // Pinote refuses a history file that others can read, also after a restore.
+        await chmod(copy, 0o600);
+      }
+      await copyDatabase(this.database, join(temp, 'notes.db'));
+      for (const name of desktop) {
         const path = join(this.root, 'electron', name);
         const file = await lstat(path).catch(error => { if (!missing(error)) throw error; });
         if (!file) continue;

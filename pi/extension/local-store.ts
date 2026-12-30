@@ -236,6 +236,19 @@ export class LocalStore {
     return path;
   }
 
+  /** The highest task ID with local history, or 0. */
+  static lastTask(database: string) {
+    const path = LocalStore.path(database, false);
+    if (!path) return 0;
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try {
+      db.exec(`PRAGMA busy_timeout=${BUSY_MS}`);
+      const tables = db.prepare(`SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+        WHERE m.type='table' AND c.name='task_id'`).all();
+      return Math.max(0, ...tables.map(({ name }) => Number(db.prepare(`SELECT max(task_id) AS last FROM "${name}"`).get()!.last)));
+    } finally { db.close(); }
+  }
+
   // The task stays reserved for reconciliation. Only a durable exit receipt
   // for the exact current dispatch discounts a slot, never a closed inbox.
   static releasedSlots(notes: DatabaseSync, database: string, local?: LocalStore) {

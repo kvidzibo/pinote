@@ -700,14 +700,37 @@ in the selected folder count; updater copies and unrelated files are left alone.
   leaves damaged and manual copies untouched. With cleanup off, the folder can
   grow indefinitely.
 
-Snapshots are **not encrypted**. Each contains an online SQLite copy of
-`notes.db` (including stored images), plus Electron's saved `state.json` and
-`window.json` when present. They do not include unsaved edits, phone pairing
-keys, custom icon files or Pi configuration. To restore, stop Electron and all
-`pinote` commands, set aside the current database and any `-wal`, `-shm` and
-`-journal` sidecars, then copy the snapshot database into place. To restore
-drafts and window settings, also copy the saved JSON files into the adjacent
-`electron/` directory. Never replace a live database.
+Snapshots are **not encrypted**. Each contains:
+
+- `notes.db`: tasks, their history and stored images.
+- `notes.db.local.db`, when present: local run history, such as time, costs,
+  slash commands, session links and agent replies. Snapshots made before backend
+  0.115.0 do not have it.
+- Electron's saved `state.json` and `window.json`, when present: drafts and
+  window settings.
+
+They do not include unsaved edits, Pi session files, phone pairing keys, custom
+icon files or Pi configuration. Session links work only while their Pi session
+files still exist.
+
+To restore:
+
+1. Stop Electron, Pi and all `pinote` commands. Never replace a live database.
+2. Set aside the current `notes.db` and `notes.db.local.db`, each with any
+   `-wal`, `-shm` and `-journal` files. Do this even if the snapshot has no
+   `notes.db.local.db`: the current one can describe tasks that the snapshot
+   does not have.
+3. Copy `notes.db` and, if present, `notes.db.local.db` from the snapshot into
+   place. The second must be readable only by you (`chmod 600`). For a database
+   with another name, rename them to `NAME` and `NAME.local.db`.
+4. To restore drafts and window settings, also copy the saved JSON files into
+   the adjacent `electron/` directory.
+
+Work done after the snapshot is not restored. An older snapshot without
+`notes.db.local.db` restores tasks without their local run history. If the
+current history file is left in place by mistake, new tasks skip the IDs it
+already uses. Do not resume Pi sessions of tasks created after the snapshot:
+their IDs can belong to new tasks.
 
 Keep personal data out of Git. The checkout ignores `exports/`, `backups/`,
 databases, draft caches, logs, local `MEMORY.md`/`REMINDER.md`, environment files
