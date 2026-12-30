@@ -5,7 +5,7 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -144,7 +144,7 @@ function fitWindow(): void {
   const laterOpen = layers.some(l => l.kind === 'later' || l.kind === 'schedule');
   if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, laterOpen ? 320 : layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
   // A row waiting with Undo keeps its place after its task has left the list.
-  const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
+  const waiting = [...new Set([...undoable.keys(), ...finishedRows.keys()])].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
@@ -365,7 +365,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
   }
 }
 function target(task: Task) { return { id: task.id, revision: task.updated_at }; }
-function isProgress(task: Task): boolean { return task.state === 'in_progress'; }
+function isProgress(task: Pick<Task, 'state'>): boolean { return task.state === 'in_progress'; }
 function matches(task: Pick<Task, 'tag'>): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
 // Scheduling, completion or removal (even if restored between polls) ends a
@@ -379,6 +379,8 @@ function inLater(task: Task): boolean {
   return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
 const isPinned = (task: Task) => state.pins?.[task.id] === task.created_at;
+/** A chain is pinned as a whole, so its completed task follows the others. */
+const chainPinned = (id: number) => chainOf(id)?.steps.flat().some(step => active!.notes.some(task => task.id === step.id && isPinned(task))) ?? false;
 function checklistTagCounts() {
   const counts = new Map<string, { count: number; progress: number }>();
   for (const task of active?.notes ?? []) {
@@ -391,7 +393,7 @@ function checklistTagCounts() {
   }
   return counts;
 }
-function matchesAgent(task: Task): boolean {
+function matchesAgent(task: Pick<Task, 'agent_status'>): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
@@ -409,14 +411,26 @@ const chainOf = (id: number): Chain | undefined => active?.chains?.find(chain =>
 const currentStep = (chain: Chain) => chain.steps.findIndex(step => step.some(task => task.state !== 'done'));
 // Rebuild once per checklist render, not once per row or window measurement.
 const waitingIds = new Set<number>();
+/** The tasks each chain can start now, and the completed task whose row waits with them until then. */
+const startable = new Map<number, ChainTask[]>(), finishedRows = new Map<number, ChainFinished>();
+const isFinished = (task: Task | ChainFinished): task is ChainFinished => 'accepted' in task;
 function indexWaiting(snapshot: Snapshot): void {
-  waitingIds.clear();
+  waitingIds.clear(); startable.clear(); finishedRows.clear();
   if (!snapshot.chains?.length) return;
   const listedIds = new Set(snapshot.notes.filter(listed).map(task => task.id));
   for (const chain of snapshot.chains) {
     const current = currentStep(chain);
+    if (current < 0) continue;
+    const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !task.agent_status && !inLater(task)));
+    if (ready.length) startable.set(chain.id, ready);
+    const others = step.some(task => !ready.includes(task) && listedIds.has(task.id)), finished = snapshot.chainFinished?.[chain.id];
+    // An agent takes its task by itself: that does not start the others.
+    const begun = step.some(({ id, state, status }) => state !== 'done' && (status === 'started' || status === 'failed') && !snapshot.notes.some(task => task.id === id && task.agent_status));
+    const kept = finished && ready.length && !begun && matchesAgent({ agent_status: null });
+    if (kept) finishedRows.set(finished.id, finished);
+    if (kept || others) for (const task of ready) waitingIds.add(task.id);
     // Without a visible current task, the line cannot stand in for the waiting ones.
-    if (current < 0 || !chain.steps[current].some(task => listedIds.has(task.id))) continue;
+    else if (!ready.some(task => listedIds.has(task.id))) continue;
     for (const step of chain.steps.slice(current + 1)) for (const task of step) {
       if (task.status === 'waiting') waitingIds.add(task.id);
     }
@@ -520,7 +534,7 @@ async function addTask(start: boolean): Promise<void> {
 let adding = false;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
-let taskActions: { task: Task; source: HTMLElement; syncOverflow: () => void } | undefined;
+let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOverflow: () => void } | undefined;
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
@@ -2201,7 +2215,7 @@ function editChain(tasks: Task[], chain?: Chain): void {
     warning.hidden = !warning.textContent;
     list.inert = changed;
     save.disabled = readonly || changed || gap || steps.length < 2; unlink.disabled = readonly || changed || !chain;
-    hint.textContent = steps.length < 2 ? 'Use at least two steps' : chain ? '' : 'Start step 1 manually';
+    hint.textContent = steps.length < 2 ? 'Use at least two steps' : '';
   };
   function draw(): void {
     list.replaceChildren(gap(0), ...steps.flatMap((step, at) => {
@@ -2212,7 +2226,7 @@ function editChain(tasks: Task[], chain?: Chain): void {
     sync();
   }
   const bar = controls(modal.panel); bar.classList.add('dialog-buttons', 'chain-footer'); bar.append(hint, unlink, save);
-  bar.before(el('p', 'Drag tasks between steps. A step starts when the one above is done.', 'tag-hint'), list, warning, status);
+  bar.before(el('p', 'Drag tasks between steps. Start step 1 yourself, then each next step when the one above is done.', 'tag-hint'), list, warning, status);
   draw(); modal.update = sync; fitWindow();
 }
 async function sendToPhone(): Promise<void> {
@@ -2824,17 +2838,18 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
 // One line under a chain's current tasks stands for the whole chain.
 const chainLines = new Map<number, { node: HTMLElement; key: string }>(), openChains = new Set<number>();
 function chainLine(chain: Chain): HTMLElement {
-  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, expanded]);
+  const ready = startable.get(chain.id) ?? [], starting = startingChains.has(chain.id);
+  const line = chainLines.get(chain.id) ?? { node: el('div'), key: '' }, expanded = openChains.has(chain.id), key = JSON.stringify([chain, expanded, ready, starting, readonly]);
   chainLines.set(chain.id, line);
   if (line.key === key) return line.node;
-  const { node } = line, focused = node.contains(document.activeElement);
-  line.key = key; node.className = 'chain-line'; node.dataset.chain = String(chain.id);
+  const { node } = line, focused = node.contains(document.activeElement), startFocused = focused && document.activeElement!.classList.contains('chain-start');
+  line.key = key; node.className = `chain-line${ready.length ? ' ready' : ''}`; node.dataset.chain = String(chain.id);
   const all = chain.steps.flat(), current = currentStep(chain), open = chain.steps[current].filter(task => task.state !== 'done').length;
   const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
   const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress' && task.status !== 'started';
-  const nextStep = current + 1;
-  const next = (chain.steps[nextStep] ?? []).filter(pending).map(task => compactTitle(task.title)).join(', ');
-  const lead = ` · next${open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
+  const nextStep = ready.length ? current : current + 1;
+  const titles = (ready.length ? ready : (chain.steps[nextStep] ?? []).filter(pending)).map(task => compactTitle(task.title)), next = titles.join(', ');
+  const lead = ` · next${!ready.length && open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
   const summary = button(null, next ? done + lead + next : done, () => {
     if (expanded) openChains.delete(chain.id); else openChains.add(chain.id);
     renderTasks();
@@ -2843,13 +2858,20 @@ function chainLine(chain: Chain): HTMLElement {
   const bar = el('span', undefined, 'chain-bar'), text = el('span', done, 'chain-title');
   bar.classList.toggle('dense', all.length > 12);
   bar.append(...all.map(task => el('span', undefined, task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : undefined)));
-  if (next && !expanded) text.append(lead, el('strong', next));
+  if (ready.length && !expanded) {
+    // Each title is cut on its own, so a long one does not hide the others.
+    text.replaceChildren(el('span', `${done} · `, 'chain-count'), el('span', 'next: '), ...titles.flatMap((title, index) => [...(index ? [el('span', ', ')] : []), el('strong', title)]));
+    text.classList.toggle('several', titles.length > 1);
+  } else if (next && !expanded) text.append(lead, el('strong', next));
   summary.append(bar, text, el('span', expanded ? '▾' : '▸', 'tag-chevron'));
   node.replaceChildren(summary);
+  const name = ready.length === 1 ? 'Start next' : ready.length === 2 ? 'Start both' : `Start all ${ready.length}`;
+  const start = ready.length ? labelled(button(addStartIcon, `${name} in Kitty: ${next}`, () => startChain(chain, ready), readonly || starting), name) : undefined;
+  if (start) { start.classList.add('chain-start'); start.classList.toggle('running', starting); node.append(start); }
   if (expanded) {
     const list = el('ul');
     for (const [at, step] of chain.steps.entries()) for (const task of step) {
-      const label = task.state === 'done' ? 'done' : at === current || !pending(task) ? 'now' : at === nextStep ? 'next' : 'waiting';
+      const label = task.state === 'done' ? 'done' : ready.includes(task) ? 'next' : at === current || !pending(task) ? 'now' : at === nextStep ? 'next' : 'waiting';
       const item = el('li', undefined, label), image = el('img'), title = el('span', compactTitle(task.title), 'chain-title');
       image.src = iconUrl(label === 'done' ? 'done' : label === 'now' ? 'start' : linkIcon); image.alt = '';
       title.title = task.error ? `${title.textContent}\nNot started: ${task.error}` : title.textContent!;
@@ -2857,8 +2879,74 @@ function chainLine(chain: Chain): HTMLElement {
     }
     node.append(list);
   }
-  if (focused) summary.focus({ preventScroll: true });
+  if (focused) (startFocused && start && !start.disabled ? start : summary).focus({ preventScroll: true });
   return node;
+}
+const startingChains = new Set<number>();
+/** Starts the tasks that are next in the chain, each in its own Kitty tab. */
+async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
+  if (startingChains.has(chain.id)) return;
+  const held = chainLines.get(chain.id)?.node.contains(document.activeElement);
+  const title = (id: number) => compactTitle(ready.find(task => task.id === id)?.title ?? `task #${id}`);
+  startingChains.add(chain.id); renderTasks();
+  let result: ChainStart | null = null;
+  try { result = await submit(true, () => api.startChain(ready.map(task => task.id))); await refreshAfterWrite(); }
+  finally { startingChains.delete(chain.id); renderTasks(); }
+  if (!result) return;
+  const { started, failed, problem } = result;
+  const text = [...(started.length ? [`Started in Kitty: ${started.map(title).join(', ')}`] : []),
+    ...failed.map(({ id, error }) => `“${title(id)}” was not started: ${error} Start it from its row.`),
+    ...(problem ? [problem] : !started.length && !failed.length ? ['Nothing was started: the chain has changed.'] : [])].join('\n');
+  const warned = !!problem || failed.length > 0 || !started.length, current = notice.querySelector('span');
+  if (notice.hidden || !current || notice.dataset.kind === 'information' && notice.querySelectorAll('button').length < 2) report(text, warned ? 'warning' : 'information');
+  else {
+    // Keep earlier failures and any live recovery or Undo controls.
+    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
+    launches.prepend(text + '\n'); current.prepend(launches); if (warned) setNoticeKind('warning'); fitWindow();
+  }
+  // The button has gone: go on in the first task it was for.
+  if (!held || document.activeElement !== document.body && !chainLines.get(chain.id)?.node.contains(document.activeElement)) return;
+  const row = rowNodes.get(started[0] ?? failed[0]?.id);
+  (row?.querySelector<HTMLElement>('[role="checkbox"]') ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
+}
+/** The start of a completed task's row: its state, tag and title. */
+function doneContent(task: Pick<Task, 'text' | 'tag'>, icon: Icon): HTMLElement {
+  const content = el('div', undefined, 'task-content'), mark = el('img', undefined, 'undo-state'), title = el('span', compactTitle(task.text), 'task-title');
+  mark.src = iconUrl(icon); mark.alt = ''; title.title = task.text;
+  content.append(mark, ...(task.tag ? [tagBadge(task.tag)] : []), title);
+  return content;
+}
+function finishedRow(task: ChainFinished): HTMLElement {
+  const row = el('article', undefined, 'task-row progress finished'), content = doneContent(task, 'done');
+  row.dataset.id = String(task.id); row.setAttribute('aria-label', 'Completed'); row.append(content);
+  if (bulkBar.hidden) {
+    if (chainPinned(task.id)) {
+      const pin = button(pinnedIcon, `Task ${task.id}: Unpin from top`, () => togglePin(task));
+      pin.classList.add('row-action', 'checkbox', 'pinned-check'); pin.dataset.rowElement = 'pin'; content.append(pin);
+    }
+    const more = button('more', `Actions for task ${task.id}`, () => { if (taskActions?.task.id === task.id) closeTaskActions(); else openFinishedActions(task, more); });
+    more.dataset.rowElement = 'actions'; content.append(more);
+  }
+  return row;
+}
+function openFinishedActions(task: ChainFinished, source: HTMLElement): void {
+  const pinned = chainPinned(task.id);
+  const items = [
+    button('undo', 'Undo completion', () => undoFinished(task), readonly),
+    button(pinned ? { src: 'icons/lucide-pin-off.svg' } : actionChoices.pin.icon, pinned ? 'Unpin from top' : 'Pin to top', () => { closeTaskActions(); togglePin(task); }),
+    button(linkIcon, 'Link tasks…', () => { closeTaskActions(); const chain = chainOf(task.id); if (chain) editChain([], chain); }, readonly),
+    button('copy', 'Copy note', () => { closeTaskActions(); return api.copy(task.text); }),
+  ];
+  for (const item of items) item.dataset.group = 'finished';
+  showTaskActions(task, source, items);
+}
+async function undoFinished(task: ChainFinished): Promise<void> {
+  closeTaskActions();
+  if (busyTasks.has(task.id)) return;
+  const restoreFocus = holdRowFocus(task.id);
+  busyTasks.add(task.id);
+  try { await restoreArchived({ id: task.id, state: task.progress ? 'in_progress' : 'active' }, task.updated_at, task.accepted ? 'accept' : 'done'); }
+  finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); }
 }
 function renderTasks(): void {
   if (!active) return;
@@ -2866,10 +2954,17 @@ function renderTasks(): void {
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id)]);
+  const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
+  const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
+  // A completed task keeps its place among the others, which are listed by ID.
+  for (const task of finishedRows.values()) if (found(task)) {
+    const at = listing.findIndex(other => other.id > task.id);
+    listing.splice(at < 0 ? listing.length : at, 0, task);
+  }
   let restoreActionFocus: number | undefined;
   if (opened) {
-    const task = active.notes.find(t => t.id === opened.task.id && visible(t));
-    const key = task && rowKey(task);
+    const task = listing.find(t => t.id === opened.task.id);
+    const key = task && keyOf(task);
     if (!task || rowKeys.get(task.id) !== key || exiting.has(task.id)) {
       if (rowNodes.get(opened.task.id)?.contains(document.activeElement)) restoreActionFocus = opened.task.id;
       closeTaskActions(false);
@@ -2886,21 +2981,23 @@ function renderTasks(): void {
     });
   }
   const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
-  for (const task of sortTasks(active.notes, state.taskSort, state.groupByTag)) {
-    if (!visible(task)) continue;
+  for (const task of sortTasks(listing, state.taskSort, state.groupByTag)) {
+    const finished = isFinished(task);
     wanted.add(task.id);
+    // It stays: only its time for Undo keeps another row.
+    if (finished && !undoable.has(task.id) && exiting.delete(task.id)) rowKeys.delete(task.id);
     // The next task of a chain takes the place of the one before it.
     const chain = chainPlacement.size && !placement.has(task.id) ? chainOf(task.id) : undefined, place = chain && chainPlacement.get(chain.id);
     if (place) placement.set(task.id, place);
-    const key = rowKey(task);
+    const key = keyOf(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
-    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
-    if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
-    const parent = placement.get(task.id)?.parent ?? (isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
+    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
+    const parent = placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
     else if (parent === ordinary) ordinaryRows.push(row);
-    else if (task.agent_status) managedRows.push(row);
+    else if (!finished && task.agent_status) managedRows.push(row);
     else manualRows.push(row);
   }
   const progressRows = manualRows.concat(managedRows);
@@ -2909,7 +3006,7 @@ function renderTasks(): void {
   }
   const chains = (active.chains ?? []).filter(chain => currentStep(chain) >= 0).map(chain => ({
     chain, ids: new Set(chain.steps.flat().map(task => task.id)),
-    current: new Set(chain.steps[currentStep(chain)].map(task => task.id)),
+    current: new Set([...chain.steps[currentStep(chain)], ...chain.steps.flat().filter(task => finishedRows.has(task.id))].map(task => task.id)),
   }));
   // Tasks of a chain stay together, where its first one is.
   for (const rows of [keptRows, ordinaryRows, progressRows]) for (const { ids } of chains) {
@@ -2921,7 +3018,7 @@ function renderTasks(): void {
   function reconcile(parent: HTMLElement, rows: HTMLElement[]): void {
     let cursor: ChildNode | null = parent.firstChild;
     for (const row of rows) {
-      while (cursor instanceof HTMLElement && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
+      while (cursor instanceof HTMLElement && cursor !== row && exiting.has(Number(cursor.dataset.id))) cursor = cursor.nextSibling;
       if (row === cursor) cursor = cursor.nextSibling;
       // Unlike insertBefore, moveBefore keeps focus; TypeScript's DOM types lack it.
       else if (row.isConnected) {
@@ -2947,7 +3044,7 @@ function renderTasks(): void {
     const last = bottomUp.find(row => current.has(Number(row.dataset.id))) ?? bottomUp.find(row => ids.has(Number(row.dataset.id)));
     if (!last) continue;
     const list = [keptRows, ordinaryRows, progressRows].find(rows => rows.includes(last))!, line = chainLine(chain);
-    line.classList.toggle('progress', last.classList.contains('progress'));
+    line.classList.toggle('progress', last.classList.contains('progress') || finishedRows.has(Number(last.dataset.id)));
     list.splice(list.indexOf(last) + 1, 0, line); lines.add(chain.id);
   }
   for (const [id, { node }] of chainLines) if (!lines.has(id)) { node.remove(); chainLines.delete(id); }
@@ -2963,7 +3060,7 @@ function renderTasks(): void {
   checklist.classList.toggle('mixed', keptRows.length + ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
   if (!bulkBar.hidden) {
-    for (const id of selectedTasks) if (!wanted.has(id)) selectedTasks.delete(id);
+    for (const id of selectedTasks) if (!wanted.has(id) || finishedRows.has(id)) selectedTasks.delete(id);
     syncSelection();
   }
   renderSelected(); fitWindow(); fitTaskRows();
@@ -2991,21 +3088,28 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   if (!kept) { row.dataset.id = String(task.id); rowNodes.set(task.id, row); ordinary.append(row); }
   if (taskActions?.task.id === task.id) closeTaskActions();
   exiting.add(task.id);
-  const done = action !== 'rm', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
-  state.src = iconUrl(done ? 'done' : 'remove'); state.alt = '';
-  const leave = () => { undoable.delete(task.id); syncPins(); leaveRow(task.id, row, 'leaving'); };
+  const done = action !== 'rm', content = doneContent(task, done ? 'done' : 'remove');
+  const leave = () => {
+    undoable.delete(task.id); syncPins();
+    const finished = finishedRows.get(task.id);
+    if (!finished || !found(finished)) { leaveRow(task.id, row, 'leaving'); return; }
+    // Its chain waits for the user to start what comes next. Focus goes to its actions, never to that start.
+    const held = row.contains(document.activeElement);
+    renderTasks();
+    if (held) rowNodes.get(task.id)?.querySelector<HTMLElement>('[data-row-element="actions"]')?.focus({ preventScroll: true });
+  };
   const timer = setTimeout(leave, UNDO_MS);
   const undo = labelled(button('undo', `Undo: restore task ${task.id}`, async () => {
     clearTimeout(timer); undo.disabled = true;
     // A failure has been reported: the row leaves, and the archive still holds the task.
     if (!await restoreArchived(task, revision, action)) leave();
   }), 'Undo');
-  content.append(state, ...(task.tag ? [tagBadge(task.tag)] : []), el('span', compactTitle(task.text), 'task-title'), undo);
+  content.append(undo);
   row.className = `task-row undoable${done ? '' : ' removed'}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
   if (!kept) row.scrollIntoView({ block: 'nearest' });
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
-async function restoreArchived(task: Task, revision: string, action: UndoAction): Promise<boolean> {
+async function restoreArchived(task: Pick<Task, 'id' | 'state'>, revision: string, action: UndoAction): Promise<boolean> {
   // Never undo a later completion that happened between two polls.
   const id = task.id;
   if (action === 'accept') {
@@ -3078,11 +3182,8 @@ function closeTaskActions(restoreFocus = true): void {
 }
 function openTaskActions(task: Task, source: HTMLElement): void {
   const row = rowNodes.get(task.id);
-  if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
-  closeTaskActions(false);
-  const overflow = new Map<HTMLElement, HTMLButtonElement>();
-  const bar = el('div', undefined, 'task-actions'), name = el('div', undefined, 'task-action-name'); name.setAttribute('aria-hidden', 'true');
-  bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
+  if (!row) return;
+  const overflow = new Map<HTMLElement, HTMLButtonElement>(), items: HTMLButtonElement[] = [];
   const settings = checklistActions()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
@@ -3097,8 +3198,18 @@ function openTaskActions(task: Task, source: HTMLElement): void {
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
     if (id === 'launch') showOwnLaunch(b, taskLaunch(task));
     b.dataset.group = taskActionGroup(id);
-    bar.append(b);
+    items.push(b);
   }
+  showTaskActions(task, source, items, overflow);
+}
+/** Opens a row's action bar. `overflow` pairs a button in the row with its copy here, shown while the row hides it. */
+function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, items: HTMLButtonElement[], overflow = new Map<HTMLElement, HTMLButtonElement>()): void {
+  const row = rowNodes.get(task.id);
+  if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
+  closeTaskActions(false);
+  const bar = el('div', undefined, 'task-actions'), name = el('div', undefined, 'task-action-name'); name.setAttribute('aria-hidden', 'true');
+  bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
+  bar.append(...items);
   // The name shows at once in the line below, in place of the delayed tooltip.
   for (const b of bar.querySelectorAll('button')) b.title = '';
   const closer = button('close', 'Close task actions', () => closeTaskActions()); bar.append(closer);
@@ -4601,8 +4712,8 @@ function recoverDrafts(): void {
   draw();
 }
 /** Pins a task to the top, or unpins it, with every task of its chain. */
-function togglePin(task: Task): void {
-  const restoreFocus = holdRowFocus(task.id), pin = !isPinned(task), ids = new Set(chainOf(task.id)?.steps.flat().map(step => step.id) ?? [task.id]);
+function togglePin(task: Pick<Task, 'id'>): void {
+  const restoreFocus = holdRowFocus(task.id), pin = !(chainPinned(task.id) || active!.notes.some(note => note.id === task.id && isPinned(note))), ids = new Set(chainOf(task.id)?.steps.flat().map(step => step.id) ?? [task.id]);
   const pins = { ...state.pins };
   // Unpinning also forgets a completed step, which would pin its chain again.
   for (const id of ids) delete pins[id];
@@ -6408,7 +6519,7 @@ async function poll(): Promise<void> {
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
 // Focus stays in the row after an action, so a held Enter would go on to complete or open the task.
 document.addEventListener('keydown', e => {
-  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row')) { e.preventDefault(); e.stopPropagation(); }
+  if (e.repeat && e.key === 'Enter' && (e.target as HTMLElement).closest('.task-row, .chain-line')) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
@@ -6499,17 +6610,6 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
-api.onChainLaunched((started, problem) => void track(refresh()).finally(() => {
-  const titles = started.map(id => { const task = active?.notes.find(note => note.id === id); return task ? compactTitle(task.text) : `task #${id}`; });
-  const message = [titles.length ? `Started in Kitty: ${titles.join(', ')}` : '', problem].filter(Boolean).join('\n');
-  const current = notice.querySelector('span');
-  if (notice.hidden || !current) report(message, problem ? 'warning' : 'information');
-  else {
-    // Keep earlier failures and any live recovery or Undo controls.
-    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
-    launches.prepend(message + '\n'); current.prepend(launches); if (problem) setNoticeKind('warning'); fitWindow();
-  }
-}));
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

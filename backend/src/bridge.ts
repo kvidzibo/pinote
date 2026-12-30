@@ -91,7 +91,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
-  if (op === 'chain_start') allowed = [...allowed, ...['tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (op !== 'chain_start' && Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
@@ -173,10 +173,10 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return note;
 }
 
-// Starts one ready chained task: it is in progress before Kitty opens, so no other request can start it again.
+// Starts one ready chained task, of the named ones if there are any: it is in progress before Kitty opens, so no other request can start it again.
 // A definite failure returns it to not started with the reason; an uncertain launch leaves it in progress.
 async function startChained(store: Store, p: Record<string, any>) {
-  const note = store.ready_task(p.later as Deferral[]);
+  const note = store.ready_task(p.later as Deferral[], p.ids?.map(BigInt));
   if (!note) return { changed: false };
   const [, folder] = store.get_with_folder(note.id);
   try {
@@ -272,10 +272,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks } = await model.snapshot(p.view);
+    const { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, agentRuns, taskRuns, unsummarized, lostSessions, liveSessions, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }

@@ -102,16 +102,6 @@ export function notesVersion(path?: string) {
         agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]>, waiting_for_prs: !!row.waiting,
         ...(row.worker_launch_id ? { worker_launch_id: String(row.worker_launch_id) } : {}) }));
     },
-    /** Tasks a chain has yet to start. */
-    chainTasks() {
-      return !db || db.prepare('PRAGMA user_version').get()!.user_version !== 17 ? []
-        : (db.prepare("SELECT note_id FROM chain_tasks WHERE status IN ('ready','waiting')").all() as { note_id: number }[]).map(row => row.note_id);
-    },
-    /** Whether a task chain has a task to start. */
-    chainReady() {
-      return !!db && db.prepare('PRAGMA user_version').get()!.user_version === 17 &&
-        !!db.prepare("SELECT 1 FROM chain_tasks WHERE status='ready' LIMIT 1").get();
-    },
     close,
   };
 }

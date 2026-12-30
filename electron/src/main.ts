@@ -26,7 +26,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -600,16 +600,16 @@ async function boot() {
     catch { return false; }
   };
   // Saved settings only: a proposed change that fails to save must not start anything.
-  const chainParams = (): Operations['chain_start']['params'] => {
+  const chainParams = (ids: number[]): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     const resolved = (launch: LaunchSelection) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
-    const own = (saved.taskLaunch ? chainNotes.chainTasks() : []).flatMap(id => {
-      const created = saved.taskLaunch![id]?.created;
+    const own = ids.flatMap(id => {
+      const created = saved.taskLaunch?.[id]?.created;
       if (created === undefined) return [];
       const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
       return [{ id, created, ...options }];
     });
-    return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
+    return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
@@ -639,7 +639,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' ? chainParams : params);
+        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids) : params);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
@@ -652,7 +652,7 @@ async function boot() {
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
           // Phone-initiated writes have no renderer awaiting their result. Live starts
           // need the same recovery controls, but not an ordinary transfer report.
-          if (grant || op === 'phone_transfer' || op === 'chain_start') {
+          if (grant || op === 'phone_transfer') {
             const report = op === 'phone_transfer' && !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
             if ((report || state.warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', report, state.warning);
           }
@@ -662,34 +662,31 @@ async function boot() {
       tasks = work.then(() => {}, () => {});
       return work;
   };
-  // Task chains: only the main process starts the next tasks, since a hidden page does not poll. The backend marks each one
-  // started before it opens Kitty. Tasks that became ready while Pinote was closed or in recovery start here later.
-  let chainWork = false, chainRetry = 0;
-  // A read can meet another client's exclusive lock: the next tick tries again.
-  const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
   // The backend's reasons can hold paths, titles or Kitty's output: only these fixed openings are logged.
   const chainCause = (error: string) => /^(?:Its tag has no folder|Its tag folder is unavailable|Start in Kitty (?:is not available|cannot find|on macOS needs TMPDIR)|Kitty remote control failed|Cannot start|The command has no program|A command argument cannot hold|The Kitty (?:tab name|start prompt) must be)/.exec(error)?.[0] ?? 'other';
-  const startChained = async () => {
-    if (chainWork || Date.now() < chainRetry) return;
-    chainWork = true; const started: number[] = [], failed: string[] = [];
-    try {
-      while (!closing && !exiting && !readonly && !state.warning && chainReady()) {
-        const response = await callBackend('chain_start', chainParams()) as Result<Operations['chain_start']['result']>;
-        if (!response.ok) {
-          // Another client holds the lock only briefly. Anything else needs the user or time.
-          if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`); }
-          break;
-        }
-        const { changed, id, error } = response.result;
-        if (!changed) break;
-        if (error) {
-          failures.log(`Chained task #${id} was not started. Cause: ${chainCause(error)}`);
-          failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`);
-        } else started.push(id!);
+  // Starts these tasks of a chain, one request each, and no others that became ready meanwhile. The backend marks each one started before it opens Kitty, so none can start twice.
+  const startChain = async (ids: unknown): Promise<Result<ChainStart>> => {
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) {
+      return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid operation.' } };
+    }
+    const started: number[] = [], failed: ChainStart['failed'] = [];
+    let problem: string | undefined;
+    for (const target of new Set<number>(ids)) {
+      const response = await callBackend('chain_start', chainParams([target])) as Result<Operations['chain_start']['result']>;
+      if (!response.ok) {
+        failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`);
+        problem = response.error.message; break;
       }
-    } catch (error) { chainRetry = Date.now() + 60_000; logFailure('Cannot start the next task of a chain.', error); }
-    finally { chainWork = false; }
-    if ((started.length || failed.length) && window && !window.isDestroyed()) window.webContents.send('chain-launched', started, failed.join('\n'));
+      const { changed, id, error } = response.result;
+      if (!changed) continue;
+      if (error) {
+        failures.log(`Chained task #${id} was not started. Cause: ${chainCause(error)}`);
+        failed.push({ id: id!, error });
+      } else started.push(id!);
+      if (state.warning) break;
+    }
+    log(`Start next for ${ids.length} chained tasks: ${started.length} started, ${failed.length} not started`);
+    return { protocol: 1, ok: true, result: { started, failed, ...(problem !== undefined && { problem }) }, ...(state.warning && { warning: state.warning }) };
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
@@ -935,6 +932,7 @@ async function boot() {
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },
+    'start-chain': (_event, ids: unknown) => startChain(ids),
     'run-action': async (_event, id: unknown, target: unknown) => {
       if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.
@@ -1157,7 +1155,6 @@ async function boot() {
   // Starting them earlier would delay the first list.
   watchers = loaded.then(startWatchers, () => undefined);
   await loaded;
-  setInterval(() => void startChained(), 1000).unref();
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
 }
