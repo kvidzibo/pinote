@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { piPromptNames } from '../src/pi-prompts.ts';
+import { piPromptNames, piPrompts } from '../src/pi-prompts.ts';
 
 async function fixture(t: TestContext) {
   const home = await mkdtemp(join(tmpdir(), 'pinote-prompts-'));
@@ -65,4 +65,20 @@ test('file symlinks work but broken links and linked subdirectories are ignored'
   await symlink('../other', join(agent, 'prompts/folder.md'), 'dir');
   await symlink('../other/source.md', join(agent, 'prompts/link.md'));
   assert.deepEqual(await piPromptNames(), ['link']);
+});
+
+test('argument hints come from the frontmatter of the template Pi would use', async t => {
+  const { file } = await fixture(t);
+  const hint = (value: string) => `---\ndescription: Example\nargument-hint: ${value}\n---\nargument-hint: body`;
+  await file('prompts/audit.md', hint('"[--cl] [scope]"'));
+  await file('prompts/plain.md', hint("[task] or 'notes'").replaceAll('\n', '\r\n'));
+  await file('prompts/docs.md', '---\ndescription: Example\n---\nargument-hint: body');
+  await file('prompts/bare.md', 'argument-hint: body');
+  await file('prompts/shared.md', hint('default'));
+  await file('listed/shared.md', hint("'listed'"));
+  await file('settings.json', JSON.stringify({ prompts: ['listed'] }));
+  assert.deepEqual(await piPrompts(), [
+    { name: 'audit', hint: '[--cl] [scope]' }, { name: 'bare', hint: '' }, { name: 'docs', hint: '' },
+    { name: 'plain', hint: "[task] or 'notes'" }, { name: 'shared', hint: 'listed' },
+  ]);
 });

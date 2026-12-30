@@ -14,7 +14,7 @@ import { setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 import { defaultToolbar } from '../src/protocol.ts';
 
-const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-placeholder') ? '' : Array.from(node.querySelectorAll('.cm-line'), line => line.textContent).join('\n'));
+const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-placeholder') ? '' : Array.from(node.querySelectorAll('.cm-line'), line => { const copy = line.cloneNode(true); copy.querySelector(".argument-hint")?.remove(); return copy.textContent; }).join('\n'));
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -2178,7 +2178,7 @@ try {
     await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'),{recursive:true});
     await writeFile(join(env.PI_CODING_AGENT_DIR,'settings.json'),JSON.stringify({prompts:[prompts]}));
     await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','audit.md'),'Audit the diff');
-    for (const name of ['go','guide']) await writeFile(join(prompts,name+'.md'),'Private template text');
+    for (const [name,text] of [['go','Private template text'],['guide','---\nargument-hint: "[--short] [topic]"\n---\nPrivate template text']]) await writeFile(join(prompts,name+'.md'),text);
     // Run times follow the selected tag (including No tag), not the global order of saved prompts.
     const { LocalStore } = await import('../../pi/extension/local-store.ts');
     const database = call('handshake',{}).database;
@@ -2194,7 +2194,7 @@ try {
     // Another client can clear the tag while the same completion list is still open.
     call('delete_tag',{name:'Prompts'});
     await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).waitFor();
-    for (const name of ['/audit May have run ~2h ago','/go Last run 3h ago','/guide No run recorded']) {
+    for (const name of ['/audit May have run ~2h ago','/go Last run 3h ago','/guide [--short] [topic] No run recorded']) {
       await menu.getByRole('option',{name}).waitFor();
     }
     assert.deepEqual(await options.allTextContents(),['/audit','/go','/guide']);
@@ -2203,6 +2203,11 @@ try {
     await composer.press('ArrowDown'); await composer.press('Tab');
     await menu.waitFor({state:'hidden'});
     assert.equal(await sourceValue(composer),'# Title\n/guide','Tab completes the command in place of an automatic bullet');
+    const hint = composer.locator('.argument-hint');
+    assert.equal(await hint.textContent(),' [--short] [topic]','A chosen command shows its arguments');
+    await page.keyboard.type(' '); assert.equal(await hint.textContent(),'[--short] [topic]');
+    await page.keyboard.type('x'); assert.equal(await hint.count(),0,'Arguments hide once one is typed');
+    await composer.press('Backspace'); await composer.press('Backspace');
     await composer.press('Control+z');
     assert.equal(await sourceValue(composer),'# Title\n/g','Undo just the completion');
     await page.keyboard.type('o');

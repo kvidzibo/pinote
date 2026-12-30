@@ -673,9 +673,13 @@ export type BackupInfo = {
   remove?: string[];
 };
 
+/** A slash command and its template's `argument-hint`, empty without one. */
+export type PiPrompt = { name: string; hint: string };
+
 export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
+  piPrompts(): Promise<PiPrompt[]>;
   usage(provider: 'Claude' | 'Codex'): Promise<Result<ClaudeUsage | Usage>>;
   promptHistory(): Promise<string[]>;
   /** Records commands just saved in a task, in text order. */

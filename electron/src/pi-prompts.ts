@@ -1,7 +1,8 @@
-import { opendir, readFile, stat } from 'node:fs/promises';
+import { open, opendir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, matchesGlob, relative, resolve } from 'node:path';
 import { getAgentDir, validPromptName } from '../../pi/config-path.js';
+import type { PiPrompt } from './protocol.ts';
 
 async function promptSettings(agent: string): Promise<string[]> {
   try {
@@ -17,11 +18,27 @@ async function promptSettings(agent: string): Promise<string[]> {
   }
 }
 
-/** Personal slash-command suggestions only. Never load templates or expand discovery globs. */
-export async function piPromptNames(): Promise<string[]> {
+/** A template's `argument-hint`. Reads only its start: the hint is in the frontmatter. */
+async function argumentHint(path: string): Promise<string> {
+  try {
+    const file = await open(path);
+    try {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(4096), 0, 4096, 0);
+      const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(buffer.toString('utf8', 0, bytesRead))?.[1] ?? '';
+      const value = /^argument-hint:[ \t]+(.*?)[ \t]*$/m.exec(frontmatter)?.[1] ?? '';
+      return (/^(["'])(.*)\1$/.exec(value)?.[2] ?? value).replace(/\s+/g, ' ').trim().slice(0, 200);
+    } finally { await file.close(); }
+  } catch {
+    return '';
+  }
+}
+
+/** Personal slash-command suggestions only, as names and files. Never expand discovery globs. */
+async function promptFiles(): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
   let agent: string;
-  try { agent = resolve(getAgentDir()); } catch { return []; }
-  const paths = new Set([join(agent, 'prompts')]);
+  try { agent = resolve(getAgentDir()); } catch { return files; }
+  const paths = new Set<string>();
   const included = new Set<string>(), excluded = new Set<string>();
   const patterns: string[] = [];
   for (const entry of await promptSettings(agent)) {
@@ -36,8 +53,9 @@ export async function piPromptNames(): Promise<string[]> {
     else if (prefix === '+') included.add(path);
     else if (!/[*?]/.test(value)) paths.add(path);
   }
+  // Last, as in Pi: a listed template wins over one here with the same name.
+  paths.add(join(agent, 'prompts'));
 
-  const names = new Set<string>();
   function add(path: string) {
     const file = basename(path);
     if (!file.endsWith('.md') || excluded.has(path)) return;
@@ -46,7 +64,7 @@ export async function piPromptNames(): Promise<string[]> {
     // Pi applies ! patterns to the filename, agent-relative path and absolute path.
     const rel = relative(agent, path);
     if (!included.has(path) && patterns.some(p => matchesGlob(file, p) || matchesGlob(rel, p) || matchesGlob(path, p))) return;
-    names.add(name);
+    if (!files.has(name)) files.set(name, path);
   }
 
   let remaining = 4096;
@@ -66,5 +84,13 @@ export async function piPromptNames(): Promise<string[]> {
       // A missing or unreadable source shouldn't hide suggestions from the others.
     }
   }
-  return [...names].sort();
+  return files;
+}
+
+export async function piPromptNames(): Promise<string[]> { return [...(await promptFiles()).keys()].sort(); }
+
+export async function piPrompts(): Promise<PiPrompt[]> {
+  const prompts: PiPrompt[] = [];
+  for (const [name, path] of await promptFiles()) prompts.push({ name, hint: await argumentHint(path) });
+  return prompts.sort((a, b) => a.name < b.name ? -1 : 1);
 }

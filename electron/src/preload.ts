@@ -6,6 +6,7 @@ const api: PinoteApi = {
   ...backend,
   manager: params => ipcRenderer.invoke('manager', params),
   piPromptNames: () => ipcRenderer.invoke('pi-prompt-names'),
+  piPrompts: () => ipcRenderer.invoke('pi-prompts'),
   usage: provider => ipcRenderer.invoke('usage', provider),
   promptHistory: () => ipcRenderer.invoke('prompt-history'),
   rememberPrompts: names => ipcRenderer.invoke('remember-prompts', names),
