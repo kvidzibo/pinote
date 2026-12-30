@@ -92,7 +92,7 @@ try {
     await page.screenshot({path:join(root,`${name}.png`)});
   };
   await resize(760);
-  for (const [name,requirement] of [[/^GitHub PR:/,/gh.*signed in/],[/^Forgejo PR:/,/at least one trusted Forgejo instance/]]) {
+  for (const [name,requirement] of [[/^GitHub PR:/,/gh.*signed in/],[/^Forgejo PR:/,/at least one configured Forgejo instance/]]) {
     await list.getByRole('button',{name}).click();
     assert.ok(await dialog.getByText(requirement).isVisible());
     assert.deepEqual(await dialog.locator('.watcher-editor .settings-heading').allTextContents(),['Options','Runs on','Limits']);

@@ -6739,7 +6739,7 @@ function configureWatchers(modal: Pane): void {
   // Pi can save its own copy of a PR watcher, so use the reserved names rather than the bundled path.
   const prDescriptions = new Map([
     ['GitHub PR', 'Tracks checks and merge status for GitHub pull requests linked in task fields. Requires the GitHub CLI (gh) to be signed in on this computer.'],
-    ['Forgejo PR', 'Tracks checks and merge status for Forgejo pull requests linked in task fields. Add at least one trusted Forgejo instance under Options.'],
+    ['Forgejo PR', 'Tracks checks and merge status for Forgejo pull requests linked in task fields. Requires at least one configured Forgejo instance.'],
   ]);
   const drawEditor = (w?: Watcher) => {
     editor.replaceChildren(); refreshEditor = suggestFields = () => {};
