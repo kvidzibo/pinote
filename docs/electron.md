@@ -258,7 +258,7 @@ last tabs. Settings reopens on the tab used last.
 - Type `/` at the start of a line outside fenced code to see Pi prompt
   templates, last used first and the rest by name. Saving a task with a new
   command line counts as use. In the composer and task editor, the time beside
-  each command shows when it last ran on the selected tag. `~` marks a queued
+  each command shows when it last ran on a selected tag. `~` marks a queued
   or estimated run that may not have happened; `—` means no run was recorded.
   Hover over a time for the date and tag. Keep typing to narrow the list.
   Use **↑/↓** and **Tab** or click to insert a command like `/go`, or press
@@ -920,6 +920,12 @@ Electron only.
   A highlighted funnel means a filter is active. While it hides tasks, it shows
   the visible and total number, such as `6/12`. In-progress tasks bypass the tag
   filter and always count as visible. New profiles start with every tag shown.
+- To add the same task to several tags, open the new-task tag and check the box
+  beside each one. Every checked tag gets its own separate task, with the same
+  text, launch options and agent assignment. With **Enter adds and starts in
+  Kitty** on, they start one after another. The toolbar shows how many tags are
+  checked; hover over it for their names. Clicking a tag instead of its box
+  picks only that one. An external backend needs 0.114.0+.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   project folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be

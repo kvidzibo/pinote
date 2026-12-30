@@ -31,7 +31,7 @@ const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklis
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; fitWindow(); saveSoon();
-}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(creationTag));
+}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(newTaskTags()));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
@@ -47,7 +47,13 @@ let active: Snapshot | null = null;
 let agentFilter = 'all', assignNext = false;
 /** The next-task action that is on, until the next task is added. */
 let nextAction: NextActionId | undefined;
-let creationTag: string | null = null;
+/** The tags picked for new tasks, in that order: each gets a task of its own. Empty is No tag. */
+const creationTags = (): string[] => [state.creationTag ?? []].flat();
+const newTaskTags = (): (string | null)[] => state.creationTag ? creationTags() : [null];
+function pickCreationTags(tags: string[]): void {
+  state.creationTag = tags.length > 1 ? tags : tags[0] ?? null;
+  saveSoon(); renderToolbar();
+}
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [], fieldRevision = 0;
 let rowFields = new Map<LayoutFieldId, FieldDefinition>();
@@ -300,7 +306,7 @@ type StateChanges = {
 function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }: StateChanges = {}): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
-  const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), creationTag, collapsed }));
+  const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), collapsed }));
   // Only publish Settings and preset selections after Save. Other writes read
   // committed lists when they run, not when they were requested.
   const changes = picks?.slice();
@@ -545,7 +551,7 @@ function setComposerDraft(text: string): void {
   fitWindow(); saveSoon();
 }
 /** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
-let pendingAdds: { text: string; assign: boolean; action?: NextActionId; launch?: TaskLaunch; failed?: boolean }[] = [];
+let pendingAdds: { text: string; assign: boolean; action?: NextActionId; launches: TaskLaunch[]; failed?: boolean }[] = [];
 let restoredDrafts = 0;
 function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(untouchedDraft(draft) ? [] : [draft])].join('\n\n'); }
 const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds.map(add => add.text), state.draft) : state.draft;
@@ -569,35 +575,36 @@ function rememberCommands(before: string, after: string): void {
   const names = addedCommands(before, after);
   if (names.length) void api.rememberPrompts(names).catch(() => {});
 }
-/** Adds the draft as a task; `start` then runs Start in Kitty on it. */
+/** Adds the draft as a task, one per picked tag; `start` then runs Start in Kitty on each. */
 async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
   const restored = restoredDrafts;
   await composerEditor.imagesSettled();
   // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
   if (restored !== restoredDrafts) return;
-  // The tag or assignment can change during that wait.
+  // The tags or assignment can change during that wait.
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (blankDraft(composerEditor.value) || readonly || closing) return;
-  const text = composerEditor.value, tag = creationTag, assign = assignNext, action = nextAction, used = usedNextAction();
-  const launch = used && presetOptions(used);
+  const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext, action = nextAction, used = usedNextAction();
+  const launch = used && presetOptions(used), launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
     const reserved = { ...state.taskLaunch };
-    const awaiting = [...launchCopies.values(), ...pendingAdds.flatMap(add => !add.failed && add.launch ? [add.launch] : []), launch];
+    const awaiting = [...launchCopies.values(), ...pendingAdds.flatMap(add => add.failed ? [] : add.launches), ...launches];
     // Bound the serialized size before we have task IDs or creation times.
     for (const [i, options] of awaiting.entries()) reserved[-Number.MAX_SAFE_INTEGER + i] = { created: '2000-01-01T00:00:00.000000+00:00', options };
     if (Object.keys(reserved).length > TASK_LAUNCH_LIMIT) { report(`Not added: at most ${TASK_LAUNCH_LIMIT} tasks can have their own launch options. Cancel or unpin ${nextActionName(used!)} to add it.`); return; }
     if (!launchFits({ ...state, taskLaunch: reserved })) return;
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
-  const pending: typeof pendingAdds[number] = { text, assign, action, launch };
+  const pending: typeof pendingAdds[number] = { text, assign, action, launches };
   adding++; pendingAdds.push(pending); assignNext = false; nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
-  let result: Mutation | null = null, added: Task | undefined;
+  let result: Operations['add']['result'] | null = null;
+  const added: Task[] = [], failures: string[] = [];
   try {
-    try { result = await call('add', { text, tag, ...(assign && { assign: true }) }); }
+    try { result = await call('add', { text, ...(picked.length > 1 ? { tags: picked } : { tag: tags[0] }), ...(assign && { assign: true }) }); }
     finally {
       if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
       else pending.failed = true;
@@ -606,30 +613,41 @@ async function addTask(start: boolean): Promise<void> {
     if (!result) return;
     saveSoon();
     rememberCommands('', text);
-    // The task takes these as its own launch options once a read shows it, before it starts.
-    if (launch && result.id !== undefined) launchCopies.set(result.id, launch);
-    // From what was sent: the list may not hold the task yet when a refresh was already under way.
-    if (!found({ text, tag })) closeFind(false);
+    const ids = result.ids ?? [result.id!];
+    // Each task takes these as its own launch options once a read shows it, before it starts.
+    if (launch) for (const id of ids) launchCopies.set(id, launch);
+    // From what was sent: the list may not hold the tasks yet when a refresh was already under way.
+    if (!tags.every(tag => found({ text, tag }))) closeFind(false);
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
-    scrollToId = result.id;
+    scrollToId = ids.at(-1);
     await refreshAfterWrite();
-    // Closing skips that refresh, and a failed one leaves the task's launch options waiting: read once more for them.
-    if (launch && launchCopies.has(result.id!)) placeLaunchCopies((await call('snapshot', { view: 'active' }))?.notes);
-    showSaved(result.id);
-    added = active?.notes.find(task => task.id === result!.id);
-    // Never launch what another client changed meanwhile.
-    if (start && (!added || added.text.trim() !== text.trim() || added.tag !== tag)) {
-      added = undefined; report(`Task ${result.id} was added but not started: it is missing or changed. Check it in the list.`);
-    } else if (start && launch && !state.taskLaunch?.[result.id!]) {
-      added = undefined; report(`Task ${result.id} was added but not started: its launch options could not be saved.`);
+    // Closing skips that refresh, and a failed one leaves the tasks' launch options waiting: read once more for them.
+    if (launch && ids.some(id => launchCopies.has(id))) placeLaunchCopies((await call('snapshot', { view: 'active' }))?.notes);
+    for (const id of ids) showSaved(id);
+    if (start) for (const id of ids) {
+      const task = active?.notes.find(task => task.id === id);
+      // Never launch what another client changed meanwhile.
+      if (!task || task.text.trim() !== text.trim() || !tags.includes(task.tag)) failures.push(`Task ${id} was added but not started: it is missing or changed. Check it in the list.`);
+      else if (launch && !state.taskLaunch?.[id]) failures.push(`Task ${id} was added but not started: its launch options could not be saved.`);
+      else added.push(task);
     }
   } finally {
     adding--; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
     if (!layers.length && !closing && ![toolbar, draftOptions].some(bar => bar.contains(document.activeElement))) composerEditor.view.focus();
   }
-  if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
+  // In turn, so the first can open the Kitty window the others join.
+  for (const task of added) {
+    if (closing) return;
+    const prior = notice.querySelector('span');
+    const ran = await runCustomAction(task, customAction('kitty')!).catch(error => report(message(error)));
+    // Copies share a title, so one notice names each that did not start.
+    if (ran || picked.length < 2) continue;
+    const shown = notice.querySelector('span');
+    failures.push(`Task ${task.id} was added but not started in Kitty${shown && shown !== prior ? `: ${shown.textContent}` : '.'}`);
+  }
+  if (failures.length) report(failures.join('\n'));
 }
 let adding = 0;
 let nativeMenuOpen = false;
@@ -801,7 +819,7 @@ function confirmAction(title: string, description: string | (string | Node)[], c
 const tagControl = button('tag', 'New-task tag', () => tagsMenu('creation'));
 tagControl.className = 'creation-tag';
 const tagLabel = el('span'); tagControl.append(tagLabel, el('span', '▾', 'tag-chevron'));
-tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTag = null; saveSoon(); renderToolbar(); });
+tagControl.addEventListener('contextmenu', e => { e.preventDefault(); pickCreationTags([]); });
 // An action, not a state: its label never changes.
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
@@ -834,7 +852,11 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
 assignControl.id = 'assign-agent';
 const addStartIcon = { src: customIconUrl('kitty') };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
-const startBlocked = () => assignNext ? 'turn off Assign next task to agent first' : actionForTag(customAction('kitty')!, creationTag) ? '' : 'Start in Kitty is not available for this tag';
+const startBlocked = () => {
+  if (assignNext) return 'turn off Assign next task to agent first';
+  const blocked = newTaskTags().filter(tag => !actionForTag(customAction('kitty')!, tag));
+  return blocked.length ? `Start in Kitty is not available for ${creationTags().length > 1 ? blocked.join(', ') : 'this tag'}` : '';
+};
 const canToggleStarts = () => !readonly && !adding && !closing && !startBlocked();
 function toggleEnterStarts(returnToDefault = false): void {
   if (!canToggleStarts()) return;
@@ -1203,8 +1225,9 @@ function drawToolbar(): void {
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
   phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
-  showTag(tagControl, tagLabel, creationTag);
-  tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
+  const tags = creationTags(), several = tags.length > 1;
+  showTag(tagControl, tagLabel, several ? `${tags.length} tags` : tags[0] ?? null);
+  tagControl.title = several ? `New-task tags: ${tags.join(', ')}` : `New-task tag: ${tags[0] ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
   const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
   if (hiddenTask && !readonly && !active?.notes.some(t => t.id === Number(hiddenTask) && !visible(t))) notice.hidden = true;
   const current = active?.notes.filter(task => !inLater(task) && !tucked(task)) ?? [], count = current.filter(listed).length, hidden = current.length - count;
@@ -5103,7 +5126,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !unsaved()) modal.close(); })); };
   const currentTag = () => queuedTag === undefined ? tag : queuedTag;
   const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, slashOnLastLine,
-    file => storeImage(file), () => commandUses(currentTag()));
+    file => storeImage(file), () => commandUses([currentTag()]));
   liveEditors.add(editor);
   // Saved definitions are offered even without a value; clearing a value removes the field.
   const savedFields = new Map(Object.entries(task.agent_notes)), draftFields = new Map(Object.entries(draft.fields ?? {}));
@@ -5599,11 +5622,18 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   const list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', mode === 'filter' ? 'Tag filters' : 'Tags');
   menu.panel.append(search, list);
+  let picked = false;
+  const pick = (tags: string[]) => { picked = true; pickCreationTags(tags); };
+  if (mode === 'creation') {
+    menu.panel.append(el('p', 'Check several tags to add a task for each', 'tag-hint'));
+    // The draft comes next once tags are picked.
+    const close = menu.close; menu.close = () => { close(); if (picked) composer.focus(); };
+  }
   const choose = async (name: string, choice: HTMLButtonElement) => {
     if (mode === 'filter') {
       const shown = state.filters ?? everyTag();
       filterTags(shown.includes(name) ? shown.filter(t => t !== name) : [...shown, name]); draw();
-    } else if (mode === 'creation') { creationTag = name || null; saveSoon(); renderToolbar(); menu.close(); composer.focus(); }
+    } else if (mode === 'creation') { pick(name ? [name] : []); menu.close(); }
     else if (selectTag) await whileBusy(choice, async () => { if (await selectTag(name || null)) { menu.close(); await refresh(); } });
     else if (task) await whileBusy(choice, async () => {
       if (busyTasks.has(task.id)) return;
@@ -5616,13 +5646,14 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       } finally { setBusy([task.id], false); restoreFocus?.(); }
     });
   };
+  const tagOf = (control: HTMLElement) => control instanceof HTMLInputElement ? control.value : control.dataset.tag;
   let lastDraw = '';
   function draw(): void {
     const query = search.value.trim(), lower = query.toLocaleLowerCase();
-    const key = JSON.stringify([query, active?.tags, active?.notes.map(t => [t.tag, t.state, inLater(t)]), state.filters, creationTag]);
+    const key = JSON.stringify([query, active?.tags, active?.notes.map(t => [t.tag, t.state, inLater(t)]), state.filters, state.creationTag]);
     if (lastDraw === key) return; lastDraw = key;
     const top = list.scrollTop;
-    const focusedTag = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.tag : undefined;
+    const focused = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, focusedTag = focused && tagOf(focused);
     list.replaceChildren();
     // The backend orders tags by newest associated task, oldest first.
     const names = [...(active?.tags.map(t => t.name) ?? [])].reverse();
@@ -5632,7 +5663,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     const tagCounts = checklistTagCounts();
     for (const name of names) {
       if (lower && !(name || '# No tag').toLocaleLowerCase().includes(lower)) continue;
-      const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
+      const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? newTaskTags().includes(name || null) : (task?.tag ?? '') === name;
       const { count = 0, progress = 0 } = tagCounts.get(name) ?? {};
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
       const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name, b), mode === 'task' && readonly);
@@ -5643,17 +5674,25 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       b.append(el('span', String(count), 'tag-count'));
       if (mode === 'filter') { b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', String(selected)); b.prepend(el('span', undefined, 'check')); }
       b.addEventListener('contextmenu', e => { e.preventDefault(); openSettings('tags', name || undefined); });
-      list.append(b);
+      if (mode !== 'creation') { list.append(b); continue; }
+      const check = settingCheckbox(selected), area = el('label', undefined, 'tag-check'), pair = el('div', undefined, 'model-pair');
+      check.value = name; check.setAttribute('aria-label', name || 'No tag');
+      check.addEventListener('change', () => {
+        pick(!name ? [] : check.checked ? [...creationTags(), name] : creationTags().filter(tag => tag !== name));
+        // Always redraw: No tag stays checked until a tag replaces it.
+        lastDraw = ''; draw();
+      });
+      area.append(check); pair.append(area, b); list.append(pair);
     }
     if (query && !active?.tags.some(t => t.name.toLocaleLowerCase() === lower)) {
       list.append(textButton(`Create tag “${query}”…`, () => newTag(query, async name => {
-        if (mode === 'creation') { creationTag = name; saveSoon(); renderToolbar(); menu.close(); }
+        if (mode === 'creation') { pick([name]); menu.close(); }
         // The row is already redrawn, so closing focused the composer.
         else if (mode === 'task') { menu.close(); restoreFocus?.(true); }
         else draw();
       }, mode === 'task' && !selectTag ? task : undefined, selectTag ? (name, folder, folderIfNew) => selectTag(name, folder, folderIfNew) : undefined)));
     }
-    if (focusedTag !== undefined) Array.from(list.querySelectorAll<HTMLButtonElement>('button')).find(b => b.dataset.tag === focusedTag)?.focus({ preventScroll: true });
+    if (focusedTag !== undefined) Array.from(list.querySelectorAll<HTMLElement>(focused!.localName)).find(control => tagOf(control) === focusedTag)?.focus({ preventScroll: true });
     list.scrollTop = top;
   }
   menu.update = draw;
@@ -5800,7 +5839,7 @@ function manageTags(modal: Pane, selected?: string): void {
           if (result) {
             const next = result.tag ?? name.value.trim();
             name.value = next; markName(false);
-            if (creationTag === tag.name) creationTag = next;
+            pickCreationTags(creationTags().map(t => t === tag.name ? next : t));
             if (state.filters) state.filters = state.filters.map(t => t === tag.name ? next : t);
             saveSoon(); selected = next; search.value = ''; await refresh();
           }
@@ -5827,7 +5866,7 @@ function manageTags(modal: Pane, selected?: string): void {
       confirmAction(`Delete tag “${tag.name}”?`, tasks ? [el('strong', count(tasks)), ` lose${tasks === 1 ? 's' : ''} this tag${open < tasks ? `, including ${tasks - open} in the archive` : ''}. Tasks and history are kept.`] : 'No tasks use this tag.', 'Delete tag', archive => save(async () => {
         const result = await call('delete_tag', archive ? { name: tag.name, archive } : { name: tag.name });
         if (result) {
-          if (creationTag === tag.name) creationTag = null;
+          pickCreationTags(creationTags().filter(t => t !== tag.name));
           if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
           saveSoon(); selected = undefined; await refresh();
         }
@@ -5914,7 +5953,7 @@ function taskLaunch(task: Task): TaskLaunch {
 }
 // Match save-state: drop histories if drafts need the space.
 function launchFits(proposed: UIState): boolean {
-  const next = { ...proposed, draft: savedDraft(), creationTag, collapsed, warning: '', launchHistory: undefined, modelHistory: undefined, promptHistory: undefined };
+  const next = { ...proposed, draft: savedDraft(), collapsed, warning: '', launchHistory: undefined, modelHistory: undefined, promptHistory: undefined };
   if (new Blob([JSON.stringify(next)]).size <= MAX_STATE_PAYLOAD_BYTES) return true;
   report('Not enough draft storage to save these launch options.');
   return false;
@@ -6351,11 +6390,11 @@ function templatesMenu(): void {
     const b = button(icon, text, action); b.append(el('span', text)); actions.append(b);
   }
   body.append(list, actions); menu.panel.append(search, body);
-  const uses = new Map<Template, string>(), tag = creationTag;
+  const uses = new Map<Template, string>(), tags = creationTags();
   const showUse = (b: HTMLElement, template: Template) => {
     const used = uses.get(template); if (!used) return;
     const when = new Date(used);
-    b.title = `${template.name}\nLast used for ${tag}: ${when.toLocaleString()}`;
+    b.title = `${template.name}\nLast used for ${tags.join(', ')}: ${when.toLocaleString()}`;
     b.append(el('span', shortAge(new Date(), when), 'template-used'));
   };
   let rows: [HTMLElement, Template][] = [];
@@ -6374,10 +6413,12 @@ function templatesMenu(): void {
   };
   searchableList(search, list, draw);
   const templates = state.templates ?? [];
-  if (!tag || !templates.length) return;
+  if (!tags.length || !templates.length) return;
+  const texts = templates.map(t => lf(t.text));
   // Rows are kept: one may already have focus.
-  void call('template_uses', { tag, texts: templates.map(t => lf(t.text)) }, false, true).then(result => {
-    result?.forEach((used, i) => { if (used) uses.set(templates[i]!, used); });
+  void Promise.all(tags.map(tag => call('template_uses', { tag, texts }, false, true))).then(results => {
+    // Backend timestamps are fixed-width UTC strings.
+    for (const result of results) result?.forEach((used, i) => { if (used && used > (uses.get(templates[i]!) ?? '')) uses.set(templates[i]!, used); });
     for (const [b, template] of rows) showUse(b, template);
   });
 }
@@ -6492,8 +6533,8 @@ function searchableList(search: HTMLInputElement, list: HTMLElement, draw: () =>
   list.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const pair = (e.target as HTMLElement).closest('.model-pair');
-      pair?.querySelector<HTMLButtonElement>(e.key === 'ArrowRight' ? '.model-level' : '.tag-choice')?.focus();
+      const pair = [...(e.target as HTMLElement).closest('.model-pair')?.querySelectorAll<HTMLElement>('button, input') ?? []];
+      pair[pair.indexOf(e.target as HTMLElement) + (e.key === 'ArrowRight' ? 1 : -1)]?.focus();
     } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); search.focus(); search.value += e.key; draw(); }
     else if (e.key === 'Backspace') { e.preventDefault(); search.focus(); search.value = search.value.slice(0, -1); draw(); }
   });
@@ -6519,9 +6560,9 @@ function managedList(search: HTMLInputElement, list: HTMLElement, draw: () => vo
 function listArrows(list: HTMLElement): void {
   list.addEventListener('keydown', e => {
     if (e.isComposing || e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const column = document.activeElement?.matches('.model-level') ? 'button.model-level' : 'button:not(.model-level)';
-    const items = Array.from(list.querySelectorAll<HTMLButtonElement>(column));
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const column = ['button.model-level', 'input.check'].find(control => document.activeElement?.matches(control)) ?? 'button:not(.model-level)';
+    const items = Array.from(list.querySelectorAll<HTMLElement>(column));
+    const index = items.indexOf(document.activeElement as HTMLElement);
     e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
   });
 }
@@ -7311,11 +7352,11 @@ function hiddenCharacters(text: string): HTMLElement | undefined {
 const commandAge = (run: CommandRun) => (run.kind === 'run' ? '' : '~') + shortAge(new Date(), new Date(run.started));
 
 /** Share one newest-first lookup across the list and its filtered rows, without delaying completion. */
-function commandUses(tag: string | null) {
+function commandUses(tags: (string | null)[]) {
   const last = call('command_history', {}, false, true).then(history => {
     if (!history) return;
     const runs = new Map<string, CommandRun>();
-    for (const run of history.runs) if (run.tag === tag && !runs.has(run.command)) runs.set(run.command, run);
+    for (const run of history.runs) if (tags.includes(run.tag) && !runs.has(run.command)) runs.set(run.command, run);
     return runs;
   });
   return (name: string) => {
@@ -7324,15 +7365,15 @@ function commandUses(tag: string | null) {
       if (!used.isConnected) return;
       used.parentElement!.title = '/' + name;
       if (!runs) return;
-      const run = runs.get(name), where = tag ?? 'No tag';
+      const run = runs.get(name);
       if (!run) {
-        used.title = 'No run recorded for ' + where;
+        used.title = 'No run recorded for ' + tags.map(tag => tag ?? 'No tag').join(', ');
         const dash = el('span', '—'); dash.setAttribute('aria-hidden', 'true');
         used.append(dash, el('span', 'No run recorded', 'sr-only'));
         return;
       }
       const kind = run.kind === 'run' ? 'Last started' : run.kind === 'queued' ? 'Queued' : 'Estimated run';
-      used.title = `${kind} for ${where}: ${new Date(run.started).toLocaleString()}`;
+      used.title = `${kind} for ${run.tag ?? 'No tag'}: ${new Date(run.started).toLocaleString()}`;
       if (run.kind === 'queued') used.title += '\nSent while Pi was working. It may have been withdrawn.';
       used.classList.remove('never');
       used.append(el('span', run.kind === 'run' ? 'Last run ' : 'May have run ', 'sr-only'), commandAge(run));
@@ -7686,9 +7727,10 @@ async function poll(): Promise<void> {
     }
     syncPins();
     for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
-    if (creationTag && !next.tags.some(t => t.name === creationTag)) {
-      // An external rename or deletion can change the tag without blurring the composer.
-      creationTag = null; saveSoon(); composerEditor.refreshCompletions();
+    const keptTags = creationTags().filter(name => next.tags.some(t => t.name === name));
+    if (keptTags.length < creationTags().length) {
+      // An external rename or deletion can change the tags without blurring the composer.
+      pickCreationTags(keptTags); composerEditor.refreshCompletions();
     }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
@@ -7736,7 +7778,7 @@ document.addEventListener('keydown', e => {
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (finding) { closeFind(); return; }
   if (dismissNotice()) return;
-  if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
+  if (state.creationTag) pickCreationTags([]);
 });
 // Row items: one switch for each optional row item, applied to every task state. Settings → Actions keeps the finer choices.
 type RowItem = 'task-id' | 'more-lines' | 'origin' | 'slash' | 'actions' | TaskActionId;
@@ -7974,7 +8016,7 @@ async function init(): Promise<void> {
   const order = state.bulkActions?.order;
   if (order && !order.includes('link')) order.unshift('link');
   if (order && !order.includes('later')) order.splice(order.indexOf('edit') + 1, 0, 'later');
-  creationTag = state.creationTag ?? null; collapsed = state.collapsed ?? false; placeToolbar(); checklist.hidden = collapsed; placeComposer();
+  collapsed = state.collapsed ?? false; placeToolbar(); checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;

@@ -85,6 +85,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if ((op === 'edit' || op === 'agent') && Object.hasOwn(p, 'autosave')) allowed = [...allowed, 'autosave'];
   if ((op === 'claude_usage' || op === 'codex_usage') && Object.hasOwn(p, 'minutes')) allowed = [...allowed, 'minutes'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
+  if (op === 'add' && Object.hasOwn(p, 'tags')) allowed = ['text', 'tags'];
   if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
   if (op === 'agent_action') {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
@@ -109,7 +110,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
     else if (key === 'startCommand') { if (!validStartCommand(v)) invalid(); }
     else if (key === 'own') { if (!Array.isArray(v) || v.length > 5000 || !v.every(ownLaunch)) invalid(); }
-    else if (key === 'tags') { if (!Array.isArray(v) || v.length > 32 || !v.every(wellFormed)) invalid(); }
+    else if (key === 'tags') { if (!Array.isArray(v) || v.length > (op === 'add' ? 1000 : 32) || !v.every(wellFormed)) invalid(); }
     else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'texts') { if (!Array.isArray(v) || v.length > 100 || !v.every(wellFormed)) invalid(); }
@@ -138,6 +139,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'image_add') imageInfo(decodeImage(p.data));
   if (op === 'image' && !validImageHash(p.hash)) invalid();
   if (Object.hasOwn(p, 'tag')) validate_tag(p.tag);
+  if (op === 'add' && p.tags && (!p.tags.length || p.tags.some((tag: string) => validate_tag(tag) === null))) invalid();
   if (op === 'agent') validateAgentPatch(...agentPatch(p.fields));
   if (['create_tag', 'rename_tag', 'tag_usage', 'delete_tag', 'tag_folder'].includes(op)) {
     if (validate_tag(p.name) === null) throw new NoteError('Tag name cannot be empty.');
@@ -362,7 +364,8 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'add' || op === 'agent_action') {
         let saved;
         if (op === 'add') {
-          saved = { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
+          const ids = store.addEach(p.text, p.tags ?? [p.tag], { assign: p.assign });
+          saved = { changed: true, id: ids[0], ...(p.tags && { ids }) };
           if (!p.assign) return saved;
         } else {
           const note = store.agentAction(id!, p.action, p.revision, p.message, { desktop: true });
