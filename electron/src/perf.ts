@@ -99,11 +99,16 @@ export function perfLog({ version, run, names, failed, limit = 5_000_000 }: {
       for (const item of Array.isArray(records) ? records.slice(0, 5000) : []) {
         const { event, time, name, fields } = (item ?? {}) as PerfRecord;
         if (typeof event !== 'string' || !Object.hasOwn(PAGE_FIELDS, event) || typeof time !== 'number' || !(Math.abs(time) < 8e15) || !fields || typeof fields !== 'object') continue;
-        const values = Object.fromEntries(PAGE_FIELDS[event].map(key => [key, fields[key]]).filter(([, value]) => typeof value === 'number' || typeof value === 'boolean'));
+        const values: Fields = {};
+        for (const key of PAGE_FIELDS[event]) {
+          const value = fields[key];
+          if (key === 'ok' ? typeof value === 'boolean' : typeof value === 'number' && value >= 0 && value <= Number.MAX_SAFE_INTEGER) values[key] = value;
+        }
+        if (event !== 'first-list' && values.ms === undefined) continue;
         const label = typeof name === 'string' ? name : undefined;
         if (event === 'first-list') first ??= time;
         else if (event !== 'draw') record(event, { name: label, ...values }, time);
-        else if (typeof fields.ms === 'number' && Number.isFinite(fields.ms)) sample(event, fields.ms, label, time);
+        else sample(event, values.ms as number, label, time);
       }
       return first;
     },

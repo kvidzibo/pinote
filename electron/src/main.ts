@@ -48,14 +48,14 @@ let dataDir = ''; let logFile = ''; let readonly = false;
 let uncertain = false; let closing = false; let exiting = false; let exporting = false;
 type WatcherHost = typeof import('../../pi/watcher-host.ts');
 let watchers: Promise<Awaited<ReturnType<WatcherHost['startFieldWatchers']>> | undefined> | undefined;
-let watchersStop: Promise<void> | undefined; let watchersStopped = false;
+let watchersStop: Promise<void> | undefined;
 // Folders picked in this session or saved as the tag base folder; only these can become it.
 const approvedFolders = new Set<string>();
 // Bounded and never rejects: quitting must not hang on a watcher.
 const stopWatchers = () => watchersStop ??= Promise.race([
   Promise.resolve(watchers).then(started => started?.close()).catch(() => log('Pinote field watchers did not stop cleanly.')),
   new Promise<void>(done => setTimeout(done, 5000)),
-]).then(() => { watchersStopped = true; });
+]).then(() => {});
 let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let tasks = Promise.resolve();
 // Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
 // The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
@@ -1296,7 +1296,7 @@ async function boot() {
 }
 app.on('window-all-closed', () => app.quit());
 let quitFlushed = false, quitting: Promise<void> | undefined;
-const flushOnQuit = () => quitting ??= (watchers && !watchersStopped ? stopWatchers() : Promise.resolve()).then(async () => {
+const flushOnQuit = () => quitting ??= (watchers ? stopWatchers() : Promise.resolve()).then(async () => {
   logStartup(true); perf.summarize();
   // Don't make a stalled disk prevent quitting.
   let deadline: ReturnType<typeof setTimeout> | undefined;

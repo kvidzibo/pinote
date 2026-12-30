@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { perfLog } from '../src/perf.ts';
 
 test('performance log rotates within its size limit and never writes content', async () => {
@@ -16,6 +18,7 @@ test('performance log rotates within its size limit and never writes content', a
       log.fromPage([
         { event: 'refresh', time: Date.now(), name: 'task title', fields: { ms: 12, tasks: 1, tag: 'private tag', ok: 'private error' } },
         { event: 'private event', time: Date.now(), fields: { ms: 40 } },
+        { event: 'longtask', time: Date.now(), fields: { ms: true } },
       ]);
     }
     await log.flush();
@@ -33,11 +36,23 @@ test('performance log rotates within its size limit and never writes content', a
         if (record.event === 'backend') {
           assert.equal(record.op, 'snapshot'); assert.equal(record.result, 'busy');
           calls.push(record.call);
-        } else { assert.equal(record.event, 'refresh'); assert.equal(record.tasks, 1); }
+        } else { assert.equal(record.event, 'refresh'); assert.equal(record.tasks, 1); assert.equal(record.ok, undefined); }
       }
     }
     assert.equal(calls.at(-1), 80);
     assert.ok(calls[0] > 1 && calls.every((call, index) => call === calls[0] + index));
+    // Verify that the same rotated log is usable: a slow row also appears in the minute summary but is counted once.
+    log.sample('draw', 10, 'tasks'); log.sample('draw', 80, 'tasks'); log.summarize();
+    await log.flush();
+    const report = fileURLToPath(new URL('../perf-report.mjs', import.meta.url));
+    const result = execFileSync(process.execPath, [report, '--since', '1h', path], { encoding: 'utf8' });
+    assert.match(result, /^draw tasks +2 +9\.\d +80\.0 +80\.0 +90\.0$/m);
+    assert.match(result, /Slowest cases\n[\s\S]*80\.0 ms .* draw tasks/);
+    const next = perfLog({ version: '1.2.4', run: 'next-run', names: ['snapshot'], limit, failed: error => problems.push(error) });
+    next.open(path); next.record('backend', { op: 'snapshot', ms: 70 });
+    await next.flush();
+    const compare = execFileSync(process.execPath, [report, '--compare', '1.2.3', '1.2.4', path], { encoding: 'utf8' });
+    assert.match(compare, /^backend snapshot +\d+ +1 +40\.0 +70\.0 .*\+75% *\+75%$/m);
     assert.deepEqual(problems, []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

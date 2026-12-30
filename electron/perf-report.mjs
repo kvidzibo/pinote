@@ -43,6 +43,7 @@ for (const file of [3, 2, 1].map(index => `${path}.${index}`).filter(file => exi
 function collect(version) {
   const rows = new Map();
   const add = (key, ms, times = 1) => {
+    if (!Number.isFinite(ms) || ms < 0) return;
     const row = rows.get(key) ?? { values: [], count: 0, total: 0, max: 0 };
     row.values.push([ms, times]); row.count += times; row.total += ms * times; row.max = Math.max(row.max, ms); rows.set(key, row);
   };
@@ -54,7 +55,7 @@ function collect(version) {
       for (const [ms, times] of Object.entries(record.buckets)) add(key, Number(ms), times);
       Object.assign(rows.get(key), { total, max });
     } else if (record.ms !== undefined) add(key, record.ms);
-    for (const [field, value] of Object.entries(record)) if (field.endsWith('Ms')) add(`${record.event} · ${field}`, value);
+    for (const [field, value] of Object.entries(record)) if (field.endsWith('Ms')) add(`${key} · ${field}`, value);
   }
   for (const row of rows.values()) {
     row.values.sort((a, b) => a[0] - b[0]);
@@ -98,7 +99,7 @@ if (usage.size) {
   }));
 }
 console.log('\nSlowest cases');
-for (const { time, version, run, event, op, name, ms: took, slow, ...rest } of shown.filter(record => !record.buckets && record.ms !== undefined).sort((a, b) => b.ms - a.ms).slice(0, 20)) {
+for (const { time, version, run, event, op, name, ms: took, slow, ...rest } of shown.filter(record => !record.buckets && Number.isFinite(record.ms)).sort((a, b) => b.ms - a.ms).slice(0, 20)) {
   console.log([`${ms(took)} ms`.padStart(10), time, version, run, [event, op ?? name].filter(Boolean).join(' '), ...Object.entries(rest).map(([key, value]) => `${key}=${value}`)].join('  '));
 }
 const dropped = records.reduce((sum, record) => sum + (record.event === 'dropped' ? record.count : 0), 0);

@@ -7312,7 +7312,8 @@ async function tick(): Promise<void> {
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
-  const started = performance.now(), took = { snapshotMs: 0, completionsMs: 0, drawMs: 0 };
+  const started = performance.now();
+  let snapshotMs = 0, drawMs: number | undefined, completionsMs: number | undefined;
   let reads = 0, tasks = 0, ok = false;
   try {
     let epoch: number, version: string | undefined, next: Snapshot | null;
@@ -7323,7 +7324,7 @@ async function poll(): Promise<void> {
       // Read before the snapshot: a change made meanwhile is then seen at the next tick.
       version = await dataVersion();
       [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]);
-      took.snapshotMs = performance.now() - started;
+      snapshotMs = performance.now() - started;
       if (!next) return;
     } while (epoch !== editEpoch);
     readEpoch = epoch;
@@ -7356,10 +7357,12 @@ async function poll(): Promise<void> {
     }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
-    const asked = performance.now();
-    const done = missing.length ? await call('completions', { ids: missing.slice(0, 1000) }, false, true) : null;
-    took.completionsMs = performance.now() - asked;
-    for (const id of done ?? []) animateDone(id);
+    if (missing.length) {
+      const asked = performance.now();
+      const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true);
+      completionsMs = performance.now() - asked;
+      for (const id of done ?? []) animateDone(id);
+    }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation. A task finished since the read is not restored.
     if (epoch === editEpoch) for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
@@ -7367,11 +7370,11 @@ async function poll(): Promise<void> {
     renderTasks(); renderToolbar();
     if (!scrollReady) { restoreScroll(); scrollReady = true; addPerf('first-list', {}); sendPerf(); }
     for (const modal of [...layers]) modal.update?.();
-    took.drawMs = performance.now() - drawing; tasks = next.notes.length; ok = true;
+    drawMs = performance.now() - drawing; tasks = next.notes.length; ok = true;
   } finally {
     polling = undefined;
     const ms = performance.now() - started;
-    addPerf('refresh', { ms, ...took, processMs: ms - took.snapshotMs - took.completionsMs - took.drawMs, tasks, reads, ok });
+    addPerf('refresh', { ms, snapshotMs, completionsMs, drawMs, processMs: ms - snapshotMs - (completionsMs ?? 0) - (drawMs ?? 0), tasks, reads, ok });
   }
 }
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
