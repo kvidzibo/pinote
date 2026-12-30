@@ -151,8 +151,8 @@ function fitWindow(): void {
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
-  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
-    : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
+    : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
 type NoticeKind = 'warning' | 'information';
@@ -338,7 +338,23 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history' && name !== 'focus_kitty', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  const sent = submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history' && name !== 'focus_kitty', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  if (name === 'edit') return sent;
+  const { id, revision } = params as { id?: number; revision?: string };
+  return sent.then(result => {
+    const saved = result as { id?: number; revision?: string } | null, draft = state.edits[String(id)];
+    if (draft && saved?.revision && saved.id === id && draft.revision === revision) {
+      draft.revision = saved.revision; saveSoon();
+      if (name === 'tag' || name === 'create_tag') dropPending(id!, 'pendingTag', 'pendingTagFolder', 'pendingTagFolderIfNew');
+    }
+    return result;
+  });
+}
+/** A choice made since replaces the one in a kept draft. A draft with nothing else left goes. */
+function dropPending(id: number, ...keys: ('pendingTag' | 'pendingTagFolder' | 'pendingTagFolderIfNew')[]): void {
+  const draft = state.edits[String(id)]; if (!draft) return;
+  for (const key of keys) delete draft[key];
+  if (Object.keys(draft).every(key => key === 'text' || key === 'revision') && draft.text === active?.notes.find(t => t.id === id)?.text) delete state.edits[String(id)];
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit))) { report('Nothing was saved: Pinote is locked or closing. Copy your text to keep it.'); return null; }
@@ -596,7 +612,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     const lost = prior !== document.body && document.activeElement === document.body;
     if (!prior?.isConnected || lost) { if (parent) parent.panel.focus(); else composer.focus(); }
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
     if (kind === 'usage') usage.sync();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
@@ -831,7 +847,7 @@ const usage = claudeUsage({ request: api.claudeUsage, button, resized: fitWindow
   },
   openTask: id => {
     const task = active?.notes.find(note => note.id === id); if (!task) { report('This task is no longer open.'); return; }
-    if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else void edit(task);
+    openReview(task, '.task-title');
   } });
 notice.after(usage.strip);
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
@@ -2185,7 +2201,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   const title = foundTitle(task, !sample);
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   // A click or Enter opens the task: its agent review, or the editor.
-  const openTask = () => { if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else edit(task); };
+  const openTask = () => openReview(task, '.task-title');
   if (!sample) {
     title.setAttribute('role', 'button');
     title.setAttribute('aria-haspopup', 'dialog');
@@ -2244,7 +2260,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     else {
       if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
-      const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
+      const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Open task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
       const b = button(id === 'preview' && unread(task) ? 'unread' : pinnedCheck ? pinnedIcon : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
@@ -2874,47 +2890,131 @@ function reviewMetrics(panel: HTMLElement) {
   return { row, update };
 }
 
-function openReview(initial: Task, trigger: string): void {
+/** Where each source line of a rendered block starts on screen. */
+function lineTops(block: HTMLElement): number[] {
+  const tops = [block.getBoundingClientRect().top];
+  if (block.tagName !== 'PRE') return [...tops, ...Array.from(block.querySelectorAll('br'), node => node.getBoundingClientRect().bottom)];
+  const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode() as Text | null, range = document.createRange();
+  for (let at = text?.data.indexOf('\n') ?? -1; at >= 0 && at + 1 < text!.length; at = text!.data.indexOf('\n', at + 1)) {
+    range.setStart(text!, at + 1); range.setEnd(text!, at + 2); tops.push(range.getBoundingClientRect().top);
+  }
+  return tops;
+}
+type EditMount = { open: () => boolean; begin: () => Layer; signal: () => AbortSignal; tag: HTMLElement; bar: HTMLElement; place: (editor: MarkdownEditor, warning: HTMLElement, host: HTMLElement, fields: HTMLElement) => void };
+/** Edits the task on its page. With a row's Edit icon, leaving returns to the list. */
+function editTask(task: Task, trigger: string, afterClose?: () => void): void {
+  if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
+  openReview(task, trigger, { edit: true, afterClose });
+}
+function openReview(initial: Task, trigger: string, options: { edit?: boolean; afterClose?: () => void } = {}): void {
   const id = initial.id;
   closeTaskActions(false);
   const wasUnread = unread(initial);
-  if (wasUnread) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
-  const page = layer('Task preview', 'review', id);
+  // Editing from the row hides the agent fields, so their update stays unread.
+  if (wasUnread && !options.edit) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
+  const page = layer('Task ' + id, 'review', id);
   page.overlay.classList.add('review-page');
   const header = page.panel.querySelector('header')!, title = el('h2');
   const move = moveControl.cloneNode(true) as HTMLElement;
-  const back = button('back', 'Back to tasks', () => page.close());
+  const back = button('back', layers.length > 1 ? 'Back' : 'Back to tasks', () => page.close());
   const current = () => active?.notes.find(t => t.id === id);
   const tools = el('div', undefined, 'review-tools');
-  const editText = button('edit', 'Edit text…', () => { const task = current(); if (task) return edit(task, () => { if (page.panel.isConnected) page.update?.(); }); });
-  tools.append(button('copy', 'Copy note', async () => { const task = current(); if (task) await api.copy(task.text); }), editText);
+  let editing: Layer | undefined, draftText: (() => string) | undefined, session = new AbortController(), direct = !!options.edit, leaving = false, edited = false, place = 0, focusField = false;
+  const startEditing = (field = false): Promise<void> | undefined => {
+    const task = current(); if (!task || editing || editText.disabled) return;
+    focusField = field; edited = true;
+    return edit(task, () => {
+      rendered = ''; if (page.panel.isConnected) page.update?.();
+      options.afterClose?.();
+      if (!layers.length && document.activeElement === document.body) { const row = rowNodes.get(id); (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); }
+    }, mount);
+  };
+  const editText = button('edit', 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
+  const copyNote = button('copy', 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
+  tools.append(copyNote, editText);
+  const tagSlot = el('span', undefined, 'tag-slot');
+  const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
+  page.panel.addEventListener('keydown', e => { leaving = false; if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); void track(Promise.resolve(startEditing())); } }, true);
+  page.panel.addEventListener('pointerdown', () => { leaving = false; }, true);
   const metrics = reviewMetrics(page.panel);
-  header.replaceChildren(back, title, el('span', '#' + id), tools, metrics.row, move);
+  header.replaceChildren(back, el('span', '#' + id), title, tagSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
   // The box stays mounted between the report and the task: a live update must not take its focus.
-  reportBody.append(progress, summary, reply.box, taskText);
-  // The body repeats a plain first line only when the header truncates it.
+  const resume = labelled(button('edit', 'Continue editing', () => startEditing()), 'Continue editing'), recover = labelled(button('reset', 'Recover draft…', recoverDrafts), 'Recover draft…');
+  const strip = el('div', undefined, 'edit-strip'); strip.setAttribute('role', 'status'); strip.hidden = true;
+  strip.append(el('span', 'Unsaved changes kept on this computer.'), resume, recover);
+  const news = labelled(button('unread', 'Agent fields updated', () => { news.hidden = true; sidebar.querySelector('.agent')?.scrollIntoView({ block: 'start' }); }), 'Agent fields updated'); news.classList.add('fields-news');
+  news.hidden = !(wasUnread && !initial.agent_report && !trigger.includes('preview'));
+  reportBody.tabIndex = 0; reportBody.setAttribute('role', 'region'); reportBody.setAttribute('aria-label', 'Task ' + id + ' text and details');
+  reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
+  bar.before(reply.box);
+  reportBody.append(strip, news, progress, summary, taskText);
+  const scroller = () => reportBody.scrollHeight > reportBody.clientHeight ? reportBody : content;
+  /** The first line of the text in sight. */
+  const readingLine = () => {
+    const top = scroller().getBoundingClientRect().top; if (scroller().scrollTop < 8) return 0;
+    const block = [...taskText.querySelectorAll<HTMLElement>('[data-line]')].find(node => node.getBoundingClientRect().bottom > top + 4 && !node.querySelector('[data-line]'));
+    return block ? Number(block.dataset.line) + Math.max(0, lineTops(block).filter(y => y <= top + 4).length - 1) : 0;
+  };
+  const showLine = (line: number) => { const block = [...taskText.querySelectorAll<HTMLElement>('[data-line]')].filter(node => Number(node.dataset.line) <= line).at(-1);
+    if (!line || !block) { scroller().scrollTop = 0; return; }
+    const tops = lineTops(block); scroller().scrollTop += tops[Math.min(line - Number(block.dataset.line), tops.length - 1)] - scroller().getBoundingClientRect().top;
+  };
+  let parts: HTMLElement[] = [], editor: MarkdownEditor | undefined;
+  const mount: EditMount = {
+    open: () => layers.at(-1) === page, tag: tagSlot, bar, signal: () => session.signal,
+    begin: () => {
+      place = readingLine(); session = new AbortController();
+      const item: Layer = { overlay: page.overlay, panel: page.panel, kind: 'edit', taskId: id, close: () => {
+        const index = layers.indexOf(item); if (index < 0) return;
+        for (const child of layers.slice(index + 1).reverse()) child.close();
+        layers.splice(index, 1); editing = undefined; draftText = undefined; session.abort();
+        if (editor) place = editor.view.state.doc.lineAt(editor.view.state.selection.main.head).number - 1;
+        editor = undefined;
+        for (const part of parts) part.remove(); parts = [];
+        page.overlay.classList.remove('editing'); rendered = '';
+        editText.querySelector('img')!.src = iconUrl('edit'); name(copyNote, 'Copy note');
+        if (direct || leaving) { page.close(); return; }
+        page.update?.(); reportBody.focus({ preventScroll: true }); showLine(place);
+      } };
+      layers.push(item); editing = item; page.overlay.classList.add('editing');
+      editText.querySelector('img')!.src = iconUrl('preview'); name(editText, 'Stop editing (Esc)'); name(copyNote, 'Copy draft');
+      return item;
+    },
+    place: (value, warning, host, fields) => {
+      editor = value; draftText = () => value.value; parts = [warning, host, fields];
+      content.before(warning); taskText.before(host);
+      if (sidebar.childElementCount) sidebar.prepend(fields); else host.after(fields);
+      const doc = value.view.state.doc; if (place) value.view.dispatch({ selection: { anchor: doc.line(Math.min(place + 1, doc.lines)).from } });
+      requestAnimationFrame(() => {
+        if (focusField) { fields.querySelector<HTMLElement>('input, textarea')?.focus(); return; }
+        const at = place && value.view.coordsAtPos(value.view.state.selection.main.head); if (at) scroller().scrollTop += at.top - scroller().getBoundingClientRect().top - 12;
+      });
+    },
+  };
+  // The whole title leads the text; the header repeats it once it has scrolled away.
+  const heading = el('h1', undefined, 'review-title');
+  reportBody.prepend(heading);
   function fitTitle() {
     const task = taskText.querySelector<HTMLElement>('.review-task'), first = task?.firstElementChild as HTMLElement | null | undefined;
-    if (!task || !first || first.childElementCount || first.textContent !== title.textContent) return;
-    // The header collapses whitespace that literal text keeps.
-    if (first.matches('.literal') && /\s{2}|[^\S ]/.test(first.textContent!)) return;
-    // scrollWidth is rounded: it misses a title cut by less than a pixel.
-    const text = document.createRange(); text.selectNodeContents(title);
-    first.hidden = text.getBoundingClientRect().width <= title.getBoundingClientRect().width + .01;
-    task.hidden = first.hidden && task.childElementCount === 1;
+    heading.hidden = !task || !first || !/^H[1-6]$/.test(first.tagName) || !!first.querySelector('img');
+    if (!task || !first || heading.hidden) return;
+    heading.replaceChildren(...first.childNodes); first.remove(); task.hidden = !task.childElementCount;
   }
-  const resize = new ResizeObserver(fitTitle);
-  resize.observe(title);
+  const seen = new IntersectionObserver(([entry]) => header.classList.toggle('title-in-sight', entry.isIntersecting));
+  seen.observe(heading);
   const close = page.close;
   page.close = () => {
     if (!page.panel.isConnected) return;
-    resize.disconnect();
+    if (editing) { leaving = true; editing.close(); return; }
+    seen.disconnect();
     close();
+    if (edited && state.edits[id] && !closedEdits.has(id) && !readonly) report('Editor closed with unsaved local changes. Use Menu → Recover edit drafts.');
+    if (layers.length) return;
     const row = rowNodes.get(id);
     // The row may have been redrawn, without the control that opened the page.
     if (!row?.contains(document.activeElement)) (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
@@ -2923,8 +3023,10 @@ function openReview(initial: Task, trigger: string): void {
   };
 
   let rendered = '', painted = '', request = 0;
+  let lastFocus: HTMLElement | null = null; page.panel.addEventListener('focusin', e => { lastFocus = bar.contains(e.target as Node) ? bar : null; });
   page.update = () => {
     const task = current();
+    if (editing) return;
     // The page outlasts filters: a question answered elsewhere must not close it while you type.
     if (!task) {
       if (layers.at(-1) === page) page.close();
@@ -2937,24 +3039,31 @@ function openReview(initial: Task, trigger: string): void {
     metrics.update(id, active?.agentRuns?.[id], work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly]);
+    const kept = !!state.edits[id] && !closedEdits.has(id);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id)]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     if (key !== rendered) {
       rendered = key; painted = '';
+      const scrolled = [content, reportBody, sidebar].map(node => [node, node.scrollTop] as const);
       title.textContent = title.title = compactTitle(task.text);
-      header.querySelector('.badge')?.remove();
-      if (task.tag) tools.before(taskTagButton(task, task.tag));
-      editText.disabled = task.agent_status === 'complete';
+      const untagged = button('tag', 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
+      tagSlot.replaceChildren(task.tag ? taskTagButton(task, task.tag) : untagged);
+      editText.disabled = readonly || task.agent_status === 'complete';
+      name(editText, task.agent_status === 'complete' ? 'Edit text: request changes first' : readonly ? 'Edit text: not available while Pinote is read-only' : 'Edit text (Ctrl+E)');
+      strip.hidden = !kept; recover.hidden = !kept || !editText.disabled && state.edits[id].revision === task.updated_at; resume.hidden = !recover.hidden;
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink, openFile,
         review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
+      const agent = sidebar.querySelector('.agent');
+      if (agent) { const heading = el('div', undefined, 'fields-heading'), change = button('edit', 'Edit agent fields', () => startEditing(true)); heading.append(el('h3', 'Agent fields')); if (!editText.disabled) heading.append(change); agent.prepend(heading); }
       drawControls(task);
       fitTitle();
-      if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) back.focus();
+      for (const [node, top] of scrolled) node.scrollTop = top;
+      if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
     }
-    const tag = header.querySelector<HTMLButtonElement>('.badge');
-    if (tag) put(tag, { disabled: actionBlocked(task, 'tag') });
+    put(tagSlot.querySelector('button')!, { disabled: actionBlocked(task, 'tag') });
+    const launch = bar.querySelector<HTMLButtonElement>('.bar-launch'); if (launch) showOwnLaunch(launch, taskLaunch(task));
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? '');
     if (!prs) return;
@@ -2965,9 +3074,10 @@ function openReview(initial: Task, trigger: string): void {
       if (revision !== painted) { updateReviewPRs(content, checks); painted = revision; }
     });
   };
-  page.update(); if (!reply.focus()) back.focus(); fitWindow();
+  page.update(); if (!reply.focus()) reportBody.focus({ preventScroll: true }); fitWindow();
+  if (options.edit) void track(Promise.resolve(startEditing()));
   // Without a report to read first, an unread update is in the fields below the text.
-  if (wasUnread && !initial.agent_report) sidebar.querySelector('.agent')?.scrollIntoView({ block: 'start' });
+  if (wasUnread && !initial.agent_report && trigger.includes('preview')) sidebar.querySelector('.agent')?.scrollIntoView({ block: 'start' });
   void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
@@ -3033,7 +3143,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   const about = () => Array.from(task.agent_report ?? '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
   const blocked = () => {
     const kept = state.replies?.[id];
-    return readonly || busyTasks.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
+    return readonly || busyTasks.has(id) || closedEdits.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
   };
   const sync = () => {
     text.readOnly = readonly || busyTasks.has(id);
@@ -3062,7 +3172,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   }
   function toggle(open: boolean) {
     opened = open; update(task); redraw(task);
-    if (open) { text.focus(); box.scrollIntoView({ block: 'nearest' }); }
+    if (open) text.focus();
   }
   text.addEventListener('input', () => {
     if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value, about: about() }; saveSoon(); } else forget();
@@ -3079,12 +3189,12 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
 }
 
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
-  const managed = task.agent_status || task.agent_origin;
+  const managed = task.agent_status;
   const status = managed ? agentBadge(task, false) : el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
   if (managed) status.textContent = status.title;
   bar.replaceChildren(status);
   const add = (icon: IconSource, label: string, run: () => unknown) => {
-    const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly), label);
+    const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly || closedEdits.has(task.id)), label);
     bar.append(control); return control;
   };
   const addSend = (label: string) => { const send = add({ src: customIconUrl('send') }, label, reply.send); send.classList.add('primary'); reply.attach(send); };
@@ -3097,6 +3207,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
       add('done', 'Accept & mark Done', () => reviewAction(task, 'accept')).classList.add('primary');
     }
   } else {
+    if (!task.agent_status) { const launch = button(launchIcon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
     add(bot, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
     if (!task.agent_status) {
       const next = isProgress(task) ? 'done' : 'start';
@@ -3285,7 +3396,7 @@ function renderTasks(): void {
     const key = keyOf(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
-    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]), held = row?.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? 'task-text' : undefined; row?.replaceWith(next); if (held) (next.querySelector<HTMLElement>('[data-row-element="' + held + '"]') ?? next.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
@@ -3583,7 +3694,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
   schedule: { icon: 'schedule', label: 'Later or reminder…' }, pin: { icon: { src: customIconUrl('pin') }, label: 'Pin to top' }, tag: { icon: 'tag', label: 'Change tag…' },
-  unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
+  unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Open task' },
 };
 function taskActionState(task: Task): TaskActionState {
   return marked.has(task.id) ? 'marked' : task.agent_status ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
@@ -4440,7 +4551,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;
     case 'start': case 'done': await transition(task, action); break;
     case 'archive': await transition(task, 'rm'); break;
-    case 'edit': edit(task); break;
+    case 'edit': editTask(task, `[data-row-element="${source.closest('.task-actions') ? 'actions' : 'edit'}"]`); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
     case 'pin': if (!actionBlocked(task, action)) togglePin(task); break;
@@ -4618,7 +4729,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
   } finally { for (const id of busy) busyTasks.delete(id); renderTasks(); await refresh(); }
 }
 
-async function edit(task: Task, afterClose?: () => void): Promise<void> {
+async function edit(task: Task, afterClose: (() => void) | undefined, mount: EditMount): Promise<void> {
   if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
   // A detached editor still owns its pending save; never open a second writer.
   if (closedEdits.has(task.id)) {
@@ -4627,10 +4738,9 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   }
   const definitions = new Map((await loadFieldDefinitions()).map(field => [field.name, field]));
   task = active?.notes.find(t => t.id === task.id) ?? task;
-  if (closing) return;
+  if (closing || !mount.open()) return;
   const existing = layers.find(l => l.kind === 'edit' && l.taskId === task.id); if (existing) { existing.panel.focus(); return; }
-  const id = String(task.id), modal = layer(`Edit task ${task.id}`, 'edit', task.id);
-  modal.panel.classList.add('task-editor');
+  const id = String(task.id), modal = mount.begin();
   const draft = state.edits[id] ?? { text: task.text, revision: task.updated_at };
   let revision = draft.revision, savedText = task.text, tag = task.tag;
   // Without Autosave nothing is written until saved explicitly (`mode` follows the setting live); `discarded` drops the edit.
@@ -4798,8 +4908,6 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   }));
   tagControl.className = 'edit-tag'; tagControl.setAttribute('aria-haspopup', 'dialog');
   const tagName = el('span'); tagControl.append(tagName, el('span', '▾', 'tag-chevron'));
-  const header = modal.panel.querySelector('header')!;
-  header.querySelector('h2')!.textContent = `Edit task #${task.id}`;
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
   const launchButton = button(launchIcon, 'Launch options', () => launchMenu(task, { values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return;
@@ -4810,23 +4918,23 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     if (autosave() && !paused) void track(save());
   } }));
   launchButton.setAttribute('aria-haspopup', 'dialog'); launchButton.hidden = !!task.agent_status;
-  header.insertBefore(tagControl, header.lastChild); header.insertBefore(launchButton, header.lastChild);
+  mount.tag.replaceChildren(tagControl); launchButton.classList.add('bar-launch');
   const footer = el('div', undefined, 'edit-footer');
   const feedback = el('div', undefined, 'edit-feedback');
   const hint = el('span', undefined, 'edit-hint');
   feedback.append(status, hint);
   const actions = el('div', undefined, 'controls');
   const undoButton = button('undo', 'Undo text edit (Ctrl+Z)', () => { undo(editor.view); editor.view.focus(); check(); });
-  const retryButton = button('save', 'Retry saving changes (Ctrl+Enter)', () => retry());
+  const retryButton = button('save', 'Retry saving changes (Ctrl+S)', () => retry());
   // Disabled once saved: the text keeps the keyboard focus.
   const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement)) editor.view.focus(); }));
-  actions.append(retryButton, saveButton, undoButton, button('copy', 'Copy edit draft', () => api.copy(editor.value)),
-    button('export', 'Export edit draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
+  actions.append(retryButton, saveButton, undoButton, launchButton,
+    button('export', 'Export draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
   modal.panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     if (event.key === 'Enter') { event.preventDefault(); finish(); }
     else if (event.key.toLowerCase() === 's') { event.preventDefault(); void track(retry()); }
-  });
+  }, { signal: mount.signal() });
   footer.append(feedback, actions);
   function editDraft(launch = queuedLaunch, targets = queuedTargets) {
     return { text: editor.value, revision,
@@ -4858,14 +4966,14 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     put(undoButton, { disabled: locked || !undoDepth(editor.view.state) });
     put(retryButton, { hidden: !paused || conflict || readonly, disabled: saving || !!requested || closing });
     put(saveButton, { hidden: autosave() || paused || conflict || readonly, disabled: saving || !!requested || closing || !unsaved() });
-    put(hint, { textContent: autosave() ? 'Autosave · Enter: newline' : 'Ctrl+S: save · Enter: newline' });
+    put(hint, { textContent: autosave() ? 'Autosave · Esc: stop editing' : 'Ctrl+S: save · Esc: stop editing' });
     // Turning Autosave on saves what is pending; turning it off stops a pending save.
     if (mode !== autosave()) {
       mode = autosave(); clearTimeout(timer);
       if (mode && !saving && !paused && !readonly && !closing && !conflict && dirty()) scheduleSave();
     }
     put(warning, { hidden: !readonly && !conflict && !paused, textContent: readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
-      : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then close and use draft recovery to reconcile with the latest task.'
+      : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then stop editing and choose Recover draft to reconcile with the latest task.'
       : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '' });
     // A save that worked shows nothing, and with Autosave neither does one under way or about to start: only what
     // stops it is shown. `data-pending` marks those two hidden states for the tests.
@@ -4965,7 +5073,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     await checkpoint();
     // Every edit has already retained its draft: nothing rewrites it here.
     if (!dirty() && state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
-    if (detached && !readonly && dirty()) report('Editor closed with unsaved local changes. Use Menu → Recover edit drafts.');
+    if (detached && !readonly && dirty() && !layers.some(l => l.kind === 'review' && l.taskId === task.id)) report('Editor closed with unsaved local changes. Use Menu → Recover edit drafts.');
   };
   editFlushers.add(flush);
   const close = modal.close;
@@ -4982,14 +5090,14 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
       }, { danger: true });
       return;
     }
-    detached = true; close(); clearTimeout(timer);
+    detached = true; clearTimeout(timer);
     const done = track(flush().finally(() => {
       editor.destroy(); liveEditors.delete(editor); editFlushers.delete(flush); closedEdits.delete(task.id); void pruneImages();
       afterClose?.();
     }));
-    closedEdits.set(task.id, done);
+    closedEdits.set(task.id, done); close();
   };
-  modal.panel.append(warning, editorHost, fieldList, footer); modal.update = check; check(); fitWindow(); editor.view.focus();
+  mount.bar.replaceChildren(footer); mount.place(editor, warning, editorHost, fieldList); modal.update = check; check(); fitWindow(); editor.view.focus();
 }
 function recoverDrafts(): void {
   const modal = layer('Recover edit drafts');
@@ -5008,7 +5116,7 @@ function recoverDrafts(): void {
       const bar = controls(row);
       bar.append(button('copy', 'Copy private draft', () => api.copy(draft.text)), button('edit', 'Open revision-bound editor', () => {
         const task = active?.notes.find(t => String(t.id) === id);
-        if (task) return edit(task, () => {
+        if (task) return editTask(task, '.task-title', () => {
           if (!modal.panel.isConnected) return;
           const focused = row.contains(document.activeElement);
           draw();
@@ -5488,6 +5596,7 @@ function launchFits(proposed: UIState): boolean {
 }
 /** Commit together, including only the later tasks still in the chain at Save. */
 function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets): boolean {
+  const before = taskLaunch(task);
   const all = { ...state.taskLaunch };
   const put = (note: Task, values: TaskLaunch) => {
     if (!Object.keys(values).length) delete all[note.id];
@@ -5510,7 +5619,18 @@ function setTaskLaunch(task: Task, options: TaskLaunch, targets?: LaunchTargets)
   if (!launchFits({ ...state, taskLaunch: count ? all : undefined })) return false;
   if (count) state.taskLaunch = all;
   else delete state.taskLaunch;
+  // A kept draft takes over the options changed here and keeps its other ones.
+  const draft = state.edits[task.id];
+  if (draft?.pendingLaunch) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(options)] as LaunchKey[])) {
+      if (JSON.stringify(before[key]) === JSON.stringify(options[key])) continue;
+      if (options[key] === undefined) delete draft.pendingLaunch[key]; else Object.assign(draft.pendingLaunch, { [key]: options[key] });
+      delete draft.pendingLaunchTargets?.[key];
+    }
+    if (!Object.keys(draft.pendingLaunchTargets ?? {}).length) delete draft.pendingLaunchTargets;
+  }
   renderTasks(); renderToolbar(); saveSoon();
+  for (const item of [...layers]) if (item.kind === 'review') item.update?.();
   return true;
 }
 /** Finished tasks keep their options for a restore. Once many are kept, those of finished tasks go when Pinote starts. */
@@ -6706,7 +6826,7 @@ function commandHistory(): void {
   modal.panel.append(bar, list);
   const openRun = (run: CommandRun) => {
     const task = active?.notes.find(t => t.id === run.id);
-    if (task) return edit(task);
+    if (task) return openReview(task, '.task-title');
     auxiliary(run.state === 'scheduled' ? 'scheduled' : 'archive', run.id);
   };
   const took = (ms: number) => { const minutes = Math.floor(ms / 60000); return minutes < 1 ? Math.floor(ms / 1000) + 's' : minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm'; };
@@ -7210,8 +7330,8 @@ function showPhoneReport(next: PhoneReport): void {
     open.addEventListener('click', () => {
       const task = active?.notes.find(t => t.id === entry.id);
       // An editor opened before the report stays beneath it.
-      if (layers.some(l => l.kind === 'edit' && l.taskId === entry.id)) report(`Task #${entry.id} is open for editing behind this report.`, 'information');
-      else if (task) void track(edit(task)); else report(`Task #${entry.id} is not in the open list.`); });
+      if (layers.some(l => (l.kind === 'edit' || l.kind === 'review') && l.taskId === entry.id)) report(`Task #${entry.id} is open behind this report.`, 'information');
+      else if (task) openReview(task, '.task-title'); else report(`Task #${entry.id} is not in the open list.`); });
     line.append(open);
     return line;
   };

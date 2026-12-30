@@ -84,8 +84,8 @@ try {
   assert.equal(images().length, 1, 'The submitted task keeps its image');
 
   // The preview loads the stored image.
-  await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
-  const preview = page.getByRole('dialog',{name:'Task preview',exact:true});
+  await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:'Open task',exact:true}).click();
+  const preview = page.getByRole('dialog',{name:/^Task \d+$/});
   const shown = preview.locator('.note-image img');
   await shown.waitFor();
   await until(() => shown.evaluate(image => image.complete && image.naturalWidth === 2560), 'The preview shows the stored image');
@@ -135,7 +135,7 @@ try {
 
   // Backspace deletes the whole image; undo restores it while the editor is open; closing prunes it.
   await selectTaskAction(page, task.id, 'Edit text…');
-  const dialog = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
+  const dialog = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true});
   const editorImage = dialog.locator('.cm-image img');
   await until(() => editorImage.evaluate(image => image.complete && image.naturalWidth > 0).catch(() => false), 'The editor shows the image');
   await page.screenshot({ path:join(root,'editor.png') });
@@ -169,10 +169,10 @@ try {
   await thumbnail.waitFor(); await until(() => images().length === 1, 'The pasted image is stored');
   await page.keyboard.press('Backspace');
   assert.equal(await thumbnail.count(), 0);
-  await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).focus();
+  await page.locator(`[data-id="${task.id}"]`).getByRole('button',{name:'Open task',exact:true}).focus();
   await until(() => images().length === 0, 'Leaving the composer deletes the unused image');
   // A reference to a deleted image shows a placeholder.
-  await page.locator(`[data-id="${missing}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  await page.locator(`[data-id="${missing}"]`).getByRole('button',{name:'Open task',exact:true}).click();
   await preview.locator('.image-missing').getByText('Image unavailable',{exact:true}).waitFor();
   await page.screenshot({ path:join(root,'missing.png') });
   await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
@@ -209,7 +209,7 @@ try {
   // Opening a missing image in the editor shows a placeholder without changing the saved reference.
   const missingText = call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text;
   await selectTaskAction(page, missing, 'Edit text…');
-  const missingDialog = page.getByRole('dialog',{name:`Edit task ${missing}`,exact:true});
+  const missingDialog = page.getByRole('dialog',{name:`Task ${missing}`,exact:true});
   await missingDialog.locator('.cm-image.image-missing').getByText('Image unavailable').waitFor();
   await page.waitForTimeout(1200);
   await missingDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
@@ -256,9 +256,9 @@ try {
   await setAutosave(page,false);
   await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));
   await selectTaskAction(page, note.id, 'Edit text…');
-  const noteDialog = page.getByRole('dialog',{name:`Edit task ${note.id}`,exact:true});
+  const noteDialog = page.getByRole('dialog',{name:`Task ${note.id}`,exact:true});
   await noteDialog.getByRole('textbox',{name:'Task text',exact:true}).click(); await page.keyboard.press('Control+Home'); await page.keyboard.type('Draft: ');
-  await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).click();
+  await noteDialog.getByRole('button',{name:'Export draft to Markdown…',exact:true}).click();
   await until(() => read(join(exports,'draft (1).md')), 'The edit draft is exported');
   assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${note.id}-draft-submitted-while-storing.md`));
   assert.equal(await read(join(exports,'draft (1).md')), `${front}Draft: Submitted while storing\n![image](draft%20%281%29.assets/${image.hash.slice(0,16)}.webp)`);
@@ -286,7 +286,7 @@ try {
   await unlink(file);
   assert.equal(attached.related_task_id, comparison.id);
   const hash = attached.text.match(/pinote:sha256-([0-9a-f]{64})/)[1];
-  await page.locator(`[data-id="${attached.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  await page.locator(`[data-id="${attached.id}"]`).getByRole('button',{name:'Open task',exact:true}).click();
   const selected = preview.locator('.note-image img[alt="Option 1"]');
   await selected.waitFor();
   await until(() => selected.evaluate(img => img.complete && img.naturalWidth > 0), 'The selected design is visible');
@@ -306,7 +306,7 @@ try {
   assert.equal(add.status, 0, add.stdout + add.stderr);
   await unlink(report);
   const reportTask = JSON.parse(add.stdout), reportHash = createHash('sha256').update(content).digest('hex');
-  await page.locator(`[data-id="${reportTask.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  await page.locator(`[data-id="${reportTask.id}"]`).getByRole('button',{name:'Open task',exact:true}).click();
   await preview.getByRole('link',{name:'audit [1].md',exact:true}).click();
   const opened = page.getByRole('dialog',{name:'audit [1].md',exact:true});
   await opened.getByRole('heading',{name:'Audit',exact:true}).waitFor();
@@ -329,7 +329,7 @@ try {
   await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
   // A file that is gone reports an error.
   const lost = call('add', { text:`Lost audit\n\n[gone.md](pinote:sha256-${'1'.repeat(64)})`, tag:null }).id;
-  await page.locator(`[data-id="${lost}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  await page.locator(`[data-id="${lost}"]`).getByRole('button',{name:'Open task',exact:true}).click();
   await preview.getByRole('link',{name:'gone.md',exact:true}).click();
   await page.locator('#notice').getByText('This attached file was deleted or cannot be loaded.',{exact:true}).waitFor();
   assert.deepEqual(errors, []);

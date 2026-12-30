@@ -376,7 +376,7 @@ own usage. With backend 0.67.0+ and pi-note 0.103.0+, omit cost and usage
 notices from chat and completion reports. For `agent complete --message`,
 give a one-line summary of at most 30 words, then a separate `Preview:`
 section and any `Verification:` evidence. The estimate appears in the
-Electron task preview instead.
+Electron task page instead.
 
 #### Task chains
 
