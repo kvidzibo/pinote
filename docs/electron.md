@@ -1003,6 +1003,17 @@ entries appear as chips in the field's format, including a value still saved as 
   the filters. It closes after a review action, or when the task is completed, archived or otherwise
   leaves the active list. **Edit text…** in a row's actions opens the page already editing, and one
   Escape returns to the list.
+- **Settings → Window → Open tasks above the list** (default off) opens a task from the list in the free
+  space above the first row when there are at least 360 px of it, up to 60 % of the window's height. The list and
+  the new-task editor stay usable below it. With less room, with **Editor at top** or with a task pinned to the top of the
+  window, the page covers the window as usual.
+  - The open task's row is marked. Opening another task replaces it, saving edits as closing does.
+  - The rows stay where they are when tasks are added elsewhere: new ones wait above, so scroll up to see them. A task you add yourself scrolls into view.
+  - **F6** moves between the task, the list and the new-task editor, **Shift+F6** the other way.
+  - **Escape** closes a menu or row actions first, then editing, then the task, also from the list or the
+    new-task editor, where the focus then stays.
+  - The arrows button in the header fills the window with the task, and brings it back above the list. A window made too short
+    for both does the same.
 - Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
   them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
 - The footer shows the status and the next action: **Launch options**, **Assign to agent**, and **Start** or

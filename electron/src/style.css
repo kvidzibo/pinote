@@ -965,7 +965,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .preview .field-chips a { text-decoration: none; }
 
 /* Agent review replaces the checklist without losing its scroll position or draft. */
-body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
+body:has(.review-page:not(.docked)) :is(#checklist, #composer) { visibility: hidden; }
 .overlay.review-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
 .review-page > .panel { height: 100%; gap: 0; padding: 0; overflow: hidden; border-color: #4b5563; background: #283141; box-shadow: none; }
 .review-page header { flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; background: #1e2531; border-bottom: 1px solid #445166; color: #b2bfd3; }
@@ -1503,3 +1503,15 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-content:not(:has(aside:not(:empty))) > .review-report { min-height: 100%; }
 .review-page > .panel > .warning { flex-shrink: 0; margin: 0; padding: 7px 18px; border-bottom: 1px solid #445166; } .review-page > .panel > .warning:empty { display: none; }
 @media (max-width: 575px) { .review-page > .panel > .warning { padding-inline: 12px; } }
+
+/* A task above the list: the list and the new-task editor keep the rest of the window. A notice stays at the top edge, over the task's own space. */
+#dock { display: contents; }
+.overlay.docked { inset: 0 0 auto; height: var(--dock); z-index: 5; box-shadow: 0 6px 18px #0008; }
+.overlay.docked > .panel { border-bottom-color: #718096; }
+#app.docked .review-reply textarea { max-height: calc(var(--dock) * .2); }
+#app.docked { padding-top: calc(var(--dock) + 7px); }
+#app.docked > #notice { position: absolute; top: 5px; left: 5px; right: 5px; }
+#app.docked > .limit-strip { display: none; }
+/* The started tasks keep the height they had (`--started`) and take what the others leave. `--rest` is up to 2px more than those need. */
+#app.docked #checklist.mixed .pinned { max-height: max(50%, var(--started), 100% - var(--rest, 100%) + 2px); }
+.task-row[aria-current] { border-color: #89b4fa; background-color: #2f3d55; }
