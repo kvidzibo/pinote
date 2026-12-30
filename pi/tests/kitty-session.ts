@@ -97,10 +97,15 @@ export function kittySession(t: TestContext) {
     const cards = () => entries.filter((entry) => entry.customType === 'pinote-startup-task').map((entry) => entry.data);
     const discover = async (reason: 'startup' | 'reload') => {
       const before = cards().length, sentBefore = sent.length;
-      t.mock.timers.enable({ apis: ['setTimeout'] });
+      // Hold only the startup timer. A mocked session timer would outlive the mock, and clearing it later breaks a test's own mock clock.
+      const startup: (() => void)[] = [], schedule = globalThis.setTimeout;
+      const held = t.mock.method(globalThis, 'setTimeout', ((run: () => void, ms?: number, ...args: []) => {
+        if (ms !== 1000) return schedule(run, ms, ...args);
+        startup.push(run);
+        return { unref() { return this; } };
+      }) as typeof setTimeout);
       try {
         await handlers.get('resources_discover')!({ reason }, ctx);
-        t.mock.timers.tick(999);
         assert.equal(cards().length, before, 'The task waits one second for late startup output');
         assert.equal(sent.length, sentBefore, 'Launch messages wait for the card');
         entries.push({ type: 'custom', customType: 'other-startup' });
@@ -108,8 +113,8 @@ export function kittySession(t: TestContext) {
           await handlers.get('agent_start')!({}, ctx);
           idle = startupTurn === 'finished';
         }
-        t.mock.timers.tick(1);
-      } finally { t.mock.timers.reset(); }
+        for (const run of startup) run();
+      } finally { held.mock.restore(); }
     };
     const client = { handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,

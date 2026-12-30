@@ -3235,6 +3235,12 @@ try {
   const close=async()=>{const done=app.waitForEvent('close');await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());await done;app=undefined;};
   // Instead of a sleep: the renderer has the new size and main reports the requested bounds.
   const setBounds=async b=>{
+    // The app takes a resize within 150 ms of its own for its own, and fits the window to its content again: let it settle first.
+    for(let i=0,same=0,last='';same<30;i++) {
+      const now=JSON.stringify(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds()));
+      same=now===last?same+1:0; last=now;
+      assert.ok(i<1000,`The window must stop resizing itself: ${now}`); await reopened.waitForTimeout(10);
+    }
     await app.evaluate(({BrowserWindow},b)=>BrowserWindow.getAllWindows()[0].setBounds(b),b);
     await reopened.waitForFunction(({width,height})=>innerWidth===width && innerHeight===height,b);
     for(let i=0;;i++) {
