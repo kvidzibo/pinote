@@ -2156,11 +2156,18 @@ try {
       LocalStore.recordCommand(database,{id:'prompt-'+hours,task,command,args:'',started:Date.now()-hours*3600e3,queued});
     }
     const menu = page.getByRole('listbox',{name:'Completions'}), options = menu.getByRole('option').locator('.cm-completionLabel');
-    await page.keyboard.type('/'); await menu.waitFor();
-    assert.deepEqual(await options.allTextContents(),['/audit','/go','/guide']);
+    call('create_tag',{name:'Prompts',folder:null});
+    await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
+    await page.getByRole('dialog',{name:'New-task tag',exact:true}).locator('[data-tag="Prompts"]').click();
+    await composer.press('Control+End'); await page.keyboard.type('/');
+    await menu.getByRole('option',{name:'/go No run recorded'}).waitFor();
+    // Another client can clear the tag while the same completion list is still open.
+    call('delete_tag',{name:'Prompts'});
+    await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).waitFor();
     for (const name of ['/audit May have run ~2h ago','/go Last run 3h ago','/guide No run recorded']) {
       await menu.getByRole('option',{name}).waitFor();
     }
+    assert.deepEqual(await options.allTextContents(),['/audit','/go','/guide']);
     await page.keyboard.type('g');
     assert.deepEqual(await options.allTextContents(),['/go','/guide']);
     await composer.press('ArrowDown'); await composer.press('Tab');

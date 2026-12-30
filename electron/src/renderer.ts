@@ -6509,7 +6509,10 @@ async function poll(): Promise<void> {
     }
     syncPins();
     for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
-    if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
+    if (creationTag && !next.tags.some(t => t.name === creationTag)) {
+      // An external rename or deletion can change the tag without blurring the composer.
+      creationTag = null; saveSoon(); composerEditor.refreshCompletions();
+    }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }

@@ -2,7 +2,7 @@ import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateField,
 import { Decoration, EditorView, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import { IMAGE_REF, imageElement, imageHashes } from './image-refs';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
-import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, type Completion, type CompletionContext } from '@codemirror/autocomplete';
+import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type Completion, type CompletionContext } from '@codemirror/autocomplete';
 import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, ensureSyntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -366,6 +366,9 @@ export class MarkdownEditor {
     try {
       this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, annotations: Transaction.addToHistory.of(false) });
     } finally { this.settingText = false; }
+  }
+  refreshCompletions(): void {
+    if (completionStatus(this.view.state) === 'active') startCompletion(this.view);
   }
   set readOnly(value: boolean) {
     if (value) closeCompletion(this.view);
