@@ -285,6 +285,10 @@ try {
   await same(full.slice(0,-2),'Neighbouring actions leave the row');
   for (const id of ['preview','actions']) await item(id).click();
   await same(full,'Neighbouring actions keep their order');
+  const counted = page.locator('.task-row .character-count');
+  if (!await counted.count()) throw new Error('A listed task needs text below its title');
+  await item('more-lines').click(); await until(async()=>!await counted.count(),'The body character count leaves every row');
+  await item('more-lines').click(); await until(async()=>await counted.count(),'The body character count returns');
   // Selecting tasks closes the switches, so one Escape leaves the selection.
   await page.locator(`.task-row[data-id="${agentTask}"] .task-title`).click({modifiers:['Control']}); await page.locator('#row-items').waitFor({state:'detached'});
   await page.keyboard.press('Escape'); await page.locator('#composer').waitFor();

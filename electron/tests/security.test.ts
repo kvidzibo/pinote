@@ -356,6 +356,18 @@ test('agent origin visibility follows row settings without removing the status s
   assert.equal(settings.in_progress.hideAgentOrigin, undefined);
 });
 
+test('body character count visibility is validated, kept and copied without losing its place', () => {
+  const settings = defaultTaskActions();
+  settings.active.hideBodyCount = true;
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  const active = { ...settings.active, hideBodyCount: 'yes' };
+  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
+  applyTaskActions(settings, 'active');
+  for (const state of ['assigned', 'in_progress', 'marked'] as const) assert.equal(settings[state].hideBodyCount, true);
+  assert.ok(settings.marked.row.includes('more-lines'));
+});
+
 test('row icon conditions are validated, kept and copied to other states', () => {
   const settings = defaultTaskActions();
   settings.active.when = { launch: 'active', preview: 'inactive' };

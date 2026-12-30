@@ -2259,6 +2259,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
     }
     else if (id === 'more-lines') {
+      if (preferences.hideBodyCount) continue;
       const titleEnd = task.text.indexOf('\n');
       if (titleEnd < 0) continue;
       const characters = Array.from(task.text.slice(titleEnd + 1).trim()).length;
@@ -3846,8 +3847,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -3951,6 +3952,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   const visible = (id: TaskRowElementId, shown = selected) => {
     if (id === 'agent-status') return !!previewStatus(shown) || !draft[shown].hideAgentOrigin;
+    if (id === 'more-lines') return !draft[shown].hideBodyCount;
     if (id === 'focus' && shown === 'active') return false; // Only in-progress tasks have a tab to go to.
     return (!isLayoutField(id) || rowFields.has(id)) && (shown !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
   };
@@ -4019,6 +4021,10 @@ function configureTaskActions(modal: Pane, select?: string): void {
     toggle(caption, scoped('Show Slash command in row', 'task-text', slash, (state, shown) => {
       if (shown) delete draft[state].hideSlashCommand; else draft[state].hideSlashCommand = true;
     }), split('task-text', slash), 'Show the slash command from the last line of the task.');
+    const count = (state: TaskActionState) => !draft[state].hideBodyCount;
+    toggle(name('more-lines'), scoped('Show Body character count in row', 'task-text', count, (state, shown) => {
+      if (shown) delete draft[state].hideBodyCount; else draft[state].hideBodyCount = true;
+    }), split('task-text', count), 'Show how many characters are below the title.');
     if (!every && selected === 'assigned') return;
     const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;
     toggle(name('agent-status', 'Agent origin'), scoped('Show Agent origin in row', 'origin', origin, (state, shown) => {
@@ -7206,12 +7212,15 @@ document.addEventListener('keydown', e => {
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); }
 });
 // Row items: one switch for each optional row item, applied to every task state. Settings → Actions keeps the finer choices.
-type RowItem = 'task-id' | 'origin' | 'slash' | 'actions' | TaskActionId;
+type RowItem = 'task-id' | 'more-lines' | 'origin' | 'slash' | 'actions' | TaskActionId;
+/** Items hidden by a setting of their own keep their place in the row. */
+const rowItemFlags: Partial<Record<RowItem, 'hideAgentOrigin' | 'hideSlashCommand' | 'hideBodyCount'>> = { origin: 'hideAgentOrigin', slash: 'hideSlashCommand', 'more-lines': 'hideBodyCount' };
 let rowItemsBar: HTMLElement | undefined, rowItemsNamed: RowItem | undefined;
-const rowItemIds = (): RowItem[] => ['task-id', 'origin', 'slash', 'actions', ...actionSettings().active.order, 'unmark'];
+const rowItemIds = (): RowItem[] => ['task-id', 'more-lines', 'origin', 'slash', 'actions', ...actionSettings().active.order, 'unmark'];
 function lastRowItem(): RowItem | undefined { const last = state.rowToggles?.last as RowItem | undefined; return last && rowItemIds().includes(last) ? last : undefined; }
 function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
   if (id === 'task-id') return { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' };
+  if (id === 'more-lines') return { icon: 'list', label: 'Body character count' };
   if (id === 'origin') return { icon: bot, label: 'Agent origin' };
   if (id === 'slash') return { icon: launchPickers.startCommand.icon, label: 'Slash command' };
   if (id === 'actions') return { icon: 'more', label: 'Actions button' };
@@ -7220,12 +7229,13 @@ function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
 const rowItemStates = (id: RowItem) => TASK_ACTION_STATES.filter(shown => id === 'unmark' ? shown === 'marked' : id === 'focus' && shown === 'active' ? false
   : shown !== 'assigned' || id !== 'origin' && (id === 'slash' || !unavailableInAssignedLayout(id, state.customActions)));
 function rowItemShown(id: RowItem, settings = actionSettings()): TaskActionState[] {
-  return rowItemStates(id).filter(shown => id === 'origin' ? !settings[shown].hideAgentOrigin : id === 'slash' ? !settings[shown].hideSlashCommand : settings[shown].row.includes(id));
+  const flag = rowItemFlags[id];
+  return rowItemStates(id).filter(shown => flag ? !settings[shown][flag] : settings[shown].row.includes(id as TaskRowElementId));
 }
 function rowItemStatus(id: RowItem): string {
   const settings = actionSettings(), on = rowItemShown(id, settings), all = rowItemStates(id);
   if (!on.length) return 'hidden';
-  const whens = new Set(id === 'task-id' || id === 'origin' || id === 'slash' || id === 'actions' || !activeMeaning(id) ? [] : on.map(shown => settings[shown].when?.[id])), when = whens.size === 1 ? [...whens][0] : undefined;
+  const whens = new Set(id === 'task-id' || id === 'more-lines' || id === 'origin' || id === 'slash' || id === 'actions' || !activeMeaning(id) ? [] : on.map(shown => settings[shown].when?.[id])), when = whens.size === 1 ? [...whens][0] : undefined;
   const off = all.filter(shown => !on.includes(shown)), names = (states: TaskActionState[]) => states.map(shown => actionStateNames[shown]).join(', ');
   const selector = id === 'origin' ? '.agent-status.origin' : id === 'slash' ? '.command-chip' : `[data-row-element="${id}"]`;
   const nodes = Array.from(checklist.querySelectorAll<HTMLElement>(`.task-row ${selector}`));
@@ -7243,7 +7253,7 @@ let rowItemSave = Promise.resolve(), rowItemsSaving = 0, savedRowItems: Pick<UIS
 /** Hiding keeps where the item was in each state, and showing it again puts it back there. */
 async function toggleRowItem(id: RowItem): Promise<void> {
   if (readonly || closing) return;
-  const settings = structuredClone(actionSettings()), on = rowItemShown(id, settings), memory = structuredClone(state.rowToggles ?? { was: {} });
+  const flag = rowItemFlags[id], settings = structuredClone(actionSettings()), on = rowItemShown(id, settings), memory = structuredClone(state.rowToggles ?? { was: {} });
   for (const item of Object.keys(memory.was)) if (!(rowItemIds() as string[]).includes(item)) delete memory.was[item];
   if (on.length) {
     // Items hidden earlier belong in the remembered order too, or showing several again would swap them.
@@ -7252,16 +7262,16 @@ async function toggleRowItem(id: RowItem): Promise<void> {
       for (const [item, was] of Object.entries(memory.was) as [TaskRowElementId, typeof memory.was[string]][]) if (was[shown]?.includes(item) && !row.includes(item)) restoreInRow(row, item, was[shown]);
       return [shown, row];
     }));
-    for (const shown of on) if (id === 'origin') settings[shown].hideAgentOrigin = true; else if (id === 'slash') settings[shown].hideSlashCommand = true;
+    for (const shown of on) if (flag) settings[shown][flag] = true;
       else settings[shown].row = settings[shown].row.filter(item => item !== id);
   } else {
     const was = memory.was[id], known = rowItemStates(id).filter(shown => was?.[shown]), states = known.length ? known : rowItemStates(id);
-    for (const shown of states) if (id === 'origin') delete settings[shown].hideAgentOrigin; else if (id === 'slash') delete settings[shown].hideSlashCommand;
+    for (const shown of states) if (flag) delete settings[shown][flag];
       else {
-        const row = settings[shown].row, before = was?.[shown];
-        if (before) restoreInRow(row, id, before);
-        else if (id === 'task-id') row.splice(row.indexOf('task-tag'), 0, id);
-        else row.splice(id !== 'actions' && row.at(-1) === 'actions' ? -1 : row.length, 0, id);
+        const item = id as TaskRowElementId, row = settings[shown].row, before = was?.[shown];
+        if (before) restoreInRow(row, item, before);
+        else if (item === 'task-id') row.splice(row.indexOf('task-tag'), 0, item);
+        else row.splice(id !== 'actions' && row.at(-1) === 'actions' ? -1 : row.length, 0, item);
       }
     delete memory.was[id];
   }
@@ -7289,7 +7299,7 @@ async function openRowItems(): Promise<void> {
   let group = '';
   for (const id of rowItemIds()) {
     const { icon, label } = rowItemLook(id), b = button(icon, label, () => { show(b); return toggleRowItem(id); }); b.title = ''; b.dataset.item = id;
-    const next = ['task-id', 'origin', 'slash'].includes(id) ? 'info' : 'action'; b.classList.toggle('group-start', !!group && next !== group); group = next;
+    const next = ['task-id', 'more-lines', 'origin', 'slash'].includes(id) ? 'info' : 'action'; b.classList.toggle('group-start', !!group && next !== group); group = next;
     items.append(b);
   }
   const buttons = Array.from(items.querySelectorAll('button')), focus = (b: HTMLButtonElement) => { for (const other of buttons) other.tabIndex = other === b ? 0 : -1; };
