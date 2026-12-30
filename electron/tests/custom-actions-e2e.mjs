@@ -61,7 +61,7 @@ const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
 call('create_tag',{name:'misc',folder:elsewhereProject});
 const other = note('agent','create','--text=Elsewhere','--tag=misc');
 
-let app, holder, passed = false; const errors = [];
+let app, holder, passed = false, exitedItself = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -499,7 +499,7 @@ try {
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   await addStart.click({button:'right'});
   // Another client's edit right after the add is not launched.
-  await app.evaluate(({ipcMain})=>{
+  const holdAdd = () => app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
     ipcMain.removeHandler('backend');
     ipcMain.handle('backend',async(event,op,params)=>{
@@ -511,6 +511,7 @@ try {
       return reply;
     });
   });
+  await holdAdd();
   await writeFile(kittyLog,'');
   await draft.fill('Retagged while adding'); await addStart.click();
   await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
@@ -1050,6 +1051,18 @@ try {
     await page.evaluate(state=>window.pinote.saveState(state),original);
     assert.deepEqual((await saved()).launchHistory,launchHistory,'History persists again once there is room');
   }
+  // Closing while a task is being added still gives it the model of the next-task action.
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
+  if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click({button:'right'});
+  await max.click(); await holdAdd();
+  await draft.fill('Added while closing'); await page.keyboard.press('Enter');
+  await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
+  const exited = new Promise(resolve=>app.once('close',resolve));
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
+  await page.locator('#draft[aria-readonly="true"]').waitFor();
+  await app.evaluate(()=>{globalThis.__releaseAdd();}); await exited; exitedItself = true;
+  const late = tasks().find(note=>note.text==='Added while closing');
+  assert.deepEqual((await saved()).taskLaunch[late.id].options,{launchModel:'other/mini',launchThinking:'max'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {
@@ -1058,7 +1071,7 @@ try {
   throw error;
 } finally {
   holder?.kill();
-  const closed = await closeApp(app);
+  const closed = exitedItself || await closeApp(app);
   if (passed) await until(async()=>{ try { process.kill(Number(await readFile(join(project,'pid'),'utf8')),0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});

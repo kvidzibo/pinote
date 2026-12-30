@@ -6,7 +6,7 @@ import { matchingTag } from './tag-match';
 import { addedCommands } from './prompt-history';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, NextAction, NextActionId, ToolbarId, ToolbarItemId, ToolbarSettings, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -505,6 +505,7 @@ async function addTask(start: boolean): Promise<void> {
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion, launch = usedNextAction();
+  if (launch && Object.keys(state.taskLaunch ?? {}).length >= TASK_LAUNCH_LIMIT) { report(`Not added: ${TASK_LAUNCH_LIMIT} tasks already have their own launch options. Turn off ${nextActionName(launch)} to add it.`); return; }
   adding = true; renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Mutation | null = null, added: Task | undefined;
@@ -525,14 +526,14 @@ async function addTask(start: boolean): Promise<void> {
     // Commit success is independent of the following read/cache operations.
     scrollToId = result.id;
     await refreshAfterWrite();
+    // Closing skips that refresh, and a failed one leaves the task's launch options waiting: read once more for them.
+    if (launch && launchCopies.has(result.id!)) placeLaunchCopies((await call('snapshot', { view: 'active' }))?.notes);
     showSaved(result.id);
     added = active?.notes.find(task => task.id === result!.id);
     // Never launch what another client changed meanwhile.
     if (start && (!added || added.text.trim() !== text.trim() || added.tag !== tag)) {
       added = undefined; report(`Task ${result.id} was added but not started: it is missing or changed. Check it in the list.`);
     }
-    // Not saved, as reported: a start would use another model.
-    if (added && launch && !Object.keys(taskLaunch(added)).length) added = undefined;
   } finally {
     adding = false; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
@@ -5320,9 +5321,9 @@ function copyTaskLaunch(from: Task, to: number): void {
   if (Object.keys(options).length) launchCopies.set(to, { ...options });
   placeLaunchCopies();
 }
-function placeLaunchCopies(): void {
+function placeLaunchCopies(notes = active?.notes): void {
   for (const [id, options] of [...launchCopies]) {
-    const copy = active?.notes.find(task => task.id === id);
+    const copy = notes?.find(task => task.id === id);
     if (copy) { launchCopies.delete(id); setTaskLaunch(copy, options); }
   }
 }
