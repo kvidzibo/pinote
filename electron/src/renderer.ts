@@ -407,7 +407,8 @@ function indexWaiting(snapshot: Snapshot): void {
     const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !task.agent_status && !inLater(task)));
     if (ready.length) startable.set(chain.id, ready);
     const others = step.some(task => !ready.includes(task) && listedIds.has(task.id)), finished = snapshot.chainFinished?.[chain.id];
-    const kept = finished && ready.length && !others && matchesAgent({ agent_status: null });
+    const begun = step.some(({ state, status }) => state !== 'done' && (status === 'started' || status === 'failed'));
+    const kept = finished && ready.length && !begun && matchesAgent({ agent_status: null });
     if (kept) finishedRows.set(finished.id, finished);
     if (kept || others) for (const task of ready) waitingIds.add(task.id);
     // Without a visible current task, the line cannot stand in for the waiting ones.
@@ -2843,10 +2844,16 @@ async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
   finally { startingChains.delete(chain.id); renderTasks(); }
   if (!result) return;
   const { started, failed, problem } = result;
-  report([...(started.length ? [`Started in Kitty: ${started.map(title).join(', ')}`] : []),
+  const text = [...(started.length ? [`Started in Kitty: ${started.map(title).join(', ')}`] : []),
     ...failed.map(({ id, error }) => `“${title(id)}” was not started: ${error} Start it from its row.`),
-    ...(problem ? [problem] : !started.length && !failed.length ? ['Nothing was started: the chain has changed.'] : [])].join('\n'),
-  problem || failed.length || !started.length ? 'warning' : 'information');
+    ...(problem ? [problem] : !started.length && !failed.length ? ['Nothing was started: the chain has changed.'] : [])].join('\n');
+  const warned = !!problem || failed.length > 0 || !started.length, current = notice.querySelector('span');
+  if (notice.hidden || !current || notice.dataset.kind === 'information' && notice.querySelectorAll('button').length < 2) report(text, warned ? 'warning' : 'information');
+  else {
+    // Keep earlier failures and any live recovery or Undo controls.
+    const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
+    launches.prepend(text + '\n'); current.prepend(launches); if (warned) setNoticeKind('warning'); fitWindow();
+  }
   // The button has gone: go on in the first task it was for.
   if (!held || document.activeElement !== document.body && !chainLines.get(chain.id)?.node.contains(document.activeElement)) return;
   const row = rowNodes.get(started[0] ?? failed[0]?.id);
@@ -4564,7 +4571,9 @@ function laterNotice(tasks: Task[]): void {
     if (dismissLaterNotice !== dismiss) return;
     dismissLaterNotice = undefined;
     if (message.isConnected) {
-      notice.replaceChildren(); notice.hidden = true;
+      const launches = message.querySelector('.chain-launches');
+      if (launches) report(launches.textContent!.trim(), notice.dataset.kind as NoticeKind);
+      else { notice.replaceChildren(); notice.hidden = true; }
     } else undo.remove();
     fitWindow();
   };

@@ -58,6 +58,17 @@ test('only the named tasks start, and a chain names the task completed last befo
   assert.equal(store.chain_finished().size, 0, 'A restored task holds the next step back');
 });
 
+test('a waiting task moved after a completed step can start', t => {
+  const { store, ids: [a, b, c, d] } = fixture(t, 4);
+  store.save_chain([[a], [b], [c], [d]]);
+  store.transition(a, 'done');
+  const chain = store.chains()[0].id;
+  store.save_chain([[a], [b, c], [d]], chain);
+  assert.deepEqual(statuses(store), [[['started'], ['ready', 'ready'], ['waiting']]]);
+  store.save_chain([[a], [c], [b], [d]], chain);
+  assert.deepEqual(statuses(store), [[['started'], ['ready'], ['waiting'], ['waiting']]]);
+});
+
 test('one task leads to many and many to one, each started once by one of several clients', t => {
   const { store, open, ids: [a, b, c, d] } = fixture(t, 4);
   store.save_chain([[a], [b, c], [d]]);

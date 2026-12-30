@@ -600,8 +600,8 @@ async function boot() {
   const chainParams = (ids: number[]): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     const resolved = (launch: LaunchSelection) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
-    const own = (saved.taskLaunch ? chainNotes.chainTasks() : []).flatMap(id => {
-      const created = saved.taskLaunch![id]?.created;
+    const own = ids.flatMap(id => {
+      const created = saved.taskLaunch?.[id]?.created;
       if (created === undefined) return [];
       const { command: _shared, prompt: _prompt, ...options } = resolved(launchSelection(id, created, saved));
       return [{ id, created, ...options }];
