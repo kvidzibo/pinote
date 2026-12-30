@@ -578,14 +578,20 @@ export class FieldAutomation {
     this.queue.settle(); this.queue.tidy(new Set(tasks.map(({ id }) => id)));
     const jobs = new Map(this.queue.jobs().map((job) => [job.taskId, job])), shown: FieldAlert[] = [];
     for (const task of tasks.filter(({ id }) => checked.has(id) || jobs.has(id))) {
-      const released = this.releases(task.id), job = jobs.get(task.id);
+      const released = this.releases(task.id); let job = jobs.get(task.id);
       const open = this.openNotices(task, (id) => released.get(id) !== true);
+      const queued = [...jobs.values()].filter(({ state }) => state === 'queued');
+      const position = (last: number) => queued.filter(({ seq }) => seq <= last).length;
       // Its session is still at it, or waits for an answer, though the PR recovered meanwhile.
       if (job && (job.state === 'working' || job.state === 'needs_you')) {
         shown.push({ taskId: task.id, ids: job.ids, waiting: false, released: false, messages: job.messages, session: { state: job.state, ...(job.note ? { note: job.note } : {}) } });
         continue;
       }
-      if (!open.length) { if (job?.state === 'queued') this.queue.drop(task.id); continue; }
+      if (job?.state === 'queued' && !open.some(({ id }) => job!.ids.includes(id))) {
+        if (this.unreadable(task)) { shown.push({ taskId: task.id, ids: job.ids, waiting: false, released: false, messages: job.messages, session: { state: 'queued', position: position(job.seq) } }); continue; }
+        this.queue.drop(task.id); jobs.delete(task.id); job = undefined;
+      }
+      if (!open.length) continue;
       const fresh = open.filter(({ id }) => !released.has(id));
       const alert: FieldAlert = { taskId: task.id, ids: open.map(({ id }) => id), waiting: !fresh.length, released: fresh.length < open.length,
         messages: alertMessages(fresh.length ? fresh : open) };
@@ -597,12 +603,16 @@ export class FieldAutomation {
         if (!open.some(({ id, field }) => later.some((status) => status.field === field && status.watcherId === this.noticeWatcher(id)))) continue;
         const note = 'The alert session reported a fix, but the problem is still there.';
         this.queue.move(task.id, ['fixed'], 'unsolved', note); alert.session = { state: 'unsolved', note };
-      } else if (current?.state === 'queued') alert.session = { state: 'queued', position: [...jobs.values()].filter((other) => other.state === 'queued' && other.seq <= current.seq).length };
+      } else if (current?.state === 'queued') alert.session = { state: 'queued', position: position(current.seq) };
       else if (current?.state === 'unsolved') alert.session = { state: 'unsolved', ...(current.note ? { note: current.note } : {}) };
       else if (current) alert.returned = current.state as 'closed' | 'missing' | 'removed';
       shown.push(alert);
     }
     return shown;
+  }
+  /** Whether a failed check hides alerts that may still be there. */
+  private unreadable(task: Task): boolean {
+    return this.savedStatuses(task).some(({ stale, result }) => stale || result.items?.some(({ state }) => state === 'error'));
   }
   private noticeWatcher(id: string): string | undefined {
     return (this.db.prepare('SELECT watcher_id FROM fw_pr_notices WHERE id=? UNION SELECT watcher_id FROM fw_notices WHERE id=?').get(id, id) as { watcher_id: string } | undefined)?.watcher_id;
@@ -644,7 +654,8 @@ export class FieldAutomation {
       if (!working) return; // Unknown: the next poll asks again, rather than start beside a busy agent.
       for (const job of queued) {
         const task = tasks.get(job.taskId), released = this.releases(job.taskId), open = task ? this.openNotices(task, (id) => released.get(id) !== true) : [];
-        if (!open.length) { this.queue.drop(job.taskId); continue; }
+        // Only what was sent: a later alert of the task is a new decision. After a failed check nobody knows, so it waits.
+        if (!open.some(({ id }) => job.ids.includes(id))) { if (!task || !this.unreadable(task)) this.queue.drop(job.taskId); continue; }
         if (working.has(job.taskId)) continue;
         const messages = open.map(({ message }) => message), { model, thinking } = this.queue.session();
         this.queue.take(job, open.map(({ id }) => id), alertMessages(open));

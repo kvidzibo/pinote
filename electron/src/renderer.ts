@@ -1607,8 +1607,8 @@ function configurePi(modal: Pane): void {
         finally { renderToolbar(); }
       }
       if (alertsChanged()) {
-        const before = state.alertSession, [auto, model, thinking] = alertDraft();
-        try { await saveAlertSession({ auto, model, thinking }); } catch (error) { state.alertSession = before; throw error; }
+        const [auto, model, thinking] = alertDraft();
+        await saveAlertSession({ auto, model, thinking });
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
@@ -4376,7 +4376,9 @@ function alertLook(alert: WatcherAlert): { state: string; icon: string; text: st
   return { state: 'unsolved', icon: 'alert-unsolved', text: 'the alert session did not fix it', long: 'The alert session stopped without a fix.' };
 }
 async function saveAlertSession(change: AlertSession): Promise<void> {
-  state.alertSession = { ...state.alertSession, ...change }; await persist();
+  const before = state.alertSession;
+  state.alertSession = { ...before, ...change };
+  try { await persist(); } catch (error) { state.alertSession = before; throw error; } // A later save must not apply it unseen.
 }
 async function sendAlerts(ids: number[]): Promise<void> {
   if (!alertModel()) return alertSetup(ids);
@@ -4391,7 +4393,7 @@ function thinkingSelect(prefix = ''): HTMLSelectElement {
   const select = el('select'); select.append(new Option(prefix + 'Pi default', ''), ...THINKING_LEVELS.map(level => new Option(prefix + level, level))); return select;
 }
 /** First use, and later changes: which model the alert session runs. `ids` are sent once it is chosen. */
-function alertSetup(ids: number[] = []): void {
+function alertSetup(ids: number[]): void {
   const menu = layer('Alert session', 'alert-setup'), value = el('span', undefined, 'launch-value'), thinking = thinkingSelect(), auto = settingSwitch(!!state.alertSession?.auto);
   let model = alertModel(); thinking.value = alertThinking() ?? '';
   const row = button({ src: 'icons/lucide-cpu.svg' }, 'Model', () => modelMenu('Alert session model', model, 'A small, inexpensive model is enough for most conflicts.', picked => { model = picked; draw(); }, false));
@@ -4399,7 +4401,8 @@ function alertSetup(ids: number[] = []): void {
   const level = el('label', undefined, 'alert-line'), always = el('label', undefined, 'alert-line'); level.append(el('span', 'Thinking'), thinking); always.append(el('span', 'Send all alerts, now and later'), auto);
   const cost = el('p', 'New alerts start this agent without asking you, which costs money. Turn it off in Settings → Pi → Agent tasks.', 'tag-hint');
   menu.panel.append(el('p', 'One separate Pi session in Kitty fixes watcher alerts, one at a time. Your tasks’ own agents are not woken.', 'tag-hint'), row, level, always, cost);
-  const unsent = () => [...watcherAlerts.values()].filter(alert => !alert.session && !alert.waiting).map(alert => alert.taskId);
+  // Those the user took back are sent again only by turning it on.
+  const unsent = () => [...watcherAlerts.values()].filter(alert => !alert.session && !alert.waiting && !(alert.returned && state.alertSession?.auto)).map(alert => alert.taskId);
   const targets = () => auto.checked ? [...ids, ...unsent().filter(id => !ids.includes(id))] : ids;
   dialogButtons(menu.panel, menu.close, 'Save', async () => {
     const send = targets().filter(id => { const alert = watcherAlerts.get(id); return alert && (!alert.session || alert.session.state === 'unsolved' && ids.includes(id)); });
@@ -4409,8 +4412,8 @@ function alertSetup(ids: number[] = []): void {
   }, false, 'done');
   const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
   const draw = () => { cost.hidden = !auto.checked; value.textContent = shortModel(model) || 'Choose a model'; row.classList.toggle('chosen', !!model); row.title = row.ariaLabel = `Alert session model: ${model ?? 'not chosen'}`; confirm.disabled = !model || readonly;
-    const count = targets().length, name = count > 1 ? `Send ${auto.checked ? 'all ' : ''}${count} alerts` : count ? 'Send alert' : 'Save';
-    confirm.querySelector('span')!.textContent = confirm.title = confirm.ariaLabel = name; confirm.querySelector('img')!.src = iconUrl(count ? sendIcon : 'done');
+    const count = targets().length, name = count > 1 ? `Send ${auto.checked ? 'all ' : ''}${count} alerts` : 'Send alert';
+    confirm.querySelector('span')!.textContent = confirm.title = confirm.ariaLabel = name; confirm.querySelector('img')!.src = iconUrl(sendIcon);
   };
   auto.addEventListener('change', draw); draw(); row.focus(); if (!model) row.click();
 }

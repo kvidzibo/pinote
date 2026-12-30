@@ -8,11 +8,15 @@ import type { PinoteSession } from './session.ts';
 const ALERT = 'pinote-alert', POLL_MS = 2000, TOOL = 'pinote_alert_result';
 const OUTCOMES: Record<string, AlertOutcome> = { fixed: 'fixed', question: 'needs_you', not_fixed: 'unsolved' };
 
+/** Kept over /reload, which loads this file anew: whether this process was opened as the alert session, and whether it became it. */
+const member: { launched?: boolean; joined?: boolean } = ((globalThis as any)[Symbol.for('pinote.alert-session.v1')] ??= {});
+
 /** The alert session: Pinote's desktop opened this Pi for watcher alerts of any task. It takes one at a time from the
  * queue and reports how each ended. It never selects a task, so it does not become the task's own session. */
 export function alertSession(pi: ExtensionAPI) {
   // Never inherited by another Pi process.
-  let launched = process.env.PINOTE_ALERT_SESSION === '1', timer: ReturnType<typeof setInterval> | undefined;
+  if (process.env.PINOTE_ALERT_SESSION === '1') member.launched = true;
+  let timer: ReturnType<typeof setInterval> | undefined;
   delete process.env.PINOTE_ALERT_SESSION;
   let owner: PinoteSession | undefined, task: number | undefined, sending = false, told: { outcome: AlertOutcome; message: string } | undefined, toolReady = false;
   // Kept until it is saved, while the store is busy or disconnected: a lost result would hold up the queue.
@@ -68,11 +72,12 @@ export function alertSession(pi: ExtensionAPI) {
       const job = automation.nextForSession();
       if (!job) { sending = false; return; }
       taken = job.taskId;
-      const { text, tag, agent_notes: fields } = await session.tool('get_task', { task_id: job.taskId }) as { text: string; tag?: string; agent_notes?: unknown };
       await useModel(ctx, job.model, job.thinking);
+      const { text, tag, state, agent_notes: fields } = await session.tool('get_task', { task_id: job.taskId }) as { text: string; tag?: string; state: string; agent_notes?: unknown };
       let prompt = WATCHER_PROMPT;
       try { prompt = parseWatcherPrompt(readConfigDocument().value); } catch { /* The default applies. */ }
       if (session !== owner) return; // Restarted meanwhile, which gave the alert back.
+      if (state !== 'in_progress') { automation.queue.drop(taken); sending = false; return; } // Ended meanwhile.
       // The user, or the task's own agent, began a turn meanwhile: the alert waits for its end.
       if (!ctx.isIdle() || automation.ownAgentBusy(taken)) { automation.queue.move(taken, ['working'], 'queued'); sending = false; return; }
       task = taken; told = undefined;
@@ -91,20 +96,40 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
   return {
     /** A Pi opened for alerts, or one that already was before /reload or /new. */
     start(ctx: ExtensionContext, session: PinoteSession | undefined, reload: boolean, resumed = false) {
-      clearInterval(timer); owner = session; sending = false; result = undefined; answered = false;
-      const queue = session?.automation?.queue;
-      try {
-        if (!queue?.register(launched, ctx.sessionManager.getSessionFile(), reload, resumed)) {
-          if (launched) ctx.ui.notify(queue ? 'Another Pinote alert session is already open. Close this tab.' : 'Pinote alert session: watcher results are unavailable. Close this tab and send the alert again.', 'warning');
-          return;
+      clearInterval(timer); timer = undefined; owner = session; sending = false; result = undefined; answered = false;
+      let joined = false, tries = 0;
+      /** False when this Pi is not the alert session; undefined while that cannot be read or saved. */
+      const join = (): boolean | undefined => {
+        const queue = owner?.automation?.queue;
+        if (!queue) return;
+        try {
+          if (!queue.register(!!member.launched, ctx.sessionManager.getSessionFile(), reload, resumed)) return false;
+          // A question stays open over /reload.
+          task = queue.jobs().find(job => job.state === 'needs_you')?.taskId;
+          return true;
+        } catch { return; }
+      };
+      const poll = () => {
+        if (!joined) {
+          const now = join();
+          if (now === undefined) {
+            if (!tries) ctx.ui.notify('Pinote alert session: watcher results are unavailable. It keeps trying.', 'warning');
+            if (tries++ % 15 === 0) owner?.reopenAutomation();
+            return;
+          }
+          if (!now) {
+            if (member.launched) ctx.ui.notify('Another Pinote alert session is already open. Close this tab.', 'warning');
+            clearInterval(timer); timer = undefined; member.launched = member.joined = false; return;
+          }
+          joined = member.joined = true; member.launched = false; registerTool();
+          ctx.ui.notify('Pinote alert session: works off watcher alerts one at a time.', 'info');
         }
-        // A question stays open over /reload.
-        task = queue.jobs().find(job => job.state === 'needs_you')?.taskId;
-      } catch { ctx.ui.notify('Pinote alert session: the alert queue is busy. Run /reload to try again.', 'warning'); return; }
-      launched = false; registerTool();
-      ctx.ui.notify('Pinote alert session: works off watcher alerts one at a time.', 'info');
-      timer = setInterval(() => void next(ctx), POLL_MS).unref();
-      void next(ctx);
+        void next(ctx);
+      };
+      // An ordinary Pi asks nothing more of the queue.
+      if (!member.launched && !member.joined) return;
+      timer = setInterval(poll, POLL_MS).unref();
+      poll();
     },
     stop() { clearInterval(timer); timer = undefined; owner = undefined; },
     /** An answer, or the alert itself, started a turn. */
