@@ -1315,7 +1315,7 @@ function configurePi(modal: Pane): void {
     titleRules.splice(at, 0, rule); removedRule = undefined; drawRules(at); modal.edited(true);
   }), 'Undo remove');
   const ruleRow = settingRow('Text by title ending', ruleList, addRule, undoRule, ruleMoved);
-  ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority).', 'tag-hint'));
+  ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority). Older pi-note releases may not support multiple rules.', 'tag-hint'));
   for (const input of [name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
   for (const input of [enter, duplicate, toggle, autostart, sendPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid text out of sight.
@@ -1362,9 +1362,9 @@ function configurePi(modal: Pane): void {
   settingSection('Autostart',
     settingRow('When', autostart, endings, endingsHint),
     settingRow('Send a prompt', sendPrompt, 'Off: Pi starts with the task context alone.'), autoPromptRow,
-    settingRow('Last-line command', commandOnStart, 'Only a command starting the last line runs; previews appended by the CLI are ignored. When it runs, Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
+    settingRow('Last-line command', commandOnStart, 'Only use with trusted tasks. Pi runs a command starting the last line, ignoring CLI-appended previews, and omits the command from the agent’s task text. Older pi-note releases may run commands from earlier lines or include those previews when matching.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
-    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs.')),
+    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Older pi-note releases use the default order.')),
   settingSection('Sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
