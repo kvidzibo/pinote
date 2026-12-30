@@ -105,8 +105,8 @@ pi-note 0.143.0+ in Pi.
 - **Take an alert back:** choose the task's own agent, or take it out of the queue.
   Stop the session in Kitty first if it is working on that alert.
 - **Close the tab** to stop it: its unfinished alerts wait for you, and only a new
-  alert opens the session again. A task's alert is sent automatically at most
-  3 times a day.
+  alert opens the session again. **Send all alerts** sends each alert once, and
+  at most 3 per task a day.
 - The queue runs on while Pinote is closed, but fixes are checked, and new alerts
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and

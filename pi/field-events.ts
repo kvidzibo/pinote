@@ -603,7 +603,7 @@ export class FieldAutomation {
       }
       if (!open.length) continue;
       const fresh = open.filter(({ id }) => !released.has(id)), sent = this.queue.sent(task.id);
-      const alert: FieldAlert = { taskId: task.id, ids: open.map(({ id }) => id), waiting: !fresh.length, released: fresh.length < open.length,
+      const alert: FieldAlert = { taskId: task.id, ids: (fresh.length ? fresh : open).map(({ id }) => id), waiting: !fresh.length, released: fresh.length < open.length,
         messages: alertMessages(fresh.length ? fresh : open) };
       // A finished job says nothing about an alert that arrived later.
       const current = job && (job.state === 'queued' || open.every(({ id }) => job!.ids.includes(id))) ? job : undefined;
@@ -699,7 +699,8 @@ export class FieldAutomation {
       if (this.queue.job(taskId)?.state === 'working') throw new Error('The alert session works on this task.');
       const released = this.releases(taskId), open = this.openNotices(task, (id) => ids.includes(id) && !released.has(id)).map(({ id }) => id);
       // Others may have been queued since these were shown.
-      if (open.length) this.queue.release(taskId, open);
+      const question = this.queue.job(taskId)?.state === 'needs_you'; // Handed back as a whole, though part of it is gone.
+      if (open.length || question) this.queue.release(taskId, question ? ids : open);
       return open.reduce((sum, id) => sum + Number(add.run(taskId, id).changes), 0);
     });
     if (count) this.changed();

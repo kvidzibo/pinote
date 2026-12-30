@@ -632,7 +632,7 @@ async function boot() {
     if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.auto || !durableState.alertSession.model) return;
     routing = true;
     try {
-      for (const alert of watching.alerts()) if (!alert.session && !alert.released && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
+      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };

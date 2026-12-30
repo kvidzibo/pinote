@@ -372,7 +372,8 @@ export async function start_alerts_in_kitty(launch: LaunchOptions, session: stri
   const kitty = locate('kitty'), pi = locate('pi');
   if (!kitty || !pi) throw new NoteError('The alert session requires Kitty and Pi on PATH or in their usual install locations.');
   // An open Kitty may have another environment, and with it another queue.
-  const run = custom_command(['/usr/bin/env', 'PINOTE_ALERT_SESSION=1', `XDG_DATA_HOME=${dirname(paths.data)}`, `XDG_STATE_HOME=${dirname(paths.state)}`, pi, ...(session ? ['--session', session] : []),
+  const agentDir = checkedEnv('PI_CODING_AGENT_DIR');
+  const run = custom_command(['/usr/bin/env', ...(agentDir ? [`PI_CODING_AGENT_DIR=${agentDir}`] : ['-u', 'PI_CODING_AGENT_DIR']), 'PINOTE_ALERT_SESSION=1', `XDG_DATA_HOME=${dirname(paths.data)}`, `XDG_STATE_HOME=${dirname(paths.state)}`, pi, ...(session ? ['--session', session] : []),
     ...(launch.launchModel ? ['--model', launch.launchModel] : []), ...(launch.launchThinking ? ['--thinking', launch.launchThinking] : [])], false);
   await launchInKitty(kitty, expandHome('~'), 'Pinote alerts', run, {});
 }

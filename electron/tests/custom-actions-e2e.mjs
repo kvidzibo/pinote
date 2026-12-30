@@ -936,7 +936,7 @@ try {
   // A watcher alert waits on the row. Its icon hands it to the running Pi, or resumes a closed one without a draft.
   {
     const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), settings = await readFile(settingsFile,'utf8'), script = join(root,'build-status.mjs');
-    await writeFile(script,`#!${process.execPath}\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build',message:'Build failed'}}));\n`,{mode:0o700});
+    await writeFile(script,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build'+value,message:'Build failed'}}));\n`,{mode:0o700});
     await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:script,enabled:true,fields:['Build']}]}));
     const flagged = note('agent','get',String(lostTask.id));
     note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
@@ -978,6 +978,18 @@ try {
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
     const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
+    // 'Send all alerts' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
+    const sendAll = async () => {
+      await page.getByRole('button',{name:'Settings',exact:true}).first().click(); await page.locator('#settings-tab-kitty').click(); await page.locator('#pi-tab-3').click();
+      await page.locator('.setting-row',{hasText:'Send all alerts'}).locator('input').first().click({force:true});
+      await page.getByText('Autosave on: all changes saved.').filter({visible:true}).waitFor(); await page.keyboard.press('Escape'); await page.locator('#settings-tab-kitty').waitFor({state:'detached'});
+    };
+    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
+    const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
+    await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
+    build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
+    await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
+    await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
     await writeFile(settingsFile,settings); openTask(process.pid);
     await plug.waitFor({state:'detached'});
   }

@@ -183,6 +183,12 @@ test('alerts of one task go where each was sent', { timeout: 60_000 }, async t =
   assert.equal(send(c, true), 'queued'); automation.nextForSession(); automation.sessionResult(c, 'fixed');
   await check('passing', 'passing', 'conflict b', 'passing');
   assert.equal(alert(c)!.returned, 'earlier', 'Still there, and not sent twice by itself');
+  // One goes to the own agent; sending the next one leaves it there. A question whose PR recovered can be handed back.
+  automation.wake(c, alert(c)!.ids); await check('passing', 'passing', 'conflict b', 'failed w');
+  const given = alert(c)!; assert.deepEqual([given.released, given.ids.length], [true, 1]);
+  send(c); automation.nextForSession(); automation.sessionResult(c, 'needs_you', 'Which?');
+  await check('passing', 'passing', 'conflict b', 'passing');
+  automation.wake(c, alert(c)!.ids); assert.equal(queue.job(c), undefined); assert.equal(alert(c)!.waiting, true);
 });
 
 test('the alert session starts turns, reports their end and drops earlier alerts from its context', async t => {
