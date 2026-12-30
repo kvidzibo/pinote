@@ -3495,7 +3495,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const order = draft[selected].order.filter(id => listed(id, selected)), shared = (ids: TaskActionId[]) => every ? ids.filter(id => id !== 'unmark') : ids;
     if (every) order.push('unmark');
     const before = [...order], menu = (state: TaskActionState) => draft[state].order.filter(id => visible(id, state));
-    const moved = TASK_ACTION_STATES.map(state => ({ state, ids: every ? strays(menu(state), order) : [] })).filter(({ ids }) => ids.length);
+    const moved = TASK_ACTION_STATES.map(state => ({ state, ids: every ? strays(menu(state), shared(order)) : [] })).filter(({ ids }) => ids.length);
     menuHeading.replaceChildren('Actions', el('span', ' · drag to reorder the menu', 'menu-hint'));
     if (moved.length) {
       const differ = note(`Order differs in ${names(moved.map(({ state }) => state))}`); differ.classList.add('apart');

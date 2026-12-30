@@ -171,7 +171,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-state-tabs [aria-selected="true"] { background: #3b4c64; color: white; font-weight: bold; }
 /* The four rows, each beside the tab of its state. Rows with many fields wrap: they scroll, to leave the list room. */
 .state-rows { display: grid; flex-shrink: 0; gap: 4px; max-height: 45vh; overflow-y: auto; }
-.state-rows[hidden] { display: none; }
 .state-line { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 6px; }
 .state-line.top { display: flex; min-height: 28px; gap: 10px; }
 .state-line .settings-hint { margin: 0; }

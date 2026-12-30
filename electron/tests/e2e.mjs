@@ -1351,8 +1351,10 @@ try {
       assert.equal(await settings.locator('.layout-preview[data-state]:not([inert])').getAttribute('data-state'),'marked');
     }
     await resize(580); await tab('All states').click();
+    const orderNote = settings.getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');
     await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Reset all states',exact:true}).getByRole('button',{name:'Reset all states',exact:true}).click();
+    await orderNote.waitFor({state:'detached'});
     await save(); assert.deepEqual(await load(),defaults);
     // A trailing command has a compact name and keeps its arguments in the tooltip.
     const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});
