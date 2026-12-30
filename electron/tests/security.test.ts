@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { addNextAction, removeNextAction, resetToolbar, actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { ArchiveLayout, CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
+import { ARCHIVE_SORTS } from '../src/task-order.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
   for (const endings of [['?', '!'], ['at once?', '?!'], Array(100).fill('😀'.repeat(100))]) assert.ok(validKittyEndings(endings));
@@ -192,8 +193,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
+  for (const archiveSort of ARCHIVE_SORTS) assert.ok(validState({ ...initialState(), archiveSort }));
   for (const extra of [
-    ...[null, 'title', 1].map(taskSort => ({ taskSort })), { groupByTag: 'true' },
+    ...[null, 'title', 1].map(taskSort => ({ taskSort })), ...[null, 'newest', 1].map(archiveSort => ({ archiveSort })), { groupByTag: 'true' },
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
     ...[null, 'last', 1].map(slashOnLastLine => ({ slashOnLastLine })),
     ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })), ...[1, null, 'relative', '/a\nb'].map(exportFolder => ({ exportFolder })),
