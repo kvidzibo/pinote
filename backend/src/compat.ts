@@ -3,7 +3,7 @@ import { isAbsolute, normalize } from 'node:path';
 import { expandHome, resolvePath } from './runtime.ts';
 import { caseFold } from 'unicode-case-folding';
 
-export class NoteError extends Error { constructor(message: string) { super(message); this.name = 'NoteError'; } }
+export class NoteError extends Error { constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = 'NoteError'; } }
 export { caseFold };
 // Whitespace here includes the information separators (U+001C–U+001F) and excludes the BOM.
 export const strip = (s: string): string => s.replace(/^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu, '');

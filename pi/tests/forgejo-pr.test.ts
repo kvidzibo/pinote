@@ -400,7 +400,7 @@ test('Forgejo manager observations track PR, status attempts, reviews and commen
   assert.equal(updated(reviewsPath, { pages: [] })?.decision, 'none');
   for (const flag of [undefined, false, 'true']) {
     const ordinary = invoke(scenario, { managerPR: flag });
-    assert.equal(ordinary.output.observation, undefined);
+    assert.deepEqual(ordinary.output.observation, { head: pr.head.sha }, 'Only the commit');
     assert.equal(ordinary.requests.length, scenario.pages.length + 3, 'No optional network calls for ordinary events');
   }
 });
@@ -437,7 +437,7 @@ test('Forgejo manager batches retain independent terminal and check evidence whe
   for (const managerPR of [false, true]) {
     const deferred = invoke({ routes, batchLimit: 1 }, { ...event, managerPR, previousResult: output }).output;
     assert.equal(deferred.items?.[1].state, 'merged');
-    assert.deepEqual(deferred.items?.[1].observation, managerPR ? merged.observation : undefined);
+    assert.deepEqual(deferred.items?.[1].observation, managerPR ? merged.observation : { head: pr.head.sha });
   }
 });
 

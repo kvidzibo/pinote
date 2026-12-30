@@ -75,6 +75,14 @@ export function childReports(entries: SessionEntry[], from: number): ChildReport
   });
 }
 
+/** pi-job and pi-delegate answer synchronously while they still owe Pi a
+ * wake-up. Until then the turn has ended, but not the work. */
+export function backgroundWork(pi: ExtensionAPI) {
+  let busy = false;
+  pi.events.emit('delegate:query-busy', { reply: (value: unknown) => { busy ||= value === true; } });
+  return busy;
+}
+
 export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
   type Usage = Pick<Link, 'key' | 'database'> & { metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
@@ -465,22 +473,14 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
     finishWake(ctx);
     release();
     const aborted = event.aborted || worker?.final?.reason === 'aborted';
-    if (!aborted && backgroundWork()) hold(ctx);
+    if (!aborted && backgroundWork(pi)) hold(ctx);
     else await settle(aborted);
   });
-
-  // pi-job and pi-delegate answer synchronously while they still owe Pi a
-  // wake-up. Until then the turn has ended, but not the work.
-  function backgroundWork() {
-    let busy = false;
-    pi.events.emit('delegate:query-busy', { reply: (value: unknown) => { busy ||= value === true; } });
-    return busy;
-  }
 
   // Background work can also end without waking Pi.
   function hold(ctx: ExtensionContext, after = 0) {
     held = setInterval(() => {
-      if (Date.now() < after || worker?.reconnecting || !ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork()) return;
+      if (Date.now() < after || worker?.reconnecting || !ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork(pi)) return;
       release();
       void settle(false).then(() => { if (detached?.afterWatchers) activity(detached.afterWatchers); });
     }, 500).unref();
@@ -603,7 +603,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
             exitOnly: !!restored.view && restored.view.state.selectedId !== key.task_id };
           const pending = store.deferred(key);
           // After /tree the wake-up is still coming.
-          const waiting = backgroundWork();
+          const waiting = backgroundWork(pi);
           if (waiting) hold(ctx);
           if (pending) activity(waiting && pending === 'settled' ? 'busy' : pending);
           const shell = shells.get(key.launch_id);

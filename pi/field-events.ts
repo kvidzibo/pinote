@@ -507,6 +507,15 @@ export class FieldAutomation {
       return watcher && builtinPR(watcher) ? [{ watcher, status, items: prResults(watcher, status.field, status.value, status.result) ?? [] }] : [];
     });
   }
+  /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. */
+  linkedPRs(task: Pick<Task, 'id' | 'agent_notes'>): { url: string; state?: string; noChecks: boolean; head?: string; checkedAt: number }[] {
+    const statuses = this.statuses(task);
+    return [...new Set(['PRs', 'PR'].flatMap((name) => watcherPullRequests(noteText(task, name)).map(({ url }) => url)))].map((url) => {
+      const { status, result } = prObservation(statuses, url);
+      return { url, ...(status && !status.stale && { state: result?.state }), noChecks: !!result?.summary?.includes(' has no checks'),
+        head: result?.observation?.head, checkedAt: Date.parse(status?.checkedAt ?? '') || 0 };
+    });
+  }
   /** Opt-in alert once every linked PR is merged. The ID names the set of links, so receipts keep it to one turn per set. */
   private mergeNotice(task: Task, statuses: readonly FieldStatus[]): FieldNotice | undefined {
     if (task.waiting_for_prs) return; // The merge releases the saved report for review instead.

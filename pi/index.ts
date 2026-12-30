@@ -16,7 +16,7 @@ import { launchDescription } from './extension/task-images.ts';
 import { withoutAppended } from './task-additions.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
-import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
+import { backgroundWork, childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
 import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
@@ -273,6 +273,17 @@ export default function pinote(pi: ExtensionAPI): void {
     if (task === undefined || !file) return;
     run = { id: randomUUID(), task, file, started: Date.now(), finished: null, usd: null, entries: ctx.sessionManager.getEntries().length };
     writeRun(run);
+  };
+  /** Tell the desktop's judge that a run's agent stopped, once nothing it started can wake it. The run's recorded time does not include the wait. */
+  let stopping: ReturnType<typeof setInterval> | undefined;
+  const trackStop = (ctx: ExtensionContext, { id, task }: OrdinaryRun) => {
+    clearInterval(stopping);
+    stopping = setInterval(() => {
+      if (!ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork(pi)) return;
+      clearInterval(stopping);
+      writeLocal(() => LocalStore.recordStop(database(), task, id));
+      session?.recheckPRs(); // The job may have pushed.
+    }, 500).unref();
   };
   /** Refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
@@ -578,6 +589,7 @@ export default function pinote(pi: ExtensionAPI): void {
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event, ctx) => {
+    clearInterval(stopping);
     if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
     if (running) { running = false; trackTurn(ctx); }
     trackRun(ctx); awaitChildren(ctx, 0);
@@ -602,7 +614,7 @@ export default function pinote(pi: ExtensionAPI): void {
     await ui?.release(); await stopped;
   });
   pi.on('agent_start', (_event, ctx) => {
-    turnStarted = true; watcherDispatchPending = false;
+    turnStarted = true; watcherDispatchPending = false; clearInterval(stopping);
     if (!running) alerts.begin();
     if (opened) trackTask(ctx, opened, true);
     if (!running) trackChildren(ctx, true); // Retries and queued follow-ups continue the run.
@@ -649,7 +661,9 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
+    const settled = run;
     running = false; trackTurn(ctx); trackRun(ctx); awaitChildren(ctx);
+    if (settled && !event.aborted) trackStop(ctx, settled);
     alerts.settled(ctx, event.aborted);
     checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.

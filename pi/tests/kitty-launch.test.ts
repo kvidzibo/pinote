@@ -246,6 +246,23 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   });
 });
 
+test('a stop is recorded once no background job can wake the agent, unless the run was aborted', async t => {
+  const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Judged', '--tag=Project');
+  const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), stops = () => LocalStore.stops(database).map(stop => stop.task);
+  let busy = true;
+  client.events.on('delegate:query-busy', (query: any) => query.reply(busy));
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  await fire('agent_start'); await fire('agent_settled');
+  const { finished } = LocalStore.taskRuns(database)[task.id];
+  t.mock.timers.tick(5000); assert.deepEqual(stops(), [], 'The job still runs');
+  busy = false; t.mock.timers.tick(500); assert.deepEqual(stops(), [task.id]);
+  assert.equal(LocalStore.taskRuns(database)[task.id].finished, finished, 'Agent time leaves out the wait');
+  await fire('agent_start'); await fire('agent_settled', { aborted: true });
+  t.mock.timers.tick(500); assert.deepEqual(stops(), []);
+});
+
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
   const { cli, temp, open } = kittySession(t);
   const database = join(temp, 'data/pinote/notes.db');

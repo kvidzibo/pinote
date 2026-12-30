@@ -90,7 +90,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
-  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
+  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge: { id, run: v => str(v, 128), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
@@ -189,9 +189,9 @@ function validNextAction(value: unknown): value is NextAction {
 function validLaunchSelection(value: Record<string, unknown>) {
   return (!Object.hasOwn(value, 'launchModel') || validLaunchModel(value.launchModel)) &&
     (!Object.hasOwn(value, 'launchThinking') || validLaunchThinking(value.launchThinking)) &&
-    (!Object.hasOwn(value, 'kittyStartCommand') || validStartCommand(value.kittyStartCommand));
+    (!Object.hasOwn(value, 'kittyStartCommand') || validStartCommand(value.kittyStartCommand)) && (!Object.hasOwn(value, 'launchJudge') || value.launchJudge === true);
 }
-const launchKeys = ['kittyStartCommand','launchModel','launchThinking'];
+const launchKeys = ['kittyStartCommand','launchModel','launchThinking','launchJudge'];
 const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> => record(value) && validLaunchSelection(value) &&
   Object.keys(value).every(k => launchKeys.includes(k));
 // Null turns a global option off for one task.
@@ -208,7 +208,7 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown, saving = false): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && !tagNames(Array.isArray(value.creationTag) ? value.creationTag : [value.creationTag])) return false;
   // Saved by versions with new-task field pickers.
@@ -249,6 +249,7 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'kittyLaunchOptions') && typeof value.kittyLaunchOptions !== 'boolean') return false;
   if (Object.hasOwn(value, 'taskSummaries') && typeof value.taskSummaries !== 'boolean') return false;
   if (Object.hasOwn(value, 'summaryModel') && !validLaunchModel(value.summaryModel)) return false;
+  if (Object.hasOwn(value, 'judgeModel') && !validLaunchModel(value.judgeModel) || Object.hasOwn(value, 'judgeThinking') && !validLaunchThinking(value.judgeThinking)) return false;
   if (Object.hasOwn(value, 'alertSession')) {
     const own = value.alertSession;
     if (!record(own) || !Object.keys(own).every(key => ['auto','model','thinking'].includes(key)) || Object.hasOwn(own, 'auto') && typeof own.auto !== 'boolean' ||
@@ -391,6 +392,10 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
         workerCost(run.usd) && typeof run.partial === 'boolean' && typeof run.pending === 'boolean'))) return false;
     if (result.unsummarized !== undefined && (!record(result.unsummarized) ||
       !Object.entries(result.unsummarized).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && count(value)))) return false;
+    if (result.verdicts !== undefined && (!record(result.verdicts) ||
+      !Object.entries(result.verdicts).every(([key, judged]) => id(Number(key)) && String(Number(key)) === key && exact(judged, ['verdict','reason','model','thinking','usd','at','outdated']) &&
+        ['finished','send_back','needs_user'].includes(String(judged.verdict)) && str(judged.reason, 1000) && nullable(judged.model) && nullable(judged.thinking) &&
+        workerCost(judged.usd) && count(judged.at) && typeof judged.outdated === 'boolean'))) return false;
     if (result.agentRuns !== undefined) {
       if (!record(result.agentRuns)) return false;
       const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));
@@ -410,6 +415,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   const wake = Object.hasOwn(result, 'managerWake');
   if (wake && (operation !== 'add' && operation !== 'agent_action' ||
     !['started', 'failed', 'uncertain'].some(state => state === result.managerWake))) return false;
+  if (operation === 'judge') return (result.failure === undefined || str(result.failure)) && (result.retryAt === undefined || count(result.retryAt));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
   if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);

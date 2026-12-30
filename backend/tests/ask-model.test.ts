@@ -5,14 +5,14 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askModel } from '../src/ask-model.ts';
-import { restoreEnv } from './environment.ts';
+import { askModel, askPriced, ModelError } from '../src/ask-model.ts';
+import { piSays, restoreEnv } from './environment.ts';
 
 /** A pi that records its request and prints an answer, and a models.json to fill in. */
 function modelFixture(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'pinote-ask-')), asked = join(root, 'asked'), saved = { ...process.env };
   t.after(() => { restoreEnv(saved); rmSync(root, { recursive: true, force: true }); });
-  writeFileSync(join(root, 'pi'), `#!/bin/sh\n{ printf '%s\\n' "$PWD|$PI_SESSION_ID" "$@"; cat; } > '${asked}'\nprintf answer\n`, { mode: 0o700 });
+  writeFileSync(join(root, 'pi'), `#!/bin/sh\n{ printf '%s\\n' "$PWD|$PI_SESSION_ID" "$@"; cat; } > '${asked}'\n${piSays('answer')}\n`, { mode: 0o700 });
   Object.assign(process.env, { PATH: `${root}:${process.env.PATH}`, PI_CODING_AGENT_DIR: root, PI_SESSION_ID: 'worker' });
   return { root, asked };
 }
@@ -22,13 +22,29 @@ test('a hosted model is asked outside the project and session, without tools or 
   const f = modelFixture(t);
   assert.equal(await ask('hosted/org/small'), 'answer');
   const request = readFileSync(f.asked, 'utf8');
-  assert.match(request, /^\/\|\n--print\n--provider\nhosted\n--model\norg\/small\n/);
+  assert.match(request, /^\/\|\n--mode\njson\n--provider\nhosted\n--model\norg\/small\n/);
   for (const flag of ['thinking\nlow', 'no-session', 'no-tools', 'no-extensions', 'no-mcp', 'no-skills', 'no-prompt-templates', 'no-context-files', 'no-approve'])
     assert.ok(request.includes(`\n--${flag}\n`), `Isolated with --${flag}`);
   assert.ok(request.endsWith('\nPrivate input'), 'Sent through stdin');
   assert.ok(!request.includes('\n-e\n'));
   await ask('bridge/large', '/opt/bridge/index.ts');
   assert.ok(readFileSync(f.asked, 'utf8').includes('\n--no-extensions\n-e\n/opt/bridge/index.ts\n'), 'Only the extension that provides the model');
+});
+test('a price comes with the answer, and a failure says why without quoting the input', async t => {
+  const f = modelFixture(t), answer = (script: string) => writeFileSync(join(f.root, 'pi'), `#!/bin/sh\ncat > /dev/null\n${script}\n`, { mode: 0o700 });
+  const priced = () => askPriced('hosted/small', 'Prompt', 'Private input', { timeout: 30_000, maxTokens: 200 });
+  answer(piSays('', { usd: 0.25, error: '529 overloaded' }) + '\n' + piSays('answer', { usd: 0.5 }));
+  assert.deepEqual(await priced(), { text: 'answer', usd: 0.75 }, 'Pi asked again');
+  for (const [error, reason] of [['Private input 401 unauthorized', 'not signed in (401)'], ['Private input', 'the request failed']]) {
+    answer(piSays('', { error })); await assert.rejects(priced(), (failure: ModelError) => failure.reason === reason && failure.retryAt === undefined, reason);
+  }
+  answer('echo "No models match" >&2; exit 1'); await assert.rejects(priced(), { reason: 'model not available' });
+  const now = new Date(2026, 0, 5, 14, 30).getTime(), retry = (message: string) => new Date(new ModelError(message, now).retryAt!);
+  const limit = (time: string) => `Claude quota exceeded — rate limit (five_hour) — resets ${time}: out of extra usage`;
+  assert.deepEqual(retry(limit('3:00:00\u202fPM')), new Date(2026, 0, 5, 15, 1));
+  assert.deepEqual(retry(limit('15:00:00')), new Date(2026, 0, 5, 15, 1));
+  assert.deepEqual(retry(limit('12:10:00 AM')), new Date(2026, 0, 6, 0, 11), 'Tomorrow');
+  assert.deepEqual(retry('429 Too many requests'), new Date(2026, 0, 5, 15, 0));
 });
 test('a local model is asked only while llama.cpp has it loaded', async t => {
   const f = modelFixture(t);

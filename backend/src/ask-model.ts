@@ -70,23 +70,67 @@ async function askLocal(base: string, id: string, prompt: string, input: string,
   if (!record(choice) || !record(choice.message) || typeof choice.message.content !== 'string') throw new Error('Invalid answer.');
   return choice.message.content;
 }
-/** One isolated request to a Pi model. Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
-export async function askModel(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension }: { timeout: number; maxTokens: number; thinking?: string; extension?: string }): Promise<string> {
+/** Why a model did not answer. The provider's own message can quote the input, so only `reason` may be shown or logged. */
+export class ModelError extends Error {
+  readonly reason: string; readonly retryAt?: number;
+  constructor(message: string, now = Date.now()) {
+    super(message);
+    const limit = /quota|rate.?limit|usage limit|(?:hit|reached) your .*limit|out of extra usage|\b429\b/i.test(message), status = /\b[45]\d\d\b/.exec(message)?.[0];
+    this.reason = limit ? 'usage limit reached' : /log ?in|authenticat|unauthori[sz]ed|api key|credential|\b40[13]\b/i.test(message) ? 'not signed in'
+      : /unknown provider|no models match|model .*not found|not on PATH/i.test(message) ? 'model not available' : 'the request failed';
+    if (status) this.reason += ` (${status})`;
+    if (limit) this.retryAt = resetTime(message, now);
+  }
+}
+/** When a limit ends. Providers name only the time of day, so a weekly limit is asked about once a day. Otherwise in half an hour. */
+function resetTime(message: string, now: number): number {
+  const [, hour, minute, half] = /resets?(?: at)? (\d{1,2}):(\d\d)(?::\d\d)?\s*([ap])?/i.exec(message) ?? [];
+  if (hour === undefined) return now + 30 * 60_000;
+  const at = new Date(now); at.setHours(half ? Number(hour) % 12 + (half.toLowerCase() === 'p' ? 12 : 0) : Number(hour), Number(minute) + 1, 0, 0);
+  if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+function piEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (/^(PINOTE_|PI_SESSION_)/.test(name)) delete env[name];
+  return env;
+}
+/** The path of the extension that provides a model, if Pi does not. Without an answer, asking the model tells what is wrong. */
+export async function providerExtension(model: string): Promise<string | undefined> {
+  const pi = findExecutable('pi');
+  if (!pi) throw new ModelError('Pi is not on PATH.');
+  const stdout = await promisify(execFile)(pi, ['--no-session', '--no-extensions', '-e', join(import.meta.dirname, 'provider-probe.mjs'), '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-approve', '--offline', '--list-models'],
+    { cwd: '/', env: { ...piEnvironment(), PINOTE_PROBE_MODEL: model }, timeout: 15_000, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: 4 * 1024 * 1024 }).then(result => result.stdout, () => { cancellationSignal.throwIfAborted(); return ''; });
+  const found: unknown = JSON.parse(/^pinote-provider (.*)$/m.exec(stdout)?.[1] ?? 'null');
+  return typeof found === 'string' ? found : undefined;
+}
+/** One isolated request to a Pi model, with its price in USD if known. Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
+export async function askPriced(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension }: { timeout: number; maxTokens: number; thinking?: string; extension?: string }): Promise<{ text: string; usd: number | null }> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(timeout)]);
-  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return askLocal(url, id, prompt, input, maxTokens, signal);
+  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return { text: await askLocal(url, id, prompt, input, maxTokens, signal), usd: 0 };
   const pi = findExecutable('pi');
-  if (!pi) throw new Error('Pi is not on PATH.');
-  const env = { ...process.env };
-  for (const name of Object.keys(env)) if (/^(PINOTE_|PI_SESSION_)/.test(name)) delete env[name];
+  if (!pi) throw new ModelError('Pi is not on PATH.');
   // A single request never reads the prompt cache, but Claude Code pays extra to write one.
-  env.DISABLE_PROMPT_CACHING ??= '1';
+  const env = piEnvironment(); env.DISABLE_PROMPT_CACHING ??= '1';
   // One request from an empty Pi: no tools, session, project settings or context, and no other extensions. The text goes through stdin, not the process list.
   // Name the provider apart: "provider/id" could match another provider's model once this one is gone, and send it the text.
-  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', ...extension ? ['-e', extension] : [], '--no-mcp',
+  const run = promisify(execFile)(pi, ['--mode', 'json', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', ...extension ? ['-e', extension] : [], '--no-mcp',
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', prompt, '--append-system-prompt', ''],
-  { cwd: '/', env, killSignal: 'SIGKILL', signal });
-  const [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]);
-  return stdout;
+  { cwd: '/', env, killSignal: 'SIGKILL', signal, maxBuffer: 16 * 1024 * 1024 });
+  let stdout: string;
+  try { [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]); }
+  catch (error) {
+    if (signal.aborted || typeof (error as { stderr?: unknown }).stderr !== 'string') throw error;
+    throw new ModelError((error as { stderr: string }).stderr);
+  }
+  // Pi may ask again after an error: every answer is paid, the last one counts.
+  const answers = stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line)).filter(event => event.type === 'message_end' && event.message?.role === 'assistant').map(event => event.message);
+  const answer = answers.at(-1);
+  if (answer?.stopReason !== 'stop') throw new ModelError(String(answer?.errorMessage ?? 'No complete answer.'));
+  const prices: unknown[] = answers.map(({ usage }) => usage?.cost?.total);
+  return { text: (Array.isArray(answer.content) ? answer.content : []).filter((part: any) => part?.type === 'text').map((part: any) => part.text).join('\n'),
+    usd: prices.every(price => typeof price === 'number' && Number.isFinite(price)) ? (prices as number[]).reduce((sum, price) => sum + price, 0) : null };
 }
+export const askModel = async (...request: Parameters<typeof askPriced>): Promise<string> => (await askPriced(...request)).text;
