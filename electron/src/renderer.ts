@@ -4953,7 +4953,7 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
   const showFolder = () => {
     const tag = follow ? savedTagName(name.input.value) : null, match = tag && active ? matchingTag(active.tags, tag) : undefined;
     const shown = match ? match.folder : tag && state.tagBaseFolder ? tagFolderPath(state.tagBaseFolder, tag) : folder;
-    folderLabel.textContent = shown ?? 'No default folder'; folderLabel.title = shown ?? ''; folderHint.hidden = !!match || !shown;
+    folderLabel.textContent = shown ?? 'No project folder'; folderLabel.title = shown ?? ''; folderHint.hidden = !!match || !shown; clearFolder.disabled = !shown;
     if (match || !shown) { preview = undefined; return; }
     // Refresh rechecks the same path without flashing the hint or overlapping a slow check.
     if (preview?.path !== shown || preview.tag !== tag) {
@@ -4968,9 +4968,11 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
     }, 120);
   };
   name.input.addEventListener('input', showFolder);
-  modal.panel.append(pathField(folderLabel,
-    button('folder', 'Choose default Kitty folder', async () => { const chosen = await api.chooseFolder(); if (chosen) { folder = chosen; follow = false; showFolder(); } }),
-    button('close', 'Clear default folder', () => { folder = null; follow = false; showFolder(); })), folderHint);
+  const chooseFolder = button('folder', 'Choose project folder', async () => { const chosen = await api.chooseFolder(); if (chosen) { folder = chosen; follow = false; showFolder(); } });
+  // Clearing disables the button, so focus moves to the one beside it.
+  const clearFolder = button('close', 'Clear project folder', () => { folder = null; follow = false; showFolder(); chooseFolder.focus(); });
+  const folderField = el('div', 'Project folder', 'folder-field'); folderField.append(pathField(folderLabel, chooseFolder, clearFolder));
+  modal.panel.append(folderField, folderHint);
   modal.update = showFolder; showFolder();
   let saving = false;
   const submit = labelled(button('done', 'Create tag', async () => {
@@ -5018,33 +5020,25 @@ function manageTags(modal: Pane, selected?: string): void {
     const previous = state.tagBaseFolder; state.tagBaseFolder = next;
     try { await persist(); } catch (error) { state.tagBaseFolder = previous; throw error; }
   });
-  const baseButtons = [button('folder', 'Choose base folder for new tags', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setBase(chosen); }),
-    button('close', 'Clear base folder', () => setBase(undefined))];
+  const chooseBase = button('folder', 'Choose base folder for new tags', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setBase(chosen); });
+  const clearBase = button('close', 'Clear base folder', () => setBase(undefined));
   // What new tags start with has its own entry, above the tags.
   const defaults = button('settings', 'Defaults', () => leaveName(() => { selected = undefined; general = true; draw(); })); defaults.append(el('span', 'Defaults'));
   sidebar.append(searchBar, count, defaults, list, el('p', 'Tags stay saved without tasks.', 'tag-hint'));
   const editor = el('div', undefined, 'tag-editor'); layout.append(sidebar, editor); modal.panel.append(layout);
   selected ??= active?.tags[0]?.name;
   // `general`: Defaults is shown instead of a tag. `editorTag` is the tag in the editor, null for Defaults.
-  let general = selected === undefined, lastDraw = '', listSelection: string | undefined, editorTag: string | null | undefined, folderPath: HTMLElement | undefined, saving = false;
-  const showSelection = () => {
-    const chosen = list.querySelector<HTMLElement>('.chosen'); if (!chosen) return;
-    const row = chosen.getBoundingClientRect(), viewport = list.getBoundingClientRect();
-    if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top;
-    else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
-  };
-  window.addEventListener('resize', showSelection);
-  const close = modal.close;
-  modal.close = () => { window.removeEventListener('resize', showSelection); close(); };
+  let general = selected === undefined, lastDraw = '', listSelection: string | undefined, editorTag: string | null | undefined, saving = false;
+  let folder: { path: HTMLElement; clear: HTMLButtonElement; missing: HTMLElement } | undefined;
   const save = async (action: () => Promise<void>) => {
     if (saving || readonly) return;
     saving = true; draw();
     try { await action(); } finally { saving = false; draw(); }
   };
   const drawEditor = (tag?: Tag) => {
-    editor.replaceChildren(); folderPath = undefined; markName(false);
-    if (general) { editor.append(el('h3', 'Defaults'), settingRow('Base folder', pathField(basePath, ...baseButtons), 'New tags default to a folder named after the tag inside it.')); return; }
-    if (!tag) { editor.append(el('p', 'Select a tag to edit its name and default Kitty folder.', 'empty')); return; }
+    editor.replaceChildren(); folder = undefined; markName(false);
+    if (general) { editor.append(el('h3', 'Defaults'), settingRow('Base folder', pathField(basePath, chooseBase, clearBase), 'New tags default to a folder named after the tag inside it.')); return; }
+    if (!tag) { editor.append(el('p', 'Select a tag to edit its name and project folder.', 'empty')); return; }
     const name = el('input'); name.value = tag.name;
     name.addEventListener('input', () => markName(name.value.trim() !== tag.name));
     const rename = labelled(button('done', 'Rename tag', async () => {
@@ -5064,14 +5058,16 @@ function manageTags(modal: Pane, selected?: string): void {
       } finally { modal.busy(false); }
     }), 'Rename');
     name.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); rename.click(); } });
-    folderPath = el('span', undefined, 'folder-path');
+    folder = { path: el('span', undefined, 'folder-path'), missing: el('p', 'This folder no longer exists or can’t be opened.', 'tag-hint warning'),
+      clear: button('close', 'Clear project folder', () => save(async () => {
+        if (await call('tag_folder', { name: tag.name, folder: null })) await refresh();
+      })) };
+    folder.missing.setAttribute('role', 'status');
     editor.append(el('h3', tag.name), settingRow('Tag name', name, rename, 'Renaming updates this tag on every task. Enter renames.'),
-      settingRow('Kitty folder', pathField(folderPath, button('folder', 'Set default Kitty folder', () => save(async () => {
+      settingRow('Project folder', pathField(folder.path, button('folder', 'Choose project folder', () => save(async () => {
         const chosen = await api.chooseFolder(); if (chosen === null) return;
         if (await call('tag_folder', { name: tag.name, folder: chosen })) await refresh();
-      })), button('close', 'Clear default Kitty folder', () => save(async () => {
-        if (await call('tag_folder', { name: tag.name, folder: null })) await refresh();
-      }))), 'Where “Start in Kitty…” opens tasks with this tag.'));
+      })), folder.clear), folder.missing, 'Where “Start in Kitty…” opens tasks with this tag.'));
     const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
     explanation.append(el('p', 'Delete tag', 'tag-editor-label'), el('p', 'Clears it from tasks. Tasks and history stay.', 'tag-hint'));
     danger.append(explanation, labelled(button('trash', 'Delete saved tag…', async () => {
@@ -5106,19 +5102,22 @@ function manageTags(modal: Pane, selected?: string): void {
       }
       if (!matches.length) list.append(el('p', tags.length ? 'No matching tags.' : 'No saved tags. Use + to create one.', 'empty'));
       list.scrollTop = top;
-      if (listSelection !== selected) { listSelection = selected; showSelection(); }
+      if (listSelection !== selected) { listSelection = selected; showChosen(list); }
     }
     const tag = tags.find(tag => tag.name === selected);
     // Polling updates folder metadata, but never replaces a name being edited.
     const shown = general ? null : tag?.name;
     if (editorTag !== shown || !editor.childElementCount) { editorTag = shown; drawEditor(tag); }
-    if (folderPath) { folderPath.textContent = tag?.folder ?? 'No default folder'; folderPath.title = tag?.folder ?? ''; }
     basePath.textContent = state.tagBaseFolder ?? 'No base folder'; basePath.title = state.tagBaseFolder ?? '';
     defaults.className = `tag-choice${general ? ' chosen' : ''}`; defaults.setAttribute('aria-pressed', String(general));
     create.disabled = readonly || saving; search.disabled = defaults.disabled = saving;
     for (const b of list.querySelectorAll('button')) b.disabled = saving;
     for (const b of editor.querySelectorAll('button')) b.disabled = readonly || saving;
-    for (const b of baseButtons) b.disabled = readonly || saving || !stateLoaded;
+    if (folder) {
+      folder.path.textContent = tag?.folder ?? 'No project folder'; folder.path.title = tag?.folder ?? '';
+      folder.missing.hidden = !tag?.folder || tag.available !== false; folder.clear.disabled ||= !tag?.folder;
+    }
+    chooseBase.disabled = readonly || saving || !stateLoaded; clearBase.disabled = chooseBase.disabled || state.tagBaseFolder === undefined;
     const input = editor.querySelector('input'); if (input) input.readOnly = readonly || saving;
   };
   managedList(search, list, draw);
@@ -5383,8 +5382,17 @@ function searchableList(search: HTMLInputElement, list: HTMLElement, draw: () =>
   });
   draw(); search.focus();
 }
-/** A manager's list: Enter in its search only focuses the first row, and typing in the list does nothing. */
+/** Scrolls a list only as far as its chosen row needs. */
+function showChosen(list: HTMLElement): void {
+  const chosen = list.querySelector<HTMLElement>('.chosen'); if (!chosen) return;
+  const row = chosen.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+  if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top;
+  else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
+}
+/** A manager's list: Enter in its search only focuses the first row, and typing in the list does nothing.
+ * Its height follows the window's, and its chosen row stays in view. */
 function managedList(search: HTMLInputElement, list: HTMLElement, draw: () => void): void {
+  new ResizeObserver(() => showChosen(list)).observe(list);
   search.addEventListener('input', draw);
   search.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.querySelector<HTMLButtonElement>('button')?.focus(); }
@@ -5412,7 +5420,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   sidebar.append(searchBar, count, list);
   const editor = el('div', undefined, 'tag-editor'), form = el('div', undefined, 'template-form');
   const empty = el('p', 'Select a template to edit it, or add one with +.', 'empty');
-  const heading = el('h3'), host = el('div'), starter = '# ';
+  const heading = el('h3'), host = el('div', undefined, 'template-text'), starter = '# ';
   let text: MarkdownEditor;
   const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
   explanation.append(el('p', 'Delete template', 'tag-editor-label'), el('p', 'Tasks created from it stay.', 'tag-hint'));
@@ -5468,10 +5476,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       text.view.dispatch({ selection: { anchor: starter.length } });
       text.view.focus();
     }
-    const row = list.querySelector<HTMLElement>('.chosen'); if (!row) return;
-    const box = row.getBoundingClientRect(), viewport = list.getBoundingClientRect();
-    if (box.top < viewport.top) list.scrollTop -= viewport.top - box.top;
-    else if (box.bottom > viewport.bottom) list.scrollTop += box.bottom - viewport.bottom;
+    showChosen(list);
   };
   const store = async () => {
     if (saving || readonly || stopped() || !stateLoaded || editing === undefined) return storing;

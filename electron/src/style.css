@@ -523,10 +523,10 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .tag-sidebar > .tag-choice + .tag-list { border-top: 1px solid #414b5b; padding-top: 4px; }
 .tag-list .action-setting { grid-template-columns: 28px minmax(0, 1fr); min-height: 0; }
 .tag-sidebar { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-right: 1px solid #414b5b; padding-right: 16px; }
-.manage-tags .tag-list { max-height: 280px; }
 .manage-tags .tag-choice { min-height: 34px; padding: 7px; gap: 8px; }
 .manage-tags .tag-choice.chosen { box-shadow: inset 3px 0 #89b4fa; }
 .tag-hint, .settings-hint { color: #b6bfce; font-size: 11px; }
+.folder-field { display: flex; flex-direction: column; gap: 5px; }
 .folder-status { display: flex; align-items: center; gap: 5px; text-wrap: balance; }
 .folder-status[data-status=exists] { color: #95dbb2; }
 .folder-status[data-status=new] { color: #a6caff; }
@@ -549,6 +549,13 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .template-actions button { justify-content: flex-start; gap: 7px; padding: 4px 6px; }
 .template-form { display: flex; flex-direction: column; gap: 10px; }
 .template-form .cm-editor { min-height: 7.5em; height: 12em; overflow: auto; resize: vertical; }
+/* Wide windows: the lists and the template editor fill the height. In a short one they keep a least height and the pane scrolls. */
+@media (min-width: 760px) {
+  .manage-tags:not(.watchers) > .tag-layout, .template-form { flex-grow: 1; }
+  .manage-tags:not(.watchers) .tag-list { flex: 1 0 104px; max-height: none; }
+  .template-text { display: contents; }
+  .template-form .cm-editor { flex: 1 0 12em; resize: none; }
+}
 @media (min-width: 760px) and (max-width: 959px) {
   .tag-layout { grid-template-columns: 202px minmax(0, 1fr); gap: 12px; }
   .tag-sidebar { padding-right: 12px; }

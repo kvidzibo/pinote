@@ -856,8 +856,9 @@ Electron only.
   the visible and total number, such as `6/12`. In-progress tasks bypass the tag
   filter and always count as visible. New profiles start with every tag shown.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
-  default Kitty folder, creates tags, and deletes them after confirmation
-  (keeping tasks and history). The confirmation says how many tasks lose the tag,
+  project folder, creates tags, and deletes them after confirmation
+  (keeping tasks and history). A project folder that no longer exists or can't be
+  opened is marked. The confirmation says how many tasks lose the tag,
   archived and scheduled ones included (an external backend needs 0.84.0+). It can also move the tag's
   open tasks, scheduled ones included, to the archive as removed.
 - **Defaults → Base folder**, the first entry of the list, prefills each new tag's folder with `<base folder>/<tag>` (`/`
@@ -1052,7 +1053,7 @@ They apply to every later Start in Kitty of the task, including **Start next** i
 shared task, and a duplicate gets a copy. Tasks assigned to an agent don't use them. For chains, an
 external backend needs Pinote 0.107.0+.
 
-Start in Kitty uses the tag's default
+Start in Kitty uses the tag's project
 folder, or opens a directory chooser. Electron marks the task in progress
 before launching; on failure, progress is retained and the error names the
 cause. A `pi` that exits with a non-zero status keeps its tab open until you
