@@ -75,7 +75,7 @@ export function childReports(entries: SessionEntry[], from: number): ChildReport
   });
 }
 
-export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void) {
+export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: () => void, onWaited?: (ctx: ExtensionContext) => void) {
   type Usage = Pick<Link, 'key' | 'database'> & { metrics: WorkerMetrics; written?: WorkerUsage };
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
@@ -479,9 +479,11 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
 
   // Background work can also end without waking Pi.
   function hold(ctx: ExtensionContext, after = 0) {
+    release();
     held = setInterval(() => {
       if (Date.now() < after || worker?.reconnecting || !ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork()) return;
       release();
+      onWaited?.(ctx);
       void settle(false).then(() => { if (detached?.afterWatchers) activity(detached.afterWatchers); });
     }, 500).unref();
   }
@@ -684,7 +686,9 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane, onTakeover?: 
     }, 1000).unref();
   }
 
-  return { bind, restore, listen, check, busy, observeSubmit,
+  return { bind, restore, listen, check, busy, observeSubmit, hold,
+    /** Whether the turn has ended, but background work will wake Pi again. */
+    get waiting() { return !!held; },
     /** Whether this session is still the assigned worker of a task, not taken over by hand. */
     works: (task: number) => worker?.task === task,
     // The later agent_settled handler may reserve another turn before Pi
