@@ -106,6 +106,13 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 [Command history](#command-history), [Claude usage](#claude-usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
+- **Task order:** **Settings → Window → Task list** sorts the checklist: **Oldest
+  first** (default), **Newest first** or **Last changed first**, which counts edits,
+  tag changes, starts, due reminders and agent updates. **Group by tag** keeps tasks
+  with the same tag together, tags A to Z and tasks without a tag last. Pinned and
+  in-progress tasks keep their own lists, sorted too, with agent-managed tasks after
+  the in-progress ones you started. Linked tasks stay together. Later, Archive and
+  other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
   tag holds the typed text, within the tag filter, and marks the match in each
@@ -517,7 +524,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**
   means **Agent complete**. In Progress shows manual tasks first, then these
-  three managed statuses together, preserving task order within each group.
+  three managed statuses together, keeping the chosen task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
@@ -609,7 +616,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the pinned ones scroll on their own. Pinning a [linked task](#task-chains) pins its whole
   chain. The tag filter and Find still apply. Electron saves pins in
   `electron/state.json`, not in the task, and forgets them once the task is
-  completed, archived or scheduled. **Settings → Window → Pinned tasks → Position**
+  completed, archived or scheduled. **Settings → Window → Pinned tasks**
   puts them directly above the other tasks (default) or at the top of the window,
   with the empty space below them. It changes nothing when the list fills the
   window or with **Editor at top**.
@@ -617,9 +624,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
-  after a state change. Completed, archived and filtered-out tasks still
+  after a state change. In an order other than **Oldest first**, a new task joins
+  where it belongs. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row. Pinning a task, or
-  changing the filter or search, restores the usual order.
+  changing the filter, search or task order, restores the usual order.
 - **Settings → Actions** configures the row and the action menu of
   **Not started**, **Assigned to manager**, **In progress** and
   **Marked for deletion** tasks. It opens on **All states**: each edit changes
@@ -1197,7 +1205,7 @@ external changes within about a second and refuses stale saves. A closed Pi sess
 a due reminder, an edited `config.toml`, or a missing tag folder can take up to
 10 seconds to show.
 
-Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
+Restarting restores the new-task tag, task templates, tag filters, task order, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
 settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.

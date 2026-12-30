@@ -843,9 +843,9 @@ async function boot() {
       if (state.launchHistory) next.launchHistory = state.launchHistory;
       if (state.promptHistory) next.promptHistory = state.promptHistory;
       next.warning = state.warning; state = next;
-      // A base folder, the editor position, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
+      // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout', 'phoneOnce'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'archiveLayout', 'phoneOnce'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;

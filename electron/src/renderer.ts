@@ -13,6 +13,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, strays } from './action-order';
+import { sortTasks, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
@@ -1533,24 +1534,42 @@ function configureWindow(modal: Pane): void {
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
   const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
   for (const input of [...views.inputs, ...places.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch();
+  for (const input of [...sorting.inputs, byTag]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const orderChanged = () => sorting.chosen() !== (state.taskSort ?? 'oldest') || byTag.checked !== (state.groupByTag === true);
+  const fillOrder = () => { for (const input of sorting.inputs) input.checked = input.value === (state.taskSort ?? 'oldest'); byTag.checked = state.groupByTag === true; };
+  // The order is part of the saved state, so it needs no loaded or valid window settings.
+  const saveOrder = async () => {
+    const previous = [state.taskSort, state.groupByTag] as const, chosen = sorting.chosen()!;
+    // The defaults are not written.
+    state.taskSort = chosen === 'oldest' ? undefined : chosen; state.groupByTag = byTag.checked || undefined;
+    try { await persist(); } catch (error) { [state.taskSort, state.groupByTag] = previous; throw error; }
+    // The new order shows at once, from its first task.
+    settleTasks(); for (const list of [kept, ordinary, pinned]) list.scrollTop = 0;
+  };
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
-  modal.panel.append(settingSection('At startup', position.row, size.row),
-    settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')),
-    settingSection('Pinned tasks', settingRow('Position', places.box, placeHint)));
+  modal.panel.append(
+    settingSection('Task list',
+      settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
+      settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
+      settingRow('Pinned tasks', places.box, placeHint)),
+    settingSection('At startup', position.row, size.row),
+    settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const off = !settings || saving && !autosave() || readonly;
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
     for (const input of [...views.inputs, ...places.inputs]) input.disabled = off;
+    for (const input of [...sorting.inputs, byTag]) input.disabled = readonly || saving && !autosave();
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
-    save.disabled = off || saving || !!problem;
+    save.disabled = readonly || saving || !orderChanged() && (off || !!problem);
     modal.busy(saving);
-    modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace));
+    modal.dirty(orderChanged() || !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace));
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
@@ -1561,20 +1580,24 @@ function configureWindow(modal: Pane): void {
   const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; placePins(loaded); if (keep) update(); else fill(); },
     error => { failure = `Could not load window settings: ${ipcMessage(error)}`; update(); });
   const save = button('save', 'Save window settings', async () => {
-    if (!settings || saving || stopped() || !position.valid() || !size.valid()) return;
+    if (saving || stopped()) return;
     // Inputs edited during an autosave keep their values, even if Autosave is turned off meanwhile.
     saving = true; failure = ''; update(); const quiet = autosave();
     const startup: WindowStartup = {};
     const fixedPosition = position.value(), fixedSize = size.value();
     if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
     if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-    try { await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!); await load(quiet || autosave()); }
+    try {
+      if (orderChanged()) await saveOrder();
+      if (!settings) await load();
+      else if (position.valid() && size.valid()) { await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!); await load(quiet || autosave()); }
+    }
     catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
-  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fill(); } }));
-  void load();
+  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillOrder(); fill(); } }));
+  fillOrder(); void load();
 }
 // The link is switched and its pairing code replaced at once, so the tab is never dirty.
 function configurePhone(modal: Pane): void {
@@ -2863,7 +2886,7 @@ function renderTasks(): void {
     });
   }
   const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
-  for (const task of active.notes) {
+  for (const task of sortTasks(active.notes, state.taskSort, state.groupByTag)) {
     if (!visible(task)) continue;
     wanted.add(task.id);
     // The next task of a chain takes the place of the one before it.
@@ -2910,7 +2933,13 @@ function renderTasks(): void {
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
   if (pointerInside) for (const rows of [keptRows, ordinaryRows, progressRows]) {
-    rows.sort((a, b) => (placement.get(Number(a.dataset.id))?.index ?? Infinity) - (placement.get(Number(b.dataset.id))?.index ?? Infinity));
+    const heldAt = (row: HTMLElement) => placement.get(Number(row.dataset.id))?.index ?? Infinity, sorted = [...rows];
+    rows.sort((a, b) => heldAt(a) - heldAt(b));
+    // A new row goes last; in an order other than oldest first, it joins where it belongs.
+    if ((state.taskSort ?? 'oldest') !== 'oldest' || state.groupByTag) sorted.forEach((row, index) => {
+      if (heldAt(row) !== Infinity) return;
+      rows.splice(rows.indexOf(row), 1); rows.splice(index ? rows.indexOf(sorted[index - 1]) + 1 : 0, 0, row);
+    });
   }
   const lines = new Set<number>();
   const bottomUp = [...keptRows, ...state.composerAtTop ? [...progressRows, ...ordinaryRows] : [...ordinaryRows, ...progressRows]].reverse();
