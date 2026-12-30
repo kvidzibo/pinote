@@ -61,7 +61,7 @@ try {
   page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await row(open[0]).waitFor();
   await resize(880,900);
 
-  // Off by default: the task covers the window.
+  // Off by default: the task covers the list.
   await title(open[1]).click(); await pageOf(open[1]).waitFor(); assert.equal(await above(),0); assert.equal(await row(open[0]).isVisible(),false);
   await page.keyboard.press('Escape');
   await setting('window',pane=>pane.getByRole('checkbox',{name:'Open tasks above the list',exact:true}).check());
@@ -115,7 +115,7 @@ try {
   await page.getByRole('button',{name:'Clear search',exact:true}).click(); await row(open[1]).waitFor();
   // The same round while tasks are selected.
   await row(open[2]).locator('.task-title').click({modifiers:['Control']}); await page.locator('.bulk-bar').waitFor();
-  await page.locator('.review-report').focus(); for (const place of ['#checklist','.bulk-bar','.review-page']) { await page.keyboard.press('F6'); assert.ok(await focusIn(place),`F6 → ${place}`); }
+  await page.locator('.review-report').focus(); for (const place of ['#checklist','.bulk-bar','#composer','.review-page']) { await page.keyboard.press('F6'); assert.ok(await focusIn(place),`F6 → ${place}`); }
   await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'}); await page.keyboard.press('Escape'); await page.locator('.bulk-bar').waitFor({state:'hidden'});
   for (const id of [...agents,own]) cli('rm',String(id)); await row(own).waitFor({state:'detached'}); await pointerOut(); await until(async()=>await top(open[3])===before[3],'The list is as before');
   // Edit text… in the row of the open task, also while it is edited: one Escape returns to the list.
@@ -123,8 +123,8 @@ try {
   await selectTaskAction(page,open[1],'Edit text…'); await page.locator('.review-page .cm-content').waitFor(); await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'});
   await title(open[1]).click(); await pageOf(open[1]).waitFor();
 
-  // The button fills the window and brings the task back; a shorter window has no room for it.
-  await page.getByRole('button',{name:'Fill the window',exact:true}).click(); assert.equal(await above(),0); assert.equal(await row(open[0]).isVisible(),false); assert.equal(await bottom(),900);
+  // The button covers the list and brings the task back; a shorter window has no room for it.
+  await page.getByRole('button',{name:'Cover the list',exact:true}).click(); assert.equal(await above(),0); assert.equal(await row(open[0]).isVisible(),false); assert.ok(Math.abs(await page.evaluate(()=>document.querySelector('#composer').getBoundingClientRect().top)-await bottom()-5)<=1);
   await page.keyboard.press('Escape');
   await resize(880,900-(first-360)); await title(open[1]).click(); assert.equal(await above(),1); assert.ok(Math.abs(await bottom()-352)<=1); await shot('least');
   await resize(880,900-(first-360)-2); assert.equal(await above(),0); assert.ok(await focusIn('.review-page')); await page.keyboard.press('Escape');
@@ -146,7 +146,7 @@ try {
   await page.locator('.review-page .cm-content').click(); await page.keyboard.press('Control+s'); await until(()=>task(open[1]).text.includes('Saved'),'Saved');
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'}); await page.waitForTimeout(300); assert.equal(await taskPage().count(),0);
   await resize(880,900); await title(open[1]).click(); await pageOf(open[1]).waitFor();
-  // Editor at top: the open task covers the window at once.
+  // Editor at top: the open task covers the list at once.
   await setting('editor',async pane=>{ await pane.getByRole('checkbox',{name:'Editor at top',exact:true}).check(); await page.keyboard.press('Control+s'); });
   await pageOf(open[1]).waitFor(); assert.equal(await above(),0); assert.equal(await bottom(),900);
   passed = true;
