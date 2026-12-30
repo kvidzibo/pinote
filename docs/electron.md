@@ -609,13 +609,27 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   after a state change. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row. Changing the filter
   or search restores the usual order.
-- **Settings → Actions** configures the row and the action menu separately
-  for **Not started**, **Assigned to manager**, **In progress** and
-  **Marked for deletion** tasks. The **Assigned to manager** layout starts
+- **Settings → Actions** configures the row and the action menu of
+  **Not started**, **Assigned to manager**, **In progress** and
+  **Marked for deletion** tasks. It opens on **All states**: each edit changes
+  that one setting in every state that supports it and keeps their other
+  differences. Choose a state, by its name or its row, to edit only that one.
+  The **Assigned to manager** layout starts
   as a copy of **Not started** and applies while queued, working, waiting for
   input or awaiting review. Unassigning a task returns it to **Not started**
   or **In progress** according to its progress. **Start** never appears in
   a managed row. After work starts, the menu offers **Reset to Assigned**.
+  - In **All states**, a dash in a checkbox or **Mixed** in a list means the
+    states differ; the text beside it names them. Checking a box with a dash turns the
+    setting on everywhere. **Not for Assigned** and similar notes name states
+    that do not support the action.
+  - A move in **All states** makes the action pass the same neighbours in the
+    other states, so it can move several places in a state with another order. Moving it back
+    restores each state's order. A dot marks actions whose menu order differs;
+    hover over the handle for the positions. **Cancel deletion mark** is
+    reordered in the menu of **Marked** only.
+  - Windows up to 680 pixels high, or with a narrow page, show one row
+    preview. **Show other states** adds the rest.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
@@ -629,12 +643,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - **Slash command** shows the command name after the title when the last
     line starts with a command such as `/review src/main.ts`. Hover for the
     full line. Narrow windows show only the icon. Uncheck it to hide the
-    badge for this state, including in multi-select. This does not affect
+    badge, including in multi-select. This does not affect
     which commands run.
-  - Uncheck **Agent origin** under the preview to hide the robot for that
-    state, including during multi-select. You can still click the task title
-    to open its review. Agent status badges stay visible. The **Assigned
-    to manager** tab has no origin checkbox. Its preview clock marks where
+  - Uncheck **Agent origin** under the preview to hide the robot,
+    including during multi-select. You can still click the task title
+    to open its review. Agent status badges stay visible. **Assigned
+    to manager** has no origin checkbox. Its preview clock marks where
     the current status badge appears.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
     for the tag and each field. Assign a field icon in **Fields** to use icon
@@ -650,8 +664,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     update, **Later or reminder** when it has a reminder, **Link tasks** when
     it is linked, and a background custom action while its command runs.
     The preview always shows these icons, and the menu is not affected.
-  - **Apply to all states…** copies the selected state to
-    the others. Each keeps its own first button where the selected state
+  - **Apply to all states…**, shown while one state is chosen, copies its
+    whole layout to the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
     the actions only it has. When the selected state shows the other state's
     first button too, the two change places. Applying **Assigned to manager**
@@ -665,7 +679,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   failure; earlier changes are kept.
 - A save applies all task states and the selection toolbar; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions…** resets only
-  the selected state, **Restore default actions for all states…** every one. Both ask first.
+  the chosen state, **Restore default actions for all states…** every one. Both ask first.
   Editing settings never runs an action. These preferences affect Electron only.
 - **Later or reminder… → Move to Later** hides the task from the Electron checklist,
   including Find, tag counts and the in-progress section. **Menu → Later** opens as a
@@ -729,7 +743,7 @@ you set.
   chosen it is shown on every task. A renamed tag is not followed.
 - **Show in row** adds the action to, or removes it from, the row of each task
   state when it is saved, like the **Row** checkbox of that state, which it
-  follows until changed. **Assigned to manager** is disabled for actions
+  follows until changed. **All supported states** sets them together. **Assigned to manager** is disabled for actions
   that start the task or pass it to Pi. The action's rows are saved with it,
   also without Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the

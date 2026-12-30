@@ -12,6 +12,7 @@ import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
+import { moveAlike, strays } from './action-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
@@ -3165,7 +3166,8 @@ const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolea
   if (shown && id === 'task-id') row.splice(row.indexOf('task-tag'), 0, id);
   else if (shown) row.push(id); else row.splice(row.indexOf(id), 1);
 };
-/** One page: each state's row and menu, and beside or over them the editor of a custom action. */
+const actionStateNames: Record<TaskActionState, string> = { ...actionStateLabels, assigned: 'Assigned', marked: 'Marked' };
+/** One page: the row and menu of every state at once or of one, and beside or over them the editor of a custom action. */
 function configureTaskActions(modal: Pane, select?: string): void {
   modal.panel.classList.add('action-settings');
   const draft = actionSettings(), bulk = structuredClone(state.bulkActions ?? defaultBulkActions());
@@ -3189,183 +3191,283 @@ function configureTaskActions(modal: Pane, select?: string): void {
     if (now !== edited) { edited = now; modal.edited(); }
   };
   // `saving` holds the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
-  let selected: TaskActionState = 'active', saving = false, storing = false;
+  // `every` is All states: an edit reaches each state that supports it, and `selected` is the first.
+  let selected: TaskActionState = 'active', every = true, saving = false, storing = false;
   const locked = () => readonly || saving;
-  const tabs = el('div', undefined, 'action-state-tabs');
-  tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Task state');
   const panel = el('div'); panel.id = 'task-action-state-panel'; panel.setAttribute('role', 'tabpanel');
-  const states = [...TASK_ACTION_STATES, 'archive', 'bulk'] as const;
-  let multi = false, archived = select === 'archive';
-  const tabButtons = states.map((state, index) => {
-    const label = state === 'bulk' ? 'Multi-select' : state === 'archive' ? 'Archive' : actionStateLabels[state];
-    const tab = button(state === 'assigned' ? managerIcon : null, label, () => selectState(state));
-    tab.append(label);
-    tab.id = `task-action-tab-${state}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
-    tab.addEventListener('keydown', event => {
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? states.length - 1 : event.key === 'ArrowRight' ? (index + 1) % states.length : event.key === 'ArrowLeft' ? (index + states.length - 1) % states.length : undefined;
-      if (next === undefined) return;
-      event.preventDefault(); selectState(states[next]); tabButtons[next].focus();
+  const views = ['all', ...TASK_ACTION_STATES] as const, places = ['tasks', 'archive', 'bulk'] as const;
+  type View = typeof views[number] | typeof places[number];
+  const viewLabels: Record<View, string> = { ...actionStateLabels, all: 'All states', tasks: 'Tasks', archive: 'Archive', bulk: 'Multi-select' };
+  let multi = false, archived = select === 'archive', comparing = false, compact = false;
+  function tabButtons<T extends View>(values: readonly T[], pick: (value: T) => void): HTMLButtonElement[] {
+    const tabs = values.map((value, index) => {
+      const tab = button(null, viewLabels[value], () => pick(value));
+      tab.append({ ...viewLabels, ...actionStateNames }[value]); tab.id = `task-action-tab-${value}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
+      tab.addEventListener('keydown', event => {
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? values.length - 1 : event.key === 'ArrowRight' ? (index + 1) % values.length : event.key === 'ArrowLeft' ? (index + values.length - 1) % values.length : undefined;
+        if (next === undefined) return;
+        event.preventDefault(); pick(values[next]); tabs[next].focus();
+      });
+      return tab;
     });
-    tabs.append(tab); return tab;
-  });
-  function selectState(state: typeof states[number]): void {
+    return tabs;
+  }
+  function selectState(view: View): void {
     if (saving) return;
-    multi = state === 'bulk'; archived = state === 'archive';
-    if (state !== 'bulk' && state !== 'archive') selected = state;
+    multi = view === 'bulk'; archived = view === 'archive';
+    if (!multi && !archived) { every = view === 'all' || view === 'tasks'; selected = every ? 'active' : view as TaskActionState; }
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
     `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`, 'Apply to all states',
-    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); draw(); }), readonly);
+    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); selectState('all'); }), readonly);
   applyAll.append(el('span', applyAll.title));
-  const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
-  const previewRow = el('div', undefined, 'task-row layout-preview');
-  previewRow.setAttribute('role', 'group'); previewRow.setAttribute('aria-label', 'Row order');
-  const heading = el('div', undefined, 'action-setting headings');
-  heading.append(el('span'), el('span', 'Actions · drag to reorder the menu'), el('span', 'Row'), el('span', 'Menu'));
+  // Tasks chosen again keeps the state being edited.
+  const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi) selectState(place); });
+  const tabLine = el('div', undefined, 'action-state-tabs'); tabLine.append(...placeTabs);
+  tabLine.setAttribute('role', 'tablist'); tabLine.setAttribute('aria-label', 'Action settings');
+  // The rows choose what an edit reaches: every state, or the one picked. A narrow or low window has only their tabs,
+  // and one row in the panel. The rows hold controls, so the tab list owns the tabs without being around the rows.
+  const stateTabs = tabButtons(views, selectState);
+  stateTabs.forEach((tab, index) => tab.addEventListener('keydown', event => {
+    const next = compact ? undefined : stateTabs[index + (event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : NaN)];
+    if (next) { event.preventDefault(); selectState(views[stateTabs.indexOf(next)]); next.focus(); }
+  }));
+  const scope = el('div', undefined, 'state-rows'), scopeList = el('div', undefined, 'sr-only'), topLine = el('div', undefined, 'state-line top');
+  scopeList.setAttribute('role', 'tablist'); scopeList.setAttribute('aria-label', 'Task state'); scopeList.setAttribute('aria-owns', stateTabs.map(tab => tab.id).join(' '));
+  const stateLines = TASK_ACTION_STATES.map(state => {
+    const line = el('div', undefined, 'state-line');
+    line.addEventListener('click', event => { if (!every && state !== selected && !(event.target as Element).closest('[role=tab]')) selectState(state); });
+    return line;
+  });
+  scope.append(scopeList, topLine, ...stateLines);
+  const heading = el('div', undefined, 'action-setting headings menu-headings'), menuHeading = el('span');
+  heading.append(el('span'), menuHeading, el('span', 'Row'), el('span', 'Menu'));
   const items = el('div', undefined, 'action-settings-list'), menuLine = el('div', undefined, 'action-setting');
   items.setAttribute('role', 'group'); items.setAttribute('aria-label', 'Menu order');
   const create = labelled(button('add', 'New custom action…', () => openEditor(), readonly), 'Custom action');
   const createLine = el('div', undefined, 'controls action-create');
-  createLine.append(create, el('span', 'Run a command in Kitty or in the background.', 'settings-hint'));
+  createLine.append(create);
   const rowHeading = el('p', undefined, 'settings-heading');
   const single = el('div'), multiple = el('div', undefined, 'bulk-preview');
   const archiveBox = el('div', undefined, 'archive-layout'); panel.append(single, multiple, archiveBox);
   const styles = el('div', undefined, 'row-styles');
-  single.append(rowHeading, previewRow,
-    el('p', 'Tag and task text stay visible. Actions that don’t fit move to the menu.', 'settings-hint'), styles, heading, items, menuLine);
+  const rowHint = el('p', 'Tag and task text stay visible. Actions that don’t fit move to the menu.', 'settings-hint'), compactRows = el('div', undefined, 'compact-rows');
+  const compare = button({ src: customIconUrl('layers') }, 'Show other states', () => { comparing = !comparing; drawPreview(); compare.focus({ preventScroll: true }); });
+  compare.classList.add('compare-toggle'); compare.append(el('span'));
+  single.append(rowHeading, compactRows, rowHint, styles, heading, items, menuLine);
   const status = el('span', undefined, 'sr-only'); status.setAttribute('aria-live', 'polite');
   const page = el('div', undefined, 'action-layout');
-  page.append(tabLine, panel, createLine, status);
+  page.append(tabLine, scope, panel, createLine, status);
   modal.panel.append(page);
-  const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
+  const choice = (id: TaskRowElementId, shown = selected): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
     : id === 'task-id' ? { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' } : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
     : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
-    : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
-  const name = (id: TaskRowElementId, title = choice(id).label) => {
+    : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, shown);
+  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
+  const name = (id: TaskRowElementId, text = title(id)) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(choice(id).icon); image.alt = '';
-    label.append(image, el('span', title)); return label;
+    label.append(image, el('span', text)); return label;
   };
-  const position = (id: TaskRowElementId, to: number, of: number) => { mark(); status.textContent = `${choice(id).label}, position ${to + 1} of ${of}`; };
+  const position = (id: TaskRowElementId, to: number, of: number) => { mark(); status.textContent = `${title(id)}, position ${to + 1} of ${of}`; };
   const check = (label: string, checked: boolean, changed: (checked: boolean) => void) => {
     const input = el('input'); input.type = 'checkbox'; input.checked = checked; input.title = label; input.setAttribute('aria-label', label); input.disabled = locked();
     input.addEventListener('change', () => { changed(input.checked); mark(); }); return input;
   };
-  const inRow = (id: TaskRowElementId) => check(`Show ${choice(id).label} in row`, draft[selected].row.includes(id), shown => { placeInRow(draft[selected].row, id, shown); drawPreview(); });
+  // Marked rows take priority over assignment, so keep their status slot movable.
+  function previewStatus(shown: TaskActionState): Task['agent_status'] {
+    return shown === 'assigned' || (shown === 'marked' && draft.marked.hideAgentOrigin) ? 'assigned' : null;
+  }
+  const visible = (id: TaskRowElementId, shown = selected) => {
+    if (id === 'agent-status') return !!previewStatus(shown) || !draft[shown].hideAgentOrigin;
+    if (id === 'focus' && shown === 'active') return false; // Only in-progress tasks have a tab to go to.
+    return (!isLayoutField(id) || rowFields.has(id)) && (shown !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
+  };
+  // An edit reaches each state in scope that supports the item; the others keep theirs.
+  const supports = (state: TaskActionState, id: TaskRowElementId | 'origin') => id === 'origin' ? state !== 'assigned' : id === 'unmark' ? state === 'marked' : visible(id, state);
+  const targets = (id: TaskRowElementId | 'origin') => every ? TASK_ACTION_STATES.filter(state => supports(state, id)) : [selected];
+  const names = (states: readonly TaskActionState[]) => states.map(state => actionStateNames[state]).join(', ');
+  const limits = (id: TaskRowElementId | 'origin') => {
+    const among = targets(id), missing = TASK_ACTION_STATES.filter(state => !among.includes(state));
+    return !every || !missing.length ? '' : among.length === 1 ? `For ${names(among)} only` : missing[0] === 'active' ? `For all but ${names(missing)}` : `Not for ${names(missing)}`;
+  };
+  /** Where a setting is on, or nothing while every state in scope agrees. */
+  const split = (id: TaskRowElementId | 'origin', on: (state: TaskActionState) => boolean) => {
+    const among = targets(id), shown = among.filter(on), off = among.filter(state => !on(state));
+    return !shown.length || !off.length ? '' : among.length === TASK_ACTION_STATES.length && off.length === 1 ? `On: all but ${names(off)}` : `On: ${names(shown)}`;
+  };
+  const note = (text: string) => el('span', text, 'scope-note');
+  // Redrawing replaces the control just used: the focus goes to the new one.
+  const redraw = (label: string) => {
+    drawPreview(); drawStyles(); drawList();
+    panel.querySelector<HTMLElement>(`:is(input, select)[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });
+  };
+  const scoped = (label: string, id: TaskRowElementId | 'origin', on: (state: TaskActionState) => boolean, set: (state: TaskActionState, shown: boolean) => void) => {
+    const among = targets(id), mixed = split(id, on);
+    const input = check(label, among.every(on), checked => { for (const state of among) set(state, checked); redraw(label); });
+    if (mixed) { input.indeterminate = true; input.title = `${label} · ${mixed} · Click to show in every state`; }
+    return input;
+  };
+  const isInRow = (id: TaskRowElementId) => (state: TaskActionState) => draft[state].row.includes(id);
+  const inRow = (id: TaskRowElementId) => scoped(`Show ${title(id)} in row`, id, isInRow(id), (state, shown) => placeInRow(draft[state].row, id, shown));
+  /** Shows Mixed while the states in scope differ, and returns which has what. A choice sets this one value in all of them. */
+  function scopedSelect(select: HTMLSelectElement, label: string, id: TaskRowElementId, get: (state: TaskActionState) => string, set: (state: TaskActionState, value: string) => void): string {
+    const among = targets(id), used = [...select.options].map(option => [option.value, option.text]).filter(([value]) => among.some(state => get(state) === value));
+    select.setAttribute('aria-label', label); select.disabled = locked();
+    if (used.length > 1) { const mixed = new Option('Mixed', 'mixed'); mixed.disabled = true; select.prepend(mixed); }
+    select.value = used.length > 1 ? 'mixed' : get(among[0]);
+    select.onchange = () => { for (const state of among) set(state, select.value); redraw(label); mark(); };
+    return used.length > 1 ? used.map(([value, text]) => `${text}: ${names(among.filter(state => get(state) === value))}`).join(' · ') : '';
+  }
   function drawStyles(): void {
-    const preferences = draft[selected];
     styles.replaceChildren();
     for (const id of ['task-tag', ...rowFields.keys()] as const) {
       const field = id === 'task-tag' ? undefined : rowFields.get(id);
-      const label = el('label'), select = el('select');
-      const title = field ? `${field.name} field` : 'Tag';
-      select.setAttribute('aria-label', `${title} style`);
+      const label = el('label'), select = el('select'), text = `${field ? `${field.name} field` : 'Tag'} style`;
       select.append(new Option('Text only', 'text'), new Option('Icon + text', 'both'), new Option('Icon only', 'icon'));
-      select.value = rowStyle(preferences, id);
-      const missing = field && !fieldIconUrl(field);
-      select.disabled = locked() || !!missing;
-      label.title = missing ? 'Choose an icon in Fields to enable icon styles.' : `${title} style`;
-      select.onchange = () => {
-        const style = select.value as TaskRowStyle;
-        const overrides = preferences.styles ??= {};
+      const mixed = scopedSelect(select, text, id, state => rowStyle(draft[state], id), (state, value) => {
+        const preferences = draft[state], overrides = preferences.styles ??= {};
         delete overrides[id];
-        if (style !== rowStyle(preferences, id)) overrides[id] = style;
+        if (value !== rowStyle(preferences, id)) overrides[id] = value as TaskRowStyle;
         else if (!Object.keys(overrides).length) delete preferences.styles;
-        drawPreview(); mark();
-      };
+      });
+      const missing = field && !fieldIconUrl(field);
+      if (missing) select.disabled = true;
+      label.title = missing ? 'Choose an icon in Fields to enable icon styles.' : text;
       label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
+      if (mixed) { label.classList.add('noted'); label.append(note(mixed)); }
       styles.append(label);
     }
-    const taskId = el('label');
-    taskId.append(name('task-id'), inRow('task-id'));
-    styles.append(taskId);
-    const command = el('label'), icon = el('img');
-    icon.src = launchPickers.startCommand.icon.src; icon.alt = '';
-    const caption = el('span', undefined, 'action-name');
-    caption.append(icon, 'Slash command');
-    command.title = 'Show the slash command from the last line of the task.';
-    command.append(caption, check('Show Slash command in row', !preferences.hideSlashCommand, shown => {
-      if (shown) delete preferences.hideSlashCommand;
-      else preferences.hideSlashCommand = true;
-      drawPreview();
-    }));
-    styles.append(command);
-    if (selected !== 'assigned') {
-      const label = el('label');
-      label.title = 'Show the robot on agent-created tasks. Agent status stays visible.';
-      label.append(name('agent-status', 'Agent origin'), check('Show Agent origin in row', !preferences.hideAgentOrigin, shown => {
-        if (shown) delete preferences.hideAgentOrigin;
-        else preferences.hideAgentOrigin = true;
-        drawPreview();
-      }));
-      styles.append(label);
+    const toggle = (caption: HTMLElement, input: HTMLInputElement, text: string, hint = '') => {
+      const label = el('label'); label.title = hint; if (text) caption.append(note(text));
+      label.append(caption, input); styles.append(label);
+    };
+    toggle(name('task-id'), inRow('task-id'), split('task-id', isInRow('task-id')));
+    const icon = el('img'), caption = el('span', undefined, 'action-name'), slash = (state: TaskActionState) => !draft[state].hideSlashCommand;
+    icon.src = launchPickers.startCommand.icon.src; icon.alt = ''; caption.append(icon, 'Slash command');
+    toggle(caption, scoped('Show Slash command in row', 'task-text', slash, (state, shown) => {
+      if (shown) delete draft[state].hideSlashCommand; else draft[state].hideSlashCommand = true;
+    }), split('task-text', slash), 'Show the slash command from the last line of the task.');
+    if (!every && selected === 'assigned') return;
+    const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;
+    toggle(name('agent-status', 'Agent origin'), scoped('Show Agent origin in row', 'origin', origin, (state, shown) => {
+      if (shown) delete draft[state].hideAgentOrigin; else draft[state].hideAgentOrigin = true;
+    }), [limits('origin'), split('origin', origin)].filter(Boolean).join(' · '), 'Show the robot on agent-created tasks. Agent status stays visible.');
+  }
+  // All states lists the menu of Not started, with the slot it saves for Go to Kitty tab.
+  const listed = (id: TaskRowElementId, state: TaskActionState) => visible(id, state) || every && id === 'focus' && state === 'active';
+  // Moving an item back, before any other change, restores what each state had and not only the order on show.
+  let trail: { key: string; last: string; steps: Map<string, Record<TaskActionState, string[]>> } | undefined;
+  /** Moves an item of the list on show, that of state `shown`, in every state in scope. */
+  function moveAll(kind: 'row' | 'order', shown: TaskActionState, id: TaskRowElementId, before: TaskRowElementId[], after: TaskRowElementId[]): void {
+    const saved = () => Object.fromEntries(TASK_ACTION_STATES.map(state => [state, [...draft[state][kind]]])) as Record<TaskActionState, string[]>;
+    const key = [kind, shown, id, every].join(), start = saved();
+    if (trail?.key !== key || trail.last !== JSON.stringify(start)) trail = { key, last: '', steps: new Map() };
+    trail.steps.set(before.join(), start);
+    const known = trail.steps.get(after.join()), shared = (ids: TaskRowElementId[]) => ids.filter(item => item !== 'unmark');
+    for (const state of every ? TASK_ACTION_STATES : [shown]) {
+      const all: TaskRowElementId[] = draft[state][kind], shows = (item: TaskRowElementId) => kind === 'row' ? visible(item, state) : listed(item, state);
+      const own = state === shown ? after.filter(item => all.includes(item)) : moveAlike(all.filter(shows), id, shared(before), shared(after));
+      // Disabled fields and unavailable actions keep their saved slots.
+      let index = 0;
+      Object.assign(draft[state], { [kind]: known ? [...known[state]] : all.map(item => shows(item) ? own[index++] : item) });
     }
+    trail.last = JSON.stringify(saved());
   }
-  // Marked rows take priority over assignment, so keep their status slot movable.
-  function previewStatus(): Task['agent_status'] {
-    return selected === 'assigned' || (selected === 'marked' && draft.marked.hideAgentOrigin) ? 'assigned' : null;
-  }
-  const visible = (id: TaskRowElementId) => {
-    if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
-    if (id === 'focus' && selected === 'active') return false; // Only in-progress tasks have a tab to go to.
-    return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
-  };
-  // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
-  function mergeOrder<T extends TaskRowElementId>(all: T[], shown: T[]): T[] {
-    let index = 0;
-    return all.map(id => visible(id) ? shown[index++] : id);
-  }
-  // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
-  function drawPreview(focus?: TaskRowElementId): void {
-    const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row\n/review', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
-    previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
-    rowHeading.textContent = 'Task row'; previewRow.inert = locked();
-    if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, { ...preferences, row }, { badgeStatus: previewStatus() }), wire = reorderer(row, locked, (id, to) => {
-      preferences.row = mergeOrder(preferences.row, row);
-      drawPreview(id); position(id, to, row.length);
+  // A preview is its state's order control: its elements act on nothing and are dragged, or moved with ← / →.
+  function previewRow(shown: TaskActionState): HTMLElement {
+    const node = el('div', undefined, `task-row layout-preview${shown === 'in_progress' ? ' progress' : shown === 'marked' ? ' marked' : ''}`);
+    node.dataset.state = shown; node.setAttribute('role', 'group'); node.setAttribute('aria-label', `Row order · ${actionStateLabels[shown]}`); node.inert = locked() || !every && shown !== selected;
+    const preferences = draft[shown], row = preferences.row.filter(id => visible(id, shown)), before = [...row];
+    const sample: Task = { id: 0, text: 'Configure the task row\n/review', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
+    const content = taskContent(sample, { ...preferences, row }, { badgeStatus: previewStatus(shown) }), wire = reorderer(row, locked, (id, to) => {
+      moveAll('row', shown, id, before, row); drawPreview(id, shown); position(id, to, row.length);
     }, true);
-    for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
-      const id = node.dataset.rowElement as TaskRowElementId, label = choice(id).label;
-      node.tabIndex = 0; node.setAttribute('role', 'button'); node.removeAttribute('aria-checked'); node.setAttribute('aria-label', `Reorder ${label} in row`);
-      wire(id, label, node, node);
+    for (const item of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
+      const id = item.dataset.rowElement as TaskRowElementId, label = choice(id, shown).label;
+      item.tabIndex = 0; item.setAttribute('role', 'button'); item.removeAttribute('aria-checked'); item.setAttribute('aria-label', `Reorder ${label} in row`);
+      wire(id, label, item, item);
     }
-    previewRow.replaceChildren(content); fitTaskRows();
-    if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    node.append(content); return node;
   }
-  // Only actions that can be active offer the choice, and only while the row shows them.
-  function rowCondition(id: TaskActionId, shown: HTMLInputElement): HTMLSelectElement | undefined {
-    const preferences = draft[selected], meaning = activeMeaning(id);
-    if (!meaning) return;
+  function drawPreview(focus?: string, from = selected): void {
+    const states = !compact ? TASK_ACTION_STATES : [selected, ...TASK_ACTION_STATES.filter(state => every && comparing && state !== selected)];
+    const rows = states.map(previewRow);
+    topLine.replaceChildren(stateTabs[0], ...!compact && !locked() ? [el('span', 'Drag or use ← / → to reorder', 'settings-hint')] : [], ...every ? [] : [applyAll]);
+    stateLines.forEach((line, index) => {
+      line.classList.toggle('dim', !every && TASK_ACTION_STATES[index] !== selected);
+      line.replaceChildren(stateTabs[index + 1], ...compact ? [] : [rows[index]]);
+    });
+    rowHeading.hidden = compactRows.hidden = !compact; rowHint.hidden = compact;
+    rowHeading.replaceChildren(`Task row · ${actionStateNames[selected]}`, ...every ? [compare] : []);
+    compare.title = compare.lastElementChild!.textContent = comparing ? 'Hide other states' : 'Show other states'; compare.setAttribute('aria-label', compare.title); compare.setAttribute('aria-expanded', String(comparing));
+    compactRows.replaceChildren(...compact ? rows.flatMap((row, index) => index ? [el('p', actionStateLabels[states[index]], 'compare-name'), row] : [row]) : []);
+    // One Tab stop per item: a move reaches every state, so the same item in the rows below is a repeat.
+    const seen = new Set<string | undefined>();
+    if (every) for (const row of rows) for (const item of row.querySelectorAll<HTMLElement>('[data-row-element]')) {
+      if (seen.has(item.dataset.rowElement)) item.tabIndex = -1;
+      seen.add(item.dataset.rowElement);
+    }
+    fitTaskRows();
+    if (focus) rows[states.indexOf(from)]?.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  }
+  function fitRows(): void {
+    const next = page.clientWidth <= 500 || innerHeight <= 680;
+    if (!page.clientWidth || next === compact) return;
+    // The focus stays on the tab or the row item that is drawn again.
+    const at = page.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, tab = stateTabs.find(tab => tab === at);
+    compact = next; page.classList.toggle('compact', compact);
+    drawPreview(at?.dataset.rowElement, at?.closest<HTMLElement>('.layout-preview')?.dataset.state as TaskActionState | undefined);
+    tab?.focus({ preventScroll: true });
+  }
+  // Only actions that can be active offer the choice, and only while a row shows them.
+  function rowCondition(id: TaskActionId): [HTMLSelectElement, string] | undefined {
+    const meaning = activeMeaning(id);
+    if (!meaning || !targets(id).some(isInRow(id))) return;
     const select = el('select', undefined, 'row-condition');
     select.append(new Option('Always', ''), new Option('If active', 'active'), new Option('If not active', 'inactive'));
-    select.value = preferences.when?.[id] ?? ''; select.disabled = locked(); select.hidden = !shown.checked;
-    select.setAttribute('aria-label', `When to show ${choice(id).label} in row`);
     select.title = `When to show it in the row. Active: ${meaning}.`;
-    select.onchange = () => {
-      const when = preferences.when ??= {};
-      if (select.value) when[id] = select.value as TaskRowCondition; else delete when[id];
+    return [select, scopedSelect(select, `When to show ${title(id)} in row`, id, state => draft[state].when?.[id] ?? '', (state, value) => {
+      const preferences = draft[state], when = preferences.when ??= {};
+      if (value) when[id] = value as TaskRowCondition; else delete when[id];
       if (!Object.keys(when).length) delete preferences.when;
-      mark();
-    };
-    shown.addEventListener('change', () => { select.hidden = !shown.checked; });
-    return select;
+    })];
   }
   function drawList(focus?: TaskActionId): void {
-    const preferences = draft[selected], order = preferences.order.filter(visible);
-    orderedList(items, order, id => choice(id).label, name, locked, (id, to) => {
-      preferences.order = mergeOrder(preferences.order, order);
-      drawList(id); position(id, to, order.length);
+    const order = draft[selected].order.filter(id => listed(id, selected)), shared = (ids: TaskActionId[]) => every ? ids.filter(id => id !== 'unmark') : ids;
+    if (every) order.push('unmark');
+    const before = [...order], menu = (state: TaskActionState) => draft[state].order.filter(id => visible(id, state));
+    const moved = TASK_ACTION_STATES.map(state => ({ state, ids: every ? strays(menu(state), menu(selected)) : [] })).filter(({ ids }) => ids.length);
+    menuHeading.replaceChildren('Actions', el('span', ' · drag to reorder the menu', 'menu-hint'));
+    if (moved.length) {
+      const differ = note(`Order differs in ${names(moved.map(({ state }) => state))}`); differ.classList.add('apart');
+      differ.title = 'Marked items stand elsewhere in those states. Hover their handles for the positions.'; menuHeading.append(differ);
+    }
+    orderedList(items, order, title, id => name(id), locked, (id, to) => {
+      // Past the last item is the Marked-only one, which has no place here: nothing moves.
+      if (shared(order).join() !== shared(before).join()) { moveAll('order', selected, id, before, order); position(id, Math.min(to, shared(order).length - 1), shared(order).length); }
+      drawList(id);
     }, (row, id) => {
-      const custom = customAction(id);
-      if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
-      const shown = inRow(id), condition = rowCondition(id, shown);
-      if (condition) row.querySelector('.action-name')!.append(condition);
-      row.append(shown, check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
+      const grip = row.querySelector<HTMLButtonElement>('.action-drag')!, caption = row.querySelector('.action-name')!;
+      // Only Marked has it: its place among actions the other states order differently is set there.
+      if (every && id === 'unmark') { grip.style.visibility = 'hidden'; grip.draggable = false; }
+      if (moved.some(({ ids }) => ids.includes(id))) {
+        grip.classList.add('apart'); grip.title += ` · Now ${targets(id).map(state => `${actionStateNames[state]} ${menu(state).indexOf(id) + 1}`).join(', ')}`;
+      }
+      const isInMenu = (state: TaskActionState) => !draft[state].hidden.includes(id);
+      const custom = customAction(id), condition = rowCondition(id), rowText = split(id, isInRow(id)), menuText = split(id, isInMenu);
+      const text = [rowText && (menuText ? `Row: ${rowText}` : rowText), menuText && `Menu: ${menuText}`, limits(id)].filter(Boolean).join(' · ');
+      if (text) caption.append(note(text));
+      if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); caption.append(editing); }
+      if (condition) caption.append(condition[0]);
+      row.append(inRow(id), scoped(`Show ${title(id)} in menu`, id, isInMenu, (state, shown) => {
+        const hidden = draft[state].hidden.filter(value => value !== id); draft[state].hidden = shown ? hidden : [...hidden, id];
+      }));
+      if (condition?.[1]) { row.classList.add('noted'); row.append(note(condition[1])); }
     });
-    menuLine.replaceChildren(el('span'), name('actions'), inRow('actions'));
+    const caption = name('actions'), text = split('actions', isInRow('actions')); if (text) caption.append(note(text));
+    menuLine.replaceChildren(el('span'), caption, inRow('actions'));
     focusHandle(items, focus);
   }
   const bulkPreview = el('div', undefined, 'bulk-bar'), bulkList = el('div');
@@ -3457,13 +3559,14 @@ function configureTaskActions(modal: Pane, select?: string): void {
   function draw(): void {
     const tops = [modal.panel.scrollTop, panel.scrollTop];
     const current = archived ? 'archive' : multi ? 'bulk' : selected;
-    single.hidden = applyAll.hidden = createLine.hidden = resetAll.hidden = multi || archived; archiveBox.hidden = !archived;
-    multiple.hidden = !multi;
-    tabButtons.forEach((tab, index) => {
-      const chosen = states[index] === current;
-      tab.setAttribute('aria-selected', String(chosen)); tab.tabIndex = chosen ? 0 : -1; tab.disabled = saving;
-    });
-    panel.setAttribute('aria-labelledby', `task-action-tab-${current}`);
+    const task = !multi && !archived;
+    single.hidden = createLine.hidden = scope.hidden = resetAll.hidden = !task; reset.hidden = task && every; archiveBox.hidden = !archived; multiple.hidden = !multi;
+    const choose = (tabs: HTMLButtonElement[], chosen: number) => {
+      tabs.forEach((tab, index) => { tab.setAttribute('aria-selected', String(index === chosen)); tab.tabIndex = index === chosen ? 0 : -1; tab.disabled = saving; });
+      return tabs[chosen].id;
+    };
+    const place = choose(placeTabs, archived ? 1 : multi ? 2 : 0), chosen = choose(stateTabs, views.indexOf(every ? 'all' : selected));
+    panel.setAttribute('aria-labelledby', task ? `${place} ${chosen}` : place);
     reset.title = archived ? 'Restore default Archive rows…' : `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}…`; reset.setAttribute('aria-label', reset.title);
     for (const control of [applyAll, create, reset, resetAll]) control.disabled = locked();
     if (archived) drawArchive(); else if (multi) drawBulk(); else { drawPreview(); drawStyles(); drawList(); }
@@ -3548,7 +3651,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   modal.close = () => { refreshTaskRow = undefined; };
   modal.update = () => { editor?.sync(); if (archived && !saving && summariesOff === !!summaryModel(state)) drawArchive(); };
   // The sample stays in sight while it leaves room for the settings under it.
-  new ResizeObserver(() => fitSample()).observe(panel); draw(); fitWindow();
+  new ResizeObserver(() => fitSample()).observe(panel); new ResizeObserver(fitRows).observe(page); fitRows(); draw(); fitWindow();
 }
 type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void;
   /** Follows the page: the rows the action is in, and the task the preview is for. */
@@ -3585,7 +3688,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
   const check = () => {
     const blocked = start.input.checked || handoff.input.checked;
-    assigned.input.disabled = readonly || blocked;
+    assigned.input.disabled = readonly || blocked; syncAll();
     assigned.label.title = blocked ? 'Queued tasks cannot run actions that start a task or pass it to Pi.' : '';
     const lines = commandLines(command.value), parts = splitArguments(lines[0] ?? '');
     spaces.hidden = !lines.length || parts.length === 1 && parts[0] === lines[0];
@@ -3666,7 +3769,14 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   }), rowLine = el('div', undefined, 'action-rows');
   const assigned = rows.find(row => row.state === 'assigned')!;
   const rowChanges = () => rows.filter(row => !row.input.disabled && row.touched && row.input.checked !== row.placed());
-  rowLine.append(...rows.map(row => row.label));
+  // One tick for every state; the ones below it still set a single state.
+  const allRows = checkbox('All supported states', false), usable = () => rows.filter(row => !row.input.disabled);
+  const syncAll = () => {
+    const open = usable(), on = open.filter(row => row.input.checked).length;
+    allRows.input.checked = !!on && on === open.length; allRows.input.indeterminate = on > 0 && on < open.length;
+  };
+  allRows.input.addEventListener('input', () => { const on = allRows.input.checked; for (const row of usable()) { row.input.checked = on; row.input.dispatchEvent(new Event('input', { bubbles: true })); } });
+  allRows.label.classList.add('all-rows'); rowLine.append(allRows.label, ...rows.map(row => row.label));
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
   panel.append(header, name.wrapper, iconGroup, commandLabel, spaces,
@@ -3723,6 +3833,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   preview(0);
   const sync = () => {
     for (const row of rows) if (!row.touched) row.input.checked = row.placed();
+    syncAll();
     if (tagNames() !== offered) showTags();
     if (revision(sample()) !== asked) preview(0); else offerTest();
   };
