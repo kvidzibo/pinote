@@ -224,12 +224,17 @@ if (operation !== 'kitty') {
   const shortcut = page.locator('#toolbar').getByRole('button',{name:'Allow phone connection',exact:true});
   const shows = on => page.waitForFunction(on => document.querySelector('#toolbar #phone-connection').getAttribute('aria-pressed') === String(on), on);
   await shows(true);
-  // Ten minutes without a request, here by a clock moved on as when a suspended computer wakes: the port closes and Settings shows it.
+  // The idle timeout can close the link while replacement is awaiting confirmation.
+  await again.pane.getByRole('button',{name:'New pairing code',exact:true}).click();
+  const replace = page.getByRole('dialog',{name:'Replace pairing code?'}).getByRole('button',{name:'Replace code',exact:true});
+  await replace.waitFor();
   await app.evaluate(() => { globalThis.__realNow = Date.now; Date.now = () => globalThis.__realNow() + 11 * 60 * 1000; });
   await again.toggle.and(page.locator(':not(:checked)')).waitFor();
   await assert.rejects(poll());
   await shows(false);
   await app.evaluate(() => { Date.now = globalThis.__realNow; });
+  await replace.click();
+  await page.getByText(/The old code may still work/).waitFor();
   // Sending with the link off starts it without a native dialog.
   await answer(app, 1);
   await page.keyboard.press('Escape');

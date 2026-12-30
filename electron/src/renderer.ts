@@ -1972,8 +1972,11 @@ function configurePhone(modal: Pane): void {
   const apply = async (enabled: boolean, renew: boolean, sharing = false) => {
     if (busy || stopped()) return;
     busy = true; update();
-    try { status = sharing ? await api.setLiveTasks(enabled) : await api.setPhoneLink(enabled, renew); seen = JSON.stringify([status, readonly]); problem = status.problem ?? ''; }
-    catch (error) { problem = ipcMessage(error); }
+    try {
+      status = sharing ? await api.setLiveTasks(enabled) : await api.setPhoneLink(enabled, renew);
+      seen = JSON.stringify([status, readonly]);
+      problem = renew && !status.enabled ? 'The link turned off. The old code may still work. Turn on Allow connection and try New code again.' : status.problem ?? '';
+    } catch (error) { problem = ipcMessage(error); }
     finally { busy = false; update(); }
   };
   const renew = labelled(button('refresh', 'New pairing code', () => confirmAction('Replace pairing code?',
