@@ -1,4 +1,4 @@
-import { validLimitMinutes, LAUNCH_ITEMS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -46,7 +46,7 @@ const launchOptions = {
   launchModel: (v: unknown) => v === undefined || validLaunchModel(v),
   launchThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
-const ownLaunch: Record<string, (v: unknown) => boolean> = { ...launchOptions, id, created: v => str(v, 128),
+const ownLaunch: Record<string, (v: unknown) => boolean> = { ...launchOptions, id, created: v => str(v, 128), tag: nullable,
   startCommand: v => v === undefined || validStartCommand(v), ownStartCommand: v => v === undefined || v === true,
   piLaunch: v => v === undefined || v === true };
 const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Object.hasOwn(v, 'created') &&
@@ -208,7 +208,7 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown, saving = false): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && !tagNames(Array.isArray(value.creationTag) ? value.creationTag : [value.creationTag])) return false;
   // Saved by versions with new-task field pickers.
@@ -243,6 +243,8 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'clearedLaunch') && !onlyLaunchSelection(value.clearedLaunch)) return false;
   if (Object.hasOwn(value, 'taskLaunch') && (!record(value.taskLaunch) || Object.keys(value.taskLaunch).length > TASK_LAUNCH_LIMIT || !Object.entries(value.taskLaunch).every(([key, entry]) =>
     /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(entry, ['created','options']) && str(entry.created, 128) && validTaskLaunch(entry.options)))) return false;
+  if (Object.hasOwn(value, 'tagLaunch') && (!record(value.tagLaunch) || !Object.entries(value.tagLaunch).every(([tag, options]) => tag !== '' && str(tag, 256) &&
+    validTaskLaunch(options) && Object.keys(options as object).every(key => (TAG_LAUNCH_KEYS as readonly string[]).includes(key))))) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;
   if (Object.hasOwn(value, 'kittyDuplicateOpen') && typeof value.kittyDuplicateOpen !== 'boolean') return false;
   // Saved by versions where launch options could skip existing tasks.

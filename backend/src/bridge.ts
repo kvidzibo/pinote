@@ -166,9 +166,9 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
-// A task's own launch options, for when a chain starts it. Their shared start prompt is `ownPrompt`.
+// A task's own launch options, for when a chain starts it, and the tag they were resolved for. Their shared start prompt is `ownPrompt`.
 const ownLaunch = (v: any) => isObject(v) && safe_id(v.id) && typeof v.created === 'string' && wellFormed(v.created) && Object.entries(v).every(([key, value]) =>
-  key === 'id' || key === 'created' || (key === 'piLaunch' || key === 'ownStartCommand' ? value === true
+  key === 'id' || key === 'created' || (key === 'tag' ? value === null || wellFormed(value) : key === 'piLaunch' || key === 'ownStartCommand' ? value === true
     : key === 'launchModel' ? validLaunchModel(value)
     : key === 'launchThinking' ? validLaunchThinking(value)
     : key === 'startCommand' && validStartCommand(value)));
@@ -200,8 +200,9 @@ async function startChained(store: Store, p: Record<string, any>) {
     if (!folder) throw new NoteError('Its tag has no folder.');
     let directory: string;
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
-    if (store.transition_with_revision(note.id, 'start', { expected_states: new Set(['active']), expected_updated_at: note.updated_at }) === null) conflict();
     const own = p.own?.find((entry: any) => entry.id === Number(note.id) && entry.created === note.created_at);
+    if (own && Object.hasOwn(own, 'tag') && own.tag !== note.tag) conflict();
+    if (store.transition_with_revision(note.id, 'start', { expected_states: new Set(['active']), expected_updated_at: note.updated_at }) === null) conflict();
     await launchTask(store.get(note.id), directory, own ? { command: p.command, tabTitle: p.tabTitle, ...(!own.startCommand && { prompt: p.ownPrompt }), ...own } : p, p.handoff);
     return { changed: true, id: note.id };
   } catch (error) {

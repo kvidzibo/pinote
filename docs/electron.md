@@ -333,8 +333,8 @@ last tabs. Settings reopens on the tab used last.
   or the summary in the editor's top right corner. Hide or move the arrow with
   **Launch options** in **Settings → Editor**; it still appears while toolbar
   presets don't fit. **Default** sets the command,
-  model and thinking level for every Start in Kitty, except for options
-  [set on the task](#launch-options-for-one-task). Adding a task normally leaves
+  model and thinking level for every Start in Kitty, except for options set
+  [on its tag](#launch-options-for-a-tag) or [on the task](#launch-options-for-one-task). Adding a task normally leaves
   those fields linked to Default. Hover over the summary or focus it to see what
   the next task will get, including full model names and a preview of a custom prompt.
   The summary starts with what **Enter** does: **↵** and the cat adds and starts the task,
@@ -980,7 +980,7 @@ Electron only.
   - Right-click the new-task tag in the toolbar to go back to the first checked
     tag. Clicking a tag instead of its box picks only that one.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
-  project folder, creates tags, and deletes them after confirmation
+  project folder and [launch options](#launch-options-for-a-tag), creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be
   opened is marked. The confirmation says how many tasks lose the tag,
   archived and scheduled ones included (an external backend needs 0.84.0+). It can also move the tag's
@@ -1176,7 +1176,7 @@ task's PRs and worktrees.
   three times. The desktop's `app.log` says what was judged, what it waits for and why it failed.
 - Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits.
 
-Requires pi-note 0.148.0+ in the task's session and, with an external backend, Pinote 0.116.0+.
+Requires pi-note 0.148.0+ in the task's session and, with an external backend, Pinote 0.117.0+.
 
 ### Resume in Kitty
 
@@ -1219,7 +1219,7 @@ not resumed.
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
 Pinote and runs `pi`, adding `--model` and `--thinking` for the
-model and thinking level in the task's own or the global [launch options](#composer-and-editor). Without one Pi uses its default. To take
+model and thinking level in the task's own, [its tag's](#launch-options-for-a-tag) or the global [launch options](#composer-and-editor). Without one Pi uses its default. To take
 the model from a task field instead, edit the command to add
 `--model {field:Name}`.
 
@@ -1233,28 +1233,43 @@ the effective arguments. Neither the saved command nor the task is changed.
 For wrappers and other custom actions, use `{launch:model}` and
 `{launch:thinking}` explicitly where the command expects those values.
 
+#### Launch options for a tag
+
+**Launch options** in **Settings → Tags** sets a model and thinking level for the tasks
+of one tag. Each value replaces Default for those tasks, including existing ones, from
+their next start. A preset and the task's own launch options win over it. Right-click a
+field to follow Default again; **Pi default** and **Model default** leave the choice to Pi.
+
+With such a tag picked for new tasks, the editor's summary shows a tag icon and the
+values the tag gives, or **Differs** if several picked tags disagree. Changing a task's
+tag changes what it starts with. Renaming a tag in Pinote keeps its options, and deleting
+it removes them; after a rename in another client or the CLI, set them again. They stay on
+this computer. Resume and tasks assigned to an agent don't use them.
+
 #### Launch options for one task
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
 start command, model, thinking level and [Judge](#judge) for that task alone. Each option you set
-wins over Default; the button is highlighted while there is one. A
+wins over the tag's options and Default; the button is highlighted while there is one. A
 [preset](#composer-and-editor) copies its overrides here.
 
 Turn on **Preset icon** in **Settings → Actions** to see these options in the task list.
 The **Start in Kitty…** button, and **Complete** once the task is started, then has a second
 icon: that of the preset the task matches, or the launch icon if none does. A preset matches
 when every field it sets equals what the task launches with; of several, the one that sets
-the most fields wins. Tasks that only follow Default have no second icon, and neither do rows
-too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
+the most fields wins. Options that come only from the task's [tag](#launch-options-for-a-tag) show the
+matching preset too, or a tag with a play sign if none matches. Tasks that only follow Default have
+no second icon, and neither do rows too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
 can then uncheck **Row** for **Launch options**, which would show the same.
 
 To choose them and start in one step, right-click the task's **Start in Kitty…**
 button. They are saved when you click **Start in Kitty** (Ctrl+Enter); **Cancel**
 changes nothing. With **Preset icon** on, **Save** keeps them without starting.
 
-- **Use default**, the initial choice, follows Default and shows its current value.
+- **Use default**, the initial choice, follows Default and shows its current value. It is
+  **Use tag default** where the task's tag sets that option.
 - **None** (command), **Pi default** (model), **Model default** (thinking) or **Off** (Judge)
-  ignores the corresponding default for this task, leaving the choice to Pi.
+  ignores the corresponding default, also the tag's, for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use default**.
 - In a chain, turn on **Also apply to later steps** to copy this task's options to
   the listed number of active, unassigned tasks in later steps. Options those
