@@ -8,6 +8,7 @@ import { validate_tag, validate_text, validate_folder, validate_new_folder, vali
 import { caseFold } from 'unicode-case-folding';
 import { parse_reminder_time } from './reminders.ts';
 import { timestamp } from './time.ts';
+import { startTimings } from './timings.ts';
 import { VERSION, MAX_REQUEST, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonStringify, configureLogging, log, checkCancelled, checkProfileIdentity, checkedEnv, type Paths } from './runtime.ts';
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
@@ -447,6 +448,7 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
     if (argv.length === 1 && ['--help', '-h', '--version'].includes(argv[0])) { process.stdout.write(argv[0] === '--version' ? VERSION + '\n' : 'Usage: pinote-electron-backend [--help] [--version]\n\nOne-request JSON boundary for Electron.\n'); return 0; }
     process.stderr.write('Unrecognized bridge arguments.\n'); return 2;
   }
+  const timings = startTimings();
   let response: any;
   try {
     checkCancelled();
@@ -465,7 +467,8 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
     response = failure((error as Error).name === 'AbortError'
       ? new BridgeError('unknown', 'Backend interrupted. Check saved state before retrying.') : error);
   }
-  process.stdout.write(jsonStringify(response) + '\n');
+  const output = () => jsonStringify(response) + '\n';
+  if (timings) await timings.finish(output); else process.stdout.write(output());
   // The launcher installs cancellation and records signal exit statuses. Never
   // turn an interrupted/possibly committed request into a clean process exit.
   return process.exitCode === 130 || process.exitCode === 143 ? process.exitCode : 0;

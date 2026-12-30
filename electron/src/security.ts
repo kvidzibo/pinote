@@ -96,6 +96,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
       id(task.id) && typeof task.text === 'string' && (task.tag === null || typeof task.tag === 'string') &&
       typeof task.state === 'string' && ['open', 'in_progress', 'done'].includes(task.state)) },
 };
+export const OPERATIONS = ['manager', ...Object.keys(specs)];
 export function validParams(op: unknown, value: unknown): op is Operation {
   if (op === 'manager') return validManagerParams(value);
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
