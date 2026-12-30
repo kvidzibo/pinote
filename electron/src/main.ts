@@ -730,7 +730,7 @@ async function boot() {
       const response = await callBackend('judge_done', request) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
-    start: async ids => { await startChain(ids, true); },
+    start: async id => { await startChain([id], true); },
     resume: async ({ id, updated_at: revision }, session) => {
       const settled = await tagFolder(id).catch(() => undefined);
       if (!settled) return { retry: true, failed: 'the task could not be read' };

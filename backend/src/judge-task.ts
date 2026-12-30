@@ -57,14 +57,16 @@ async function merged(path: string, heads: string[]): Promise<boolean | undefine
     return await inDefault(git, 'HEAD', heads);
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
-/** The commit of a worktree whose folder is gone, if the repository of the task's folder still lists it. */
+/** Whether the work of a worktree whose folder is gone is in the default branch. One removed after its merge is listed nowhere:
+ * nothing speaks against it. Undefined if the repository of the task's folder cannot tell. */
 async function lostWorktree(folder: string | null, path: string): Promise<boolean | undefined> {
   try {
-    if (!folder) return;
+    if (!folder) return true;
     const git = await gitIn(folder);
+    if (!await git('rev-parse', '--git-dir').catch(error => { if (error.code === 128) return ''; throw error; })) return true; // Not a repository.
     const entry = (await git('worktree', 'list', '--porcelain', '-z')).split('\0\0').map(item => item.split('\0')).find(lines => lines[0] === `worktree ${path}`);
     const commit = entry?.find(line => line.startsWith('HEAD '))?.slice(5);
-    return commit ? await inDefault(git, commit) : undefined;
+    return commit ? await inDefault(git, commit) : true;
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
 /** Why a task without pull requests may not be complete, by the worktrees saved on it. */
@@ -74,8 +76,7 @@ async function openWork(value: FieldValue | undefined, folder: string | null): P
     if (!isAbsolute(path)) return `The worktree ${path} cannot be checked.`;
     let gone = false;
     try { gone = !lstatSync(path, { throwIfNoEntry: false }); } catch { /* Not readable, so not known to be gone. */ }
-    // One removed after its work was merged is listed nowhere.
-    const done = gone ? await lostWorktree(folder, path) ?? true : await merged(path, []);
+    const done = gone ? await lostWorktree(folder, path) : await merged(path, []);
     if (done === undefined) return `The worktree ${path} cannot be checked.`;
     if (!done) return gone ? `The worktree ${path} is gone, but its commits are not on the main branch.` : `The worktree ${path} has changes that are not on the main branch.`;
   }
@@ -92,12 +93,12 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
     if (problem) return { changed: false, id, problem };
   }
   return withDisplayLock(paths, false, () => {
-    if (!LocalStore.finishing(database, run)) return { changed: false, id };
+    if (!LocalStore.finishing(database, id, run)) return { changed: false, id };
     const store = new Store(database, { timeout: 0.1 });
     try {
       const done = store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision });
       if (done === null) return { changed: false, id };
-      try { LocalStore.finishing(database, run, true); } catch { /* The task is Done: only the note that the judge did it is lost. */ }
+      try { LocalStore.finishing(database, id, run, true); } catch { /* The task is Done: only the note that the judge did it is lost. */ }
       return { changed: true, id, next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
     } finally { store.close(); }
   });

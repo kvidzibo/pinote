@@ -524,8 +524,8 @@ test('a task judged finished is Done once its work is on the main branch, and na
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args], { stdio: 'pipe' });
   mkdirSync(repo); git('init', '-b', 'main'); git('commit', '--allow-empty', '-m', 'x');
   await call('create_tag', { name: 'work', folder: repo });
-  const [id, next, other] = ['First', 'Next', 'Later'].map(text => store.add(text, { tag: 'work' }));
-  store.save_chain([[id], [next], [other]]); store.transition(id, 'start');
+  const [id, next, beside, last, other] = ['First', 'Next', 'Beside', 'Last', 'Other'].map(text => store.add(text, { tag: 'work' }));
+  store.save_chain([[id], [next, beside], [last]]); store.transition(id, 'start'); store.transition(other, 'start');
   let runs = 0;
   const finished = (outcome: 'finished' | 'send_back' = 'finished') => {
     const run = 'run' + ++runs, at = Date.now() + runs;
@@ -541,15 +541,18 @@ test('a task judged finished is Done once its work is on the main branch, and na
   execFileSync('git', ['-C', tree, 'add', '.']); execFileSync('git', ['-C', tree, '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'a']);
   assert.match((await complete(finished())).problem, /has changes/);
   rmSync(tree, { recursive: true }); assert.match((await complete(finished())).problem, /is gone, but its commits are not on the main branch/);
+  git('branch', '-m', 'main', 'trunk'); assert.match((await complete(finished())).problem, /cannot be checked/); git('branch', '-m', 'trunk', 'main');
   worktrees('relative'); assert.match((await complete(finished())).problem, /cannot be checked/);
   worktrees(tree, repo); git('merge', 'fix');
   assert.deepEqual(await complete(finished('send_back')), no, 'Not finished');
   assert.deepEqual(await complete(finished(), [], 'older'), no, 'Edited');
+  assert.equal((await respond(request('judge_done', { id: Number(other), revision: store.get(other).updated_at, run: finished(), merged: [] }), paths)).result.changed, false, 'Another task');
   const passed = finished(); finished(); assert.deepEqual(await complete(passed), no, 'The agent went on');
   const typed = finished(); LocalStore.recordInput(paths.database, Number(id), Date.now() + 1000, false); assert.deepEqual(await complete(typed), no, 'The user typed');
   assert.equal(store.get(id).state, 'in_progress');
-  runs += 2000; assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [{ id: Number(next), created_at: store.get(next).created_at }] });
-  assert.equal(store.get(id).state, 'done');
+  runs += 2000; assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [next, beside].map(task => ({ id: Number(task), created_at: store.get(task).created_at })) });
+  assert.equal(store.get(id).state, 'done'); assert.deepEqual(store.ready_after(next), [], 'Not one beside it');
+  store.transition(id, 'restore'); store.transition(id, 'start'); assert.deepEqual(await complete('run' + runs), no, 'Once');
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {

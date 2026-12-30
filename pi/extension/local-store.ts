@@ -1,7 +1,7 @@
 // Private to the local CLI and Pi. Never put responses in task fields, phone
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { validWorkerUsage, type WorkerUsage } from './worker-usage.ts';
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
@@ -137,6 +137,13 @@ export type TaskVerdict = Omit<Verdict, 'commits'> & { at: number; outdated: boo
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message. */
 export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; content: string; file: string; sent: number | null; sends: number; touched: boolean };
+/** How long a session may need to open and take the reason it was sent back for. */
+export const TAKE_MS = 5 * 60_000;
+/** When a task was started last. A verdict from before that is about other work. */
+export const LAST_START = "coalesce((SELECT MAX(occurred_at) FROM events WHERE note_id=notes.id AND action='start'),'')";
+/** Names what a verdict is about: the task as it was started, its text and fields. */
+export const judgedContent = ({ started, text, agent_notes }: { started: string; text: string; agent_notes: unknown }) =>
+  createHash('sha256').update(JSON.stringify([started, text, agent_notes])).digest('hex');
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
 // A follow-up invalidates the previous total until the new turn settles.
@@ -157,7 +164,7 @@ const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WH
 const OPEN_VERDICT = `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
   FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
-  WHERE v.outdated=0 AND NOT ${PASSED}`;
+  WHERE v.outdated=0 AND a.done IS NULL AND NOT ${PASSED}`;
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
 // This launch-specific fence contains only lifecycle metadata, never text.
@@ -416,14 +423,20 @@ export class LocalStore {
   /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
   static takeSentBack(database: string, task: number, file: string): { reason: string; undo(): void } | undefined {
     const waiting = LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
-    if (!waiting || waiting.touched) return;
+    if (!waiting || waiting.touched || Date.now() - Number(waiting.sent) > TAKE_MS) return;
+    // The desktop may be closed, so nobody else notices that the task was edited or ended.
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try {
+      const row = notes.prepare(`SELECT text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
+      if (!row || judgedContent({ started: String(row.started), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== waiting.content) return;
+    } finally { notes.close(); }
     const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
   }
   /** Whether the judge may still complete the task; `done` notes that it did. */
-  static finishing(database: string, run: string, done = false): boolean {
-    if (!done) return LocalStore.actOn(database, run, (_db, row) => row.verdict === 'finished' && !row.touched);
+  static finishing(database: string, task: number, run: string, done = false): boolean {
+    if (!done) return LocalStore.actOn(database, run, (_db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched);
     const store = LocalStore.open(database);
     try { return !!store?.write(() => store.db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes); } finally { store?.close(); }
   }

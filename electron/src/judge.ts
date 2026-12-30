@@ -1,9 +1,8 @@
 // Judges every stop of an agent once, as soon as the checks of its linked pull requests have finished, and acts on the verdict.
-import { createHash } from 'node:crypto';
 import type { DoneRequest, DoneResult, JudgedPR, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
-import { LocalStore, type OpenVerdict } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore, TAKE_MS, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
-export type JudgeTask = { editing?: boolean; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
+export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
 export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number };
 export type JudgeRunner = {
   database: string;
@@ -17,8 +16,8 @@ export type JudgeRunner = {
   judge(request: JudgeRequest): Promise<JudgeResult>;
   /** Marks a task Done; `failure` is safe to log. */
   complete(request: DoneRequest): Promise<DoneResult | { failure: string }>;
-  /** Starts these tasks of a chain. */
-  start(tasks: number[]): Promise<void>;
+  /** Starts this task of a chain. */
+  start(task: number): Promise<void>;
   /** Opens the closed Pi session of a task. `failed`: why it is not open, for the user; `retry`: nothing was tried yet. */
   resume(task: JudgeTask, session: string): Promise<{ failed?: string; retry?: boolean }>;
   /** Has the open Pi sessions look for a reason left for them. */
@@ -53,10 +52,8 @@ export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | s
 }
 
 const problems = (prs: JudgedPR[]) => prs.filter(bad).map(({ url, checks }) => checks === 'failed' ? `Checks failed on ${url}.` : `${url} has merge conflicts.`).join(' ');
-const contentOf = ({ text, agent_notes }: JudgeTask) => createHash('sha256').update(JSON.stringify([text, agent_notes])).digest('hex');
 
-/** `TAKE_MS`: how long a session may need to open and take the reason it was sent back for. */
-const TRIES = 3, RETRY_MS = 60_000, TAKE_MS = 5 * 60_000, NOTIFY_MS = 30_000;
+const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000;
 /** How often an agent is sent back without a message from the user. */
 const SENDS = 3;
 export function judgeRunner({ database, settings, tasks, prs, recheck, judge, complete, start, resume, notify, alerted, log, now = Date.now }: JudgeRunner): () => Promise<void> {
@@ -68,13 +65,15 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
   const hold = (run: string, task: number, why: string) => { if (holds.get(run) !== why) log(`Verdict on task ${task} not acted on: ${why}`); holds.set(run, why); };
   let busy = false, limit: { model: string; until: number } | undefined;
   /** A verdict no longer counts once an open pull request it judged has another commit. */
-  const outdate = (open: Map<number, JudgeTask>) => {
+  const outdate = (open: Map<number, JudgeTask>): boolean => {
+    let found = false;
     for (const { task, run, commits } of LocalStore.judgedCommits(database, [...open.keys()])) {
       const note = open.get(task), moved = note && prs(note).find(({ url, head }) => head && commits[url] && commits[url] !== head);
       if (!moved) continue;
-      LocalStore.outdateVerdict(database, run);
+      LocalStore.outdateVerdict(database, run); found = true;
       log(`Verdict on task ${task} outdated: ${moved.url} has commit ${moved.head!.slice(0, 12)}`);
     }
+    return found;
   };
   const change = (item: OpenVerdict, verdict: OpenVerdict['verdict'], reason: string, why: string) => {
     if (LocalStore.changeVerdict(database, item.run, verdict, reason)) log(`Verdict on task ${item.task} is now ${verdict}: ${why}`);
@@ -90,9 +89,11 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
-    const next = (result.next ?? []).filter(task => settings()?.on(task)).map(task => task.id);
-    log(`Judge marked task ${id} Done${result.next?.length ? `; next in its chain: ${result.next.length} ready, ${next.length} with Judge on` : ''}`);
-    if (next.length) await start(next);
+    log(`Judge marked task ${id} Done${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
+    // The switch may change while an earlier one opens.
+    for (const task of result.next ?? []) {
+      if (settings()?.on(task)) await start(task.id); else log(`Task ${task.id} not started: Judge is off`);
+    }
   };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
     const { task, run, reason, sent } = item;
@@ -118,12 +119,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
   };
   /** Acts on verdicts, each in the task's current state. */
   const act = async () => {
-    const read = () => new Map(tasks().filter(wanted).map(task => [task.id, task])), items = LocalStore.openVerdicts(database, [...read().keys()]);
+    const read = () => new Map(tasks().map(task => [task.id, task])), items = LocalStore.openVerdicts(database, [...read().keys()]);
     for (const known of [pauses, holds]) for (const run of known.keys()) if (!items.some(item => item.run === run)) known.delete(run);
     for (const item of items) {
       const { task, run, verdict } = item, note = read().get(task);
-      if (!note || verdict === 'needs_user' || (pauses.get(run) ?? 0) > now()) continue;
-      if (contentOf(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited`); continue; }
+      if (!note || note.editing || verdict === 'needs_user' || outdate(new Map([[task, note]]))) continue;
+      if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); continue; }
+      if (!wanted(note)) { if (item.sent !== null && settings()) LocalStore.sendBack(database, run, true); continue; } // Switched off: a reason not taken yet is withdrawn.
+      if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
       if (verdict === 'send_back') await sendBack(item, note);
       else await finish(item, note, prs(note));
@@ -140,7 +143,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       for (const known of [tries, waits]) for (const run of known.keys()) if (!stops.some(stop => stop.run === run)) known.delete(run);
       for (const { task: id, run, at } of stops) {
         const own = settings(), note = open.get(id), tried = tries.get(run);
-        if (!own || !note || !wanted(note)) continue;
+        if (!own || !note || !wanted(note) || Date.parse(note.started) > at) continue; // That stop was before it was started again.
         const linked = prs(note), found = finishedPRs(linked, at);
         if (typeof found === 'string') {
           // No check of a closed one is planned, but it may be open again.
@@ -152,7 +155,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
         // Bad checks need no model.
         if (!found.some(bad) && (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now())) continue;
         const started = now(), { model, launchThinking } = own;
-        const result = await judge({ id, revision: note.updated_at, run, content: contentOf(note), model, ...(launchThinking && { launchThinking }), prs: found });
+        const result = await judge({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), prs: found });
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.failure === undefined) {
           log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` : `Judged task ${id}: ${result.verdict} by ` +

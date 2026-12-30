@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { LocalStore } from '../extension/local-store.ts';
+import { judgedContent, LocalStore } from '../extension/local-store.ts';
+import { notesVersion } from '../notes-version.ts';
 import { imageDirectory } from './host.ts';
 import { kittySession } from './kitty-session.ts';
 
@@ -304,7 +305,7 @@ test('a stop is recorded once no background job can wake the agent, unless the r
 test('an agent the judge sent back goes on in its own idle session, unless the user typed', async t => {
   const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
   const task = cli('agent', 'create', '--text=Judged', '--tag=Project'), get = () => cli('agent', 'get', String(task.id));
-  const session = randomUUID();
+  const session = randomUUID(), notes = notesVersion(database); notes.read(); t.after(() => notes.close());
   let client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' }, [], 'startup', '', 'tui', session);
   const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), told = () => client.entries.filter(entry => entry.customType === 'pinote-judge');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
@@ -313,7 +314,7 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
     await fire('agent_start'); t.mock.timers.tick(1000); await fire('agent_settled'); t.mock.timers.tick(1000);
     const [{ run }] = LocalStore.stops(database, [task.id]);
     before();
-    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, 'judged');
+    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, judgedContent(notes.ownTasks()[0]));
     return LocalStore.sendBack(database, run);
   };
   // Opening the menu has the session read its task again, as the desktop does.

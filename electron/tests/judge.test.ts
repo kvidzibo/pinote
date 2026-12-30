@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
@@ -30,7 +31,7 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(database, '', { mode: 0o600 });
-  const task = (id: number, text = 'Fix'): JudgeTask => ({ id, created_at: 'then', updated_at: 'now', text, agent_notes: {} }), tasks = [task(1), task(2), task(3, 'Why?\nREAD ONLY')];
+  const task = (id: number, text = 'Fix'): JudgeTask => ({ id, started: '', created_at: 'then', updated_at: 'now', text, agent_notes: {} }), tasks = [task(1), task(2), task(3, 'Why?\nREAD ONLY')];
   for (const { id } of [...tasks, task(4)]) {
     LocalStore.recordRun(database, { id: 'run' + id, task: id, file: 'x', started: 1, finished: 2, usd: null });
     LocalStore.recordStop(database, id, 'run' + id);
@@ -58,17 +59,17 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
 });
 
 test('every verdict is acted on once, up to the limit, and never after the user typed or it is outdated', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db');
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  writeFileSync(database, '', { mode: 0o600 });
-  const task: JudgeTask = { id: 1, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
-  let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, reopened = {}, alerted = false, answer: JudgeResult['verdict'], stop = 0;
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'), notes = new DatabaseSync(database);
+  t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });
+  notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,text,agent_notes,state,agent_status); INSERT INTO notes VALUES(1,'Fix','{}','in_progress',NULL)");
+  const task: JudgeTask = { id: 1, started: '', created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
+  let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, reopened = {}, alerted = false, on = true, answer: JudgeResult['verdict'], stop = 0;
   let now = Date.now();
   t.mock.timers.enable({ apis: ['Date'], now });
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [];
-  const tick = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => id !== 3 }), tasks: () => tasks, prs: () => linked, recheck() {}, log: line => lines.push(line), now: () => now,
+  const tick = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck() {}, log: line => lines.push(line), now: () => now,
     judge: async ({ id, run, content }) => ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: linked[0]?.state === 'passing' ? { [url]: head } : {} }, content), verdict: answer }),
-    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ids => { did.push(['start', ...ids]); },
+    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async id => { did.push(['start', id]); },
     resume: async (_task, session) => { did.push(['resume', session]); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
   /** The agent works and stops, and is judged. */
@@ -96,8 +97,15 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   await judged('finished', [pr('passing', now + 2000)]); linked = [pr('conflict', now + 1)]; assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['send_back', `${url} has merge conflicts.`]);
   assert.deepEqual(await acts(), ['notify']); assert.equal(take(), `${url} has merge conflicts.`);
   await judged('finished', [pr('passing', now + 2000)]); linked = [pr('merged', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated');
+  await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');
   await judged('finished'); tasks = [{ ...task, text: 'Fix more' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Edited');
   await judged('finished'); LocalStore.recordInput(database, 1, now, false); assert.deepEqual(await acts(), []); assert.deepEqual(await acts(), []); assert.match(lines.at(-1)!, /user typed/);
+
+  // Switched off, the reason is withdrawn. An edited task's session does not take it either.
+  await judged('send_back'); assert.deepEqual(await acts(), ['notify']); on = false; assert.deepEqual(await acts(), []); assert.equal(take(), undefined); on = true;
+  assert.deepEqual(await acts(), []); pass(30_000); assert.deepEqual(await acts(), ['notify']);
+  notes.exec("UPDATE notes SET text='Fix more'"); assert.equal(take(), undefined); notes.exec("UPDATE notes SET text='Fix'"); pass(300_001); assert.equal(take(), undefined, 'Too late');
+  LocalStore.recordInput(database, 1, now, true); await judged('send_back'); assert.deepEqual(await acts(), ['notify']); take();
 
   // The second of three: the open session is asked until it takes the reason.
   await judged('send_back'); alerted = true; assert.deepEqual(await acts(), [], 'The alert session is at it'); alerted = false;

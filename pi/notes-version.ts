@@ -2,6 +2,7 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { LAST_START } from './extension/local-store.ts';
 
 // Shared with the backend. Resolve symlinks before '..', including on first use
 // when the final directories or notes.db itself may not exist yet.
@@ -100,8 +101,8 @@ export function notesVersion(path?: string) {
     /** Started tasks no Manager handles, and whether one is being edited. */
     ownTasks() {
       if (!db || !supported()) return [];
-      return db.prepare(`SELECT id,created_at,updated_at,text,agent_notes,EXISTS (SELECT 1 FROM pending_edits WHERE note_id=notes.id) AS editing
-        FROM notes WHERE state='in_progress' AND agent_status IS NULL`).all().map(row => ({ editing: !!row.editing,
+      return db.prepare(`SELECT id,created_at,updated_at,text,agent_notes,${LAST_START} AS started,EXISTS (SELECT 1 FROM pending_edits WHERE note_id=notes.id) AS editing
+        FROM notes WHERE state='in_progress' AND agent_status IS NULL`).all().map(row => ({ editing: !!row.editing, started: String(row.started),
         id: Number(row.id), created_at: String(row.created_at), updated_at: String(row.updated_at), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]> }));
     },
     /** Started tasks whose agent can act on a watcher alert. */
