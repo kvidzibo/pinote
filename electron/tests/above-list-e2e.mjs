@@ -10,6 +10,7 @@ import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { settingsSaved } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -105,10 +106,18 @@ try {
   await title(open[1]).click(); await ask.getByRole('button',{name:'Discard changes',exact:true}).click(); await pageOf(open[1]).waitFor();
   assert.equal(await above(),1); assert.equal(await bottom(),end); assert.doesNotMatch(task(open[3]).text,/Unsaved/);
 
+  // Without a row to go to, F6 goes on to the task.
+  await page.keyboard.press('Control+f'); await page.getByRole('textbox',{name:'Find in tasks',exact:true}).fill('no such task'); await page.locator('#checklist .empty').waitFor();
+  await page.keyboard.press('F6'); assert.ok(await focusIn('.review-page')); await page.keyboard.press('F6'); assert.ok(await focusIn('#composer'));
+  await page.getByRole('button',{name:'Clear search',exact:true}).click(); await row(open[1]).waitFor();
+  // Edit text… in the row of the open task: one Escape returns to the list.
+  await selectTaskAction(page,open[1],'Edit text…'); await page.locator('.review-page .cm-content').waitFor(); await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'});
+  for (const id of [...agents,own]) cli('rm',String(id)); await row(own).waitFor({state:'detached'}); await pointerOut(); await until(async()=>await top(open[3])===before[3],'The list is as before');
+  await title(open[1]).click(); await pageOf(open[1]).waitFor();
+
   // The button fills the window and brings the task back; a shorter window has no room for it.
   await page.getByRole('button',{name:'Fill the window',exact:true}).click(); assert.equal(await above(),0); assert.equal(await row(open[0]).isVisible(),false); assert.equal(await bottom(),900);
-  await page.keyboard.press('Escape'); for (const id of [...agents,own]) cli('rm',String(id)); await row(own).waitFor({state:'detached'}); await pointerOut();
-  await until(async()=>await top(open[3])===before[3],'The list is as before');
+  await page.keyboard.press('Escape');
   await resize(880,900-(first-360)); await title(open[1]).click(); assert.equal(await above(),1); assert.ok(Math.abs(await bottom()-352)<=1); await shot('least');
   await resize(880,900-(first-360)-2); assert.equal(await above(),0); assert.ok(await focusIn('.review-page')); await page.keyboard.press('Escape');
   // Few tasks leave the list 40 % of the window.
@@ -118,6 +127,20 @@ try {
   await row(open[0]).waitFor({state:'detached'}); await pointerOut(); const filtered = await top(open[1]);
   await title(open[1]).click(); await shot('filter'); const bar = await page.locator('.filter-bar').boundingBox();
   assert.equal(await above(),1); assert.equal(await top(open[1]),filtered); assert.ok(bar.y>=await bottom() && bar.y+bar.height<=await top(open[3]),JSON.stringify(bar));
+  await page.keyboard.press('Escape'); await page.getByRole('button',{name:'Show all tasks',exact:true}).click(); await row(open[0]).waitFor();
+  // In the default order new tasks belong below the others, and wait there.
+  await setting('window',async pane=>{ await pane.getByRole('radio',{name:'Oldest first',exact:true}).check(); await page.keyboard.press('Control+s'); });
+  await title(open[1]).click(); await pageOf(open[1]).waitFor(); await pointerOut(); const oldest = await places();
+  const last = add('Added by an agent 3'); await row(last).waitFor(); await page.waitForTimeout(300); await shot('oldest'); assert.deepEqual(await places(),oldest);
+  // Cancel drops the next task, even when the window became too short meanwhile.
+  await taskPage().getByRole('button',{name:/^Edit text/}).click(); await page.locator('.review-page .cm-content').click(); await page.keyboard.type('Saved ');
+  await title(open[2]).click(); await ask.waitFor(); await resize(880,500); await page.keyboard.press('Escape'); await ask.waitFor({state:'detached'}); assert.equal(await above(),0);
+  await page.locator('.review-page .cm-content').click(); await page.keyboard.press('Control+s'); await until(()=>task(open[1]).text.includes('Saved'),'Saved');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await taskPage().waitFor({state:'detached'}); await page.waitForTimeout(300); assert.equal(await taskPage().count(),0);
+  await resize(880,900); await title(open[1]).click(); await pageOf(open[1]).waitFor();
+  // Editor at top: the open task covers the window at once.
+  await setting('editor',async pane=>{ await pane.getByRole('checkbox',{name:'Editor at top',exact:true}).check(); await page.keyboard.press('Control+s'); });
+  await pageOf(open[1]).waitFor(); assert.equal(await above(),0); assert.equal(await bottom(),900);
   passed = true;
 } finally {
   if (!passed) await saveFailure(page,root).catch(()=>{});

@@ -111,7 +111,7 @@ function placeComposer(): void {
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
   if (top) { checklist.before($('composer')); checklist.prepend(filterBar, alertBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned, alertBar); }
-  restoreScroll();
+  restoreScroll(); placeDock();
 }
 function applyWindowSettings({ pinPlace, limitStrip, limitContent }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); usage.showStrip(limitStrip, limitContent); }
 function restoreScroll(): void {
@@ -691,7 +691,7 @@ $('composer').addEventListener('submit', e => { e.preventDefault(); void track(a
 type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string };
 const layers: Layer[] = [];
 /** The task page opened from the list, not from another page. While `height` is set it sits above the list, which stays usable; otherwise it covers the window. */
-let dock: { page: Layer; id: number; edit: () => void; size: HTMLButtonElement; height?: number; full?: boolean; replaced?: boolean; next?: () => void } | undefined;
+let dock: { page: Layer; id: number; edit: () => void; size: HTMLButtonElement; height?: number; full?: boolean; replaced?: boolean; next?: (height?: number) => void } | undefined;
 /** The free space above the first row a task needs, the gap below it, and the share of the window it may take, so the list has room to grow. */
 const DOCK_LEAST = 360, DOCK_GAP = 8, DOCK_MOST = .6;
 const docked = () => dock?.height !== undefined;
@@ -720,24 +720,39 @@ function placeDock(height?: number): void {
   if (!room || dock.full) { height = undefined; dock.full = true; }
   dock.height = height;
   overlay.classList.toggle('docked', docked()); app.classList.toggle('docked', docked());
-  if (docked()) { panel.removeAttribute('aria-modal'); document.documentElement.style.setProperty('--dock', `${height}px`); shareHeight(); holdRows(); }
+  if (docked()) { panel.removeAttribute('aria-modal'); document.documentElement.style.setProperty('--dock', `${height}px`); shareHeight(); holdRows(true); }
   else { panel.setAttribute('aria-modal', 'true'); if (wasDocked && layers.at(-1)!.overlay === overlay && !panel.contains(document.activeElement)) panel.focus(); }
   const label = docked() ? 'Fill the window' : 'Show above the list';
   size.hidden = !room; size.title = label; size.setAttribute('aria-label', label); size.querySelector('img')!.src = `icons/lucide-${docked() ? 'maximize' : 'minimize'}-2.svg`;
   renderSelected();
 }
 window.addEventListener('resize', () => placeDock());
-// Below an open task the rows keep their distance to the editor, as in a list with room to spare: new ones wait above.
+// Below an open task the rows stay in place: they keep their distance to the editor when the list gets shorter or higher, and tasks added elsewhere wait out of sight.
 const rowsBelow = new Map<HTMLElement, { end: number; range: number }>();
-function holdRows(scrolled = false): void {
+function holdRows(always = false): void {
   if (!docked()) return;
   for (const list of [ordinary, pinned]) {
     const range = list.scrollHeight - list.clientHeight, held = rowsBelow.get(list);
-    if (held && !(scrolled && held.range === range)) list.scrollTop = range - held.end;
+    if (held && (always || held.range !== range)) list.scrollTop = range - held.end;
     rowsBelow.set(list, { end: range - list.scrollTop, range });
   }
 }
-for (const list of [ordinary, pinned]) { list.addEventListener('scroll', () => holdRows(true)); new ResizeObserver(() => holdRows()).observe(list); }
+/** Call before the rows change; the result puts those in sight back where they were. */
+function keepRows(): () => void {
+  if (!docked()) return () => {};
+  const places = [ordinary, pinned].map(list => {
+    const view = list.getBoundingClientRect();
+    return Array.from(list.querySelectorAll<HTMLElement>('.task-row'), row => ({ id: Number(row.dataset.id), at: row.getBoundingClientRect() })).filter(({ at }) => at.bottom > view.top && at.top < view.bottom);
+  });
+  return () => {
+    [ordinary, pinned].forEach((list, index) => {
+      const place = places[index].find(({ id }) => rowNodes.get(id)?.parentElement === list);
+      if (place) list.scrollTop += rowNodes.get(place.id)!.getBoundingClientRect().top - place.at.top;
+    });
+    rowsBelow.clear(); holdRows();
+  };
+}
+for (const list of [ordinary, pinned]) { list.addEventListener('scroll', () => holdRows()); new ResizeObserver(() => holdRows()).observe(list); }
 /** Menus that open beside the control or row they belong to, unless another layer is open. */
 const MENUS = ['tags', 'templates', 'launch', 'launch-picker', 'schedule', 'alert'];
 /** Keeps a menu above or below `opener`, where there is more room. With less than 200px it stays in the middle. */
@@ -771,9 +786,9 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     // A poll or the confirmed action may have replaced the control that opened a child dialog.
     const parent = layers.at(-1);
     const stay = awayFrom(item);
-    if (item === dock?.page) { const { next, replaced } = dock; dock = undefined; if (!replaced) placeDock(); if (next) queueMicrotask(next); }
+    if (item === dock?.page) { const { next, replaced, height } = dock; dock = undefined; if (!replaced) placeDock(); if (next) queueMicrotask(() => next(height)); }
     // A question before a replaced task closes was answered with Cancel.
-    else if (dock?.next) queueMicrotask(() => { if (dock && !covered()) dock.replaced = dock.next = undefined; });
+    else if (dock?.next) queueMicrotask(() => { if (dock && layers.every(l => l.overlay === dock!.page.overlay)) dock.replaced = dock.next = undefined; });
     if (!stay) {
       if (prior?.isConnected) prior.focus();
       // A hidden opener takes no focus, but the action may already have moved it on.
@@ -3322,7 +3337,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const old = dock; height = old.height; old.replaced = true; old.page.close();
     // Without Autosave it first asks about unsaved changes: this task opens once they are discarded.
     if (dock === old) {
-      if (covered()) old.next = () => { const task = active?.notes.find(t => t.id === id); if (task) openReview(task, trigger, { ...options, height }); else placeDock(); };
+      if (covered()) old.next = height => { const task = active?.notes.find(t => t.id === id); if (task) openReview(task, trigger, { ...options, height }); else placeDock(); };
       else old.replaced = false;
       return;
     }
@@ -3333,7 +3348,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const page = layer('Task ' + id, 'review', id);
   page.overlay.classList.add('review-page');
   const size = button({ src: 'icons/lucide-maximize-2.svg' }, 'Fill the window', () => { dock!.full = docked(); placeDock(); }); size.hidden = true;
-  if (layers.length === 1) { dock = { page, id, size, edit: () => void track(Promise.resolve(startEditing())) }; placeDock(height); }
+  if (layers.length === 1) { dock = { page, id, size, edit: () => { if (editor) editor.view.focus(); else { direct = true; void track(Promise.resolve(startEditing())); } } }; placeDock(height); }
   const header = page.panel.querySelector('header')!, title = el('h2');
   const move = moveControl.cloneNode(true) as HTMLElement;
   const back = button('back', layers.length > 1 ? 'Back' : 'Back to tasks', () => page.close());
@@ -3919,6 +3934,7 @@ function drawTasks(): void {
     list.splice(list.indexOf(last) + 1, 0, line); lines.add(chain.id);
   }
   for (const [id, { node }] of chainLines) if (!lines.has(id)) { node.remove(); chainLines.delete(id); }
+  const settleRows = keepRows();
   reconcile(kept, keptRows); reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
@@ -3936,10 +3952,10 @@ function drawTasks(): void {
   }
   renderSelected(); fitWindow(); fitTaskRows(); placeMenus();
   if (restoreActionFocus !== undefined) (rowNodes.get(restoreActionFocus)?.querySelector<HTMLElement>('.task-title') ?? composer).focus({ preventScroll: true });
-  holdRows();
+  settleRows();
   if (scrollToId !== undefined) {
     const row = rowNodes.get(scrollToId);
-    if (row && wanted.has(scrollToId)) { row.scrollIntoView({ block: 'nearest' }); holdRows(true); scrollToId = undefined; }
+    if (row && wanted.has(scrollToId)) { row.scrollIntoView({ block: 'nearest' }); holdRows(); scrollToId = undefined; }
   }
 }
 /** An exiting row plays `style` and goes. */
@@ -8202,10 +8218,11 @@ document.addEventListener('keydown', e => {
   // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
   // F6 goes round the task, the list and the editor.
   if (!nativeMenuOpen && docked() && !covered() && e.key === 'F6' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-    e.preventDefault(); const at = document.activeElement, { page, id } = dock!, now = page.panel.contains(at) ? 0 : checklist.contains(at) ? 1 : 2;
-    const go = [() => (page.panel.querySelector<HTMLElement>('.cm-content') ?? page.panel.querySelector<HTMLElement>('.review-report'))?.focus({ preventScroll: true }),
-      () => (rowNodes.get(id) ?? checklist).querySelector<HTMLElement>('.task-title')?.focus(), () => bulkBar.hidden ? composerEditor.view.focus() : bulkBar.querySelector('button')?.focus()];
-    go[(now + (e.shiftKey ? 2 : 1)) % 3](); return;
+    e.preventDefault(); const at = document.activeElement, { page, id } = dock!, now = page.panel.contains(at) ? 0 : checklist.contains(at) ? 1 : 2, step = e.shiftKey ? 2 : 1;
+    const places = [page.panel.querySelector<HTMLElement>('.cm-content') ?? page.panel.querySelector<HTMLElement>('.review-report'),
+      rowNodes.get(id)?.querySelector<HTMLElement>('.task-title') ?? checklist.querySelector<HTMLElement>('.task-title'), bulkBar.hidden ? composerEditor.view.contentDOM : bulkBar.querySelector('button')];
+    // A search or filter may leave no row to go to.
+    (places[(now + step) % 3] ?? places[(now + 2 * step) % 3])?.focus({ preventScroll: true }); return;
   }
   if (!nativeMenuOpen && !covered() && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
