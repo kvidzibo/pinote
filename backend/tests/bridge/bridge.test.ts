@@ -234,7 +234,8 @@ test('exact fields, primitives and read-only domain validation', async () => {
 test('only a Kitty task handoff accepts a personal prompt name, never arguments or placeholders', () => {
   const run = { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, startCommand: 'review.私' };
   assert.doesNotThrow(() => validate(request('kitty', run)));
-  for (const startCommand of [null, '', '/audit', 'audit more', '{title}', 'a\nb', 'a'.repeat(129)])
+  validate(request('kitty', { ...run, startCommand: { prompt: '/audit\n{title}' } }));
+  for (const startCommand of [null, { prompt: ' ' }, { prompt: 'a'.repeat(4001) }, { prompt: 'a\0b' }, { prompt: 'a', extra: true }, '', '/audit', 'audit more', '{title}', 'a\nb', 'a'.repeat(129)])
     assert.throws(() => validate(request('kitty', { ...run, startCommand })));
   assert.throws(() => validate(request('kitty', { ...run, handoff: false })));
   assert.throws(() => validate(request('kitty', { ...run, prompt: 'draft' })));

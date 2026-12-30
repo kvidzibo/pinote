@@ -579,7 +579,7 @@ try {
   await startCommand.click();
   const review = commandPicker.getByRole('button',{name:'/review',exact:true});
   await review.waitFor();
-  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','/test','/review']);
+  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review']);
   await review.click();
   assert.equal(await thinking.textContent(),'low','The command wins over the model’s newer level');
   await startCommand.click();

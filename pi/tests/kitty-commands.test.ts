@@ -23,6 +23,17 @@ test('the personal Start command overrides task commands and autostart once, wit
   assert.deepEqual((await open(request('Next', 'audit'))).sent, ['/audit after pinote-startup-task']);
 });
 
+test('a typed Start prompt is sent literally once at Start command priority and never drafted', async t => {
+  const { open, request, configure } = launchFixture(t);
+  const prompt = '/review {title}\nCheck the tests too.', text = 'Check this task\n/audit';
+  configure({ commandOnStart: true, autostart: 'always', autostartPrompt: 'Go' });
+  const launched = await open(request(text, { prompt }));
+  assert.deepEqual(launched.userMessages, [[prompt, { deliverAs: 'followUp' }]]);
+  assert.deepEqual(launched.editor.writes, []);
+  assert.deepEqual(contextTexts(launched), [text]);
+  assert.deepEqual((await open(undefined, launched.entries)).userMessages, []);
+});
+
 test('commands on an ordinary task are recorded with their arguments, not literal messages or later prompts', async t => {
   const { open, request, temp } = launchFixture(t);
   const launch = request('Check the login'), client = await open(launch), database = join(temp, 'data/pinote/notes.db');

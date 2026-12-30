@@ -276,7 +276,9 @@ last tabs. Settings reopens on the tab used last.
   uses them, except for options [set on the task](#launch-options-for-one-task). Adding a task does not copy them to it.
   Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
-  typing `/`. The selection stays on this device across restarts, even if
+  typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
+  (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead
+  of leaving it in the editor. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
   the cleared picker to restore its last selection.
 - **Launch model** (CPU) and **Launch thinking** (brain) work the same way:
@@ -1046,6 +1048,11 @@ highlighted while there is one.
 - **Use global**, the initial choice, follows the global option and shows its current value.
 - **None** ignores the global option for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use global**.
+- In a chain, turn on **Also apply changes to later steps** before picking an
+  option to make the same change on the listed number of active, unassigned
+  tasks in later steps. Other options and tasks in the same step stay as they
+  were. The switch starts off each time. In the editor, changes wait for Save
+  when Autosave is off.
 
 They apply to every later Start in Kitty of the task, including **Start next** in a
 [chain](#task-chains), and to `{launch:model}` and
@@ -1108,14 +1115,18 @@ The task's own [launch options](#launch-options-for-one-task) apply, then the gl
 - **Start next** leaves out tasks in Later, scheduled or delegated. The chain waits until you start and complete them.
 - Removing a task drops it from its chain without starting anything; start the next step manually.
 
-With a **Start command** in use, Pi runs that personal
-template once instead of reading a command from the task, autostarting or
+With a **Start command** in use, Pi runs the personal template or sends your
+**Prompt** once instead of reading a command from the task, autostarting or
 drafting a prompt. This works even with **Last-line command** off.
 To let a last-line command or autostart win instead, change **Settings → Pi → Start priority**.
 The task text stays intact. If the template is missing or shadowed, Pi warns
 and sends nothing. Only Start in Kitty with a Kitty tab and task handoff uses
 the selection, not Resume or other actions. Requires pi-note 0.113.0+;
 older versions just select the task.
+
+**Prompt** takes up to 4000 characters. Pi sends the text literally, including
+leading slashes and placeholders. This needs pi-note 0.141.0+ and, if using an
+external backend, Pinote 0.108.0+.
 
 Otherwise the launch passes the task ID, revision and an optional draft prompt. Pi does not
 select the task if the revision no longer matches. Launching never completes the

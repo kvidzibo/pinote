@@ -30,8 +30,9 @@ await writeFile(join(bin,'pi'),'#!/bin/sh\n',{mode:0o700});
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const cli = (...args) => execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'});
 const until = async (check, text) => { for (let i=0;i<150;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
-const launched = async () => (await readFile(kittyLog,'utf8').catch(()=>'')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
-  .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id);
+const requests = async () => (await readFile(kittyLog,'utf8').catch(()=>'')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
+  .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
+const launched = async () => (await requests()).map(request=>request.task_id);
 const state = id => call('snapshot',{view:'active'}).notes.find(note=>note.id===id)?.state;
 const launch = async () => {
   const app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
@@ -61,6 +62,25 @@ try {
   // Sooner than the periodic refresh, which would hide an outdated first list.
   await page.locator('.task-row',{hasText:'Added during startup'}).waitFor({timeout:5000});
   cli('done',String(JSON.parse(await readFile(early,'utf8')).id));
+  // Only picks made with the switch on reach later steps.
+  await selectTaskAction(page,first,'Edit text…');
+  const edit = page.getByRole('dialog',{name:`Edit task ${first}`,exact:true}), options = page.getByRole('dialog',{name:'Launch options for this task'});
+  await edit.getByRole('button',{name:'Launch options',exact:true}).click();
+  await options.getByRole('button',{name:/^Launch thinking:/}).click();
+  await page.getByRole('button',{name:'low',exact:true}).click();
+  await options.getByRole('checkbox',{name:'Also apply changes to later steps (4 tasks)'}).check();
+  await options.getByRole('button',{name:/^Start command:/}).click();
+  await page.getByRole('button',{name:'Prompt…',exact:true}).click();
+  const prompt = '/review {title}\nCheck the tests too.', input = page.getByRole('textbox',{name:'Prompt',exact:true});
+  await input.fill(prompt); await input.press('Control+Enter');
+  await options.getByRole('button',{name:/^Start command: Prompt:/}).waitFor();
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await edit.waitFor({state:'detached'});
+  const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
+  await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).taskLaunch?.[last]?.options.kittyStartCommand?.prompt===prompt,'Prompt reaches the last step');
+  const savedLaunch = JSON.parse(await readFile(stateFile,'utf8')).taskLaunch;
+  assert.equal(savedLaunch[first].options.launchThinking,'low');
+  for (const id of [left,right,folderless,last]) assert.deepEqual(savedLaunch[id].options,{kittyStartCommand:{prompt}});
   await app.evaluate(({BrowserWindow,dialog})=>{ globalThis.__dialogs=0; dialog.showOpenDialog=async()=>{globalThis.__dialogs++; return {canceled:true,filePaths:[]};}; BrowserWindow.getAllWindows()[0].hide(); });
   cli('done',String(first));
   await new Promise(r=>setTimeout(r,2500));
@@ -72,6 +92,7 @@ try {
   await page.getByRole('button',{name:'Start all 3 in Kitty: Left, Right, No folder'}).click();
   await until(async()=>(await launched()).length===2,'Both tasks with a folder start');
   assert.deepEqual(await launched(),[left,right]);
+  for (const request of await requests()) assert.deepEqual([request.startCommand,request.prompt],[{prompt},undefined]);
   assert.deepEqual([state(left),state(right)],['in_progress','in_progress']);
   // The task without a folder is reported, not started, and opens no folder picker.
   await until(async()=>(await page.locator('#notice').textContent()).includes('“No folder” was not started: Its tag has no folder. Start it from its row.'),'The failed start is reported');
@@ -86,7 +107,7 @@ try {
   assert.equal(state(last),'active');
   // It starts with its own launch options, following the global ones it leaves unset. Pi Child options saved by older versions are dropped.
   const old = add('Old options','work'), childOnly = add('Old child options','work');
-  const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json'), created = id => call('snapshot',{view:'active'}).notes.find(note=>note.id===id).created_at;
+  const created = id => call('snapshot',{view:'active'}).notes.find(note=>note.id===id).created_at;
   await writeFile(stateFile,JSON.stringify({ ...JSON.parse(await readFile(stateFile,'utf8')), launchModel:'example/global', launchThinking:'low', childModel:'example/child', childThinking:'high', kittyLaunchOptions:false,
     clearedLaunch:{ launchModel:'example/cleared', childThinking:'low' },
     edits:{ [left]:{ text:'Left draft', revision:'old', pendingLaunch:{ launchThinking:'low', childModel:'example/child' } } },
