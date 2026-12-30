@@ -64,6 +64,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
+  alert_session: { action: v => v === 'start' || v === 'focus', pid: v => v === undefined || id(v), session: v => v === undefined || absolute(v), ...launchOptions },
   duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id },
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
@@ -117,7 +118,7 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 }
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','focus_kitty','claude_usage','image','stats','action_command'].includes(op);
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','focus_kitty','alert_session','claude_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -202,7 +203,7 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','alertSession','kittyStartCommand','launchModel','launchThinking','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -235,6 +236,11 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'kittyLaunchOptions') && typeof value.kittyLaunchOptions !== 'boolean') return false;
   if (Object.hasOwn(value, 'taskSummaries') && typeof value.taskSummaries !== 'boolean') return false;
   if (Object.hasOwn(value, 'summaryModel') && !validLaunchModel(value.summaryModel)) return false;
+  if (Object.hasOwn(value, 'alertSession')) {
+    const own = value.alertSession;
+    if (!record(own) || !Object.keys(own).every(key => ['auto','model','thinking'].includes(key)) || Object.hasOwn(own, 'auto') && typeof own.auto !== 'boolean' ||
+      !launchOptions.launchModel(own.model) || !launchOptions.launchThinking(own.thinking)) return false;
+  }
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;
   if (Object.hasOwn(value, 'exportFolder') && (typeof value.exportFolder !== 'string' || !validTagBaseFolder(value.exportFolder))) return false;
   if (Object.hasOwn(value, 'settingsTab') && !(SETTINGS_TABS as readonly unknown[]).includes(value.settingsTab)) return false;
@@ -302,7 +308,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
   const result = value.result;
   if (operation === 'completions') return Array.isArray(result) && result.every(id);
-  if (operation === 'focus_kitty') return exact(result, ['found']) && typeof result.found === 'boolean';
+  if (operation === 'focus_kitty' || operation === 'alert_session') return exact(result, ['found']) && typeof result.found === 'boolean';
   if (operation === 'tag_usage') return exact(result, ['tasks','open']) && count(result.tasks) && count(result.open) && (result.open as number) <= (result.tasks as number);
   if (operation === 'command_history') return exact(result, ['since','runs']) && (result.since === null || count(result.since)) && Array.isArray(result.runs) && result.runs.every(run => record(run) &&
     exact(run, ['id','title','state','command','args','tag','started','kind','usd', ...(run.finished === undefined ? [] : ['finished'])]) && id(run.id) && str(run.title) && ['active','in_progress','scheduled','done','removed'].includes(String(run.state)) &&

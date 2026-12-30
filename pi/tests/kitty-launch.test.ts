@@ -224,7 +224,7 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
   const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
   const spend = (total: number) => client.entries.push({ type: 'message', message: { role: 'assistant', usage: { totalTokens: 10, cost: { total } } } });
-  const runs = () => LocalStore.taskRuns(database), working = () => [...LocalStore.workingTasks(database, [task.id, other.id])];
+  const runs = () => LocalStore.taskRuns(database), working = () => [...LocalStore.workingTasks(database, [task.id, other.id])!];
   let now = 1_000_000;
   t.mock.method(Date, 'now', () => now);
   spend(9);

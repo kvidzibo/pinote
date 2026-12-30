@@ -13,7 +13,7 @@ const START_MS = 120_000;
 const HEARTBEAT_MS = 15_000;
 
 // kill(pid, 0) alone cannot distinguish a reused PID after a restart.
-function processIdentity(pid: number) {
+export function processIdentity(pid: number) {
   try {
     if (process.platform === 'linux') {
       // Field 22 is ticks since boot. The parenthesized comm can include
@@ -29,7 +29,7 @@ function processIdentity(pid: number) {
 }
 
 // Uncertainty counts as alive: only a missing or replaced process is proof of death.
-function dead(pid: number, identity: unknown) {
+export function dead(pid: number, identity: unknown) {
   try { process.kill(pid, 0); }
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
   const current = identity && processIdentity(pid);
@@ -552,7 +552,7 @@ export class LocalStore {
     } catch { return new Set(); /* As for lostSessions. */ }
   }
   /** Tasks open in a Pi session whose agent is in a turn now. */
-  static workingTasks(database: string, tasks: number[]): Set<number> {
+  static workingTasks(database: string, tasks: number[]): Set<number> | undefined {
     if (!tasks.length) return new Set();
     try {
       const path = LocalStore.path(database, false);
@@ -562,7 +562,7 @@ export class LocalStore {
         const read = db.prepare('SELECT pid,t.identity FROM task_sessions JOIN agent_turns t USING(pid) WHERE task_id=? AND open=1');
         return new Set(tasks.filter(id => read.all(id).some(row => !dead(Number(row.pid), row.identity))));
       } finally { db.close(); }
-    } catch { return new Set(); /* As for lostSessions. */ }
+    } catch { return; /* Unknown, for example while the store is locked. */ }
   }
   static lostSessions(database: string, tasks: bigint[]): { lostSessions?: Record<string, string>; liveSessions?: string[] } {
     if (!tasks.length) return {};
