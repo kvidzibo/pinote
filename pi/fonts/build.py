@@ -36,7 +36,8 @@ def shipped():
 
 
 def outline(svg_path, size=SIZE):
-    svg = SVG.parse(svg_path).topicosvg()
+    # The rule in some icons shows a hidden drawing at 12 px. picosvg skips hidden drawings but rejects <style>.
+    svg = SVG.fromstring(re.sub(r"<style>.*?</style>", "", Path(svg_path).read_text())).topicosvg()
     box = svg.view_box()
     scale = size / max(box.w, box.h)
     # Flip SVG's downward y axis. Centre vertically on the field icons' midline
