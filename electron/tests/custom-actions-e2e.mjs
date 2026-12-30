@@ -1167,6 +1167,23 @@ try {
     await page.evaluate(state=>window.pinote.saveState(state),original);
     assert.deepEqual((await saved()).launchHistory,launchHistory,'History persists again once there is room');
   }
+  // Only overflow changes when the hidden cat switches mode and a fourth shortcut appears.
+  {
+    const original = await page.evaluate(()=>window.pinote.loadState());
+    const ids = [1,2,3,4].map(n=>'next:00000000000'+n), drop = page.locator('#toolbar .launch-drop');
+    const toolbar = { order:['addStart',...ids,'settings'], hidden:['addStart'], compact:ids, starts:[ids[3]],
+      next:ids.map((id,i)=>({id,icon:'rocket',name:'Preset '+(i+1),launchThinking:'high'})) };
+    await page.evaluate(state=>window.pinote.saveState(state),{...original,toolbar,enterStarts:false});
+    await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+    assert.equal(await page.locator('#toolbar .next-action').count(),3);
+    assert.equal(await drop.count(),0);
+    await draft.dblclick(); await until(async()=>(await saved()).enterStarts,'Start mode saved');
+    assert.equal(await drop.textContent(),'+1 ▾');
+    await drop.click(); await launchDialog.getByRole('button',{name:'Edit Preset 4'}).waitFor(); await page.keyboard.press('Escape');
+    await draft.dblclick(); await until(async()=>!(await saved()).enterStarts,'Add-only mode saved');
+    assert.equal(await drop.count(),0);
+    await page.evaluate(state=>window.pinote.saveState(state),original);
+  }
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
   if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();

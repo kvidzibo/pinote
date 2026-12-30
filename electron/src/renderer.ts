@@ -809,11 +809,11 @@ templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'))
 let refreshToolbarPreview: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'slash-command', 'personal prompts',
-    'Choosing a command leaves Model and Thinking unchanged.', () => api.piPromptNames()),
+    'Choosing a command leaves Model and Thinking unchanged.'),
   launchModel: launchPicker('launchModel', 'Launch model', 'lucide-cpu', 'Pi models',
-    'Most recently selected first. Choosing a model restores its last thinking level.', () => api.piModels()),
+    'Most recently selected first. Choosing a model restores its last thinking level.'),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
-    'Model default keeps the model’s level. Off disables thinking when supported.', async () => THINKING_LEVELS),
+    'Model default keeps the model’s level. Off disables thinking when supported.'),
 };
 const launchIcon = { src: 'icons/launch-options.svg' };
 // The editor's top right corner: next-task actions, and launch values, where each run of them is one of these buttons.
@@ -1055,12 +1055,14 @@ function currentCorner(settings: ToolbarSettings, used = usedNextAction()): Tool
   return shownItems(settings, enterMode()).filter(id => settings.corner.includes(id) && (isNextAction(id) || launchPickers[id as LaunchItemId].set(used)));
 }
 /** The items the toolbar shows now. A collapsed checklist always offers its way back, and Assign stays while it is on. */
-function currentItems(settings: ToolbarSettings): ToolbarId[] {
+function currentItems(settings: ToolbarSettings) {
   const shown = shownItems(settings, enterMode());
   const limit = shortcutLimit();
   let shortcuts = 0;
-  return settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign') &&
+  const items = settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign') &&
     !(finding && ['tag', 'template', 'space', 'find'].includes(id)) && !(isNextAction(id) && ++shortcuts > limit));
+  // Changing Enter mode can change only overflow, not the visible shortcuts.
+  return { items, overflow: Math.max(0, shortcuts - limit) };
 }
 function usedNextAction(): NextAction | undefined {
   if (assignNext) return;
@@ -1094,7 +1096,10 @@ function cornerNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElemen
 /** The shown toolbar items of `settings` in order: the toolbar's own, or copies for a preview. */
 function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElement[] {
   const nodes: HTMLElement[] = [], copy = !!preview;
-  for (const id of preview ? shownItems(settings, preview).filter(id => !settings.corner.includes(id)) : currentItems(settings)) {
+  const { items, overflow } = preview
+    ? { items: shownItems(settings, preview).filter(id => !settings.corner.includes(id)), overflow: 0 }
+    : currentItems(settings);
+  for (const id of items) {
     const node = isNextAction(id) ? nextActionButton(settings, id, preview)
       : copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window, and shows the Enter mode it is for.
@@ -1105,7 +1110,6 @@ function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLEleme
   }
   const cat = nodes.findIndex(b => b.id === 'add-start');
   // Even with the cat hidden, overflow presets must remain reachable.
-  const overflow = !copy && shownItems(settings, enterMode()).filter(id => isNextAction(id) && !settings.corner.includes(id)).length > shortcutLimit();
   if (cat >= 0 || overflow) {
     let at = cat >= 0 ? cat + 1 : nodes.findIndex(node => node.classList.contains('next-action'));
     while (nodes[at]?.classList.contains('next-action')) at++;
@@ -1148,12 +1152,12 @@ function renderNextActions(): void {
     const action = settings.next?.find(action => action.id === b.dataset.next);
     if (action) showNextAction(b, action, true);
   }
-  const shown = currentItems(settings), extra = shownItems(settings, enterMode()).filter(id => isNextAction(id) && !settings.corner.includes(id) && !shown.includes(id));
+  const { items: shown, overflow } = currentItems(settings);
   const hidden = (id?: NextActionId) => !assignNext && id && !shown.includes(id) && !currentCorner(settings).includes(id) && presetById(id);
   const hiddenPin = hidden(state.pinnedPreset), hiddenOnce = hidden(nextAction);
   launchDrop.classList.toggle('pinned', !!hiddenPin); launchDrop.classList.toggle('next-only', !!hiddenOnce);
-  launchDrop.textContent = extra.length ? `+${extra.length} ▾` : '▾';
-  launchDrop.title = 'Launch options · Default and presets' + (extra.length ? ` · ${extra.length} more preset${extra.length === 1 ? '' : 's'}` : '') +
+  launchDrop.textContent = overflow ? `+${overflow} ▾` : '▾';
+  launchDrop.title = 'Launch options · Default and presets' + (overflow ? ` · ${overflow} more preset${overflow === 1 ? '' : 's'}` : '') +
     (hiddenPin ? ' · Pinned: ' + nextActionName(hiddenPin) : '') + (hiddenOnce ? ' · Next only: ' + nextActionName(hiddenOnce) : '');
   launchDrop.setAttribute('aria-label', launchDrop.title);
   composerHint.replaceChildren(el('span', `Enter ${enterMode()}${used ? ' · ' + nextActionName(used) : ''}`), el('span', ' · Shift+Enter newline'));
@@ -6037,8 +6041,7 @@ function editStartPrompt(own?: OwnLaunch) {
   input.addEventListener('keydown', e => { if (!e.isComposing && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); save.click(); } });
   check(); input.focus();
 }
-function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: string, searchFor: string, hint: string,
-  load: () => Promise<readonly (UIState[K] & string)[] | null>) {
+function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor: string, hint: string) {
   const icon = { src: `icons/${iconName}.svg` }, name = label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase());
   const node = button(icon, label, () => open());
   node.className = 'launch-picker composer-field';
@@ -6050,7 +6053,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   };
   /** Its part of the summary in the editor's corner. */
   const badge = makeBadge();
-  const choose = (own: OwnLaunch | undefined, value?: TaskLaunch[K], restore = false) => {
+  const choose = (own: OwnLaunch | undefined, value?: TaskLaunch[LaunchKey], restore = false) => {
     const current = currentLaunch(own);
     if (key === 'launchModel' && typeof value === 'string' && !restore) {
       const last = modelHistory(own?.picks).find(row => row.model === value);
@@ -6130,19 +6133,20 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     };
     if (key === 'launchModel') {
       const active = currentLaunch(own).launchThinking;
-      modelRows(list, modelHistory(own?.picks), resets, value, active ?? undefined, model => choose(own, model as TaskLaunch[K]));
+      modelRows(list, modelHistory(own?.picks), resets, value, active ?? undefined, model => choose(own, model));
       return;
     }
-    let names: readonly (UIState[K] & string)[] | null | undefined;
+    let names: readonly string[] | undefined = key === 'launchThinking' ? THINKING_LEVELS : undefined;
     list.draw(() => {
       resets();
       if (key === 'kittyStartCommand' && list.match('Prompt')) list.choice('Prompt…', !!value && typeof value === 'object', () => editStartPrompt(own));
       for (const name of names ?? []) if (list.match(name)) list.choice(display(name), name === value, () => choose(own, name));
       list.status(names);
     });
-    const [available, history] = await Promise.all([load(), key === 'kittyStartCommand' ? api.launchHistory() : []]);
+    if (key !== 'kittyStartCommand') return;
+    const [available, history] = await Promise.all([api.piPromptNames(), api.launchHistory()]);
     const rank = new Map(history.map((item, index) => [item.kittyStartCommand, index]));
-    names = available && [...available].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
+    names = [...available].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
     list.refresh();
   }
   const compact = (options: TaskLaunch) => {
