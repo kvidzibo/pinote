@@ -9,7 +9,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -1630,7 +1630,7 @@ function configureComposer(modal: Pane): void {
     try {
       await persist({ picks });
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); placeToolbar(); applied = true; mark();
+      placeComposer(); placeToolbar(); renderTasks(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] = previous; throw error; }
     finally {
       saving = false; save.disabled = readonly; disable(readonly); modal.busy(false);
@@ -2395,6 +2395,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     });
   }
   const content = el('div', undefined, 'task-content');
+  // The first of these buttons in the row also shows what the task launches with.
+  let launchLeft = !!preferences.launchIcon && !task.agent_status && !mark;
   const menuButton = () => button('more', `Actions for task ${task.id}`, event => { if (sample) return; if (taskActions?.task.id === task.id) closeTaskActions(); else openTaskActions(task, event.currentTarget as HTMLElement); });
   for (const id of preferences.row) {
     const limited = customAction(id);
@@ -2433,11 +2435,16 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     else {
       if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
+      const paired = launchLeft && (id === 'kitty' || id === 'done' && isProgress(task)), launch = paired ? sample ? { icon: launchIcon, label: '' } : launchLook(task) : undefined;
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Open task')
-        : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
+        : task.agent_status ? action.label : `Task ${task.id}: ${action.label}${launch?.label ? ` · ${launch.label}` : ''}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
       const b = button(id === 'preview' && unread(task) ? 'unread' : pinnedCheck ? pinnedIcon : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
       b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
+      if (paired) {
+        launchLeft = false; b.classList.add(launch ? 'launch-pair' : 'launch-gap');
+        if (launch) { const image = el('img'); image.src = iconUrl(launch.icon); image.alt = ''; b.append(image); }
+      }
       if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
         if (!mark) b.classList.add(isProgress(task) ? 'in-progress-check' : 'empty-check');
@@ -2516,6 +2523,9 @@ function fitTaskRows(): void {
       action.hidden = true;
       if (overflow) overflow.hidden = false;
     };
+    // The launch icon goes before the button it is on does.
+    const paired = content.querySelector<HTMLElement>('.launch-pair, .launch-gap');
+    if (paired) { paired.classList.remove('narrow'); paired.classList.toggle('narrow', content.scrollWidth > content.clientWidth); }
     // The pin of a pinned task tells it apart, so it goes last.
     const pin = actions.find(action => action.classList.contains('pinned-check'));
     for (const action of actions.reverse()) if (action !== pin) hideAction(action);
@@ -3569,7 +3579,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4034,8 +4044,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount, launchIcon } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount, launchIcon];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -4143,15 +4153,16 @@ function configureTaskActions(modal: Pane, select?: string): void {
     return (!isLayoutField(id) || rowFields.has(id)) && (shown !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
   };
   // An edit reaches each state in scope that supports the item; the others keep theirs.
-  const supports = (state: TaskActionState, id: TaskRowElementId | 'origin') => id === 'origin' ? state !== 'assigned' : id === 'unmark' ? state === 'marked' : visible(id, state);
-  const targets = (id: TaskRowElementId | 'origin') => every ? TASK_ACTION_STATES.filter(state => supports(state, id)) : [selected];
+  type RowSetting = TaskRowElementId | 'origin' | 'launch-icon';
+  const supports = (state: TaskActionState, id: RowSetting) => id === 'launch-icon' ? LAUNCH_ICON_STATES.includes(state) : id === 'origin' ? state !== 'assigned' : id === 'unmark' ? state === 'marked' : visible(id, state);
+  const targets = (id: RowSetting) => every ? TASK_ACTION_STATES.filter(state => supports(state, id)) : [selected];
   const names = (states: readonly TaskActionState[]) => states.map(state => actionStateNames[state]).join(', ');
-  const limits = (id: TaskRowElementId | 'origin') => {
+  const limits = (id: RowSetting) => {
     const among = targets(id), missing = TASK_ACTION_STATES.filter(state => !among.includes(state));
     return !every || !missing.length ? '' : among.length === 1 ? `For ${names(among)} only` : missing[0] === 'active' ? `For all but ${names(missing)}` : `Not for ${names(missing)}`;
   };
   /** Where a setting is on, or nothing while every state in scope agrees. */
-  const split = (id: TaskRowElementId | 'origin', on: (state: TaskActionState) => boolean) => {
+  const split = (id: RowSetting, on: (state: TaskActionState) => boolean) => {
     const among = targets(id), shown = among.filter(on), off = among.filter(state => !on(state));
     return !shown.length || !off.length ? '' : among.length === TASK_ACTION_STATES.length && off.length === 1 ? `On: all but ${names(off)}` : `On: ${names(shown)}`;
   };
@@ -4161,7 +4172,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     drawPreview(); drawStyles(); drawList();
     panel.querySelector<HTMLElement>(`:is(input, select)[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });
   };
-  const scoped = (label: string, id: TaskRowElementId | 'origin', on: (state: TaskActionState) => boolean, set: (state: TaskActionState, shown: boolean) => void) => {
+  const scoped = (label: string, id: RowSetting, on: (state: TaskActionState) => boolean, set: (state: TaskActionState, shown: boolean) => void) => {
     const among = targets(id), mixed = split(id, on);
     const input = check(label, among.every(on), checked => { for (const state of among) set(state, checked); redraw(label); });
     if (mixed) { input.indeterminate = true; input.title = `${label} · ${mixed} · Click to show in every state`; }
@@ -4211,6 +4222,13 @@ function configureTaskActions(modal: Pane, select?: string): void {
     toggle(name('more-lines'), scoped('Show Body character count in row', 'task-text', count, (state, shown) => {
       if (shown) delete draft[state].hideBodyCount; else draft[state].hideBodyCount = true;
     }), split('task-text', count), 'Show how many characters are below the title.');
+    if (every || LAUNCH_ICON_STATES.includes(selected)) {
+      const icon = el('img'), caption = el('span', undefined, 'action-name'), launch = (state: TaskActionState) => !!draft[state].launchIcon;
+      icon.src = iconUrl(launchIcon); icon.alt = ''; caption.append(icon, 'Preset icon');
+      toggle(caption, scoped('Show Preset icon in row', 'launch-icon', launch, (state, shown) => {
+        if (shown) draft[state].launchIcon = true; else delete draft[state].launchIcon;
+      }), [limits('launch-icon'), split('launch-icon', launch)].filter(Boolean).join(' · '), 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
+    }
     if (!every && selected === 'assigned') return;
     const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;
     toggle(name('agent-status', 'Agent origin'), scoped('Show Agent origin in row', 'origin', origin, (state, shown) => {
@@ -4784,18 +4802,23 @@ async function startAction(task: Task, action: TaskActionId): Promise<void> {
   const custom = customAction(action);
   if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty');
 }
-/** Launch options that start the task in Kitty once confirmed. */
+/** Launch options that start the task in Kitty once confirmed, or are only saved. */
 async function kittyLaunchMenu(task: Task): Promise<void> {
   if (closing || actionBlocked(task, 'kitty')) return;
+  const restoreFocus = holdRowFocus(task.id);
   // A closed editor may still be saving the options picked there.
   await closedEdits.get(task.id);
   if (closing) return;
-  launchMenu([task], undefined, async save => {
+  const saved = (save: () => boolean) => {
     const now = sameTask(task);
     if (!now) { report('Task changed while its launch options were open. Reopen them to use the latest version.'); return; }
     if (actionBlocked(now, 'kitty')) { report('Task is busy. Try again in a moment.'); return; }
-    if (save()) await startAction(now, 'kitty');
-  }, customAction('kitty'));
+    return save() ? now : undefined;
+  };
+  launchMenu([task], undefined, async save => {
+    const now = saved(save);
+    if (now) await startAction(now, 'kitty');
+  }, customAction('kitty'), actionSettings()[taskActionState(task)].launchIcon && (save => { if (saved(save)) restoreFocus(true); }));
 }
 /** The latest version of a task, unless it is no longer the one a launch dialog was opened for. Its folder follows the tag. */
 function sameTask(task: Task): Task | undefined {
@@ -6095,6 +6118,20 @@ function placeLaunchCopies(notes = active?.notes): void {
     if (copy && setTaskLaunch([[copy, { ...options, ...taskLaunch(copy) }]])) launchCopies.delete(id);
   }
 }
+/** The preset a task launches with: each field it sets equals the task's own value, or Default's. The one that sets most wins, then toolbar order. */
+function launchPreset(own: TaskLaunch): NextAction | undefined {
+  const used = { ...state, ...own }, fields = (preset: NextAction) => Object.entries(presetOptions(preset)) as [LaunchKey, TaskLaunch[LaunchKey]][];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return (state.toolbar?.order ?? []).flatMap(id => isNextAction(id) && presetById(id) || []).filter(preset => fields(preset).every(([key, value]) => same(used[key], value)))
+    .sort((a, b) => fields(b).length - fields(a).length)[0];
+}
+/** The icon and description of a task's own launch options, or nothing while it follows Default. */
+function launchLook(task: Task): { icon: IconSource; label: string } | undefined {
+  const own = taskLaunch(task);
+  if (!Object.keys(own).length) return;
+  const preset = launchPreset(own);
+  return { icon: preset ? { src: customIconUrl(preset.icon) } : launchIcon, label: [...preset ? [`Preset: ${nextActionName(preset)}`] : [], ...launchSummary(own)].join(' · ') };
+}
 const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
 const pendingLaunchSummary = (targets?: LaunchTargets) => targets ? Object.values(launchPickers).flatMap(picker => picker.pendingSummary(targets)) : [];
 function showOwnLaunch(b: HTMLButtonElement, options: TaskLaunch): void { b.classList.toggle('own-launch', !!Object.keys(options).length); }
@@ -6128,7 +6165,7 @@ function changeLaunch(own: OwnLaunch | undefined, change: TaskLaunch, pick?: Mod
     if (pick) own.picks.push(pick);
   } else {
     if (pick) rememberPick(pick);
-    renderToolbar(); saveSoon();
+    renderTasks(); renderToolbar(); saveSoon();
   }
   return true;
 }
@@ -6271,8 +6308,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   return { icon, label, node, badge, sample, compact, set: (used?: TaskLaunch) => !!effective(used) || used?.[key] === null, render, summary, ownSummary, pendingSummary, row };
 }
 /** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global.
- * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. */
-function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION): void {
+ * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. `keep` adds a button that only saves, in the same way. */
+function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION, keep?: false | ((save: () => boolean) => void)): void {
   const [task] = tasks, about = tasks.length > 1 ? `these ${tasks.length} tasks` : 'this task';
   const menu = layer(task ? `Launch options for ${about}` : 'Launch options', 'launch');
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
@@ -6329,8 +6366,8 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
   launchPanel(menu, launchIcon);
   const update = own ? undefined : presetList(menu.panel, rows.map(row => row.line));
   if (own) menu.panel.append(...rows.map(row => row.line), el('p',
-    (start ? tasks.length > 1 ? 'Saved with these tasks when they start.' : 'Saved with this task when it starts.' :
-      'Applies every time this task starts in Kitty.') + ' Right-click a field to use the default.', 'tag-hint'));
+    (keep ? '' : start ? tasks.length > 1 ? 'Saved with these tasks when they start. ' : 'Saved with this task when it starts. ' :
+      'Applies every time this task starts in Kitty. ') + 'Right-click a field to use the default.', 'tag-hint'));
   if (start) {
     const commit = () => {
       if (readonly || closing || !menu.panel.isConnected || !store(staged, stagedTargets, Object.keys(staged) as LaunchKey[])) return false;
@@ -6340,6 +6377,7 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
     const name = action.name.replace(/…$/, '');
     dialogButtons(menu.panel, menu.close, name, () => start(commit), false, { src: customIconUrl(action.icon) });
     const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
+    if (keep) { const only = labelled(button('save', 'Save without starting', () => keep(commit)), 'Save'); only.classList.add('launch-save'); confirm.before(only); }
     confirm.classList.add('launch-start'); confirm.title = `${name} (Ctrl+Enter)`;
     menu.panel.addEventListener('keydown', e => { if (!e.isComposing && !e.repeat && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); confirm.click(); } });
   }
@@ -6438,7 +6476,7 @@ function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings;
     if (remove && pin === id) delete state.pinnedPreset;
     try { await persist({ picks: remove ? undefined : picks }); }
     catch (error) { state.toolbar = previous; state.pinnedPreset = pin; throw error; }
-    modal.close(); placeToolbar(); renderToolbar();
+    modal.close(); placeToolbar(); renderToolbar(); renderTasks();
     const parent = layers.at(-1);
     if (parent?.kind === 'launch') {
       const focus = remove ? '.preset-heading button' : `[data-next="${id}"] ~ button:last-child`;

@@ -111,6 +111,9 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .chain-start.running::after { left: 5px; }
 .chain-line ul { margin: 0; padding: 0 8px 4px 35px; list-style: none; }
 .chain-title .badge { max-width: 50%; margin-right: 4px; vertical-align: bottom; }
+@media (min-width: 381px) {
+  .task-row:has(:is(.launch-pair, .launch-gap):first-child:not(.narrow)) + .chain-line :is(.chain-line:not(.ready) > .chain-summary, ul) { padding-left: 55px; }
+}
 .chain-line li { display: flex; align-items: center; gap: 8px; min-height: 25px; }
 .chain-line li img { width: 14px; height: 14px; flex-shrink: 0; }
 .chain-line li > :last-child { color: #b6bfce; font-size: 11px; }
@@ -395,7 +398,11 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-row.progress .checkbox { background: #594624; }
 /* Complete shows that the task is started until it is pointed at or focused, when its checkmark says what a click does. */
 .task-row.progress .in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) { background: transparent; }
-.in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) img { content: url(icons/task-started-symbolic.svg); }
+.in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) img:first-child { content: url(icons/task-started-symbolic.svg); }
+/* The preset or launch icon shares the button. Tasks on Default keep its place, so titles line up. */
+.launch-pair:not(.narrow) { width: 48px; gap: 4px; }
+.launch-pair.narrow img + img { display: none; }
+.launch-gap:not(.narrow) { margin-right: 20px; }
 .task-row.marked { background: #4a2e35; }
 .task-row.marked .checkbox { background: #733341; }
 /* The pin of a pinned task shows what a click does while it is pointed at or focused. */
@@ -614,6 +621,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .launch-panel p.launch-task { flex-shrink: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #dbe4f0; }
 .launch-task span { margin-right: 8px; color: #b6bfce; }
 button.launch-start.labelled.primary { background: #34445c; border-color: #7096c9; }
+@media (max-width: 360px) { .launch-save img { display: none; } }
 button.launch-start.labelled.primary:hover { background: #354c6b; border-color: #89b4fa; }
 .launch-panel input.switch:checked { background: #a6e3a1; }
 .launch-panel .launch-row:hover, .preset-title button:hover, .preset-heading button:hover { background: #354c6b; }
