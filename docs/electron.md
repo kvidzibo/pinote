@@ -1052,7 +1052,7 @@ including existing sessions, not standalone Codex CLI history.
 
 While visible, the dashboard reads local data once a minute. The first scan can take up to a minute.
 Pinote caches session file paths, session and message IDs, provider, token counts, times and models
-for a week in `usage-*.db` in its state directory, never message text. Deleting the cache is safe.
+for a week in `claude-usage-*.db` in its state directory, never message text. Deleting the cache is safe.
 
 ### Agent time, cost and summary
 

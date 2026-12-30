@@ -72,8 +72,10 @@ function projection(used: number, now: number, reset: number, paces: number[]): 
 function codexLimits(now: number, span: number): UsageLimit[] {
   return codexHistories(now).map(history => {
     const { duration, reset, seen, used } = history.at(-1)!, full = used >= 100, stale = !full && now - seen > FRESH;
-    const minimum = Math.min(5 * MINUTE, duration / 10);
-    const recent = history.find(row => row.seen >= seen - (duration > DAY ? DAY : span) && seen - row.seen >= minimum);
+    const lookback = duration > DAY ? DAY : span;
+    // Allow irregular replies even at the shortest (five-minute) setting.
+    const minimum = Math.min(5 * MINUTE, lookback / 2, duration / 10);
+    const recent = history.find(row => row.seen >= seen - lookback && seen - row.seen >= minimum);
     const first = history[0];
     let forecast: Forecast | null = null;
     if (!full && !stale && seen - first.seen >= minimum && used - first.used >= 1) {
@@ -135,14 +137,16 @@ const claudeLogs = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '
 function openCache(paths: Paths): DatabaseSync {
   mkdirSync(paths.state, { recursive: true, mode: 0o700 });
   // Another Claude or Pi configuration can be another account, and both can be in use at once.
-  // The new cache starts from byte zero: legacy Claude file offsets skipped Codex replies.
+  // Reuse the old database to keep aging out Claude metadata. Pi needs its own
+  // offsets: the old scanner skipped Codex and older backends still use files/pi.
   const source = createHash('sha256').update(JSON.stringify([claudeLogs(), getAgentDir()])).digest('hex').slice(0, 8);
-  const db = new DatabaseSync(join(paths.state, `usage-${source}.db`));
+  const db = new DatabaseSync(join(paths.state, `claude-usage-${source}.db`));
   try {
     db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
       CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS claude (id TEXT PRIMARY KEY, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS pi (id TEXT PRIMARY KEY, provider TEXT NOT NULL, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS pi_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, provider TEXT NOT NULL, session TEXT NOT NULL, child INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, weight REAL NOT NULL, context INTEGER NOT NULL, read INTEGER NOT NULL, input INTEGER NOT NULL, logged INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS refused (kind TEXT NOT NULL, reset INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, reset)) WITHOUT ROWID;`);
     return db;
   } catch (error) { db.close(); throw error; }
@@ -150,7 +154,7 @@ function openCache(paths: Paths): DatabaseSync {
 
 function scan(db: DatabaseSync, now: number, codex: boolean): void {
   const started = Date.now(), agent = getAgentDir(), since = now - WEEK - HOUR;
-  const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO pi VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+  const claude = db.prepare('INSERT OR IGNORE INTO claude VALUES(?,?,?,?,?,?)'), pi = db.prepare('INSERT OR IGNORE INTO activity VALUES(?,?,?,?,?,?,?,?,?,?,?)');
   const refused = db.prepare('INSERT OR IGNORE INTO refused VALUES(?,?,?)');
   const claudeLine = (line: Buffer) => {
     const entry = parse(line), at = Date.parse(entry?.timestamp), quota = entry?.quotaLimits;
@@ -185,12 +189,23 @@ function scan(db: DatabaseSync, now: number, codex: boolean): void {
         Number(source.provider === 'claude-bridge'));
     };
   };
-  const known = new Map(db.prepare('SELECT path,size FROM files').all().map(row => [String(row.path), Number(row.size)]));
-  const save = db.prepare('INSERT OR REPLACE INTO files VALUES(?,?)');
+  const offsets = (table: 'files' | 'pi_files') => ({
+    known: new Map(db.prepare(`SELECT path,size FROM ${table}`).all().map(row => [String(row.path), Number(row.size)])),
+    save: db.prepare(`INSERT OR REPLACE INTO ${table} VALUES(?,?)`),
+    forget: db.prepare(`DELETE FROM ${table} WHERE path=?`),
+  });
+  const logs = offsets('files'), sessions = offsets('pi_files');
   const current = new Set<string>();
   let files = 0, bytes = 0, failed = 0;
   for (const [root, marks, reader] of [[claudeLogs(), [usageMark, quotaMark], () => claudeLine], [join(agent, 'sessions'), [usageMark, modelMark], piLine], [children, [usageMark, modelMark], piLine]] as const) {
-    if (codex && root === claudeLogs()) continue;
+    const index = root === claudeLogs() ? logs : sessions, { known, save } = index;
+    // Codex only needs to expire paths already cached for Claude.
+    if (codex && index === logs) {
+      for (const path of known.keys()) {
+        try { if (statSync(path).mtimeMs >= since) current.add(path); } catch { /* Gone. */ }
+      }
+      continue;
+    }
     let names: string[];
     try { names = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.jsonl')); } catch { continue; }
     // Pi names start with the time: an original is read before its forks.
@@ -211,9 +226,9 @@ function scan(db: DatabaseSync, now: number, codex: boolean): void {
     }
   }
   // Deleted files and those a week old leave no path behind.
-  const forget = db.prepare('DELETE FROM files WHERE path=?');
-  for (const path of known.keys()) if (!current.has(path) && !(codex && path.startsWith(claudeLogs() + sep))) forget.run(path);
-  db.prepare('DELETE FROM claude WHERE at<?').run(since); db.prepare('DELETE FROM pi WHERE at<?').run(since); db.prepare('DELETE FROM refused WHERE at<?').run(since);
+  for (const { known, forget } of [logs, sessions]) for (const path of known.keys()) if (!current.has(path)) forget.run(path);
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pi'").get()) db.prepare('DELETE FROM pi WHERE at<?').run(since);
+  db.prepare('DELETE FROM claude WHERE at<?').run(since); db.prepare('DELETE FROM activity WHERE at<?').run(since); db.prepare('DELETE FROM refused WHERE at<?').run(since);
   if (failed || Date.now() - started > 2000) log('info', `Usage: read ${files} files, ${bytes} bytes in ${Date.now() - started} ms; ${failed} failed.`);
 }
 
@@ -235,7 +250,7 @@ export function accountUsage(paths: Paths, provider: 'codex' | 'claude', now = D
   try {
     scan(db, now, codex);
     const claude = codex ? [] : db.prepare('SELECT at,model,weight,read,input FROM claude WHERE at<=? ORDER BY at').all(now) as { at: number; model: string; weight: number; read: number; input: number }[];
-    const sessions = db.prepare('SELECT * FROM pi WHERE at<=? ORDER BY at').all(now) as { provider: string; session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
+    const sessions = db.prepare('SELECT * FROM activity WHERE at<=? ORDER BY at').all(now) as { provider: string; session: string; child: number; at: number; model: string; weight: number; context: number; read: number; input: number; logged: number }[];
     const pi = sessions.filter(use => use.provider === provider && use.weight);
     const refused = (kind: string) => codex ? [] : db.prepare('SELECT reset FROM refused WHERE kind=? AND at>=?').all(kind, now - WEEK).map(row => Number(row.reset));
     const hits = refused('five_hour');

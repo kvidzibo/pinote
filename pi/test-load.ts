@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { codexHistories } from './extension/codex-limits.ts';
 import { ENTRY_TYPE, SCOPE } from './extension/session.ts';
 import { createEventBus, ExtensionRunner } from '@earendil-works/pi-coding-agent';
 
@@ -62,6 +63,19 @@ test('default package loads through Pi and two sessions share real local notes',
     const settings = { footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } };
     writeFileSync(settingsPath, JSON.stringify(settings));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
+    // Stream events identify the responding provider. HTTP fallback uses the session model.
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const stream = (provider: string) => event(first, 'provider_stream_event', ctx, { provider, data: {
+      type: 'codex.rate_limits', rate_limits: { primary: { used_percent: 20, window_minutes: 10080, reset_at: reset } } } });
+    const response = (provider: string) => event(first, 'after_provider_response', { ...ctx, model: { provider } }, { status: 200, headers: {
+      'x-codex-primary-used-percent': '21', 'x-codex-primary-window-minutes': '10080', 'x-codex-primary-reset-at': String(reset) } });
+    await stream('openai'); await response('anthropic');
+    assert.deepEqual(codexHistories(Date.now()), []);
+    await stream('openai-codex');
+    assert.equal(codexHistories(Date.now())[0].at(-1)?.used, 20);
+    await response('openai-codex');
+    assert.equal(codexHistories(Date.now())[0].at(-1)?.used, 21);
+
     assert.deepEqual([...first.commands.keys()], ['pinote']);
     assert.deepEqual([...first.tools.keys()], ['pinote_set_next']);
     for (const branch of [entries, otherEntries]) assert.deepEqual(activeTools.get(branch)!(), ['read', 'pinote_set_next'], 'The selection does not change the tools');

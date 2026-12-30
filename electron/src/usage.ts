@@ -25,7 +25,7 @@ function gauge(usage: Dashboard | null): SVGSVGElement {
   if (!tanks.length) tanks.push(null);
   return svg('0 0 16 16', ...tanks.flatMap((limit, i): Parameters<typeof svg>[1][] => {
     const x = tanks.length === 1 ? 5 : i ? 9 : 1;
-    const status = limitStatus(limit ?? null), color = status === 'tight' ? colors.tight : status === 'out' || status === 'full' ? colors.out : 'currentColor';
+    const status = limitStatus(limit), color = status === 'tight' ? colors.tight : status === 'out' || status === 'full' ? colors.out : 'currentColor';
     if (status === 'out') return [['path', { fill: color, 'fill-rule': 'evenodd', d: `M${x} 1h6v14h-6zM${x + 2} 3v6h2v-6zM${x + 2} 11v2h2v-2z` }]];
     if (status === 'full') return [['path', { fill: color, 'fill-rule': 'evenodd', d: `M${x} 1h6v14h-6zM${x + 1} 7v2h4v-2z` }]];
     const dashed = status === 'none' || status === 'stale', outline: Parameters<typeof svg>[1] = ['rect', { x: x + .5, y: 1.5, width: 5, height: 13, rx: .5, fill: 'none', stroke: color, ...(dashed ? { 'stroke-dasharray': '2 1', opacity: .7 } : {}) }];
@@ -182,7 +182,7 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
     if (!week) return nodes;
     const facts = el('dl', undefined, 'usage-facts');
     const fact = (name: string, value: string, title: string) => { const term = el('dt', name); term.title = title; facts.append(term, el('dd', value)); };
-    if ('five' in usage && usage.five) fact('5h limit hit, last 7 days', week.hits === 1 ? 'once' : week.hits ? week.hits + ' times' : 'never', '5-hour windows in which Claude refused a request');
+    if ('five' in usage) fact('5h limit hit, last 7 days', week.hits === 1 ? 'once' : week.hits ? week.hits + ' times' : 'never', '5-hour windows in which Claude refused a request');
     if (week.children) fact('Pi Child, last 7 days', share(week.children), 'Estimated share of local tokens used by child agents, included in their parent sessions');
     if ('five' in usage && usage.five && usage.seven && week.windowsLeft !== null) fact('Left this week', week.windowsLeft < 1 ? 'less than one full 5h window' : `~${Math.floor(week.windowsLeft)} full 5h window${Math.floor(week.windowsLeft) === 1 ? '' : 's'}`, 'Estimated from tokens used in both windows');
     fact('Read from cache', percent(week.cached), 'Share of input tokens read from cache');

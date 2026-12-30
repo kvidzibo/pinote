@@ -105,6 +105,11 @@ test('Codex account readings, mixed Pi sessions and children remain independent 
   const reset = (now + 2 * HOUR) / 1000;
   const stream = (used_percent: number, seen: number) => codexStream({ type: 'codex.rate_limits', rate_limits: {
     primary: { used_percent, window_minutes: 10080, reset_at: reset } } }, seen);
+  // Replies rarely land exactly five minutes apart. Prefer the recent surge to the full history.
+  for (const [ago, used_percent] of [[120, 10], [6, 20], [4, 24], [0, 40]]) {
+    codexStream({ type: 'codex.rate_limits', rate_limits: { primary: { used_percent, window_minutes: 300, reset_at: reset - 7200 } } }, now - 2 * HOUR - ago * MINUTE);
+  }
+  assert.equal(accountUsage(paths, 'codex', now - 2 * HOUR, 5).limits[0].forecast!.pace, 240);
   stream(60, now - HOUR);
   assert.equal(read(now - HOUR).limits[0].forecast, null);
   stream(80, now);
