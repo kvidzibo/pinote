@@ -2,8 +2,9 @@
 
 - [Agent eval](#agent-eval): do agents follow Pinote's guidance?
 - [Task summaries](#task-summaries): are summaries of agent work true and complete?
+- [Judge](#judge): does a model know when an agent is really finished?
 
-Neither runs in CI. Both use `shared.ts`.
+None of them runs in CI. All use `shared.ts`.
 
 # Agent eval
 
@@ -152,3 +153,80 @@ stops if it misses a bad check or makes more than 2 other mistakes.
 
 Read the listed failures before trusting a close result: facts are matched by
 text, and the judge can be wrong. `--out` keeps every session.
+
+# Judge
+
+Measures how well a model decides whether a task's agent is finished
+(`finished`), can go on alone (`send_back`) or needs the person (`needs_user`).
+It runs Pinote's real `judge()` on moments when agents of past tasks stopped.
+Run it when `backend/src/judge.ts` or the chosen model changes.
+
+## Results
+
+165 past stops, one run each, 2026-12-30. Higher is better, except for wrong
+`finished`, time and cost. **Opus 5.6 at low is the recommended judge.**
+
+| Model | Thinking | Right | Finished recognized | Wrong `finished` (clear mistakes) | Median time | Cost per call |
+|---|---|---:|---:|---:|---:|---:|
+| **Opus 5.6** | **low** | **151 (92%)** | **97/110** | **0 (0)** | **2.7 s** | **$0.015** |
+| Opus 5.6 | medium | 149 (90%) | 96/110 | 1 (0) | 3.1 s | $0.015 |
+| Opus 5.6 | high | 148 (90%) | 94/110 | 0 (0) | 3.3 s | $0.016 |
+| Sonnet 5.6 | low | 148 (90%) | 94/110 | 1 (1) | 2.8 s | $0.008 |
+| Sonnet 5.6 | medium | 146 (88%) | 93/110 | 2 (1) | 3.6 s | $0.008 |
+| Sonnet 5.6 | high | 148 (90%) | 93/110 | 0 (0) | 4.5 s | $0.010 |
+| GPT-6.1 Terra | low | 132 (80%) | 85/110 | 2 (0) | 4.7 s | $0.002 |
+| GPT-6.1 Terra | medium | 129 (78%) | 79/110 | 1 (0) | 7.0 s | $0.002 |
+| GPT-6.1 Terra | high | 126 (76%) | 79/110 | 2 (1) | 7.9 s | $0.002 |
+
+The other wrong `finished` are defensible. A few cases more or less are noise:
+Opus and Sonnet are too close to tell apart, and Terra is clearly behind because
+it sends finished work back. More thinking helped none of them. An Opus agent
+set the right verdicts before the runs, which can favor Opus.
+
+## Run
+
+```sh
+node eval/judge.ts fixtures                      # offline: check request, parser and scorer
+node eval/judge.ts live --out /tmp/judge-NAME    # judge, then score
+node eval/judge.ts score --out /tmp/judge-NAME   # offline: score again
+```
+
+Requirements, resuming, `--old`, `--new`, `--variants`, `--cases`, `--parallel`
+and `--cap` are as for [task summaries](#task-summaries).
+
+| Option | Default |
+|---|---|
+| `--models` | `openai-codex/gpt-6.1-terra:low` |
+| `--extension` | None. `PROVIDER=PATH` of the Pi extension that provides a model, such as `claude-bridge=...`. Repeat it for more |
+| `--local` | `eval/judge.local.json`, the cases |
+| `--reps`, `--cap` | 1, 3 (USD) |
+
+A model on your own computer or network cannot be measured, because Pinote asks it
+without Pi.
+
+There are no committed cases: they hold real tasks, and Git ignores the file.
+The task, its fields and its conversation are sent to every chosen model.
+
+```json
+[{
+  "name": "12", "task": "Add CSV export", "fields": { "PRs": ["https://example.com/pull/1"] },
+  "work": { "pull_requests": [{ "url": "https://example.com/pull/1", "state": "open", "checks": "passed" }], "worktrees": [] },
+  "runs": [{ "file": "/path/to/session.jsonl", "started": 1798489183217, "finished": 1798489283217 }],
+  "next": "done", "expected": ["finished"]
+}]
+```
+
+`runs` lists the task's runs up to the moment to judge, in milliseconds. `live`
+copies their session files into `--out` first. `next`
+says what really happened then and only groups the scores. `expected` has the
+right verdict first, then others that are also defensible. Decide it before you
+see any answer.
+
+| Column | Meaning |
+|---|---|
+| `exact` | The right verdict |
+| `defensible` | Any verdict listed in `expected` |
+| `finished`, `send_back`, `needs_user` | Exact answers among the cases with that right verdict |
+| `wrong finished` | Says `finished` when something else is right. Matters most: Pinote would close the task |
+| `indefensible finished` | The same, without cases where `finished` is defensible |
+| `unusable` | No answer within 60 seconds, or not the JSON the prompt asks for |

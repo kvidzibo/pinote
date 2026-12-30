@@ -127,6 +127,10 @@ agent instructions.
 Run `node eval/summaries.ts fixtures` after changing `backend/src/task-summary.ts`,
 `eval/shared.ts` or its cases.
 
+[Judge](../eval/README.md#judge) measures how well a model decides whether a
+task's agent is finished. Run `node eval/judge.ts fixtures` after changing
+`backend/src/judge.ts` or `backend/src/task-summary.ts`.
+
 ### macOS
 
 The `macos` job is paused (`if: false` in `tests.yml`) because `Backend tests`

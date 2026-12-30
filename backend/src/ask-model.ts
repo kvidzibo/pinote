@@ -70,8 +70,8 @@ async function askLocal(base: string, id: string, prompt: string, input: string,
   if (!record(choice) || !record(choice.message) || typeof choice.message.content !== 'string') throw new Error('Invalid answer.');
   return choice.message.content;
 }
-/** One isolated request to a Pi model. Any failure throws. */
-export async function askModel(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low' }: { timeout: number; maxTokens: number; thinking?: string }): Promise<string> {
+/** One isolated request to a Pi model. Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
+export async function askModel(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension }: { timeout: number; maxTokens: number; thinking?: string; extension?: string }): Promise<string> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(timeout)]);
@@ -80,9 +80,11 @@ export async function askModel(model: string, prompt: string, input: string, { t
   if (!pi) throw new Error('Pi is not on PATH.');
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (/^(PINOTE_|PI_SESSION_)/.test(name)) delete env[name];
-  // One request from an empty Pi: no tools, session, extensions, project settings or context. The text goes through stdin, not the process list.
+  // A single request never reads the prompt cache, but Claude Code pays extra to write one.
+  env.DISABLE_PROMPT_CACHING ??= '1';
+  // One request from an empty Pi: no tools, session, project settings or context, and no other extensions. The text goes through stdin, not the process list.
   // Name the provider apart: "provider/id" could match another provider's model once this one is gone, and send it the text.
-  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', '--no-mcp',
+  const run = promisify(execFile)(pi, ['--print', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', ...extension ? ['-e', extension] : [], '--no-mcp',
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', prompt, '--append-system-prompt', ''],
   { cwd: '/', env, killSignal: 'SIGKILL', signal });
   const [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]);

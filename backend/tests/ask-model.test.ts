@@ -16,7 +16,7 @@ function modelFixture(t: test.TestContext) {
   Object.assign(process.env, { PATH: `${root}:${process.env.PATH}`, PI_CODING_AGENT_DIR: root, PI_SESSION_ID: 'worker' });
   return { root, asked };
 }
-const ask = (model: string) => askModel(model, 'Prompt', 'Private input', { timeout: 30_000, maxTokens: 200 });
+const ask = (model: string, extension?: string) => askModel(model, 'Prompt', 'Private input', { timeout: 30_000, maxTokens: 200, extension });
 
 test('a hosted model is asked outside the project and session, without tools or context', async t => {
   const f = modelFixture(t);
@@ -26,6 +26,9 @@ test('a hosted model is asked outside the project and session, without tools or 
   for (const flag of ['thinking\nlow', 'no-session', 'no-tools', 'no-extensions', 'no-mcp', 'no-skills', 'no-prompt-templates', 'no-context-files', 'no-approve'])
     assert.ok(request.includes(`\n--${flag}\n`), `Isolated with --${flag}`);
   assert.ok(request.endsWith('\nPrivate input'), 'Sent through stdin');
+  assert.ok(!request.includes('\n-e\n'));
+  await ask('bridge/large', '/opt/bridge/index.ts');
+  assert.ok(readFileSync(f.asked, 'utf8').includes('\n--no-extensions\n-e\n/opt/bridge/index.ts\n'), 'Only the extension that provides the model');
 });
 test('a local model is asked only while llama.cpp has it loaded', async t => {
   const f = modelFixture(t);

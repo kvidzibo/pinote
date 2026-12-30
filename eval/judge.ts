@@ -1,0 +1,149 @@
+// See README.md, "Judge". "live" uses real model quota. "fixtures" and "score" are offline.
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { json } from 'node:stream/consumers';
+import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import type { Verdict, Work } from '../backend/src/judge.ts';
+import { askChild, budget, check, inspect, keepSessions, label, median, openOut, prepare, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
+
+type Answer = Verdict['verdict'];
+/** A moment when a real task's agent stopped. */
+interface Case {
+  name: string;
+  task: string;
+  fields: Record<string, unknown>;
+  work: Work;
+  /** The task's runs up to that moment, in milliseconds. */
+  runs: { file: string; started: number; finished: number; interrupted?: boolean }[];
+  /** What really happened next. */
+  next: string;
+  /** The right verdict first, then others that are also defensible. */
+  expected: Answer[];
+}
+interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; error?: string; seconds: number; cost: number; costKnown: boolean }
+type Reply = Pick<Run, 'verdict' | 'reason' | 'error' | 'seconds'>;
+
+/** Child process: runs one version's real judge(). */
+async function ask(version: string) {
+  const { model, thinking, extension, item } = await json(process.stdin) as Setting & { extension?: string; item: Case };
+  const { judge }: typeof import('../backend/src/judge.ts') = await import(pathToFileURL(join(version, 'backend/src/judge.ts')).href);
+  const start = performance.now();
+  let reply: Partial<Reply>;
+  try {
+    reply = await judge(model, { ...item, runs: item.runs.map(run => ({ ...run, interrupted: !!run.interrupted, fresh: true })) }, { thinking, extension });
+  } catch (error) { reply = { error: (error as Error).name === 'AbortError' ? 'timeout' : (error as Error).message }; }
+  console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000 }));
+}
+async function run(root: string, version: string, bin: string, { model, thinking, variant }: Setting, extensions: Record<string, string>, item: Case, rep: number, env?: NodeJS.ProcessEnv) {
+  const sessions = join(root, 'session');
+  const reply = await askChild<Reply>(import.meta.filename, version, bin, sessions, { model, thinking, extension: extensions[model.split('/')[0]], item }, env);
+  const session = inspect(sessions), cause = session.messages.at(-1)?.errorMessage;
+  if ((reply.verdict || reply.error?.includes('unusable answer')) && !session.messages.length) throw new Error(model + ' was asked without Pi. This eval cannot measure local models.');
+  // Pi lowers a level that the model lacks.
+  if (session.messages.length && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
+  // Pinote hides why the model failed.
+  if (reply.error && cause) reply.error += ' ' + redact(String(cause));
+  const result: Run = { model, thinking, variant, case: item.name, rep, ...reply, cost: session.cost, costKnown: session.costKnown };
+  save(join(root, 'run.json'), result);
+  return { ...result, entries: session.entries };
+}
+
+const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
+function summarize(cases: Case[], runs: Run[]) {
+  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict) }] : []; });
+  const settings = Object.fromEntries(Object.entries(Object.groupBy(rows, label)).map(([name, own = []]) => {
+    const times = own.map(({ seconds }) => seconds);
+    const per = (answer: Answer) => { const all = own.filter(({ expected }) => expected[0] === answer); return `${all.filter(({ exact }) => exact).length}/${all.length}`; };
+    const next = Object.entries(Object.groupBy(own, row => row.next)).map(([next, all = []]) => [`"finished", then ${next}`, `${all.filter(({ verdict }) => verdict === 'finished').length}/${all.length}`]);
+    return [name, { runs: own.length, exact: own.filter(({ exact }) => exact).length, defensible: own.filter(({ fine }) => fine).length, ...Object.fromEntries(ANSWERS.map(answer => [answer, per(answer)])),
+      'wrong finished': own.filter(({ verdict, exact }) => verdict === 'finished' && !exact).length, 'indefensible finished': own.filter(({ verdict, fine }) => verdict === 'finished' && !fine).length,
+      unusable: own.filter(({ verdict }) => !verdict).length, ...Object.fromEntries(next),
+      median: +median(times).toFixed(1), slowest: +Math.max(...times).toFixed(1), cost: +own.reduce((sum, { cost }) => sum + cost, 0).toFixed(4), 'no cost': own.filter(({ costKnown }) => !costKnown).length }];
+  }));
+  const differences = rows.filter(({ exact }) => !exact).map(row => ({ case: row.case, setting: label(row), rep: row.rep, next: row.next, expected: row.expected.join(' or '), verdict: row.verdict ?? 'unusable', fine: row.fine, reason: row.reason ?? row.error }))
+    .sort((a, b) => Number(b.verdict === 'finished') - Number(a.verdict === 'finished') || Number(a.fine) - Number(b.fine) || a.case.localeCompare(b.case));
+  return { settings, differences };
+}
+
+const spent = (out: string) => globSync('{runs,interrupted}/*/session', { cwd: out }).reduce((sum, dir) => sum + inspect(join(out, dir)).cost, 0);
+/** Mistakes in the cases themselves. */
+function mistakes(cases: Case[]) {
+  return cases.flatMap(({ name, task, work, runs, next, expected }, i) => [
+    ...typeof name !== 'string' || !/^[\w-]+$/.test(name) || cases.findIndex(item => String(item.name).toLowerCase() === name.toLowerCase()) !== i ? [name + ': invalid or repeated name'] : [],
+    ...!work?.pull_requests?.every(({ checks }) => ['passed', 'none'].includes(checks)) ? [name + ': no work, or failed or running checks, which are never judged'] : [],
+    ...!task?.trim() || !next || !work?.worktrees ? [name + ': no task, worktrees or next'] : [],
+    ...!expected?.length || !expected.every(answer => ANSWERS.includes(answer)) ? [name + ': invalid expected verdict'] : [],
+    ...!runs?.length || !runs.every(({ file, started, finished }) => file && Number.isFinite(started) && Number.isFinite(finished) && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
+  ]);
+}
+async function live(out: string, options: LiveOptions, file: string, extensions: Record<string, string>) {
+  const cases: Case[] = JSON.parse(read(file)), found = mistakes(cases);
+  if (found.length) throw new Error(found.join('\n'));
+  const plan = prepare(out, options, cases, { extensions }), spending = budget(spent(out), plan.cap);
+  for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
+  // Ask every setting about the same copy, even when resuming after a session was changed or deleted.
+  mkdirSync(join(out, 'local'), { recursive: true });
+  const selected = plan.selected.map(item => ({ ...item, runs: item.runs.map(run => {
+    const file = join(out, 'local', createHash('sha256').update(run.file).digest('hex') + '.jsonl');
+    if (!existsSync(file)) { copyFileSync(run.file, file + '.tmp'); renameSync(file + '.tmp', file); }
+    return { ...run, file };
+  }) }));
+  await runAll(out, { ...plan, selected }, spending, async (root, version, setting, item, rep) => {
+    if (!existsSync(join(root, 'run.json'))) spending.add(await run(root, version, plan.bin, setting, extensions, item, rep));
+  });
+}
+function score(out: string) {
+  const { cases }: Plan<Case> = JSON.parse(read(join(out, 'plan.json')));
+  const scores = summarize(cases, globSync('runs/*/run.json', { cwd: out }).sort().map((file): Run => JSON.parse(read(join(out, file))))), total = spent(out);
+  console.table(scores.settings);
+  for (const { case: name, setting, next, expected, verdict, fine, reason } of scores.differences) console.log(`${name} ${setting}: ${verdict}, expected ${expected}${fine ? ' (defensible)' : ''}, then ${next}. ${reason}`);
+  console.log(`Total $${total.toFixed(3)}.`);
+  save(join(out, 'scores.json'), { ...scores, total });
+}
+
+async function fixtures() {
+  const dir = mkdtempSync(join(tmpdir(), 'pinote-fixtures-')), bin = join(dir, 'bin'), file = join(dir, 'session.jsonl');
+  try {
+    // The third message is progress, and the last one came after the moment to judge.
+    const turns = [['user', 'Add CSV export'], ['assistant', 'PR is open.', 'stop'], ['assistant', 'Reading files.', 'toolUse'], ['user', 'Also Excel'], ['assistant', 'Both work now.', 'stop'], ['user', 'Merged']];
+    writeFileSync(file, turns.map(([role, text, stopReason], i) => JSON.stringify({ type: 'message', timestamp: new Date(1000 * (i + 1)).toISOString(), message: { role, content: [{ type: 'text', text }], stopReason } }) + '\n').join(''));
+    const item: Case = { name: 'csv', task: 'Add CSV export', fields: { PRs: ['https://example.com/pull/1'] }, next: 'replied', expected: ['finished', 'needs_user'],
+      work: { pull_requests: [{ url: 'https://example.com/pull/1', state: 'open', checks: 'passed' }], worktrees: [] }, runs: [{ file, started: 1000, finished: 5000 }] };
+    check('cases', !mistakes([item]).length && mistakes([item, item, { ...item, name: 'a b', task: '', runs: [], expected: [] }]).length === 5);
+    keepSessions(bin);
+    const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
+    const say = (name: string, text: string, asked = item) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
+      return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
+    const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
+      say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] }),
+      say('silent', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [...item.runs, { file, started: 5500, finished: 5600 }] })]);
+    const content = good.entries.find(({ message }) => message?.role === 'user')?.message.content, sent = JSON.parse(typeof content === 'string' ? content : content[0].text);
+    check('request', isDeepStrictEqual(sent, { task: item.task, fields: item.fields, work: item.work, conversation: [turns[0], turns[1], turns[3], turns[4]].map(([role, text]) => ({ from: role === 'user' ? 'person' : 'agent', text })) }), sent);
+    check('verdict', good.verdict === 'finished' && good.reason === 'Nothing is left.' && good.costKnown, good);
+    check('unusable answers', [unknown, prose].every(({ verdict, error }) => !verdict && error?.includes('unusable')), [unknown.error, prose.error]);
+    check('a run without a reply is not judged', [crashed, silent].every(({ verdict, error, entries }) => !verdict && !entries.length && error?.includes('not replied')), [crashed, silent]);
+    const { settings, differences } = summarize([item], [good, { ...good, verdict: 'needs_user' }, { ...good, verdict: 'send_back' }, prose]), [total] = Object.values(settings);
+    check('scores', isDeepStrictEqual([total.runs, total.exact, total.defensible, total.unusable, differences.length], [4, 1, 2, 1, 3]), { total, differences });
+    const [missed] = Object.values(summarize([{ ...item, expected: ['needs_user', 'finished'] }, { ...item, name: 'other', expected: ['send_back'] }], [good, { ...good, case: 'other' }]).settings);
+    check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const { positionals: [mode, version], values } = parseArgs({ allowPositionals: true, options: {
+  out: { type: 'string' }, old: { type: 'string', default: 'origin/main' }, new: { type: 'string', default: 'HEAD' }, variants: { type: 'string', default: 'new' }, models: { type: 'string', default: 'openai-codex/gpt-6.1-terra:low' },
+  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] },
+  cases: { type: 'string' }, reps: { type: 'string', default: '1' }, cap: { type: 'string', default: '3' }, parallel: { type: 'string', default: '2' },
+} });
+// Results hold private conversations.
+process.umask(0o077);
+if (mode === 'ask') await ask(version);
+else if (mode === 'fixtures') await fixtures();
+else if ((mode === 'live' || mode === 'score') && values.out) {
+  const { out, close } = openOut(values.out);
+  if (mode === 'live') await live(out, values, resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })));
+  score(out);
+  close();
+} else throw new Error('Usage: node eval/judge.ts fixtures | live --out DIR [options] | score --out DIR');

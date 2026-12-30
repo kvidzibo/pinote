@@ -22,10 +22,11 @@ const INTERRUPTED = `
 
 Messages marked interrupted are from a run that was cut off by a crash: requests it did not finish, and its progress. Unless later messages finish that work, say that it was interrupted and how far it got.`;
 
-type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
+export type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
 type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
 
-async function conversation(runs: Run[]): Promise<Message[]> {
+/** The newest messages of these runs that fit, oldest first. */
+export async function conversation(runs: Run[]): Promise<Message[]> {
   const found: { at: number; message: Message }[] = [];
   for (const file of new Set(runs.map(run => run.file))) {
     const spans = runs.filter(run => run.file === file), silent = new Set(spans.filter(run => run.interrupted));
