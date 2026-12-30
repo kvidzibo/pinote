@@ -22,6 +22,7 @@ export class AlertQueue {
   constructor(db: DatabaseSync) { this.db = db; }
   static schema = `
     CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
     INSERT OR IGNORE INTO fw_alert_session(id) VALUES (1);`;
@@ -39,6 +40,16 @@ export class AlertQueue {
     this.db.prepare(`INSERT OR REPLACE INTO fw_alert_jobs(task_id,seq,state,ids,messages,note,changed)
       VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM fw_alert_jobs),?,?,?,?,?)`)
       .run(job.taskId, job.state, JSON.stringify(job.ids), JSON.stringify(job.messages), job.note ?? null, Date.now());
+    const sent = this.db.prepare('INSERT OR IGNORE INTO fw_alert_sent VALUES (?,?)');
+    for (const id of job.ids) sent.run(job.taskId, id);
+  }
+  /** Alerts of this task the session had at any time. 'Send all' sends each once; after that the user decides. */
+  sent(taskId: number): Set<string> { return new Set((this.db.prepare('SELECT id FROM fw_alert_sent WHERE task_id=?').all(taskId) as { id: string }[]).map(({ id }) => id)); }
+  /** Leaves these alerts to the task's own agent. */
+  release(taskId: number, ids: readonly string[]): void {
+    const job = this.job(taskId), rest = job?.ids.filter(id => !ids.includes(id)) ?? [];
+    if (!rest.length) this.drop(taskId);
+    else this.db.prepare('UPDATE fw_alert_jobs SET ids=? WHERE task_id=?').run(JSON.stringify(rest), taskId);
   }
   /** Only from one of the given states: the user or the session may have moved it meanwhile. */
   move(taskId: number, from: readonly AlertState[], state: AlertState, note?: string): boolean {
@@ -52,6 +63,8 @@ export class AlertQueue {
   /** Jobs of tasks no longer in progress go, so that an open question on one does not hold up the queue. A turn still running reports first. */
   tidy(started: ReadonlySet<number>): void {
     for (const job of this.jobs()) if (job.state !== 'working' && !started.has(job.taskId)) this.drop(job.taskId);
+    for (const { task_id: id } of this.db.prepare('SELECT DISTINCT task_id FROM fw_alert_sent').all() as { task_id: number }[])
+      if (!started.has(id)) this.db.prepare('DELETE FROM fw_alert_sent WHERE task_id=?').run(id);
   }
   /** Whether 'send all' may send this task once more today; if so, it counts. */
   allowAuto(taskId: number): boolean {
@@ -61,7 +74,13 @@ export class AlertQueue {
     return true;
   }
   /** Jobs that only wait for the user go back to nobody, so 'send all' takes them again. */
-  forgetReturned(): void { this.db.exec("DELETE FROM fw_alert_jobs WHERE state IN ('closed','missing','removed')"); }
+  forgetReturned(): void {
+    this.transaction(() => {
+      this.db.exec("DELETE FROM fw_alert_jobs WHERE state IN ('closed','missing','removed'); DELETE FROM fw_alert_sent");
+      const sent = this.db.prepare('INSERT OR IGNORE INTO fw_alert_sent VALUES (?,?)');
+      for (const { taskId, ids } of this.jobs()) for (const id of ids) sent.run(taskId, id);
+    });
+  }
 
   session(): AlertModel & { state: 'open' | 'starting' | 'closed'; pid?: number; file?: string; missing: boolean } {
     const row = this.db.prepare('SELECT * FROM fw_alert_session').get() as Row;

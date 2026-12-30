@@ -480,7 +480,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
   /** The alert session has it. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
   session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved'; position?: number; note?: string };
   /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
-  returned?: 'closed' | 'missing' | 'removed' };
+  returned?: 'closed' | 'missing' | 'removed' | 'earlier' };
 /** The one Pi session for watcher alerts. `auto`: it gets every alert without a click, once it has a model. */
 export type AlertSession = { auto?: boolean; model?: string; thinking?: string };
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */

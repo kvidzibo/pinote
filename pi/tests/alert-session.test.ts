@@ -159,6 +159,32 @@ test('send all stops after three tries, and alerts of a closed session wait for 
   assert.equal(queue.session().state, 'closed');
 });
 
+test('alerts of one task go where each was sent', { timeout: 60_000 }, async t => {
+  const { automation, ids: [, , c], check, alert, send, queue } = await fixture(t);
+  queue.starting(); queue.register(true, undefined, false);
+  await check('passing', 'passing', 'conflict a');
+  const [first] = alert(c)!.ids;
+  send(c); queue.move(c, ['queued'], 'removed'); // Taken out by the user.
+  assert.equal(alert(c)!.returned, 'removed');
+  await check('passing', 'passing', 'conflict a', 'failed z');
+  const second = alert(c)!.ids.find(id => id !== first)!;
+  assert.equal(send(c, true), 'queued'); assert.deepEqual(queue.job(c)!.ids, [second], 'Send all leaves what was taken back');
+  assert.equal(send(c, true), undefined);
+  // The user wakes the own agent for the first: the second stays queued, and neither agent joins the other.
+  assert.equal(automation.wake(c, [first]), 1); assert.deepEqual(queue.job(c)!.ids, [second]);
+  assert.equal(automation.nextForSession()?.messages.length, 1);
+  assert.equal(automation.accept(c, [first]), false); automation.sessionResult(c, 'fixed');
+  assert.equal(automation.accept(c, [first]), true);
+  // One unreadable PR holds the whole job.
+  await check('passing', 'passing', 'conflict b', 'failed y'); send(c);
+  await check('passing', 'passing', 'error', 'failed y'); assert.equal(automation.nextForSession(), undefined);
+  await check('passing', 'passing', 'conflict b', 'failed y'); assert.equal(automation.nextForSession()?.messages.length, 2);
+  automation.sessionResult(c, 'unsolved'); await check('passing', 'passing', 'conflict b', 'failed x');
+  assert.equal(send(c, true), 'queued'); automation.nextForSession(); automation.sessionResult(c, 'fixed');
+  await check('passing', 'passing', 'conflict b', 'passing');
+  assert.equal(alert(c)!.returned, 'earlier', 'Still there, and not sent twice by itself');
+});
+
 test('the alert session starts turns, reports their end and drops earlier alerts from its context', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   process.env.PINOTE_ALERT_SESSION = '1';
