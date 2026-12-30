@@ -60,6 +60,7 @@ export class Store {
   public connection:DatabaseSync;
   private append:ReturnType<typeof eventWriter>;
   private readonly database:string;
+  private lastUsed?:number;
   private readonly folderForNewTag?: (tag:string)=>string|null;
   /** readOnly neither creates nor migrates the database: it must already be at the current schema. */
   constructor(path:string, options:{timeout?:number;readOnly?:boolean;folderForNewTag?:(tag:string)=>string|null}={}) {
@@ -122,10 +123,21 @@ export class Store {
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
   }
+  /** The ID for a new task when a restored database is behind the local history: another task's runs must not become its own. Null otherwise. */
+  private unusedId():number|null {
+    if(this.lastUsed===undefined) {
+      try { this.lastUsed=LocalStore.lastTask(this.database); }
+      catch(error) { throw new NoteError(`Cannot add a task: ${this.database}.local.db is unreadable, so its task numbers could be reused. Make it readable only by you (chmod 600) or set it aside. ${(error as Error).message}`); }
+    }
+    const last=Number(this.row("SELECT seq FROM sqlite_sequence WHERE name='notes'")?.seq??0);
+    if(this.lastUsed<=last) return null;
+    log('info',`Tasks end at #${last} but local history at #${this.lastUsed}; skipping the used IDs`);
+    return this.lastUsed+1;
+  }
   private insert(text:string,state:string,action:string,when:string,tag:string|null,agent_notes='{}',options:{assign?:boolean;origin?:Origin}={}):Id {
     const {assign,origin}=options;
-    const id=this.run(`INSERT INTO notes(text,state,created_at,updated_at,tag,agent_notes,agent_status,agent_origin,creator_session,related_task_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`,text,state,when,when,tag,agent_notes,assign?'assigned':null,origin?'agent':null,validatePiSession(origin?.session),origin?.related??null).lastInsertRowid as bigint;
+    const id=this.run(`INSERT INTO notes(id,text,state,created_at,updated_at,tag,agent_notes,agent_status,agent_origin,creator_session,related_task_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,this.unusedId(),text,state,when,when,tag,agent_notes,assign?'assigned':null,origin?'agent':null,validatePiSession(origin?.session),origin?.related??null).lastInsertRowid as bigint;
     this.append({note_id:id,action,previous_state:null,state,occurred_at:when,text,tag,agent_notes,previous_agent_notes:'{}'});
     return id;
   }

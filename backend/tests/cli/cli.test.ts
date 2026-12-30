@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, rmSync, chmodSync } from 'node:fs';
+import { copyFileSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, rmSync, chmodSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { arguments_, positive_id, event_cursor, event_limit } from '../../src/cli.ts';
 import { Backups } from '../../src/backups.ts';
 import { Store } from '../../src/store.ts';
+import { LocalStore } from '../../../pi/extension/local-store.ts';
 import { entry, fixture } from './fixture.ts';
 test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
   const f = fixture(t);
@@ -41,6 +42,47 @@ test('backup skips unchanged days and prunes only reviewed automatic copies', as
   f.ok('backup', 'cleanup', '--yes');
   assert.ok(!existsSync(first) && existsSync(manual));
   assert.equal(JSON.parse(f.ok('backup', 'stats')).count, 3);
+});
+test('restoring a snapshot never gives a new task the history of a discarded one', async t => {
+  const f = fixture(t), database = f.database, run = (id: string, task: number) =>
+    LocalStore.recordRun(database, { id, task, file: join(f.root, 'session.jsonl'), started: 1000, finished: 2000, usd: 12 });
+  const add = (text: string) => { const store = new Store(database); try { return Number(store.add(text)); } finally { store.close(); } };
+  const kept = add('Kept');
+  const backups = new Backups(realpathSync(database)), settings = await backups.settings();
+  const older = (await backups.create(settings))!;
+  assert.ok(!existsSync(join(older, 'notes.db.local.db')));
+  run('kept', kept);
+  const snapshot = (await backups.create(settings))!;
+  assert.equal((await backups.list(settings)).length, 2);
+  const discarded = add('Discarded'); run('discarded', discarded);
+  // Only the tasks restored, with the newer history left in place.
+  copyFileSync(join(older, 'notes.db'), database);
+  chmodSync(database + '.local.db', 0o644);
+  assert.throws(() => add('Unchecked'), /chmod 600/);
+  chmodSync(database + '.local.db', 0o600);
+  assert.equal(add('New'), discarded + 1);
+  assert.equal(add('Next'), discarded + 2);
+  // Restored as documented.
+  for (const suffix of ['', '-wal', '-shm']) rmSync(database + '.local.db' + suffix, { force: true });
+  for (const name of ['notes.db', 'notes.db.local.db']) copyFileSync(join(snapshot, name), name === 'notes.db' ? database : database + '.local.db');
+  assert.equal(add('New'), discarded);
+  assert.deepEqual(Object.keys(LocalStore.taskRuns(database)), [String(kept)]);
+});
+test('automatic backups notice a change in only the local history', async t => {
+  const f = fixture(t), task = Number(f.ok('--no-notify', 'add', 'Keep me').match(/\d+/)![0]);
+  const run = (id: string) => LocalStore.recordRun(f.database, { id, task, file: join(f.root, 'session.jsonl'), started: 1000, finished: 2000, usd: 1 });
+  run('one');
+  const local = LocalStore.open(f.database)!; // Keeps later writes in the WAL.
+  t.after(() => local.close());
+  const backups = new Backups(realpathSync(f.database)), settings = await backups.settings();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  assert.ok(await backups.create(settings, true));
+  t.mock.timers.tick(86400000);
+  for (let n = 0; n < 2; n++) assert.equal(await backups.create(settings, true), undefined);
+  run('two');
+  const saved = (await backups.create(settings, true))!;
+  const db = new DatabaseSync(join(saved, 'notes.db.local.db'), { readOnly: true });
+  try { assert.equal(db.prepare('SELECT count(*) AS n FROM task_runs').get()!.n, 2); } finally { db.close(); }
 });
 async function weeklyBackups(t: import('node:test').TestContext) {
   const f = fixture(t);
@@ -125,7 +167,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.114.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.115.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
