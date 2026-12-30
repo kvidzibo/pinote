@@ -953,7 +953,9 @@ const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: stri
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
-  closeRowItems(false); // Settings can change the actions it lists.
+  // Settings copies the saved rows, and can change the actions Row items lists.
+  if (rowItemsSaving) { void rowItemSave.catch(() => undefined).then(() => openSettings(tab, item, create)); return; }
+  closeRowItems(false);
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
   const sidebar = el('div', undefined, 'settings-tabs');
   sidebar.setAttribute('role', 'tablist'); sidebar.setAttribute('aria-label', 'Settings sections'); sidebar.setAttribute('aria-orientation', 'vertical');
@@ -6708,7 +6710,7 @@ function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
   if (id === 'origin') return { icon: bot, label: 'Agent origin' };
   if (id === 'slash') return { icon: launchPickers.startCommand.icon, label: 'Slash command' };
   if (id === 'actions') return { icon: 'more', label: 'Actions button' };
-  const { icon, label } = actionChoice(id, 'active'); return { icon, label: label.replace(/…$/, '') };
+  const { icon, label } = actionChoice(id, 'active'); return { icon, label: customAction(id) ? label : label.replace(/…$/, '') };
 }
 const rowItemStates = (id: RowItem) => TASK_ACTION_STATES.filter(shown => id === 'unmark' ? shown === 'marked' : id === 'focus' && shown === 'active' ? false
   : shown !== 'assigned' || id !== 'origin' && (id === 'slash' || !unavailableInAssignedLayout(id, state.customActions)));
@@ -6777,7 +6779,7 @@ async function openRowItems(): Promise<void> {
   const bar = el('div'), name = el('div', undefined, 'row-items-name'), text = el('span'), items = el('div', undefined, 'row-items');
   bar.id = 'row-items'; rowItemsBar = bar;
   text.setAttribute('aria-hidden', 'true');
-  name.append(text, button('settings', 'Order and task states…', async () => { await rowItemSave.catch(() => undefined); closeRowItems(false); openSettings('actions'); }));
+  name.append(text, button('settings', 'Order and task states…', () => openSettings('actions')));
   items.setAttribute('role', 'toolbar'); items.setAttribute('aria-label', 'Row items');
   let group = '';
   for (const id of rowItemIds()) {

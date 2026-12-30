@@ -1206,4 +1206,6 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .row-items .group-start::before { content: ''; position: absolute; left: -9px; top: 4px; bottom: 4px; border-left: 1px solid #66758b; }
 /* Two lines are always kept in narrow windows, so naming another item never moves the switches. */
 @media (max-width: 559px) { .row-items-name { min-height: 32px; } .row-items-name span { line-height: 15px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+/* The shortest windows have room for the switches and toolbar only. */
+@media (max-height: 199px) { #composer:has(> #row-items) > #draft-host { display: none; } }
 #toolbar > [aria-expanded="true"] { background: #35445b; border-color: #66758b; }

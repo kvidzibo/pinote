@@ -274,9 +274,17 @@ try {
   // Selecting tasks closes the switches, so one Escape leaves the selection.
   await page.locator(`.task-row[data-id="${agentTask}"] .task-title`).click({modifiers:['Control']}); await page.locator('#row-items').waitFor({state:'detached'});
   await page.keyboard.press('Escape'); await page.locator('#composer').waitFor();
-  // A failed save puts the row back.
-  await rowItems().click(); await app.evaluate(({ipcMain})=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',()=>{ throw new Error('disk full'); }); });
+  // The shortest window still shows the switches and the toolbar.
+  await rowItems().click(); await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(280,120)); await page.waitForFunction(()=>innerHeight<=130);
+  assert.ok(await page.locator('#toolbar').evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight),'The toolbar stays in the window'); await page.screenshot({path:join(root,'row-items-short.png')});
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,620)); await page.waitForFunction(()=>innerWidth===880); await page.keyboard.press('Escape');
+  // A failed save puts the row back, before Settings copies it.
+  await rowItems().click(); await app.evaluate(({ipcMain})=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ await new Promise(done=>setTimeout(done,300)); throw new Error('disk full'); }); });
   await item('preview').click(); await item('actions').click(); await page.getByText(/disk full/).first().waitFor(); await same(full,'Unsaved switches are undone');
+  await item('preview').click(); await page.locator('#toolbar').getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('.settings-page').waitFor();
+  assert.deepEqual(await elements(),full);
+  // Pinote stays open while saves fail.
+  await app.evaluate(({ipcMain})=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',()=>undefined); });
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});
