@@ -953,6 +953,7 @@ const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: stri
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
+  closeRowItems(false); // Settings can change the actions it lists.
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
   const sidebar = el('div', undefined, 'settings-tabs');
   sidebar.setAttribute('role', 'tablist'); sidebar.setAttribute('aria-label', 'Settings sections'); sidebar.setAttribute('aria-orientation', 'vertical');
@@ -2076,6 +2077,7 @@ function fitTaskRows(): void {
     }
   }
   taskActions?.syncOverflow();
+  if (rowItemsBar) drawRowItems();
 }
 window.addEventListener('resize', fitTaskRows);
 // Selection follows the displayed order (pinned tasks can be above the list,
@@ -2281,7 +2283,7 @@ function selectionMode(on: boolean, id?: number, linking = false): void {
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on; $('composer').hidden = on;
-  if (on) manager.close();
+  if (on) { manager.close(); closeRowItems(false); }
   manager.sync(); usage.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
@@ -6729,8 +6731,11 @@ function restoreInRow(row: TaskRowElementId[], id: TaskRowElementId, before: Tas
   let at = before.indexOf(id) - 1; while (at >= 0 && !row.includes(before[at])) at--;
   row.splice(at < 0 ? 0 : row.indexOf(before[at]) + 1, 0, id);
 }
+// One at a time: a failed save returns to the last saved rows, not to another unsaved switch.
+let rowItemSaves = Promise.resolve();
+function toggleRowItem(id: RowItem): Promise<void> { return rowItemSaves = rowItemSaves.then(() => switchRowItem(id)); }
 /** Hiding keeps where the item was in each state, and showing it again puts it back there. */
-async function toggleRowItem(id: RowItem): Promise<void> {
+async function switchRowItem(id: RowItem): Promise<void> {
   if (readonly || closing) return;
   const settings = structuredClone(actionSettings()), on = rowItemShown(id, settings), memory = structuredClone(state.rowToggles ?? { was: {} });
   for (const item of Object.keys(memory.was)) if (!(rowItemIds() as string[]).includes(item)) delete memory.was[item];
@@ -6758,7 +6763,11 @@ async function toggleRowItem(id: RowItem): Promise<void> {
   state.taskActions = settings; state.rowToggles = { ...memory, last: id };
   closeTaskActions(false); renderTasks(); renderToolbar();
   try { await persist(); } catch (error) {
-    if (state.taskActions === settings) { [state.taskActions, state.rowToggles] = previous; renderTasks(); renderToolbar(); }
+    if (state.taskActions === settings) {
+      [state.taskActions, state.rowToggles] = previous; renderTasks(); renderToolbar();
+      // A write queued meanwhile holds the failed switch: the restored rows follow it.
+      void persist().catch(() => undefined);
+    }
     report(`Row items were not saved: ${ipcMessage(error)}`);
   }
 }

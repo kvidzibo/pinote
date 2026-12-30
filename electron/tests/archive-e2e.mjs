@@ -266,6 +266,17 @@ try {
   assert.equal(await rowItems().getAttribute('title'),'Row items · Right-click to show Agent origin');
   await rowItems().click({button:'right'}); await same(full.filter(id=>id!=='task-id'),'Right-click repeats the last switch');
   await rowItems().click(); await item('task-id').click(); await same(full,'The items are back in their places');
+  assert.deepEqual(full.slice(-2),['preview','actions']);
+  for (const id of ['preview','actions']) await item(id).click();
+  await same(full.slice(0,-2),'Neighbouring actions leave the row');
+  for (const id of ['preview','actions']) await item(id).click();
+  await same(full,'Neighbouring actions keep their order');
+  // Selecting tasks closes the switches, so one Escape leaves the selection.
+  await page.locator(`.task-row[data-id="${agentTask}"] .task-title`).click({modifiers:['Control']}); await page.locator('#row-items').waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await page.locator('#composer').waitFor();
+  // A failed save puts the row back.
+  await rowItems().click(); await app.evaluate(({ipcMain})=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',()=>{ throw new Error('disk full'); }); });
+  await item('preview').click(); await item('actions').click(); await page.getByText(/disk full/).first().waitFor(); await same(full,'Unsaved switches are undone');
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});

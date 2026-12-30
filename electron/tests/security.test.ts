@@ -713,6 +713,7 @@ test('remembered row items keep deleted custom actions but reject malformed rows
   const accepts = (rowToggles: unknown) => validState({ ...initialState(), rowToggles });
   assert.ok(accepts({ was: {} }));
   assert.ok(accepts({ last: 'origin', was: { preview: { active: ['task-text', 'custom:gone', 'preview'] } } }));
+  assert.ok(accepts({ was: { preview: { active: ['field:' + '😀'.repeat(64), 'preview'] } } }));
   for (const invalid of [null, {}, { last: 1, was: {} }, { was: [] }, { was: { preview: null } }, { was: { preview: { other: [] } } },
     { was: { preview: { active: ['edit', 'edit'] } } }, { was: { preview: { active: [1] } } }, { was: {}, extra: true }]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
 });
