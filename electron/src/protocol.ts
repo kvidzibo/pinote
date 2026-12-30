@@ -159,7 +159,7 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (![...command].every(part => typeof part === 'string' && part && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line without control or invisible formatting characters.`;
     if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
     if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
-    if (prompt !== undefined && (typeof prompt !== 'string' || !prompt || !validKittyStartPrompt(prompt))) return `The start prompt of “${name}” takes at most 4000 characters without control characters (except tabs/newlines).`;
+    if (prompt !== undefined && (typeof prompt !== 'string' || !prompt || !validKittyStartPrompt(prompt))) return `The draft prompt of “${name}” takes at most 4000 characters without control characters (except tabs/newlines).`;
     if (tags !== undefined && (!Array.isArray(tags) || !tags.length || tags.length > tagLimit || new Set(tags).size !== tags.length || ![...tags].every(tag => typeof tag === 'string' && tag && tag.length <= 256))) return `Action “${name}” takes at most ${tagLimit} different tags.`;
   }
   return undefined;
