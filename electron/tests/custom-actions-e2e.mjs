@@ -545,7 +545,7 @@ try {
   await max.dblclick();
   await until(async()=>(await saved()).pinnedPreset===nextId,'Two fast clicks turn it on');
   assert.equal((await saved()).modelHistory[0].model,'other/mini','A cancelled edit did not reorder the models');
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
   assert.match(await nextSummary.textContent(),/On: Max/);
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   assert.equal(await max.count(),0,'Assigning means Enter only adds');
@@ -1009,8 +1009,10 @@ try {
     const row = page.locator('.task-row',{hasText:text});
     const id = await row.getAttribute('data-id');
     await page.locator('#draft .cm-placeholder').waitFor();
-    if (child) note('agent','update',id,'--expected-updated-at',note('agent','get',id).updated_at,'--set-json',JSON.stringify({ Child:'--pi-child' }));
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    if (child) {
+      note('agent','update',id,'--expected-updated-at',note('agent','get',id).updated_at,'--set-json',JSON.stringify({ Child:'--pi-child' }));
+      await row.getByRole('button',{name:/^Unread agent update/}).waitFor(); // Starting the version without the field would be refused.
+    }
     await writeFile(kittyLog,'');
     // A saved pre-picker Start command gets the overrides for this launch only.
     const before = (await saved()).customActions, confirmed = (await confirmations()).length;
@@ -1040,21 +1042,21 @@ try {
   }
   // Resume uses the selected session, not the edited Start command, and hands it this task without a prompt.
   const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
-  const resumeTask = (...sessions) => {
+  const resumeTask = async (...sessions) => {
     let item = note('agent','create','--text=Resume me','--tag=work');
     for (const session of sessions) item = note('agent','start',String(item.id),'--expected-updated-at',item.updated_at,'--pi-session-id',session);
+    // Resuming an older version would be refused: only after the started one was shown must an ordinary row be the final one.
+    await page.locator(`.task-row.progress[data-id="${item.id}"]`).waitFor();
     call('transition',{id:item.id,revision:item.updated_at,state:item.state,action:'reset'});
+    await page.locator(`.task-row:not(.progress)[data-id="${item.id}"]`).waitFor();
     return note('agent','get',String(item.id));
   };
   await thinking.click();
   await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
-  const single = resumeTask(one), multiple = resumeTask(one,two);
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-  // A poll during the external fixture writes can show a still-working
-  // revision. Wait for both resets before choosing an action on that snapshot.
-  for (const item of [single, multiple]) await page.locator(`.task-row:not(.progress)[data-id="${item.id}"]`).waitFor();
+  // Not the same session: it cannot be resumed again until the first resume has ended.
+  const single = await resumeTask(two), multiple = await resumeTask(one,two);
   const picker = page.getByRole('dialog',{name:'Resume in Kitty',exact:true});
-  for (const item of [single, multiple]) {
+  for (const [item, session] of [[single, two], [multiple, one]]) {
     await writeFile(kittyLog,'');
     await selectTaskAction(page,item.id,'Resume in Kitty…');
     if (item === multiple) {
@@ -1069,16 +1071,16 @@ try {
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Resume in Kitty asked for a tab');
     const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
     assert.equal(launches.length,1);
-    assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+one]);
+    assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+session]);
     assert.ok(launches[0].includes('--cwd='+project));
     assert.deepEqual(JSON.parse(launches[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)),
-      { task_id:item.id,updated_at:item.updated_at,resume:one });
+      { task_id:item.id,updated_at:item.updated_at,resume:session });
     assert.deepEqual(note('agent','get',String(item.id)),item);
   }
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
     await window.pinote.actionFolder(id);
     return window.pinote.runAction({session},{id,revision:updated_at});
-  },{...single,session:two});
+  },{...single,session:one});
   assert.equal(invalid.error.code,'invalid','A renderer cannot choose an unrelated session');
 
   // Even a renderer that loaded history can fill the entire 1 MiB draft budget.

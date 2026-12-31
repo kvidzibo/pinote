@@ -3325,6 +3325,7 @@ try {
     await reopened.waitForTimeout(350);
     assert.equal((await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds())).y,0);
     await reopened.getByRole('button',{name:'Expand checklist',exact:true}).click();
+    await reopened.locator('.task-row').first().waitFor(); // The first list returns to the saved scroll position.
     // Clearing the creation tag and selecting All must survive another restart too.
     await reopened.getByRole('button',{name:'New-task tag: Work',exact:true}).click({button:'right'});
     await reopened.getByRole('button',{name:/^Filter by tag:/}).click();

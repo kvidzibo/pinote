@@ -117,7 +117,7 @@ try {
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
     call('transition',{id:judged.id,revision:judged.updated_at,state:'active',action:'start'});
     await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
-    await page.locator(`.task-row[data-id="${judged.id}"]`).waitFor();
+    await page.locator(`.task-row.progress[data-id="${judged.id}"]`).waitFor();
     await selectTaskAction(page,judged.id,'Launch options…');
     const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), judge = own.getByRole('button',{name:/^Judge: /});
     assert.equal(await judge.getAttribute('aria-label'),'Judge: Use default (Off)');

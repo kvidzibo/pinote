@@ -471,6 +471,8 @@ try {
   await page.keyboard.press('Escape');
   const sample = note('add','--json','--',`Refresh preview\n\n**Formatted**\n\n${'Long paragraph.\n\n'.repeat(40)}`);
   note('agent','update',String(sample.id),'--expected-updated-at',sample.updated_at,'--set-json',JSON.stringify({Notes:'External field'}));
+  // The app may show the task before its field is added. Moving that version would be refused.
+  await page.locator(`.task-row[data-id="${sample.id}"]`).getByRole('button',{name:/^Unread agent update/}).waitFor();
   const config = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
   await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
   const definitions = await saved(), asList = structuredClone(definitions);
