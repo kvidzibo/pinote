@@ -112,6 +112,19 @@ try {
   await astra().click(); await cat().click(); await are({cat:'next'}); await enter('Started once'); await until(async()=>await launches()===2,'The cat starts one task');
   await are({}); await enter('Only added'); assert.equal(await launches(),2);
 
+  // Choices made while a pasted picture is still being stored are for the task after it.
+  await app.evaluate(({ipcMain})=>{
+    const backend = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend');
+    ipcMain.handle('backend',async(event,op,params)=>{ if (op==='image_add') { await new Promise(resolve=>{globalThis.__store=resolve;}); ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend); } return backend(event,op,params); });
+  });
+  await page.locator('#draft').fill('Pasted '); await page.evaluate(async()=>{
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 8; const blob = await new Promise(resolve=>canvas.toBlob(resolve)), data = new DataTransfer(); data.items.add(new File([blob],'a.png',{type:'image/png'}));
+    document.querySelector('#draft').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await until(()=>app.evaluate(()=>!!globalThis.__store),'The picture is being stored'); await page.locator('#draft').press('Enter'); await cat().click(); await opus().click(); await app.evaluate(()=>globalThis.__store());
+  await until(()=>tasks().some(task=>task.text.startsWith('Pasted')),'The task with the picture is added'); await until(async()=>!await cat().isDisabled(),'The add is finished');
+  assert.equal(await launches(),2); assert.equal(await own(tasks().find(task=>task.text.startsWith('Pasted'))),undefined); await are({cat:'next',opus:'next'}); await opus().dblclick(); await cat().dblclick(); await are({});
+
   // A failed add gives back every choice made for it, a restart none of them.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend');
@@ -127,6 +140,9 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
   for (const [mode, step] of [['adds','off'],['starts','on']]) assert.equal(await page.locator(`.composer-preview.${mode} #add-start`).getAttribute('data-step'),step);
   await page.locator('.toolbar-modes').scrollIntoViewIfNeeded(); await shot('settings-preview');
+  // A preset in use that is hidden colours the arrow, also in the preview.
+  const showAstra = page.getByLabel('When to show Astra M',{exact:true}); await showAstra.selectOption('hidden'); await until(async()=>await tool('.launch-drop').getAttribute('data-step')==='on','The arrow shows the hidden preset');
+  assert.equal(await page.locator('.composer-preview.adds .launch-drop').getAttribute('data-step'),'on'); await showAstra.selectOption('always'); await until(async()=>await astra().count()===1,'The preset is back');
   // Editing the preset in Settings changes what Enter does at once.
   await cat().click(); assert.equal(await starts(),true);
   await page.getByRole('button',{name:'Edit Astra M',exact:true}).click(); await dialog('Edit preset').getByRole('button',{name:/^Start in Kitty:/}).click(); await dialog('Edit preset').getByRole('button',{name:'Save preset'}).click();

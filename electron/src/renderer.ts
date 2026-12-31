@@ -616,13 +616,14 @@ let toldLostImage = 0;
 /** Adds the draft as a task, one per picked tag; then runs Start in Kitty on each while Enter starts tasks. */
 async function addTask(): Promise<void> {
   // A paste still being stored belongs to this task.
-  const restored = restoredDrafts, told = toldLostImage, wanted = enterStarts();
+  const restored = restoredDrafts, told = toldLostImage;
+  // The launch choices are the ones shown when Enter was pressed. A click during the wait is for the task after it.
+  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', used = usedNextAction(), own = nextOptions();
   await composerEditor.imagesSettled();
   // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
   if (restored !== restoredDrafts) return;
-  // The tags, assignment and launch choices can change during that wait: the ones shown now count.
-  if (wanted && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
-  const start = enterStarts();
+  // The tags or assignment can change during that wait.
+  if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (blankDraft(composerEditor.value) || readonly || closing) return;
   // Pressed again after this notice, Enter adds the text alone.
   const lost = composerEditor.lostImage;
@@ -630,8 +631,8 @@ async function addTask(): Promise<void> {
   const linked = !!state.creationLinked;
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
-  const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext, action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next';
-  const used = usedNextAction(), own = nextOptions(), launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
+  const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext;
+  const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
     const reserved = { ...state.taskLaunch };
@@ -643,7 +644,8 @@ async function addTask(): Promise<void> {
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
   const pending: typeof pendingAdds[number] = { text, assign, action, judge, starts, launches };
-  adding++; pendingAdds.push(pending); assignNext = judgeNext = startNext = false; nextAction = undefined;
+  adding++; pendingAdds.push(pending); assignNext = false;
+  if (judge) judgeNext = false; if (starts) startNext = false; if (nextAction === action) nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
@@ -1367,13 +1369,16 @@ function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLEleme
     // A copy must not drag the window, and shows the Enter mode it is for.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
     if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.removeAttribute('aria-disabled'); pressStep(node as HTMLButtonElement, preview === 'starts' ? 'on' : 'off'); }
-    if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; delete node.dataset.step; node.ariaLabel = 'Launch options · Default and presets'; }
+    if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; showArrow(node, shownItems(settings, preview!)); node.ariaLabel = 'Launch options · Default and presets'; }
     if (copy && id === 'recentTags') recentTagsFit.observe(node);
     node.classList.toggle('compact', settings.compact.includes(id));
     nodes.push(node);
   }
   return nodes;
 }
+/** A preset in use that is not among the shown items. The arrow to Launch options takes its colour. */
+const hiddenPreset = (shown: ToolbarId[], id?: NextActionId) => !assignNext && id && !shown.includes(id) && presetById(id);
+function showArrow(arrow: HTMLElement, shown: ToolbarId[]): void { arrow.dataset.step = hiddenPreset(shown, nextAction) ? 'next' : hiddenPreset(shown, state.pinnedPreset) ? 'on' : 'off'; }
 let placedItems: string | undefined;
 const itemsKey = (settings = normalizeToolbar(state.toolbar)) => JSON.stringify([currentCorner(settings), currentItems(settings), !!usedNextAction()]);
 function placeCorner(settings: ToolbarSettings): void {
@@ -1407,10 +1412,9 @@ function renderNextActions(): void {
     const action = settings.next?.find(action => action.id === b.dataset.next);
     if (action) showNextAction(b, action);
   }
-  const { items: shown, overflow } = currentItems(settings);
-  const hidden = (id?: NextActionId) => !assignNext && id && !shown.includes(id) && !currentCorner(settings).includes(id) && presetById(id);
-  const hiddenOn = hidden(state.pinnedPreset), hiddenOnce = hidden(nextAction);
-  launchDrop.dataset.step = hiddenOnce ? 'next' : hiddenOn ? 'on' : 'off';
+  const { items, overflow } = currentItems(settings), shown = [...items, ...currentCorner(settings)];
+  const hiddenOn = hiddenPreset(shown, state.pinnedPreset), hiddenOnce = hiddenPreset(shown, nextAction);
+  showArrow(launchDrop, shown);
   launchDrop.textContent = overflow ? `+${overflow} ▾` : '▾';
   launchDrop.title = 'Launch options · Default and presets' + (overflow ? ` · ${overflow} more preset${overflow === 1 ? '' : 's'}` : '') +
     (hiddenOn ? ' · On: ' + nextActionName(hiddenOn) : '') + (hiddenOnce ? ' · Next only: ' + nextActionName(hiddenOnce) : '');
@@ -6635,15 +6639,15 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   /** A copy for Settings, without the next-task action that is on; a value that is not set shows its name. */
   const sample = () => { const badge = makeBadge(); drawBadge(badge); return badge; };
   function render(next: NextLaunch) {
-    const value = state[key], cleared = state.clearedLaunch?.[key];
-    node.disabled = readonly;
-    node.classList.toggle('chosen', !isSwitch && !!value);
-    drawBadge(badge, next.options, next.differs(key)); caption.textContent = value ? short(value) : '';
-    node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
+    node.disabled = readonly; drawBadge(badge, next.options, next.differs(key));
     if (isSwitch) {
       const step = judgeStep(), [name, click] = stepTips[step];
       pressStep(node, step); caption.textContent = step === 'off' ? '' : label;
       node.title = `${label}: ${name}${step === 'off' || state.judgeModel ? '' : ' · no judge model'} · ${click} · Right-click for the judge model`;
+    } else {
+      const value = state[key], cleared = state.clearedLaunch?.[key];
+      node.classList.toggle('chosen', !!value); caption.textContent = value ? short(value) : '';
+      node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     }
     node.setAttribute('aria-label', node.title);
   }
@@ -6683,8 +6687,9 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   async function open(own?: OwnLaunch) {
     if (isSwitch && !own) {
       if (readonly || closing) return;
-      const step = afterStep[judgeStep()]; judgeNext = step === 'next';
-      if (step === 'on') state.launchJudge = true; else delete state.launchJudge;
+      const step = afterStep[judgeStep()];
+      if (step === 'on') { if (!launchFits({ ...state, launchJudge: true })) return; state.launchJudge = true; } else delete state.launchJudge;
+      judgeNext = step === 'next';
       renderTasks(); renderToolbar(); saveSoon(); return;
     }
     if (isSwitch) {
