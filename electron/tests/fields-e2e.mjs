@@ -414,7 +414,7 @@ try {
   await actions.getByRole('checkbox',{name:'Show Move to Later in selection toolbar'}).uncheck();
   await actions.getByRole('button',{name:'Reorder Move to Later',exact:true}).press('ArrowDown');
   await actions.getByRole('checkbox',{name:'Show Complete in selection toolbar'}).check();
-  await actions.getByRole('checkbox',{name:'Show Archive in selection toolbar'}).check();
+  await actions.getByRole('checkbox',{name:'Show Delete in selection toolbar'}).check();
   await actions.getByRole('checkbox',{name:'Show Send to Phone in selection toolbar'}).uncheck();
   await actions.getByRole('button',{name:'Reorder Complete',exact:true}).press('ArrowUp');
   await settingsSaved(page,'Actions');
@@ -448,10 +448,13 @@ try {
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
   assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.map(b=>b.title)),
-    ['Link selected tasks','Complete selected tasks','Edit selected tasks','Archive selected tasks','Cancel selection']);
+    ['Link selected tasks','Complete selected tasks','Edit selected tasks','Delete selected tasks; started ones are marked as failed','Cancel selection']);
   await page.screenshot({path:join(root,'multi-select.png')});
-  await page.getByRole('button',{name:'Archive selected tasks'}).click();
-  await page.getByRole('dialog',{name:'Archive 2 selected tasks?'}).getByText('Cancel',{exact:true}).click();
+  await page.getByRole('button',{name:'Delete selected tasks'}).click();
+  const deletion = page.getByRole('dialog',{name:'Delete 2 selected tasks?'});
+  await deletion.getByText(/^Started ones are marked as failed\./).waitFor();
+  await page.screenshot({path:join(root,'multi-select-delete.png')});
+  await deletion.getByText('Cancel',{exact:true}).click();
   await page.getByRole('button',{name:'Complete selected tasks'}).click();
   await page.getByRole('dialog',{name:'Complete 2 selected tasks?'}).getByText('Complete',{exact:true}).click();
   await row.waitFor({state:'detached'});

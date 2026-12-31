@@ -161,8 +161,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   **Ctrl+R** do nothing (on macOS the usual app shortcuts apply).
 - **Keyboard focus** stays in the row after an action changes the task: on
   **Complete** after Start, and on **Undo** after Complete.
-- **Undo:** a task completed or archived from its row stays about five seconds
-  with an **Undo** button, then leaves. **Ctrl+Z** outside a text field takes
+- **Undo:** a task completed, marked as failed (red) or deleted from its row stays
+  about five seconds with an **Undo** button, then leaves. **Ctrl+Z** outside a text field takes
   back the latest one. Undo restores the task from the archive and starts it
   again if it was in progress. Tasks changed elsewhere or through Multi-select,
   which asks first, leave without it.
@@ -699,7 +699,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
   **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
-  [custom actions](#custom-actions), and **Remove to archive** in red. The
+  [custom actions](#custom-actions), and in red **Delete**, or **Mark as failed** on a task
+  in progress. Both move the task to the [Archive](#archive). The
   hovered or focused action is named below. **Start** and **Open task** are left out
   while the row shows them. A menu order you changed stays as it was. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
@@ -726,7 +727,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   [launch options](#launch-options-for-one-task) before it starts.
 - Right-click any other row action (except **Open task**): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
-  marked task it deletes (archives) the task.
+  marked task it deletes the task, which stays in the [Archive](#archive).
 - While the pointer is inside the window, rows keep their order and section even
   after a state change. With **Group by tag** or a non-default sort order, a new
   task joins where it belongs. A task added with Start in Kitty joins the tasks in progress,
@@ -810,8 +811,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
   and Cancel stay fixed. **Restore default actions for Multi-select…** shows
-  **Link**, **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
-  confirmation before changing the selected tasks. Changes stop at the first
+  **Link**, **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Delete** ask for
+  confirmation before changing the selected tasks; Delete marks started ones as failed. Changes stop at the first
   failure; earlier changes are kept.
 - A save applies all task states and the selection toolbar; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions…** resets only
@@ -984,7 +985,7 @@ Electron only.
   (keeping tasks and history). A project folder that no longer exists or can't be
   opened is marked. The confirmation says how many tasks lose the tag,
   archived and scheduled ones included (an external backend needs 0.84.0+). It can also move the tag's
-  open tasks, scheduled ones included, to the archive as removed.
+  open tasks, scheduled ones included, to the archive: started ones as failed, the others as deleted.
 - **Defaults → Base folder**, the first entry of the list, prefills each new tag's folder with `<base folder>/<tag>` (`/`
   in the name becomes `-`). The New tag dialog shows whether the folder already
   exists, will be created with the tag, or is blocked by a file. Typing a name
@@ -1030,8 +1031,15 @@ Raw HTML and remote images are not loaded, and links open externally only on exp
 ### Archive
 
 The Archive opens as a page over the task list; **Back to tasks** or Escape returns to it.
-Archived tasks are grouped by the day they were archived. A green check means completed and
-a red cross deleted; point at it for the full date. **Show details**, or a click on the title line,
+Archived tasks are grouped by the day they were archived. The icon in front tells how a task
+ended; point at it for the full date:
+
+- **Green check:** completed.
+- **Red cross:** failed, removed while it was in progress.
+- **Grey minus:** deleted before it was started, or after it was completed.
+
+This covers tasks removed before Electron 0.209.0 too. An external backend needs 0.118.0+; an older one
+shows failed tasks as deleted. **Show details**, or a click on the title line,
 opens the task's text, agent summary, cost, time, Pi Child tasks and saved fields. The list starts
 with the newest 100 tasks; **Show 100 more** adds to it. Windows narrower than 380 px hide the archive time.
 
@@ -1041,7 +1049,7 @@ tasks by the day they were created. Except for **Archived**, rows show the archi
 Sorting by tag, time or cost shows it in the rows even when the layout hides it. The choice is remembered.
 
 The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
-Right after completing or archiving a task, **Undo** brings it back; later, `pinote restore ID` does.
+Right after completing, failing or deleting a task, **Undo** brings it back; later, `pinote restore ID` does.
 
 The gear, or **Settings → Actions → Archive**, chooses what each row shows and in which order:
 

@@ -6,7 +6,8 @@ import { clean, footerText, strikeText, type NativeView } from './protocol.ts';
 type Item = NonNullable<NativeView['footer']>[number];
 const PINNED_NOTE = 0x100145, NETWORK = 0x10013b; // Stable code points in fonts/icons.json.
 type Row = { uri: string; view: NativeView };
-type Hit = Row & { item: Item; x: number; end: number; y: number };
+/** `screenY`: the clicked terminal row. */
+type Hit = Row & { item: Item; x: number; end: number; y: number; screenY?: number };
 const line = (text: string) => clean(text).replace(/\n/g, ' ');
 
 /** Fullscreen-only click regions: no action hyperlinks, pointer changes, or keyboard focus. */
@@ -22,10 +23,10 @@ export class NativeFooter implements Component {
 
   private rows: () => Row[];
   private theme: Theme;
-  private invoke: (hit: Row, item: Item, action?: string) => Promise<boolean>;
+  private invoke: (hit: Row & { screenY?: number }, item: Item, action?: string) => Promise<boolean>;
   private repaint: () => void;
   constructor(rows: () => Row[], theme: Theme,
-    invoke: (hit: Row, item: Item, action?: string) => Promise<boolean>, repaint: () => void) {
+    invoke: (hit: Row & { screenY?: number }, item: Item, action?: string) => Promise<boolean>, repaint: () => void) {
     this.rows = rows; this.theme = theme; this.invoke = invoke; this.repaint = repaint;
   }
 
@@ -116,7 +117,8 @@ export class NativeFooter implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const hit = this.hits.find((item) => item.y === event.y && event.x >= item.x && event.x < item.end);
+    const found = this.hits.find((item) => item.y === event.y && event.x >= item.x && event.x < item.end);
+    const hit = found && { ...found, screenY: event.screenY };
     if (event.type === 'move') {
       const launcher = hit?.item.openApp || hit?.item.managed ? hit : undefined;
       const changed = launcher?.item !== this.hover?.item;

@@ -66,6 +66,7 @@ export class ReminderModel {
       // Settled work after these reports got no summary of its own, so no run is pending.
       const outdated = known && notes.filter(n => n.agent_report !== null && known.passed[String(n.id)] === n.agent_report).map(n => n.id);
       const workerTasks = known && notes.filter(n => known.workers.has(Number(n.id))).map(n => n.id);
+      const failed = view === 'archive' ? store.failed_ids() : [];
       const taskChildren = view === 'archive' ? LocalStore.taskChildren(this.paths.database) : {};
       const listed = new Set(notes.map(n => String(n.id)));
       for (const id of Object.keys(taskChildren)) if (!listed.has(id)) delete taskChildren[id];
@@ -85,7 +86,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(finished?.size ? { chainFinished: Object.fromEntries([...finished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...costs };
+      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(finished?.size ? { chainFinished: Object.fromEntries([...finished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

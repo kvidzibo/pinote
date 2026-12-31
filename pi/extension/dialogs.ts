@@ -1,5 +1,5 @@
 import { BorderedLoader, DynamicBorder, getSelectListTheme, keyText, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { Editor, Input, Key, matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type TUI } from '@earendil-works/pi-tui';
+import { Editor, Input, Key, matchesKey, SelectList, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type OverlayHandle, type TUI } from '@earendil-works/pi-tui';
 import { clean, cleanUnbounded, editorText, type NativeControl, type NativeView } from './protocol.ts';
 import { heading, inlineHeight } from './menu.ts';
 import { inputValue } from './navigation.ts';
@@ -129,6 +129,47 @@ export async function editValue(ctx: ExtensionContext, title: string, view: Nati
       dispose() { signal.removeEventListener('abort', cancel); },
     };
     return component;
+  });
+}
+
+/** A small list right above terminal row `row`. Enter or a click chooses; Esc or a click elsewhere cancels. */
+export async function popupList(ctx: ExtensionContext, items: { value: string; label: string }[], row: number, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted || ctx.mode !== 'tui') return undefined;
+  let handle: OverlayHandle | undefined, rows = 0;
+  return ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
+    rows = tui.terminal.rows;
+    const list = new SelectList(items, items.length, getSelectListTheme()), cancel = () => done(undefined);
+    list.onSelect = (item) => done(item.value); list.onCancel = cancel;
+    signal.addEventListener('abort', cancel, { once: true });
+    // Pi's TUI consumes mouse input before its input listeners and never tells an overlay about
+    // clicks beside it. On release, so that the component below still sees the list open.
+    let partial = ''; // The terminal may deliver one event in two chunks.
+    const outside = (chunk: unknown) => {
+      const input = partial + String(chunk);
+      partial = /\x1b(?:\[(?:<[\d;]*)?)?$/.exec(input)?.[0] ?? '';
+      const box = handle?.getBounds();
+      if (box) for (const [, button, x, y] of input.matchAll(/\x1b\[<(\d+);(\d+);(\d+)m/g)) {
+        const column = Number(x) - 1 - box.col, line = Number(y) - 1 - box.row;
+        if (!(Number(button) & 96) && (column < 0 || column >= box.width || line < 0 || line >= box.height)) return cancel();
+      }
+    };
+    process.stdin.on('data', outside);
+    const edge = (text: string) => theme.fg('border', text);
+    const component: Component & { dispose(): void; capturesViewportInput: boolean } = {
+      capturesViewportInput: true,
+      render: (width) => [edge(`╭${'─'.repeat(width - 2)}╮`),
+        ...list.render(width - 4).map((line) => `${edge('│')} ${truncateToWidth(line, width - 4, '', true)} ${edge('│')}`),
+        edge(`╰${'─'.repeat(width - 2)}╯`)],
+      handleInput(data) { list.handleInput(data); tui.requestRender(); },
+      handleMouse: (event) => (event.y > 0 && event.y <= items.length && list.handleMouse({ ...event, x: event.x - 2, y: event.y - 1 })) || { handled: true, render: false },
+      invalidate: () => list.invalidate(),
+      dispose() { signal.removeEventListener('abort', cancel); process.stdin.off('data', outside); },
+    };
+    return component;
+  }, {
+    // Two columns each for borders, padding, the list's arrow and the space it keeps free.
+    overlay: true, overlayOptions: () => ({ anchor: 'bottom-left', width: Math.max(...items.map(({ label }) => visibleWidth(label))) + 8, margin: { bottom: rows - row } }),
+    onHandle: (opened) => { handle = opened; },
   });
 }
 
