@@ -208,7 +208,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         }
         waits.delete(run);
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
-        LocalStore.judgeAgain(database, run);
+        LocalStore.judgeAgain(database, run); for (const known of [pauses, holds, blocked, unmerged]) known.delete(run); // Those are about the verdict before.
         const started = now(), { model, launchThinking } = own;
         const result = await judge({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), prs: found });
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.

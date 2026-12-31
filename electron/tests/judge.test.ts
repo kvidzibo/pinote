@@ -143,6 +143,9 @@ test('every verdict is acted on once, up to the limit, and never after the user 
     await judged('finished', [pr('passing', now + 2000)]); linked = [pr('passing', now)]; revoke = () => { withdraw(); stop(); withdraw(); };
     await acts(); assert.match(lines.at(-1)!, /was stopped/); back();
   }
+  // Another commit, pushed during a merge and approved at once, starts the five minutes of waiting anew.
+  await judged('finished', [pr('passing', now + 2000)]); revoke = undefined; merges = { waits: 'x' }; await acts(); pass(300_001); linked = [pr('passing', now)]; revoke = () => { linked = fixed('passing'); withdraw(); }; await acts(); revoke = undefined;
+  pass(10); linked = fixed('passing'); assert.deepEqual(await acts(), [['merge', url], 'recheck']); assert.equal(merged.at(-1)!.head, 'b'.repeat(40)); assert.equal(verdict()[0], 'finished');
   // Stopped after five minutes of waiting, it is still approved.
   await judged('finished', [pr('passing', now + 2000)]); revoke = undefined; merges = { waits: 'x' }; await acts(); pass(300_001); linked = [pr('passing', now)]; revoke = () => { alerted = true; withdraw(); }; await acts(); assert.equal(verdict()[0], 'finished'); alerted = false;
   // So it is after the host knew more than the watcher.

@@ -89,19 +89,19 @@ async function entries(repo: Repository, path: string, pages: number, rows = (an
 }
 async function details(repo: Repository) {
   const { answer: pull, date } = await read(repo, repo.pull), changed = record(pull) ? Date.parse(pull.updated_at) : NaN;
-  if (!record(pull) || !['open', 'closed'].includes(pull.state) || typeof pull.merged !== 'boolean' || typeof pull.title !== 'string' || !record(pull.head) || typeof pull.head.sha !== 'string' || !record(pull.base) || typeof pull.base.ref !== 'string' ||
+  if (!record(pull) || !['open', 'closed'].includes(pull.state) || typeof pull.merged !== 'boolean' || typeof pull.draft !== 'boolean' || typeof pull.title !== 'string' || !record(pull.head) || typeof pull.head.sha !== 'string' || !record(pull.base) || typeof pull.base.ref !== 'string' ||
       !record(pull.base.repo) || typeof pull.base.repo.id !== 'number' || typeof pull.base.repo.default_branch !== 'string' || Number.isNaN(changed) || Number.isNaN(date)) throw new NoteError(`${repo.host} gave an unexpected answer.`);
   const { head, base } = pull;
   return { date, changed, state: pull.merged ? 'merged' as const : pull.state as 'open' | 'closed', head: head.sha.toLowerCase() as string, commit: typeof pull.merge_commit_sha === 'string' ? pull.merge_commit_sha : undefined,
-    title: pull.title, description: typeof pull.body === 'string' ? pull.body : '', draft: pull.draft === true, fork: !record(head.repo) || head.repo.id !== base.repo.id,
+    title: pull.title, description: typeof pull.body === 'string' ? pull.body : '', draft: pull.draft as boolean, fork: !record(head.repo) || head.repo.id !== base.repo.id,
     target: base.ref, main: base.repo.default_branch,
     // GitHub also tells what its checks and rules say about this commit; Forgejo applies its rules when it merges.
     blocked: repo.host === 'GitHub' && !['clean', 'has_hooks'].includes(pull.mergeable_state) ? String(pull.mergeable_state) : pull.mergeable === true ? undefined : 'not mergeable' };
 }
-/** Whether the last word of a reviewer is that changes are needed. */
+/** Whether the last word of a reviewer is that changes are needed. Those whose account is gone cannot be told apart. */
 function changesRequested(reviews: Record<string, any>[]): boolean {
   const at = ({ submitted_at }: Record<string, any>) => Date.parse(submitted_at) || 0, last = new Map<unknown, boolean>();
-  for (const { user, state, dismissed } of reviews.toSorted((a, b) => at(a) - at(b))) if (/^(?:APPROVED|DISMISSED|CHANGES_REQUESTED|REQUEST_CHANGES)$/.test(state)) last.set(user?.id, /CHANGES/.test(state) && !dismissed);
+  for (const { user, state, dismissed } of reviews.toSorted((a, b) => at(a) - at(b))) if (/^(?:APPROVED|DISMISSED|CHANGES_REQUESTED|REQUEST_CHANGES)$/.test(state)) last.set(user?.id > 0 ? user.id : {}, /CHANGES/.test(state) && !dismissed);
   return [...last.values()].includes(true);
 }
 /** The whole diff, or nothing if it is too long to read. */
@@ -129,7 +129,7 @@ async function standing(repo: Repository, head: string) {
   for (let pages = 2; pages <= 32; pages *= 2) {
     const [pull, reviews, checks] = await Promise.all([details(repo), entries(repo, repo.pull + '/reviews', pages),
       repo.host === 'GitHub' ? [] // Told by its details.
-        : entries(repo, `/commits/${head}/status`, pages, answer => record(answer) ? answer.statuses ?? [] : undefined)]);
+        : entries(repo, `/commits/${head}/status`, pages, answer => !record(answer) ? undefined : answer.total_count === 0 ? answer.statuses ?? [] : answer.statuses?.length && answer.statuses)]);
     if (reviews && checks) return { pull, objection: changesRequested(reviews), failing: checks.some(({ status }) => !['success', 'skipped'].includes(status)) };
   }
   throw new NoteError('This pull request has more reviews or checks than Pinote reads.');

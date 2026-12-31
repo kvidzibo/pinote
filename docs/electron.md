@@ -1305,7 +1305,7 @@ PRs of earlier ones yourself.
   it. The next step of its [chain](#task-chains) then starts if its own **Judge** is on. Its agent only begins by itself with
   a **Start command** or [autostart](#configuration); otherwise its tab waits for you.
 
-A chain step you complete or accept yourself starts nothing.
+A chain step you complete or accept yourself starts nothing: choose [**Start next**](#task-chains).
 
 #### Tasks finished by the agent
 

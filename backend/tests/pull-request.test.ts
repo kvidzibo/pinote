@@ -13,7 +13,7 @@ const head = 'a'.repeat(40), other = 'c'.repeat(40), commit = 'b'.repeat(40);
 test('pull requests are read and merged on both hosts, only at the judged commit and with nothing against it', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-pulls-')), bin = join(root, 'bin'), secret = join(root, 'pinote', 'forgejo-merge-token'), env = { ...process.env };
   /** What both hosts have. A merge is answered with `answer`, or works, and a diff with status `unread`, if there is one. Their clock is not this computer's. */
-  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[], diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [], date: string | undefined = new Date('2026-01-01T00:01:00Z').toUTCString();
+  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[] | undefined, diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [], date: string | undefined = new Date('2026-01-01T00:01:00Z').toUTCString();
   const server = createServer(async (request, response) => {
     let text = ''; for await (const part of request) text += part;
     const { pathname, searchParams } = new URL(request.url!, 'http://x'), github = pathname.startsWith('/github/'), say = (status: number, body: string) => { response.statusCode = status; if (date) response.setHeader('Date', date); else response.sendDate = false; response.end(body); };
@@ -21,7 +21,7 @@ test('pull requests are read and merged on both hosts, only at the judged commit
     if (pathname.endsWith('/merge')) return answer ? say(answer.status, JSON.stringify({ message: answer.message })) : say(200, github ? JSON.stringify({ merged: true, sha: commit }) : '');
     const page = Number(searchParams.get('page')) - 1;
     if (pathname.endsWith('/reviews')) return say(200, JSON.stringify(reviews.slice(50 * page, 50 * page + 50)));
-    if (pathname.endsWith(`/commits/${head}/status`)) return say(200, JSON.stringify({ statuses: page ? null : checks }));
+    if (pathname.endsWith(`/commits/${head}/status`)) return say(200, JSON.stringify(page ? { statuses: null, total_count: 0 } : { statuses: checks, total_count: checks?.length ?? 1 }));
     if (pathname.endsWith('.diff') || request.headers.accept?.includes('diff')) { meanwhile?.(); return unread ? say(unread, '{}') : say(200, diff); }
     say(200, JSON.stringify(pull));
   }).listen(0, '127.0.0.1');
@@ -61,12 +61,14 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     await not({ mergeable: false, mergeable_state: 'dirty' }, { waits: `${host} does not allow it (${host === 'GitHub' ? 'dirty' : 'not mergeable'})`, stale: true });
     if (host === 'GitHub') for (const [mergeable_state, stale] of [['unstable', { stale: true }], ['blocked', {}]] as const) await not({ mergeable_state }, { waits: `GitHub does not allow it (${mergeable_state})`, ...stale }); // Red checks, or its rules.
     open(); diff = 'diff --git a/y b/y\n'; assert.deepEqual(await merge(), { waits: 'its diff is not the one the judge read' }, 'Such as with another target since'); assert.deepEqual(asked(), []);
-    if (host === 'Forgejo') for (const status of ['pending', 'failure', 'warning']) { open(); checks.push({ status }); assert.deepEqual(await merge(), { waits: 'not all of its checks have passed', stale: true }); assert.deepEqual(asked(), []); }
+    if (host === 'Forgejo') for (const status of ['pending', 'failure', 'warning']) { open(); checks!.push({ status }); assert.deepEqual(await merge(), { waits: 'not all of its checks have passed', stale: true }); assert.deepEqual(asked(), []); }
     open(); assert.deepEqual(await merge(false), { waits: 'the task or its agent went on' }); assert.deepEqual(asked(), []);
+    if (host === 'Forgejo') { open(); checks = undefined; await assert.rejects(merge(), { message: 'Forgejo gave an unexpected answer.' }, 'It has one, but does not tell which'); assert.deepEqual(asked(), []); open(); }
     // The last word of each reviewer counts.
     const review = (state: string, submitted_at: string, more = {}) => ({ user: { id: 1 }, state, submitted_at, ...more }), changes = host === 'GitHub' ? 'CHANGES_REQUESTED' : 'REQUEST_CHANGES';
     reviews = [review(changes, '2026-01-02T00:00:00Z'), review('APPROVED', '2026-01-01T00:00:00Z'), review('COMMENTED', '2026-01-03T00:00:00Z')]; assert.deepEqual(await merge(), { refused: 'a review requests changes' }); assert.deepEqual(asked(), []);
     for (const last of [review('APPROVED', '2026-01-04T00:00:00Z'), review(changes, '2026-01-04T00:00:00Z', { dismissed: true })]) { reviews = [review(changes, '2026-01-02T00:00:00Z'), last]; assert.ok('merged' in await merge()); }
+    for (const user of [null, { login: 'gone' }, { id: -1 }]) { reviews = [review(changes, '2026-01-02T00:00:00Z', { user }), review('APPROVED', '2026-01-04T00:00:00Z', { user })]; assert.deepEqual(await merge(), { refused: 'a review requests changes' }, 'Maybe two of them'); }
     const comments = Array.from({ length: 120 }, () => review('COMMENTED', '2026-01-01T00:00:00Z')); reviews = [...comments, review(changes, '2026-01-02T00:00:00Z')]; assert.deepEqual(await merge(), { refused: 'a review requests changes' });
     reviews = Array.from({ length: 14 }, () => comments).flat(); await assert.rejects(merge(), { message: 'This pull request has more reviews or checks than Pinote reads.' }); assert.deepEqual(asked(), []);
     // A change in the same second as the one before would not show.
@@ -78,10 +80,11 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     answer = { status: 405, message: 'Base branch was modified. Review and try the merge again.' }; assert.ok('waits' in await merge());
     answer = { status: 403 }; assert.deepEqual(await merge(), { refused: `${host} says: HTTP 403` }); answer = { status: 502 }; await assert.rejects(merge(), { message: `${host} answered with HTTP 502.` });
     for (const base of [undefined, { repo: { id: 1, default_branch: 'main' } }, { ref: 'main', repo: { id: 1 } }, { ref: 'main', repo: { default_branch: 'main' } }]) { open(); pull.base = base; await assert.rejects(merge(), { message: `${host} gave an unexpected answer.` }); }
+    open(); delete pull.draft; await assert.rejects(merge(), { message: `${host} gave an unexpected answer.` });
   });
   // The Forgejo token stays with the user and the instance it is for.
   const url = `${instance}/a/b/pulls/7`, fails = async (message: RegExp) => { requests = []; await assert.rejects(mergePull(url, head, diffDigest(diff), () => true), { message }); assert.ok(!requests.some(({ path }) => path.endsWith('/merge'))); };
-  meanwhile = undefined; pull = { updated_at: '2026-01-01T00:00:00Z', state: 'open', merged: false, title: 'Fix', mergeable: true, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; answer = undefined;
+  meanwhile = undefined; pull = { updated_at: '2026-01-01T00:00:00Z', state: 'open', merged: false, draft: false, title: 'Fix', mergeable: true, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; answer = undefined;
   reviews = []; checks = []; chmodSync(secret, 0o644); await fails(/readable only by you/); chmodSync(secret, 0o600);
   for (const text of ['merger\n', 'https://forgejo.example merger\n', `${instance}\n`]) { writeFileSync(secret, text); await fails(/no line for this instance/); }
   rmSync(secret); await fails(/no token/); trust(); await fails(/does not know the host/);

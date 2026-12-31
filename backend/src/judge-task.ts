@@ -160,17 +160,21 @@ function specs(store: Store, { text }: Note, folder: string | null, diffs: strin
   }
   // Where a diff names its files. A line of a file never starts like this.
   const changed = new Set(diffs.flatMap(diff => diff.split('\n').filter(line => /^(?:diff --git|rename to|copy to) /.test(line))));
-  const named = new Set(Array.from(text.replace(links, '').matchAll(/(?<![^\s`"'(<\[*])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/~-]|\.\w)/gi), match => match[1]));
-  return [...found, ...Array.from(named).flatMap(name => {
-    const path = isAbsolute(expandHome(name)) ? expandHome(name) : folder && resolve(folder, name), inner = path && folder && relative(folder, path);
-    if (!path || [`diff --git a/${inner} b/${inner}`, `rename to ${inner}`, `copy to ${inner}`].some(line => changed.has(line))) return [];
-    try {
-      const real = realpathSync(path), file = statSync(real), outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
-      if (folder && !outside(folder, path) && outside(realpathSync(folder), real) || !/\.md$/i.test(real) || !file.isFile()) return [];
-      const text = file.size <= 4 * MAX_NAMED ? readFileSync(real, 'utf8') : undefined; // At most four bytes each.
-      return [{ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) }];
-    } catch { return []; } // The agent may have had to do without it, too.
-  })];
+  // A name may have spaces: of those that end at the same place, the longest one that exists counts. It starts first.
+  const ends = new Set<number>(), seen = new Set<string>(), outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
+  for (const { index, 0: { length }, 1: name } of text.replace(links, '').matchAll(/(?<![^\s`"'“‘(<\[*])(?:file:\/\/)?(?=(\S[^\n]{0,200}?\.md)(?![\w/~-]|\.\w))/gi)) try {
+    const end = index + length + name.length, path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
+    if (ends.has(end) || !isAbsolute(path)) continue;
+    const real = realpathSync(path), file = statSync(real), inner = folder && relative(folder, path);
+    if (!file.isFile()) continue;
+    ends.add(end);
+    if (seen.has(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real) || !/\.md$/i.test(real) ||
+      [`diff --git a/${inner} b/${inner}`, `rename to ${inner}`, `copy to ${inner}`].some(line => changed.has(line))) continue;
+    seen.add(real);
+    const text = file.size <= 4 * MAX_NAMED ? readFileSync(real, 'utf8') : undefined; // At most four bytes each.
+    found.push({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
+  } catch { /* There is no such file. The agent may have had to do without it, too. */ }
+  return found;
 }
 
 export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, prs }: JudgeRequest): Promise<JudgeResult> {
