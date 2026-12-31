@@ -383,6 +383,9 @@ test('review checks the last of 256 links and a bulleted legacy link beyond the 
   await automation.tick();
   const statuses = automation.statuses(task);
   assert.equal(statuses.find(s => s.field === 'PR')?.result.state, 'merged');
+  const states = automation.prStates([task])[0].states;
+  assert.equal(Object.keys(states).length, 257, 'The task list counts them all');
+  assert.equal(states[url(354)], 'merged');
   const items = statuses.find(s => s.field === 'PRs')?.result.items;
   assert.equal(items?.length, 256);
   assert.equal(items?.at(-1)?.state, 'closed');

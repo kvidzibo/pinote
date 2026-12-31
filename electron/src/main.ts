@@ -33,7 +33,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 const processStarted = Date.now() - processAge(process.getCreationTime());
@@ -1211,6 +1211,14 @@ async function boot() {
       const host = await watchers;
       if (watchersStop || !host) return [];
       try { return host.reviewPRs(id, prs); }
+      catch { throw new Error('Cannot read PR watcher results.'); }
+    },
+    // Like the alerts below, never waits for the watchers to start.
+    'pr-states': (_event, tasks: unknown): TaskPRStates[] => {
+      if (!Array.isArray(tasks) || !tasks.every((task): task is TaskPRs => Number.isSafeInteger(task?.id) && task.id > 0 && !!task.agent_notes &&
+        Object.entries(task.agent_notes).every(([name, text]) => (name === 'PRs' || name === 'PR') && typeof text === 'string' && text.length <= 32768))) throw new Error('Invalid PR state request');
+      if (watchersStop || !watching) return [];
+      try { return watching.prStates(tasks); }
       catch { throw new Error('Cannot read PR watcher results.'); }
     },
     // Never waits for the watchers to start, as the task list waits for this: a later tick shows their alerts.

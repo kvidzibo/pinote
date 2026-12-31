@@ -1,5 +1,6 @@
 // Puts a Settings tab's unsaved changes on top of what another tab or program wrote: `from` is what the draft started from.
 import type { FieldDefinition, FooterSettings, Watcher, WatcherValue } from './protocol.ts';
+import { rowIconDefault } from './protocol.ts';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** `first`, with each name only `second` has after the one before it there, or last if it was last there. */
@@ -47,8 +48,8 @@ export function mergeBar(from: FooterSettings, draft: FooterSettings, written: F
     .filter(name => !before.includes(name) || mine.includes(name) && theirs.includes(name));
 }
 /** Without the choices at their defaults, which the file leaves out: one switched on and off again is no edit. */
-const plain = ({ taskList, taskListIcon, taskListSmall, ...field }: FieldDefinition): FieldDefinition =>
-  ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}), ...(taskListSmall === false ? { taskListSmall } : {}) });
+export const plain = ({ taskList, taskListIcon, taskListSmall, ...field }: FieldDefinition): FieldDefinition =>
+  ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon !== undefined && taskListIcon !== rowIconDefault(field) ? { taskListIcon } : {}), ...(taskListSmall === false ? { taskListSmall } : {}) });
 export function mergeFooter(from: FooterSettings, draft: FooterSettings, written: FooterSettings): FooterSettings {
   // An edited preset that the file no longer defines is still listed there, as a suggestion: the edit keeps it added.
   const merge = (old: FieldDefinition, own: FieldDefinition, current: FieldDefinition) => own.saved && !current.saved && !same(own, old) ? own : mergeEdits(old, own, current);
