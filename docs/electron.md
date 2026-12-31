@@ -338,14 +338,14 @@ last tabs. Settings reopens on the tab used last.
 - **Launch options** opens from the arrow beside the cat, a right-click on the cat,
   or the summary in the editor's top right corner. Hide or move the arrow with
   **Launch options** in **Settings → Editor**; it still appears while toolbar
-  presets don't fit. **Default** sets the command,
+  presets don't fit, and takes the color of a hidden preset in use. **Default** sets the command,
   model and thinking level for every Start in Kitty, except for options set
   [on its tag](#launch-options-for-a-tag) or [on the task](#launch-options-for-one-task). Adding a task normally leaves
   those fields linked to Default. Hover over the summary or focus it to see what
   the next task will get, including full model names and a preview of a custom prompt.
   The summary starts with what **Enter** does: **↵** and the cat adds and starts the task,
-  **↵** and a plus only adds it, **↵** and the robot assigns it to an agent. An active preset
-  follows as **Next only** or **Pinned**; narrow windows shorten those words before its name.
+  **↵** and a plus only adds it, **↵** and the robot assigns it to an agent. A preset in use
+  follows as **Next only** or **On**; narrow windows shorten those words before its name.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
   (Ctrl+Enter). On each fresh Start in Kitty, Pi sends it to the model instead
@@ -360,8 +360,16 @@ last tabs. Settings reopens on the tab used last.
   thinking. Pi limits the level to what the model supports. The compact model
   name omits the provider and `claude-`. The list comes from `pi --list-models`
   in your home folder; project-only providers may not appear.
-- **Judge** (gavel) switches the [judge](#judge) on or off; it is off by default.
-  Right-click a task's own switch to follow Default again.
+- **Judge**, the **cat** and **presets** have three states. Each click, **Enter** or **Space** on the
+  button moves to the next one, in the toolbar and in **Launch options**:
+  - **Off**: plain.
+  - **Next only**: blue with a small **1**. It covers one add, with all its tasks when several tags are
+    picked. A failed add gives it back with the text; a restart clears it.
+  - **On**: green. It stays across adds and restarts until you turn it off.
+- **Judge** (gavel) turns on the [judge](#judge) for new tasks; it is off by default. **On** counts
+  for every task without its own choice, **Next only** is saved on the next task and beats a preset with
+  Judge off. Right-click the button to choose the judge model, or
+  a task's own switch to follow Default again.
 - All model pickers, including **Summary**, **Judge** and **Alert session**, show recently
   selected models first. Picking a model recalls its last thinking level. With
   no history, the level stays as shown. Changing Thinking updates that memory
@@ -373,28 +381,26 @@ last tabs. Settings reopens on the tab used last.
   pencil to edit it. A preset copies just its overrides to each new task. Later
   edits or removal don't change those tasks. To see which preset a task matches, turn on
   [**Preset icon**](#launch-options-for-one-task).
-  - **Click** for the next task only (blue), even when Enter only adds. Click
-    again to cancel. A one-time choice takes precedence over a pin for one add.
-  - **Double-click**, press **Shift+Enter** or use the pin button to keep a
-    preset active (green) across adds and restarts and turn on Start in Kitty.
-    Nothing starts until Enter. Click the pinned preset or the cat to return to
-    Default without cancelling a different one-time choice. Turning off Start
-    in Kitty also clears the pin.
-  - **Assign next task to agent** pauses presets. Adding the assigned task
-    clears any one-time choice and resumes the pin. In narrow windows the
+  - One preset can be **On** while another is **Next only**: the next task gets the latter, then the
+    first continues. Turning on a second preset replaces the first.
+  - **Start in Kitty** in the preset is **Default**, which follows the cat, or **On**: then Enter
+    adds and starts the task while the preset is in use, also with the cat off. It acts only when you add
+    the task and is not saved on it. Presets and the cat don't switch each other.
+  - **Assign next task to agent** pauses presets and the cat. Adding the assigned task
+    uses up every **Next only**. In narrow windows the
     arrow shows the number of additional toolbar presets in Launch options.
 - **Enter adds and starts in Kitty** (cat icon) switches what **Enter** does in the
-  new-task editor. It is blue while Enter only adds. When the editor is
+  new-task editor. When the editor is
   green, Enter adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. The task shows with the tasks in
   progress at once. If you cancel the folder chooser or it does not start, it moves to the
-  tasks not started. Click the button, or
-  double-click blank space in the editor, to switch; the draft is not submitted.
-  Double-clicking text still selects the word. The button is unavailable
+  tasks not started. Clicking the button never submits the draft.
+  Double-click blank space in the editor to turn it on or off;
+  double-clicking text still selects the word. The button is unavailable
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
-  other tags; right-clicking it still opens **Launch options**.
-  The choice is kept across restarts and is also in **Settings → Pi → Enter adds
-  and starts**, where it works with the button hidden. While the button is unavailable, Enter only adds.
+  other tags; Enter then only adds, also with a preset that starts tasks. Right-clicking the button
+  always opens **Launch options**.
+  Off or On is also in **Settings → Pi → Enter adds and starts**, where it works with the button hidden.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates. Write a template like a task: the first line
   is the title and, without the Markdown heading marker, the template name
@@ -1186,7 +1192,7 @@ hover, and so does a line on the task page.
 | Needs you | You have to decide, answer or read something | Leaves the task to you |
 
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
-**Judge** in [Launch options](#composer-and-editor), for all tasks or [for one](#launch-options-for-one-task).
+**Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict.
 The model receives what a [summary model](#agent-time-cost-and-summary) receives, and the state of the
 task's PRs and worktrees.
