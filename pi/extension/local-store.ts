@@ -1,7 +1,7 @@
 // Private to the local CLI and Pi. Never put responses in task fields, phone
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { validWorkerUsage, type WorkerUsage } from './worker-usage.ts';
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
@@ -132,8 +132,18 @@ export type RecordedCommand = CommandUse & { finished?: number | null; usd: numb
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
 /** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request it judged. */
 export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string> };
-/** `outdated`: the agent went on, or a pull request got another commit. */
+/** `outdated`: the agent went on, a pull request got another commit, or the task was edited. */
 export type TaskVerdict = Omit<Verdict, 'commits'> & { at: number; outdated: boolean };
+/** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
+ * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message. */
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; content: string; file: string; sent: number | null; sends: number; touched: boolean };
+/** How long a session may need to open and take the reason it was sent back for. */
+export const TAKE_MS = 5 * 60_000;
+/** When a task was started last. A verdict from before that is about other work. */
+export const LAST_START = "coalesce((SELECT MAX(occurred_at) FROM events WHERE note_id=notes.id AND action='start'),'')";
+/** Names what a verdict is about: the task as it was started, its tag, which decides the folder, text and fields. */
+export const judgedContent = ({ started, tag, text, agent_notes }: { started: string; tag: string | null; text: string; agent_notes: unknown }) =>
+  createHash('sha256').update(JSON.stringify([started, tag, text, agent_notes])).digest('hex');
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
 // A follow-up invalidates the previous total until the new turn settles.
@@ -150,6 +160,12 @@ const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND 
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
+// Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
+const OPEN_VERDICT = `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,
+  (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
+  FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
+  WHERE v.outdated=0 AND a.done IS NULL AND NOT ${PASSED}
+  AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.started>r.finished)`; // Also one a crash cut off: nobody judged what it left.
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
 // This launch-specific fence contains only lifecycle metadata, never text.
@@ -235,7 +251,10 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS task_verdicts (
         run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, at INTEGER NOT NULL, verdict TEXT NOT NULL, reason TEXT NOT NULL,
         model TEXT, thinking TEXT, usd REAL, commits TEXT NOT NULL, outdated INTEGER NOT NULL DEFAULT 0);
-      CREATE INDEX IF NOT EXISTS verdict_task ON task_verdicts(task_id);`);
+      CREATE INDEX IF NOT EXISTS verdict_task ON task_verdicts(task_id);
+      CREATE TABLE IF NOT EXISTS verdict_acts (
+        run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, content TEXT NOT NULL, sent INTEGER, taken INTEGER, done INTEGER);
+      CREATE TABLE IF NOT EXISTS task_input (task_id INTEGER PRIMARY KEY, typed INTEGER NOT NULL, sent INTEGER NOT NULL);`);
   }
 
   /** Undefined when missing; throws for a file that is not safe to open. */
@@ -343,18 +362,23 @@ export class LocalStore {
   }
 
   /** A run ended, and nothing it started can wake its agent. */
-  static recordStop(database: string, task: number, run: string) {
+  static recordStop(database: string, task: number, run: string, at = Date.now()) {
     const store = LocalStore.open(database, true)!;
-    try { store.write(() => store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now()), true); }
+    try {
+      store.write(() => {
+        store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, at);
+        store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+      }, true);
+    }
     finally { store.close(); }
   }
 
-  private static judged<T>(database: string, read: (db: DatabaseSync) => T): T | undefined {
+  private static judged<T>(database: string, read: (db: DatabaseSync) => T, table = 'task_verdicts'): T | undefined {
     const path = LocalStore.path(database, false);
     if (!path) return;
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
     // Created by the first newer writer.
-    try { return db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_verdicts'").get() ? read(LocalStore.withGone(db)) : undefined; }
+    try { return db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(table) ? read(LocalStore.withGone(db)) : undefined; }
     finally { db.close(); }
   }
 
@@ -365,12 +389,90 @@ export class LocalStore {
   }
 
   /** False when the agent has gone on meanwhile, or this stop has its verdict. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict): boolean {
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict, content: string): boolean {
     const store = LocalStore.open(database);
     try {
-      return !!store?.write(() => LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run) &&
-        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits)));
+      return !!store?.write(() => {
+        if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
+        store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits));
+        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
+        return true;
+      });
     } finally { store?.close(); }
+  }
+
+  /** The verdicts on these tasks that Pinote can act on. */
+  static openVerdicts(database: string, tasks: number[]): OpenVerdict[] {
+    return LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
+      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), content: String(row.content),
+      file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched })), 'verdict_acts') ?? [];
+  }
+
+  /** Changes an open verdict; false when it no longer counts. */
+  private static actOn(database: string, run: string, act: (db: DatabaseSync, row: Record<string, unknown>) => boolean): boolean {
+    const store = LocalStore.open(database);
+    try {
+      return !!store?.write(() => {
+        const row = LocalStore.withGone(store.db).prepare(OPEN_VERDICT + ' AND v.run=?').get(run);
+        return !!row && act(store.db, row);
+      });
+    } finally { store?.close(); }
+  }
+  static changeVerdict(database: string, run: string, verdict: Verdict['verdict'], reason: string): boolean {
+    return LocalStore.actOn(database, run, db => !!db.prepare('UPDATE task_verdicts SET verdict=?,reason=? WHERE run=?').run(verdict, reason.slice(0, 1000), run).changes);
+  }
+  /** Leaves the reason for the task's session to take. `undo` when that session could not be opened. */
+  static sendBack(database: string, run: string, undo = false): boolean {
+    return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
+      !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=? AND taken IS NULL AND (sent IS NULL)=?').run(undo ? null : Date.now(), run, Number(!undo)).changes);
+  }
+  /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
+  static takeSentBack(database: string, task: number, file: string): { reason: string; undo(): void } | undefined {
+    const waiting = LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
+    const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
+    if (!waiting || waiting.touched || !inTime()) return;
+    // The desktop may be closed, so nobody else notices that the task was edited or ended.
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try {
+      const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
+      if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== waiting.content) return;
+    } finally { notes.close(); }
+    const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
+      row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
+      !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
+    if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
+  }
+  /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. */
+  static finish(database: string, task: number, run: string, content: string, complete: () => boolean): boolean {
+    return LocalStore.actOn(database, run, (db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && row.content === content &&
+      complete() && !!db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes);
+  }
+  /** The user typed, or sent, something in a session with this task selected. */
+  static recordInput(database: string, task: number, at: number, sent: boolean) {
+    // On every key: only the first since an agent stopped, in any session, needs a write.
+    if (!sent && LocalStore.judged(database, db => db.prepare(`SELECT 1 FROM task_input WHERE task_id=? AND max(typed,sent)>=
+      coalesce((SELECT MAX(finished) FROM task_runs WHERE task_id=task_input.task_id),0)
+      AND NOT EXISTS (SELECT 1 FROM task_runs WHERE task_id=task_input.task_id AND finished IS NULL)`).get(task), 'task_input')) return;
+    const store = LocalStore.open(database, true)!;
+    try {
+      store.write(() => store.db.prepare(`INSERT INTO task_input VALUES(?,?,?)
+        ON CONFLICT(task_id) DO UPDATE SET typed=max(typed,excluded.typed),sent=max(sent,excluded.sent)`).run(task, at, sent ? at : 0), true);
+    } finally { store.close(); }
+  }
+  /** The session saved in this file: open with the task, closed, or gone with its file. `elsewhere`: a running Pi has the session
+   * open without the task, or the task open in another session. */
+  static sessionState(database: string, task: number, file: string): { session?: string; state: 'open' | 'closed' | 'gone' | 'elsewhere' } {
+    const path = LocalStore.path(database, false);
+    if (!path) return { state: 'gone' };
+    const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+    try {
+      const saved = db.prepare('SELECT session FROM task_sessions WHERE file=? ORDER BY used DESC').get(file)?.session;
+      const live = db.prepare('SELECT * FROM task_sessions WHERE open>0 AND (task_id=? AND open=1 OR session=?)').all(task, saved ?? null).filter(row => !dead(Number(row.pid), row.identity));
+      const session = saved === undefined ? {} : { session: String(saved) };
+      if (live.some(row => row.task_id === task && row.open === 1 && row.file === file)) return { ...session, state: 'open' };
+      if (live.length) return { ...session, state: 'elsewhere' };
+      return { ...session, state: saved !== undefined && existsSync(file) ? 'closed' : 'gone' };
+    } finally { db.close(); }
   }
 
   /** The commits behind the verdicts on these tasks that still count. */
@@ -390,10 +492,10 @@ export class LocalStore {
     try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=1 WHERE run=?').run(run)); } finally { store?.close(); }
   }
 
-  /** The latest verdict of every judged task. */
+  /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */
   static verdicts(database: string): Record<string, TaskVerdict> {
     try {
-      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
+      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED}${db.prepare("SELECT 1 FROM sqlite_master WHERE name='verdict_acts'").get() ? ' OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=v.run AND a.done IS NOT NULL)' : ''} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
         { verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
           usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }])) ?? []);
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }

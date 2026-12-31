@@ -74,13 +74,13 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
-    startCommand: v => v === undefined || validStartCommand(v), ownStartCommand: ownLaunch.ownStartCommand, resume: v => v === undefined || str(v),
+    startCommand: v => v === undefined || validStartCommand(v), ownStartCommand: ownLaunch.ownStartCommand, resume: v => v === undefined || str(v), background: v => v === undefined || v === true,
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
   save_chain: { steps: v => Array.isArray(v) && v.length > 1 && v.every(step => Array.isArray(step) && step.length > 0 && step.every(id)) &&
     v.flat().length <= 1000 && new Set(v.flat()).size === v.flat().length, chain: v => v === undefined || id(v), expected: v => v === undefined || str(v, 65536) },
   remove_chain: { chain: id, expected: v => v === undefined || str(v, 65536) },
-  chain_start: { ids: v => Array.isArray(v) && v.length > 0 && v.length <= 1000 && v.every(id), database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
+  chain_start: { background: v => v === undefined || v === true, ids: v => Array.isArray(v) && v.length > 0 && v.length <= 1000 && v.every(id), database: absolute, later: v => Array.isArray(v) && v.every(entry => exact(entry, ['id','created','event']) && id(entry.id) && str(entry.created, 128) && (entry.event === null || str(entry.event, 128))),
     command: v => command(v), handoff: v => typeof v === 'boolean', prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     startCommand: v => v === undefined || validStartCommand(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
@@ -90,7 +90,8 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
-  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge: { id, revision, run: v => str(v, 128), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
+  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge_done: { id, revision, run: v => str(v, 128), merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
+  judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
@@ -419,6 +420,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (wake && (operation !== 'add' && operation !== 'agent_action' ||
     !['started', 'failed', 'uncertain'].some(state => state === result.managerWake))) return false;
   if (operation === 'judge') return (result.failure === undefined || str(result.failure)) && (result.retryAt === undefined || count(result.retryAt));
+  if (operation === 'judge_done') return id(result.id) && (result.problem === undefined || str(result.problem)) &&
+    (result.next === undefined || Array.isArray(result.next) && result.next.every(task => exact(task, ['id','created_at']) && id(task.id) && str(task.created_at, 128)));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
   if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);

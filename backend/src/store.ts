@@ -5,7 +5,7 @@ import { NoteError, strip, validate_text, validate_tag, validate_folder, validat
 import { timestamp } from './time.ts';
 import { lockStarted, lockEnded } from './timings.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
-import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
+import { capacitySQL, LAST_START, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
@@ -492,6 +492,14 @@ export class Store {
       }
       return null;
     });
+  }
+  /** When the task was started last, for judgedContent. */
+  last_start(id:Id):string { return this.row(`SELECT ${LAST_START} AS started FROM notes WHERE id=?`,id)!.started; }
+  /** The tasks of the next step that can start now that this one is done. */
+  ready_after(id:Id):{id:Id;created_at:string}[] {
+    return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
+      JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.note_id=?
+      WHERE c.status='ready' AND c.step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=d.chain_id AND step>d.step) ORDER BY n.id`,id) as {id:Id;created_at:string}[];
   }
   /** Returns a task that could not be launched to not started, with the reason. */
   chain_failed(id:Id,error:string):void {

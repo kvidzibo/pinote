@@ -20,6 +20,7 @@ import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost 
 import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
+import { JUDGE, sentBack } from './extension/judge.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
@@ -120,7 +121,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: (Snapshot & { since: number }) | undefined, syncs = Promise.resolve();
-  const live = liveSession(pi), local = localSessions(pi, kitty, () => {
+  const live = liveSession(pi, ctx => recordInput(ctx, true)), local = localSessions(pi, kitty, () => {
     // Pi Child reports only when the whole run settles, so a run taken over halfway is not counted: part of it is private.
     if (running && children) children.task = undefined;
   }, ctx => { trackRun(ctx, true); session?.recheckPRs(); }); // The background work may have pushed.
@@ -202,9 +203,9 @@ export default function pinote(pi: ExtensionAPI): void {
   /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
   let running = false, run: TaskWork | undefined;
   const writeLocal = (write: () => void, retries = 300) => {
-    // Keep trying for ten minutes: a run without its end would count as still working.
+    // Keep trying for ten minutes: a run without its end would count as still working. At first often, as the judge may act on what is missing.
     try { write(); }
-    catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), 2000).unref(); }
+    catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), retries > 290 ? 100 : 2000).unref(); }
   };
   // A late retry writes the current state, not the one that failed.
   const trackTurn = (ctx: ExtensionContext) => { if (ctx.mode === 'tui') writeLocal(() => LocalStore.recordTurn(database(), running)); };
@@ -267,8 +268,30 @@ export default function pinote(pi: ExtensionAPI): void {
     run.finished = Date.now();
     try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
     writeRun(run);
-    const { id, task } = run; run = undefined;
-    if (stopped) writeLocal(() => LocalStore.recordStop(database(), task, id));
+    const { id, task, finished } = run; run = undefined;
+    if (!stopped) return;
+    writeLocal(() => LocalStore.recordStop(database(), task, id, finished));
+    if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
+  };
+  /** Tell the desktop that the user is at it: the judge then leaves the task alone. */
+  const recordInput = (ctx: ExtensionContext, sent: boolean) => {
+    const task = ordinaryTask(ctx), at = Date.now();
+    if (task !== undefined) writeLocal(() => LocalStore.recordInput(database(), task, at, sent));
+  };
+  /** Leaving the conversation says nothing about the task. Anything else may. */
+  const saysSomething = (text: string) => !!text.trim() && !['/quit', '/new', '/resume', '/reload'].some(command => command.startsWith(text.trim()));
+  const noteTyping = (ctx: ExtensionContext, text: string) => { if (saysSomething(text)) recordInput(ctx, false); };
+  /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
+  const takeSentBack = (ctx: ExtensionContext) => {
+    const task = ordinaryTask(ctx), file = ctx.sessionManager.getSessionFile();
+    if (!ready || running || local.waiting || watcherDispatchPending || task === undefined || !file || !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
+    try {
+      const back = LocalStore.takeSentBack(database(), task, file);
+      if (!back) return;
+      watcherDispatchPending = true;
+      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, back.reason) }, { triggerTurn: true, deliverAs: 'followUp' }); }
+      catch (error) { watcherDispatchPending = false; back.undo(); throw error; }
+    } catch { /* The desktop asks again while the reason waits. */ }
   };
   const trackRun = (ctx: ExtensionContext, stopped = false) => {
     if (!running && !run) return;
@@ -292,9 +315,8 @@ export default function pinote(pi: ExtensionAPI): void {
     trackTask(ctx, typeof view.state.selectedId === 'number' ? view.state.selectedId : null);
     trackRun(ctx); if (running) trackChildren(ctx);
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
-    if (id === shownSelection) return;
-    shownSelection = id;
-    await sync(ctx);
+    if (id !== shownSelection) { shownSelection = id; await sync(ctx); }
+    takeSentBack(ctx);
   };
   /** Freeze the interface and field definitions together until /reload or a new session. */
   const register = (ctx: ExtensionContext) => {
@@ -640,6 +662,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const own = event.source === 'extension' && event.text === launching;
     if (own) launching = undefined;
     const command = event.source === 'interactive' || own;
+    if (event.source === 'interactive') recordInput(ctx, true);
     // Any other message also replaces an earlier input that Pi rejected.
     if (ctx.isIdle()) { typed = command ? event.text : undefined; return; }
     if (!command) return;
@@ -705,7 +728,7 @@ export default function pinote(pi: ExtensionAPI): void {
     for (const rule of [ownerRule, queueRule]) rules[rule] = sections.pinote_manager;
     if (sections.pinote_cli) rules[singleLine(cliRule())] = sections.pinote_cli;
     reply({ id: 'pinote', name: 'Pinote', path,
-      messages: { [CONTEXT]: 'Task context', [WATCHER]: 'Field watcher', [NOTICE]: 'Child report', [AUTOSTART]: 'Autostart' },
+      messages: { [CONTEXT]: 'Task context', [WATCHER]: 'Field watcher', [NOTICE]: 'Child report', [AUTOSTART]: 'Autostart', [JUDGE]: 'Judge' },
       sections, rules });
   });
 
@@ -772,5 +795,5 @@ export default function pinote(pi: ExtensionAPI): void {
     return run;
   });
   registerExit(pi, () => session, async () => taskCompletion() === 'close-pane'
-    ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined, local.observeSubmit);
+    ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined, local.observeSubmit, noteTyping);
 }

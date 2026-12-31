@@ -13,7 +13,7 @@ import { VERSION, MAX_REQUEST, discoverPaths, resolvePath, withDisplayLock, Busy
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
-import { judgeTask, type JudgeRequest } from './judge-task.ts';
+import { completeJudged, judgeTask, type DoneRequest, type JudgeRequest } from './judge-task.ts';
 import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { validStartCommand } from '../../pi/config-path.js';
@@ -24,7 +24,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'model', 'prs'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_done: ['id', 'revision', 'run', 'merged'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const judgedPR = (v: any) => isObject(v) && exact(v, ['url', 'state', ...['checks', 'head'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
   ['open', 'merged', 'closed'].includes(v.state) && ['passed', 'none', 'failed', 'conflict', 'pending', undefined].includes(v.checks) && (v.checks !== undefined) === (v.state === 'open') && (v.head === undefined || /^[0-9a-f]{40,64}$/.test(v.head));
 const MAX_PHONE_TASKS = 20000;
@@ -96,10 +96,10 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];
-  if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'chain_start') allowed = [...allowed, ...['ids', 'tabTitle', 'startCommand', 'tags', 'own', 'ownPrompt', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command' || op === 'chain_start') {
     allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (op !== 'chain_start' && Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
@@ -121,7 +121,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background') { if (v !== true) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
@@ -203,7 +203,7 @@ async function startChained(store: Store, p: Record<string, any>) {
     const own = p.own?.find((entry: any) => entry.id === Number(note.id) && entry.created === note.created_at);
     if (own && Object.hasOwn(own, 'tag') && own.tag !== note.tag) conflict();
     if (store.transition_with_revision(note.id, 'start', { expected_states: new Set(['active']), expected_updated_at: note.updated_at }) === null) conflict();
-    await launchTask(store.get(note.id), directory, own ? { command: p.command, tabTitle: p.tabTitle, ...(!own.startCommand && { prompt: p.ownPrompt }), ...own } : p, p.handoff);
+    await launchTask(store.get(note.id), directory, own ? { command: p.command, tabTitle: p.tabTitle, background: p.background, ...(!own.startCommand && { prompt: p.ownPrompt }), ...own } : p, p.handoff);
     return { changed: true, id: note.id };
   } catch (error) {
     if (!(error instanceof NoteError)) throw error;
@@ -217,7 +217,7 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   const title = tab_title(note, p.tabTitle);
   // Expanded before anything starts: a command that cannot run for this task launches nothing.
   const command = expand_command(p.command, note, directory, p);
-  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume }); }
+  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, ownStartCommand: p.ownStartCommand, resume: p.resume, background: p.background }); }
   catch (error) {
     // NoteError: nothing was launched. Otherwise a tab or window may exist.
     if (error instanceof NoteError) throw error;
@@ -297,6 +297,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
   if (op === 'judge') return judgeTask(paths.database, p as JudgeRequest);
+  if (op === 'judge_done') return completeJudged(paths, p as DoneRequest);
   if (op === 'summarize') return { changed: await summarize(paths.database, p.id, p.model, p.launchThinking) };
   if (op === 'completions') return [...model.completed_ids(new Set(p.ids.map((id: number) => BigInt(id))))].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   if (op === 'focus_kitty') return { found: await focus_task_in_kitty(BigInt(p.id), paths.database) };

@@ -44,7 +44,7 @@ export function kittySession(t: TestContext) {
       name, source: index === 0 ? 'extension' : 'prompt',
       sourceInfo: { path: join(temp, `${name}.md`), source: 'local', scope: name === 'project-only' ? 'project' : 'user', origin: 'top-level' },
     }));
-    let shutdowns = 0, idle = true;
+    let shutdowns = 0, idle = true, createEditor: any;
     let activeTools: string[] = [];
     const pi: any = {
       exec: (command: string, args: string[]) => exec(command, args),
@@ -67,7 +67,7 @@ export function kittySession(t: TestContext) {
     const ctx: any = { cwd: temp, mode, hasUI: mode === 'tui', isIdle: () => idle, shutdown: () => { shutdowns++; },
       sessionManager: { getBranch: () => entries, getEntries: () => entries, getSessionId: () => sessionId, getLeafId: () => 'leaf', getSessionFile: () => join(temp, `${sessionId}.jsonl`),
         buildSessionProjection: () => ({ messages: entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' })) }) },
-      ui: { theme: { fg: (_color: string, text: string) => text }, setWidget() {}, setStatus() {}, getEditorComponent() {}, setEditorComponent() {},
+      ui: { theme: { fg: (_color: string, text: string) => text }, setWidget() {}, setStatus() {}, getEditorComponent() {}, setEditorComponent: (component: any) => { createEditor = component; },
         notify: (message: string) => notices.push(message),
         custom: async (factory: any) => {
           let component: any;
@@ -116,7 +116,12 @@ export function kittySession(t: TestContext) {
         for (const run of startup) run();
       } finally { held.mock.restore(); }
     };
-    const client = { handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
+    /** Types into Pi's editor. */
+    const type = (text: string) => {
+      const input = createEditor({ terminal: { rows: 40, columns: 120 }, requestRender() {} }, { borderColor: (text: string) => text, selectList: {} }, getKeybindings());
+      for (const key of text) input.handleInput(key);
+    };
+    const client = { type, handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };

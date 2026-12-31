@@ -16,6 +16,7 @@ import { countRepeats, describeFailure } from '../../pi/failure-cause.ts';
 import { notesVersion } from '../../pi/notes-version.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
+import { ACTIVE } from '../../pi/alert-queue.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
@@ -25,8 +26,8 @@ import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, validExportNote } from './export.ts';
 import { backendCommand, supportsBackend, supportsDelegation } from './backend-command.ts';
-import { judgeRunner } from './judge.ts';
-import type { JudgeResult } from '../../backend/src/judge-task.ts';
+import { judgeRunner, readOnlyTask, type JudgeRunner } from './judge.ts';
+import type { DoneResult, JudgeResult } from '../../backend/src/judge-task.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
@@ -683,7 +684,7 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
-    if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
+    if (auto && (!durableState.alertSession?.auto || judged(id))) return; // Turned off, or left to its own agent, while this waited for its turn.
     const { model, thinking } = durableState.alertSession ?? {};
     if (!model) throw new Error('Choose a model for the alert session first.');
     const queue = host.alertQueue;
@@ -693,41 +694,67 @@ async function boot() {
     let result: ReturnType<typeof host.sendToSession>;
     try { result = host.sendToSession(id, ids, auto); } catch (error) { if (closed) queue.notStarted(); throw error; }
     log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
+    judge.withdraw(); // Its own agent must not take up the judge's reason beside it.
     if (!closed) return;
     if (result === 'queued') await startAlertSession(host); else queue.notStarted();
   });
+  const judgeSettings: JudgeRunner['settings'] = () => {
+    const { judgeModel: model, judgeThinking: launchThinking } = durableState;
+    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 121)) return;
+    // A tag cannot set Judge.
+    return { model: model ?? '', launchThinking, on: task => !!model && !!launchSelection(task.id, task.created_at, undefined, durableState).launchJudge };
+  };
+  const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
+  const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
+  /** Its own agent gets the pull request back from the judge, so no other one may work on it. */
+  const judged = (id: number) => {
+    const on = judgeSettings()?.on, task = on && ownTasks().find(task => task.id === id);
+    return !!task && on(task) && !readOnlyTask(task.text);
+  };
   let routing = false;
   /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. */
   const routeAlerts = async () => {
     if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.auto || !durableState.alertSession.model) return;
     routing = true;
     try {
-      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
+      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto && !judged(alert.taskId)) await sendAlerts(alert.taskId, alert.ids, true);
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };
-  const judgeTick = judgeRunner({
+  const judge = judgeRunner({
     database, log,
-    settings: () => {
-      const { judgeModel: model, judgeThinking: launchThinking } = durableState;
-      if (!model || !watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 117)) return;
-      // A tag cannot set Judge.
-      return { model, launchThinking, on: task => !!launchSelection(task.id, task.created_at, undefined, durableState).launchJudge };
-    },
-    tasks: () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks(),
+    settings: judgeSettings, tasks: ownTasks,
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
     recheck: id => watching?.recheckPRs(id),
     judge: async request => {
       const response = await judging.call('judge', request);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
+    complete: async (request, task) => {
+      const response = await callBackend('judge_done', request, undefined, stillJudged(task)) as Result<DoneResult>;
+      return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
+    },
+    start: async task => { await startChain([task.id], stillJudged(task)); },
+    resume: async (task, session, wanted) => {
+      const { id, updated_at: revision } = task;
+      const settled = await tagFolder(id).catch(() => undefined);
+      if (!settled) return { retry: true, failed: 'the task could not be read' };
+      const { tag, folder, directory } = settled;
+      if (!directory) return { failed: 'its tag has no available folder' };
+      const response = await callBackend('kitty', { id, revision, tag, folder, directory, command: ['pi', '--session', session], handoff: true, resume: session, background: true,
+        ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }, undefined, () => stillJudged(task)() && wanted()) as Result<Operations['kitty']['result']>;
+      if (response.ok || response.error.code === 'unknown') return {}; // It may be open: it then takes the reason, or the wait for it ends.
+      return response.error.code === 'invalid' ? { failed: response.error.message } : { retry: true, failed: response.error.message };
+    },
+    notify: () => watching?.refreshSessions(),
+    alerted: id => { const job = watching?.alertQueue.job(id); return !!job && ACTIVE.includes(job.state); },
   });
   const waitingAlert = async (id: number) => {
     try { return !watchersStop && !!(await watchers)?.alerts().some(alert => alert.taskId === id && alert.released); }
     catch { return false; }
   };
   // Saved settings only: a proposed change that fails to save must not start anything.
-  const chainParams = (ids: number[], notes: Task[] = []): Operations['chain_start']['params'] => {
+  const chainParams = (ids: number[], notes: Task[] = [], background = false): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     const resolved = (launch: Parameters<typeof actionOptions>[1]) => actionOptions({ ...action, mode: 'kitty' }, launch, saved);
     const own = ids.flatMap(id => {
@@ -739,11 +766,12 @@ async function boot() {
       // The tag can change before the backend starts the task: it then refuses these options.
       return [{ id, created, ...(note && supportsBackend(identity.version, 116) && { tag: note.tag }), ...options }];
     });
-    return { ids, database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
+    return { ids, database, ...(background && { background }), later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
-  const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
+  /** `allowed`: asked just before the backend runs, for a call that nobody clicked. */
+  const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks, allowed?: () => boolean) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
@@ -778,7 +806,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids, chained) : params, waited);
+        const response = early ?? await backend.call(op,op === 'chain_start' || allowed ? () => allowed && !allowed() ? undefined : op === 'chain_start' ? chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params : params, waited);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
@@ -789,9 +817,9 @@ async function boot() {
           uncertain = !response.ok && response.error.code === 'unknown';
           if (uncertain) state.warning = warning;
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
-          // Phone-initiated writes have no renderer awaiting their result. Live starts
+          // Writes by the phone or the judge have no renderer awaiting their result. Live starts
           // need the same recovery controls, but not an ordinary transfer report.
-          if (grant || op === 'phone_transfer') {
+          if (grant || allowed || op === 'phone_transfer') {
             const report = op === 'phone_transfer' && !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
             if ((report || state.warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', report, state.warning);
           }
@@ -804,14 +832,15 @@ async function boot() {
   // The backend's reasons can hold paths, titles or Kitty's output: only these fixed openings are logged.
   const chainCause = (error: string) => /^(?:Its tag has no folder|Its tag folder is unavailable|Start in Kitty (?:is not available|cannot find|on macOS needs TMPDIR)|Kitty remote control failed|Cannot start|The command has no program|A command argument cannot hold|The Kitty (?:tab name|start prompt) must be)/.exec(error)?.[0] ?? 'other';
   // Starts these tasks of a chain, one request each, and no others that became ready meanwhile. The backend marks each one started before it opens Kitty, so none can start twice.
-  const startChain = async (ids: unknown): Promise<Result<ChainStart>> => {
+  // `allowed`: the judge asks, so the focus stays.
+  const startChain = async (ids: unknown, allowed?: () => boolean): Promise<Result<ChainStart>> => {
     if (!Array.isArray(ids) || !ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) {
       return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid operation.' } };
     }
     const started: number[] = [], failed: ChainStart['failed'] = [];
     let problem: string | undefined;
     for (const target of new Set<number>(ids)) {
-      const response = await callBackend('chain_start', chainParams([target])) as Result<Operations['chain_start']['result']>;
+      const response = await callBackend('chain_start', chainParams([target], [], !!allowed), undefined, allowed) as Result<Operations['chain_start']['result']>;
       if (!response.ok) {
         failures.log(`Cannot start the next task of a chain. Cause: backend error ${response.error.code}`);
         problem = response.error.message; break;
@@ -994,6 +1023,7 @@ async function boot() {
         }
         throw error;
       }
+      judge.withdraw();
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
         log(`Alert session settings: send all ${own?.auto ? 'on' : 'off'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}`);
@@ -1015,7 +1045,7 @@ async function boot() {
       try { return await managerWork; } finally { managerWork = undefined; }
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'manager'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'judge_done' || op === 'manager'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -1306,7 +1336,8 @@ async function boot() {
       if (!valid(content) || !valid(least)) throw new Error('Invalid height');
       if (collapsed) { collapsedHeight = Math.max(COLLAPSED.least, Math.round(Math.max(content, least))); const shown = window?.getBounds(); if (shown && Math.abs(shown.height - collapsedHeight) > 1) resize(shown.width, collapsedHeight, !state.composerAtTop); return; }
       const height = Math.max(content, least); contentHeight = height > content ? Math.max(MIN_WINDOW.height, Math.round(content)) : undefined;
-      const top = fixedTop; fixedTop = undefined; if (!manualSize && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
+      const top = fixedTop; fixedTop = undefined; // A height the screen cannot hold is not asked for again: each try would ignore a resize by the user meanwhile.
+      if (!manualSize && window && Math.abs(window.getBounds().height - Math.min(height, bounds().height)) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
     },
     collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; window?.setMinimumSize(280, value ? COLLAPSED.least : 120); resize(fullSize.width,value ? collapsedHeight : fullSize.height,!state.composerAtTop); },
     'cancel-close': () => { if (!exiting) closing = false; },
@@ -1343,7 +1374,7 @@ async function boot() {
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
-  setInterval(() => { void routeAlerts(); void judgeTick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
+  setInterval(() => { void routeAlerts(); judge.withdraw(); void judge.tick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 let quitFlushed = false, quitting: Promise<void> | undefined;

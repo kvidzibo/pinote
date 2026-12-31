@@ -9,7 +9,7 @@ function plain(content: string | readonly { type: string; text?: string }[]) {
 
 /** Only a one-shot desktop handoff can attach a phone. Never restore this authority from
  * a saved task, session entry, branch, or other session selecting the same task. */
-export function liveSession(pi: ExtensionAPI) {
+export function liveSession(pi: ExtensionAPI, onSubmit: (ctx: ExtensionContext) => void) {
   type Link = { store: LiveStore; token: string; current: () => boolean; ctx: ExtensionContext };
   let link: Link | undefined, timer: ReturnType<typeof setInterval> | undefined;
   let draft = '', pending = 0, lastWrite = 0;
@@ -33,8 +33,8 @@ export function liveSession(pi: ExtensionAPI) {
       ctx.ui.notify('Pinote live sharing stopped. Check the task on this computer.', 'warning');
     }
   }
-  function submit(content: Parameters<ExtensionAPI['sendUserMessage']>[0]) {
-    pending = Date.now();
+  function submit(content: Parameters<ExtensionAPI['sendUserMessage']>[0], ctx: ExtensionContext) {
+    pending = Date.now(); onSubmit(ctx);
     // User input, not a template, slash command, or terminal keystrokes.
     pi.sendUserMessage(content, { deliverAs: 'followUp' });
   }
@@ -61,7 +61,7 @@ export function liveSession(pi: ExtensionAPI) {
       // Keep the references in the text echoed to the phone and send each image to Pi as native content.
       if (reply) submit(reply.images.length ? [{ type: 'text', text: reply.body }, ...reply.images.map(({ mime, bytes }) => ({
         type: 'image' as const, mimeType: mime, data: Buffer.from(bytes).toString('base64'),
-      }))] : reply.body);
+      }))] : reply.body, ctx);
     });
   }
 
@@ -128,7 +128,7 @@ export function liveSession(pi: ExtensionAPI) {
         link = { store, token, ctx, current };
         timer = setInterval(tick, 1000); timer.unref();
         ctx.ui.notify('Live task: the paired phone can see this conversation, send prompts and stop active turns.', 'info');
-        withLink(() => submit(prompt));
+        withLink(() => submit(prompt, ctx));
       } catch (error) {
         if (link?.store === store) stop(); else store.close();
         throw error;
