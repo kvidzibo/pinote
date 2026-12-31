@@ -256,7 +256,9 @@ export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] a
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 /** Shows a row icon only while its action is active, or only while it is not. */
 export type TaskRowCondition = 'active' | 'inactive';
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; judgeIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+/** What a row shows of the task's slash command: by default its name and arguments. */
+export type SlashCommandStyle = 'name' | 'icon';
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; slashCommand?: SlashCommandStyle; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; judgeIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -313,7 +315,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
     const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
     const icons = LAUNCH_ICON_STATES.includes(from) && LAUNCH_ICON_STATES.includes(state) ? source : target;
-    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }), ...(source.hideBodyCount && { hideBodyCount: true }), ...(target.hideRunState && { hideRunState: true }),
+    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }), ...(source.slashCommand && { slashCommand: source.slashCommand }), ...(source.hideBodyCount && { hideBodyCount: true }), ...(target.hideRunState && { hideRunState: true }),
       ...(icons.launchIcon && { launchIcon: true }), ...(icons.judgeIcon && { judgeIcon: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
@@ -372,7 +374,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     }
     const when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
     return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
-      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
+      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }), ...(preferences.slashCommand && { slashCommand: preferences.slashCommand }),
       ...(preferences.hideBodyCount && { hideBodyCount: true }), ...(preferences.hideRunState && { hideRunState: true }), ...(preferences.launchIcon && { launchIcon: true }), ...(preferences.judgeIcon && { judgeIcon: true }),
       ...(Object.keys(styles).length && { styles }) };
   };

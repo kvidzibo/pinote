@@ -359,9 +359,10 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-content > .icon-only .field-icon { margin: 0; }
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
-.command-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 24%; height: 20px; margin: 0 3px; padding: 0 5px; border-radius: 4px; background: #303b4e; color: #c6dafe; font-size: 11px; white-space: nowrap; }
+.command-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 32%; height: 20px; margin: 0 3px; padding: 0 5px; border-radius: 4px; background: #303b4e; color: #c6dafe; font-size: 11px; white-space: nowrap; }
 .command-chip::before { content: ''; flex: none; width: 14px; height: 14px; background: currentColor; mask: var(--icon-row-slash, url(icons/slash-command.svg)) center/contain no-repeat; }
-.command-chip span { overflow: hidden; text-overflow: ellipsis; }
+.command-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.command-args { color: #9fb2d2; }
 @media (max-width: 420px) { .command-chip span { display: none; } }
 .character-count { flex-shrink: 0; margin: 0 2px; color: #8f9bb0; font-size: 11px; }
 /* Four digits line up; longer numbers grow. */

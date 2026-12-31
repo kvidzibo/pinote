@@ -410,6 +410,16 @@ for (const key of ['launchIcon', 'judgeIcon'] as const) test(`${key} is off by d
   assert.equal(settings.active[key], true);
 });
 
+test('what rows show of the slash command is validated, kept and copied to other states', () => {
+  const settings = defaultTaskActions();
+  settings.active.slashCommand = 'name';
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active: { ...settings.active, slashCommand: 'yes' } } }));
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(TASK_ACTION_STATES.map(state => settings[state].slashCommand), ['name', 'name', 'name', 'name']);
+});
+
 test('row icon conditions are validated, kept and copied to other states', () => {
   const settings = defaultTaskActions();
   settings.active.when = { launch: 'active', preview: 'inactive' };
