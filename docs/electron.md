@@ -111,6 +111,8 @@ pi-note 0.144.0+ in Pi.
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and
   fields. Its cost is not added to the tasks' [agent cost](#agent-time-cost-and-summary).
+- It handles each alert without the conversation about earlier ones. If it worked on
+  the same task before, it is told how that ended (pi-note 0.151.0+).
 
 ## Controls
 

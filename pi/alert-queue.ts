@@ -10,6 +10,8 @@ import { dead, processIdentity } from './extension/local-store.ts';
 export type AlertState = 'queued' | 'working' | 'needs_you' | 'unsolved' | 'fixed' | 'closed' | 'missing' | 'removed';
 export type AlertOutcome = 'needs_you' | 'unsolved' | 'fixed';
 export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; changed: number };
+/** How the session's last turn on a task ended. 'unreported': it was closed or reloaded before that. */
+export type AlertAttempt = { at: string; outcome: AlertOutcome | 'unreported'; note?: string; transcript?: string };
 export type AlertModel = { model?: string; thinking?: string };
 export const ACTIVE: readonly AlertState[] = ['queued', 'working', 'needs_you'];
 /** What 'send all' sends by itself for one task within a day: a fix that fails again must not repeat without end. */
@@ -24,6 +26,7 @@ export class AlertQueue {
     CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS fw_alert_attempts (task_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT, note TEXT, file TEXT);
     CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
     INSERT OR IGNORE INTO fw_alert_session(id) VALUES (1);`;
   transaction<T>(run: () => T): T {
@@ -59,12 +62,23 @@ export class AlertQueue {
   take(job: AlertJob, ids: string[], messages: string[]): void {
     this.db.prepare("UPDATE fw_alert_jobs SET state='working',note=NULL,ids=?,messages=?,changed=? WHERE task_id=?").run(JSON.stringify(ids), JSON.stringify(messages), Date.now(), job.taskId);
   }
+  /** Records that the session starts on this task, and returns how its attempt before this one ended. */
+  attempt(taskId: number): AlertAttempt | undefined {
+    const last = this.db.prepare('SELECT * FROM fw_alert_attempts WHERE task_id=?').get(taskId) as Row | undefined;
+    this.db.prepare('INSERT OR REPLACE INTO fw_alert_attempts VALUES (?,?,NULL,NULL,?)').run(taskId, Date.now(), this.session().file ?? null);
+    return last && { at: new Date(Number(last.at)).toISOString(), outcome: (last.outcome ?? 'unreported') as AlertAttempt['outcome'],
+      ...(last.note ? { note: String(last.note) } : {}), ...(last.file ? { transcript: String(last.file) } : {}) };
+  }
+  attempted(taskId: number, outcome: AlertOutcome, note?: string): void {
+    this.db.prepare('UPDATE fw_alert_attempts SET at=?,outcome=?,note=? WHERE task_id=?').run(Date.now(), outcome, note?.slice(0, 1000) || null, taskId);
+  }
   drop(taskId: number): void { this.db.prepare('DELETE FROM fw_alert_jobs WHERE task_id=?').run(taskId); }
   /** Jobs of tasks no longer in progress go, so that an open question on one does not hold up the queue. A turn still running reports first. */
   tidy(started: ReadonlySet<number>): void {
     for (const job of this.jobs()) if (job.state !== 'working' && !started.has(job.taskId)) this.drop(job.taskId);
-    for (const { task_id: id } of this.db.prepare('SELECT DISTINCT task_id FROM fw_alert_sent').all() as { task_id: number }[])
-      if (!started.has(id)) this.db.prepare('DELETE FROM fw_alert_sent WHERE task_id=?').run(id);
+    for (const table of ['fw_alert_sent', 'fw_alert_attempts'])
+      for (const { task_id: id } of this.db.prepare(`SELECT DISTINCT task_id FROM ${table}`).all() as { task_id: number }[])
+        if (!started.has(id)) this.db.prepare(`DELETE FROM ${table} WHERE task_id=?`).run(id);
   }
   /** Whether 'send all' may send this task once more today; if so, it counts. */
   allowAuto(taskId: number): boolean {
