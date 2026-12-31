@@ -2862,8 +2862,6 @@ function fitTaskRows(): void {
         remaining -= width;
       }
     }
-    // The command's arguments go first, so its name stays longer.
-    if (args && content.scrollWidth > content.clientWidth) args.hidden = true;
     const hideAction = (action: HTMLElement) => {
       if (content.scrollWidth <= content.clientWidth) return;
       action.hidden = true;
@@ -2871,7 +2869,10 @@ function fitTaskRows(): void {
     };
     // The launch icon goes before the button it is on does.
     const paired = content.querySelector<HTMLElement>('.launch-pair, .launch-gap');
-    if (paired) { paired.classList.remove('narrow'); paired.classList.toggle('narrow', content.scrollWidth > content.clientWidth); }
+    paired?.classList.remove('narrow');
+    // The command's arguments go first, so its name stays longer.
+    if (args && content.scrollWidth > content.clientWidth) args.hidden = true;
+    paired?.classList.toggle('narrow', content.scrollWidth > content.clientWidth);
     // The pin of a pinned task tells it apart, so it goes last.
     const pin = actions.find(action => action.classList.contains('pinned-check')), [main, ...others] = actions.filter(action => action !== pin);
     for (const action of others.reverse()) hideAction(action);
