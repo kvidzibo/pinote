@@ -77,13 +77,13 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });
   notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,tag,text,agent_notes,state,agent_status); INSERT INTO notes VALUES(1,NULL,'Fix','{}','in_progress',NULL)");
   const task: JudgeTask = { id: 1, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
-  let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, merges: MergeResult = { merged: true }, mergesSince: number | undefined, marksDone = true, reopened = {}, alerted = false, late = false, on = true, down = false, answer: JudgeResult['verdict'], stop = 0;
+  let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, merges: MergeResult = { merged: true }, mergesSince: number | undefined, revoke: (() => void) | undefined, marksDone = true, reopened = {}, alerted = false, late = false, on = true, down = false, answer: JudgeResult['verdict'], stop = 0;
   let now = Date.now();
   t.mock.timers.enable({ apis: ['Date'], now });
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [], merged: MergeRequest[] = [];
   const { tick, withdraw } = judgeRunner({ database, settings: () => ({ model: 'bridge/large', mergesSince, marksDone, on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck: () => { did.push('recheck'); }, log: line => lines.push(line), now: () => now,
-    judge: async ({ id, run, content }) => down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state === 'passing' ? [[url, head!]] : [])) }, content), verdict: answer }),
-    merge: async request => { merged.push(request); did.push(['merge', request.url]); return merges; },
+    judge: async ({ id, run, content }) => down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state !== 'merged' ? [[url, head!]] : [])), diffs: Object.fromEntries(linked.flatMap(({ url, state }) => state === 'passing' ? [[url, 'digest']] : [])) }, content), verdict: answer }),
+    merge: async (request, signal) => { merged.push(request); did.push(['merge', request.url]); revoke?.(); return signal.aborted ? { waits: 'no longer wanted' } : merges; },
     complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); },
     resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); if (late) { pass(300_001); assert.ok(!wanted(), 'Too late'); return { failed: 'late', retry: true }; } open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
@@ -136,7 +136,13 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   pass(30_000); merges = { refused: 'it is a draft' }; assert.deepEqual(await acts(), [['merge', second]]); assert.deepEqual(verdict(), ['needs_user', `${second} was not merged: it is a draft`]); assert.deepEqual(await acts(), []);
   await judged('finished', [pr('passing', now + 2000)]); merges = { waits: 'GitHub does not allow it (blocked)' }; assert.deepEqual(await acts(), [['merge', url], 'recheck']);
   pass(300_001); linked = [pr('passing', now)]; assert.deepEqual(await acts(), [['merge', url]]); assert.match(verdict()[1], /blocked/);
-  await judged('finished', [pr('closed', now + 2000)]); linked = [pr('passing', now)]; assert.deepEqual(await acts(), [], 'The judge has not read it'); assert.match(verdict()[1], /it was closed/);
+  await judged('finished', [pr('closed', now + 2000)]); linked = [pr('passing', now)]; answer = 'send_back'; assert.deepEqual(await acts(), [], 'The judge had not read it'); assert.equal(verdict()[0], 'send_back');
+  // Under way it stops once it may no longer happen.
+  merges = { merged: true }; for (const [stop, back] of [[() => { on = false; }, () => { on = true; }], [() => { mergesSince = undefined; }, () => { mergesSince = 0; }], [() => { alerted = true; }, () => { alerted = false; }], [() => { linked = [pr('failed', now)]; }, () => { linked = [pr('passing', now)]; }]] as const) {
+    await judged('finished', [pr('passing', now + 2000)]); linked = [pr('passing', now)]; revoke = () => { withdraw(); stop(); withdraw(); };
+    await acts(); assert.match(lines.at(-1)!, /no longer wanted/); back();
+  }
+  revoke = undefined;
   mergesSince = undefined; marksDone = false; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true }); assert.match(lines.at(-1)!, /Agent complete/); marksDone = true;
   await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');
   await judged('finished'); tasks = [{ ...task, tag: 'other' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Another folder');

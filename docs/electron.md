@@ -1230,7 +1230,7 @@ receives, plus:
 
 - the title, description and whole diff of each open PR,
 - the Markdown files attached to the task, and those up to 40,000 characters that its text names by path,
-  such as `docs/plan.md` in the tag's folder, unless a PR changes them,
+  such as `docs/plan.md` in the tag's folder, unless a PR changes them or they are links that lead out of it,
 - the state of the task's PRs and worktrees.
 
 When it decides:
@@ -1273,13 +1273,13 @@ older pi-note, verdicts are only shown.
 the task's PRs can be merged. With it on, Pinote merges them with a merge commit, one after the other in the
 order saved on the task, and stops at the first one it cannot merge. It merges a PR only if:
 
-- its latest commit is the one the judge read, and a check since the verdict found it green. After Pinote
-  merged another PR into the same repository, it is checked once more first;
+- its latest commit and its diff are the ones the judge read, and a check since the verdict found it green.
+  After Pinote merged another PR into the same repository, it is checked once more first;
 - it goes into the default branch, is not a draft, does not come from a fork, and no reviewer's latest
   review requests changes;
 - GitHub or Forgejo allows it. Pinote never bypasses a rule, such as required reviews or open threads;
 - nothing else speaks against acting on the verdict: you typed nothing, the task was not edited, and the alert
-  session does not work on it.
+  session does not work on it. If you switch this or **Judge** off, a merge that has not reached GitHub or Forgejo yet stops.
 
 What speaks against the PR itself, such as a draft or requested changes, turns the verdict into **Needs you**
 with the reason. So does GitHub or Forgejo if it still does not allow the merge after five minutes. A PR that turns
@@ -1289,8 +1289,8 @@ PRs of earlier ones yourself.
 - **GitHub** uses the account that `gh` is signed in with.
 - **Forgejo** needs a token with write access to the repositories, separate from the one of the
   [watcher](../pi/FIELD_EVENTS.md#forgejo-pr), which should stay read-only. Save it in `~/.config/pinote/forgejo-merge-token`,
-  readable only by you (`chmod 600`). Pinote reads it for each merge and never passes it on to Pi or to watchers.
-  It works while a single Forgejo instance is set up.
+  readable only by you (`chmod 600`), with one line per instance: its URL, a space and the token. Pinote reads the
+  file for each merge, sends a token only to its own instance and never passes it on to Pi or to watchers.
 
 #### When everything is merged
 

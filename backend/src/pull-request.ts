@@ -1,6 +1,7 @@
 // Reads and merges pull requests for the judge: on GitHub through gh, on a trusted Forgejo instance through its API.
 // Both describe a pull request in nearly the same way. Every error has a message that may be shown and logged.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,7 +12,8 @@ import { cancellationSignal, xdgPath } from './runtime.ts';
 
 const TIMEOUT = 30_000, MAX_BYTES = 4 * 1024 * 1024;
 type Reply = { status: number; body: string };
-interface Repository { host: 'GitHub' | 'Forgejo'; read(path?: string): Promise<Reply>; diff(): Promise<Reply>; merge(head: string): Promise<Reply> }
+/** `read` takes a path within the repository, `pull` is that of the pull request. */
+interface Repository { host: 'GitHub' | 'Forgejo'; pull: string; read(path: string): Promise<Reply>; diff(): Promise<Reply>; merge(head: string): Promise<Reply> }
 class TooLong extends NoteError { constructor() { super('The answer is too long.'); } }
 
 async function gh(path: string, options: string[] = []): Promise<Reply> {
@@ -45,85 +47,105 @@ function instances() {
   try { text = readFileSync(join(getAgentDir(), 'pi-note.json'), 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   try { return parseInstances(JSON.parse(text).forgejoInstances ?? []); } catch { throw new NoteError('The Forgejo instances in pi-note.json cannot be read.'); }
 }
-/** The token that may merge. It is read for each merge and never leaves this process otherwise, unlike the read-only one in the environment, which every Pi session inherits. */
-function mergeToken(): string {
+/** The token that may merge on this instance: no other one gets to see it. The file is read for each merge and its content never leaves this process
+ * otherwise, unlike the read-only token in the environment, which every Pi session inherits. */
+function mergeToken(instance: string): string {
   const path = join(xdgPath('XDG_CONFIG_HOME', '.config'), 'pinote', 'forgejo-merge-token'), file = lstatSync(path, { throwIfNoEntry: false });
   if (!file) throw new NoteError('Pinote has no token to merge on Forgejo.');
   if (!file.isFile() || file.uid !== process.getuid?.() || file.mode & 0o077) throw new NoteError('The file with the Forgejo merge token must be readable only by you.');
-  const token = readFileSync(path, 'utf8').trim();
-  if (!/^[\x21-\x7e]+$/.test(token)) throw new NoteError('The file with the Forgejo merge token has no valid token.');
-  return token;
+  const line = readFileSync(path, 'utf8').split('\n').map(line => line.trim().split(/\s+/)).find(([url, token]) => url.replace(/\/+$/, '') === instance && /^[\x21-\x7e]+$/.test(token ?? ''));
+  if (!line) throw new NoteError('The file with the Forgejo merge token has no line for this instance: its URL, a space and the token.');
+  return line[1];
 }
 function repository(url: string): Repository {
   const [, owner, name, number] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(url) ?? [];
   if (number) {
-    const pull = `repos/${owner}/${name}/pulls/${number}`;
-    return { host: 'GitHub', read: (path = '') => gh(pull + path), diff: () => gh(pull, ['--header', 'Accept: application/vnd.github.diff']),
-      merge: head => gh(pull + '/merge', ['--method', 'PUT', '--raw-field', 'merge_method=merge', '--raw-field', 'sha=' + head]) };
+    const repo = `repos/${owner}/${name}`, pull = `/pulls/${number}`;
+    return { host: 'GitHub', pull, read: path => gh(repo + path), diff: () => gh(repo + pull, ['--header', 'Accept: application/vnd.github.diff']),
+      merge: head => gh(repo + pull + '/merge', ['--method', 'PUT', '--raw-field', 'merge_method=merge', '--raw-field', 'sha=' + head]) };
   }
-  const trusted = instances(), found = instancePull(url, trusted);
+  const found = instancePull(url, instances());
   if (!found) throw new NoteError('Pinote does not know the host of this pull request.');
-  const { instance } = found, pull = `${instance.url}/api/v1/repos/${found.owner}/${found.repo}/pulls/${found.number}`, token = instance.tokenEnv && process.env[instance.tokenEnv];
+  const { instance } = found, repo = `${instance.url}/api/v1/repos/${found.owner}/${found.repo}`, pull = `/pulls/${found.number}`, token = instance.tokenEnv && process.env[instance.tokenEnv];
   if (instance.tokenEnv && !token) throw new NoteError(`${instance.tokenEnv} is not set, so Forgejo cannot be read.`);
-  return { host: 'Forgejo', read: (path = '') => forgejo(pull + path, token), diff: () => forgejo(pull + '.diff', token), merge: async head => {
-    // The file does not say which instance its token is for, and no other one may see it.
-    if (trusted.length > 1) throw new NoteError('Pinote merges on Forgejo only while a single instance is set up.');
-    return forgejo(pull + '/merge', mergeToken(), { Do: 'merge', head_commit_id: head });
-  } };
+  return { host: 'Forgejo', pull, read: path => forgejo(repo + path, token), diff: () => forgejo(repo + pull + '.diff', token),
+    merge: async head => forgejo(repo + pull + '/merge', mergeToken(instance.url), { Do: 'merge', head_commit_id: head }) };
 }
 const record = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
-async function read(repo: Repository, path?: string): Promise<unknown> {
+async function read(repo: Repository, path: string): Promise<unknown> {
   const { status, body } = await repo.read(path);
   if (status !== 200) throw new NoteError(`${repo.host} answered with HTTP ${status}.`);
   try { return JSON.parse(body); } catch { throw new NoteError(`${repo.host} gave an unexpected answer.`); }
 }
+/** Every page of a list. */
+async function list(repo: Repository, path: string, rows = (answer: unknown) => answer): Promise<Record<string, any>[]> {
+  const found: Record<string, any>[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const more = rows(await read(repo, `${path}?page=${page}&per_page=50&limit=50`));
+    if (!Array.isArray(more) || !more.every(record)) throw new NoteError(`${repo.host} gave an unexpected answer.`);
+    if (!more.length) return found;
+    found.push(...more);
+  }
+  throw new NoteError('This pull request has more reviews or checks than Pinote reads.');
+}
 async function details(repo: Repository) {
-  const pull = await read(repo);
+  const pull = await read(repo, repo.pull);
   if (!record(pull) || !['open', 'closed'].includes(pull.state) || typeof pull.merged !== 'boolean' || typeof pull.title !== 'string' || !record(pull.head) || typeof pull.head.sha !== 'string' || !record(pull.base) || !record(pull.base.repo))
     throw new NoteError(`${repo.host} gave an unexpected answer.`);
   const { head, base } = pull;
   return { state: pull.merged ? 'merged' as const : pull.state as 'open' | 'closed', head: head.sha.toLowerCase() as string, commit: typeof pull.merge_commit_sha === 'string' ? pull.merge_commit_sha : undefined,
     title: pull.title, description: typeof pull.body === 'string' ? pull.body : '', draft: pull.draft === true, fork: !record(head.repo) || head.repo.id !== base.repo.id,
     target: String(base.ref), main: String(base.repo.default_branch),
-    // GitHub also tells what its checks and rules say about this commit; Forgejo applies them when it merges.
+    // GitHub also tells what its checks and rules say about this commit; Forgejo applies its rules when it merges.
     blocked: repo.host === 'GitHub' && !['clean', 'has_hooks'].includes(pull.mergeable_state) ? String(pull.mergeable_state) : pull.mergeable === true ? undefined : 'not mergeable' };
 }
 /** Whether the last word of a reviewer is that changes are needed. */
 async function changesRequested(repo: Repository): Promise<boolean> {
-  const reviews: Record<string, any>[] = [];
-  for (let page = 1; page <= 20; page++) {
-    const more = await read(repo, `/reviews?page=${page}&per_page=50&limit=50`);
-    if (!Array.isArray(more) || !more.every(record)) throw new NoteError(`${repo.host} gave an unexpected answer.`);
-    if (!more.length) break;
-    reviews.push(...more);
-  }
+  const reviews = await list(repo, repo.pull + '/reviews');
   const at = ({ submitted_at }: Record<string, any>) => Date.parse(submitted_at) || 0, last = new Map<unknown, boolean>();
   for (const { user, state, dismissed } of reviews.sort((a, b) => at(a) - at(b))) if (/^(?:APPROVED|DISMISSED|CHANGES_REQUESTED|REQUEST_CHANGES)$/.test(state)) last.set(user?.id, /CHANGES/.test(state) && !dismissed);
   return [...last.values()].includes(true);
 }
+/** Whether a check of this commit has not passed, as far as Forgejo knows right now. */
+async function red(repo: Repository, head: string): Promise<boolean> {
+  if (repo.host === 'GitHub') return false; // Told by its details.
+  return (await list(repo, `/commits/${head}/status`, answer => record(answer) ? answer.statuses ?? [] : undefined)).some(({ status }) => !['success', 'skipped'].includes(status));
+}
+/** The whole diff, or nothing if it is too long to read. */
+async function changes(repo: Repository): Promise<string | undefined> {
+  const { status, body } = await repo.diff().catch(error => { if (error instanceof TooLong) return { status: 406, body: '' }; throw error; });
+  if (status !== 200 && status !== 406) throw new NoteError(`${repo.host} answered with HTTP ${status}.`); // 406: GitHub finds it too long.
+  return status === 200 ? body : undefined;
+}
+/** Tells whether a diff is the one the judge read. */
+export const diffDigest = (diff: string): string => createHash('sha256').update(diff).digest('hex');
 
 export interface PullRequest { state: 'open' | 'merged' | 'closed'; head: string; title: string; description: string; draft: boolean; /** The whole diff, unless it is too long to read. */ diff?: string }
 export async function readPull(url: string): Promise<PullRequest> {
-  const repo = repository(url);
-  const { status, body } = await repo.diff().catch(error => { if (error instanceof TooLong) return { status: 406, body: '' }; throw error; });
-  if (status !== 200 && status !== 406) throw new NoteError(`${repo.host} answered with HTTP ${status}.`); // 406: GitHub finds it too long.
+  const repo = repository(url), diff = await changes(repo);
   // Read last, so that the diff is at this commit or an older one, which the caller would notice.
   const { state, head, title, description, draft } = await details(repo);
-  return { state, head, title, description, draft, ...(status === 200 && { diff: body }) };
+  return { state, head, title, description, draft, ...(diff !== undefined && { diff }) };
 }
 
 /** `refused`: it needs the user. `waits`: it may work later. Both say why. */
 export type MergeResult = { merged: true; commit?: string } | { refused: string } | { waits: string };
 /** Merges a pull request into the default branch at exactly this commit, unless something speaks against it. Never forces it or bypasses a rule of the
- * host. The caller knows from the watchers that its checks have passed. `wanted` is asked again right before the merge. */
-export async function mergePull(url: string, head: string, wanted: () => boolean): Promise<MergeResult> {
-  const repo = repository(url), pull = await details(repo);
+ * host. `digest`: that of the diff the judge read, which another target would change, too. The caller knows from the watchers that its checks have
+ * passed. `wanted` is asked again right before the merge. */
+export async function mergePull(url: string, head: string, digest: string, wanted: () => boolean): Promise<MergeResult> {
+  const repo = repository(url), [objection, failing, diff] = await Promise.all([changesRequested(repo), red(repo, head), changes(repo)]);
+  // Read last: most of it can change at any moment.
+  const pull = await details(repo);
   if (pull.state === 'merged') return { merged: true, ...(pull.commit && { commit: pull.commit }) };
   if (pull.state === 'closed') return { waits: 'it is closed' };
   if (pull.head !== head) return { waits: 'it has another commit than the judge read' };
   // Anyone can open one from a fork of a public repository.
-  const against = pull.draft ? 'it is a draft' : pull.fork ? 'it comes from a fork' : pull.target !== pull.main ? `it goes into ${pull.target} instead of ${pull.main}` : await changesRequested(repo) ? 'a review requests changes' : undefined;
+  const against = pull.draft ? 'it is a draft' : pull.fork ? 'it comes from a fork' : pull.target !== pull.main ? `it goes into ${pull.target} instead of ${pull.main}` : objection ? 'a review requests changes' : undefined;
   if (against) return { refused: against };
+  // Forgejo needs a moment to see that the commits below it are merged by now.
+  if (diff === undefined || diffDigest(diff) !== digest) return { waits: 'its diff is not the one the judge read' };
+  if (failing) return { waits: 'not all of its checks have passed' };
   if (pull.blocked) return { waits: `${repo.host} does not allow it (${pull.blocked})` };
   if (!wanted()) return { waits: 'the task or its agent went on' };
   const { status, body } = await repo.merge(head);

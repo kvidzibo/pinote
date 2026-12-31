@@ -25,21 +25,21 @@ export class Backend {
   constructor(readonly executable: string, private env: NodeJS.ProcessEnv = process.env, private args: string[] = [], private timed?: (timing: CallTiming) => void) {}
   idle() { return this.tail; }
   /** A function supplies the parameters once the calls queued before this one have finished, or none to drop the call.
-   * `priorWaitMs` accounts for time the caller spent in a separate queue. */
-  call(operation: Operation, params: unknown, priorWaitMs = 0): Promise<Result<unknown>> {
+   * `priorWaitMs` accounts for time the caller spent in a separate queue. `signal` ends the call, also under way. */
+  call(operation: Operation, params: unknown, priorWaitMs = 0, signal?: AbortSignal): Promise<Result<unknown>> {
     const invalid: Result<unknown> = { protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } };
     if (typeof params !== 'function' && !validParams(operation, params)) return Promise.resolve(invalid);
     const queued = performance.now();
     const run = this.tail.then((): Result<unknown> | Promise<Result<unknown>> => {
       const queueMs = priorWaitMs + performance.now() - queued;
-      const current = typeof params === 'function' ? params() : params;
+      const current = signal?.aborted ? undefined : typeof params === 'function' ? params() : params;
       if (current === undefined) return { protocol: PROTOCOL, ok: false, error: { code: 'conflict', message: 'This is no longer wanted.' } };
-      return current === params || validParams(operation, current) ? this.run(operation, current, queueMs) : invalid;
+      return current === params || validParams(operation, current) ? this.run(operation, current, queueMs, signal) : invalid;
     });
     this.tail = run.catch(() => {});
     return run;
   }
-  private run(operation: Operation, params: unknown, queueMs: number): Promise<Result<unknown>> {
+  private run(operation: Operation, params: unknown, queueMs: number, signal?: AbortSignal): Promise<Result<unknown>> {
     return new Promise(resolve => {
       const write = mutating(operation, params);
       const chunks: Buffer[] = []; let bytes = 0; let done = false; let stopping = '';
@@ -70,6 +70,7 @@ export class Backend {
         operation === 'add' && (params as { assign?: boolean }).assign ||
         operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
       const timer = setTimeout(() => stop(TIMED_OUT), operation === 'judge' ? 160000 : operation === 'judge_merge' ? 120000 : operation === 'judge_done' ? 30000 : operation === 'summarize' || operation === 'claude_usage' || operation === 'codex_usage' ? 75000 : kitty ? 30000 : 10000);
+      signal?.addEventListener('abort', () => stop('This is no longer wanted.'), { once: true });
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });
       child.on('exit', () => { if (stopping) closePipes(); });
       child.stdin.on('error', () => {});

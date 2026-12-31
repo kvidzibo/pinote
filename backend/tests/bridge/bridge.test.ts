@@ -487,8 +487,10 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const store = new Store(paths.database); t.after(() => store.close());
   // Its text names a file that says what to do, one its pull request changes and one that does not exist.
   mkdirSync(join(root, 'folder', 'docs'), { recursive: true }); writeFileSync(join(root, 'folder', 'docs', 'plan.md'), 'Step 1'); writeFileSync(join(root, 'folder', 'README.md'), 'Readme');
+  // Links to what the task does not name are left out, also one to Markdown elsewhere.
+  writeFileSync(join(root, 'secret'), 'Secret'); writeFileSync(join(root, 'private.md'), 'Private'); symlinkSync(join(root, 'secret'), join(root, 'folder', 'secret.md')); symlinkSync(join(root, 'private.md'), join(root, 'folder', 'link.md'));
   writeFileSync(join(root, 'spec.md'), 'Attached'); store.create_tag('work', { folder: join(root, 'folder') });
-  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/other.md or gone.md', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
+  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/other.md or gone.md. See secret.md, link.md and ../private.md', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
   const file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
   store.transition(BigInt(id), 'start');
   // The repository tries to run a program whenever Git looks at it.
@@ -502,7 +504,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const answer = (says: string) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) echo 'pinote-provider "/opt/bridge.ts"'; exit;; esac\n{ echo "$*"; cat; } > '${asked}'\n${says}\n`, { mode: 0o700 });
   const run = (run: string, started: number, finished: number | null = started + 1000) => LocalStore.recordRun(paths.database, { id: run, task: id, file, started, finished, usd: null });
   // GitHub tells about the pull request and, asked for it, its diff.
-  const says = (...parts: string[]) => `printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat '${join(root, ...parts)}'`, head = 'a'.repeat(40), diff = 'diff --git a/README.md b/README.md\n+New\n';
+  const says = (...parts: string[]) => `printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat '${join(root, ...parts)}'`, head = 'a'.repeat(40), diff = 'diff --git a/README.md b/README.md\n+New\n+diff --git a/docs/plan.md b/docs/plan.md\n';
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *diff*) ${says('diff')};; *) ${says('pull')};; esac\n`, { mode: 0o700 });
   const github = (change = {}, changes = diff) => { writeFileSync(join(root, 'diff'), changes); writeFileSync(join(root, 'pull'), JSON.stringify({ state: 'open', merged: false, title: 'Fix it', body: 'Because', draft: false, head: { sha: head }, base: { repo: {} }, ...change })); };
   github();
@@ -522,7 +524,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
   const input = JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!);
   assert.deepEqual(input.work.pull_requests, [{ url, state: 'open', checks: 'passed', title: 'Fix it', description: 'Because', diff }]);
-  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'docs/plan.md', text: 'Step 1' }], 'Without what the pull request changes itself');
+  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: '../private.md', text: 'Private' }], 'Without what the pull request changes itself');
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
@@ -586,6 +588,12 @@ test('a task judged finished is Done once its work is on the main branch, and na
   const inner = join(repo, 'inner'), nested = (...args: string[]) => execFileSync('git', ['-C', inner, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
   mkdirSync(inner); nested('init', '-qb', 'main'); nested('commit', '-qm', 'x', '--allow-empty'); git('add', 'inner'); git('commit', '-m', 'inner');
   writeFileSync(join(inner, 'b'), ''); assert.match((await complete(finished())).problem, /repo has changes/); rmSync(join(inner, 'b'));
+  // Edited while Git is asked, it is not Agent complete either.
+  const bin = join(root, 'bin'), [asked, go] = ['asked', 'go'].map(name => join(root, name)), path = process.env.PATH, real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  mkdirSync(bin); writeFileSync(join(bin, 'git'), `#!/bin/sh\n: > '${asked}'\nwhile [ ! -e '${go}' ]; do sleep 0.01; done\nexec '${real}' "$@"\n`, { mode: 0o700 }); process.env.PATH = bin + ':' + path;
+  const review = respond(request('judge_done', { id: Number(id), revision: store.get(id).updated_at, run: finished(), merged: [], review: true }), paths);
+  while (!existsSync(asked)) await new Promise(done => setTimeout(done, 5));
+  store.edit(id, 'Edited', { expected_updated_at: store.get(id).updated_at }); writeFileSync(go, ''); assert.deepEqual((await review).result, no); process.env.PATH = path;
   assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [next, beside].map(task => ({ id: Number(task), created_at: store.get(task).created_at })) });
   assert.equal(store.get(id).state, 'done'); assert.deepEqual(store.ready_after(next), [], 'Not one beside it');
   store.transition(id, 'restore'); store.transition(id, 'start'); assert.deepEqual(await complete('run' + runs), no, 'Once');
@@ -650,11 +658,11 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   LocalStore.openTask(paths.database, session, file, number);
   const finished = (run: string, at: number) => {
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
-    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head } }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' } }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   const now = Date.now(); finished('one', now);
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH;
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> '${asked}'\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; echo '${JSON.stringify({ state: 'closed', merged: true, title: '', merge_commit_sha: commit, head: { sha: head }, base: { repo: {} } })}'\n`, { mode: 0o700 });
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> '${asked}'\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; case "$*" in *reviews*) echo '[]'; exit;; esac; echo '${JSON.stringify({ state: 'closed', merged: true, title: '', merge_commit_sha: commit, head: { sha: head }, base: { repo: {} } })}'\n`, { mode: 0o700 });
   const merge = (change = {}) => call('judge_merge', { id: number, revision: store.get(id).updated_at, run: 'one', url, head, ...change }), no = { changed: false, waits: 'the task or its agent went on' };
   for (const change of [{ revision: 'older' }, { run: 'other' }, { url: 'https://github.com/a/b/pull/2' }, { head: commit }]) assert.deepEqual(await merge(change), no, JSON.stringify(change));
   assert.ok(!existsSync(asked), 'The host is not asked'); assert.deepEqual(await merge(), { changed: true, merged: true, commit });
@@ -666,6 +674,10 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   // Text in the editor changes nothing. Changes go to the session, which works again.
   LocalStore.recordInput(paths.database, number, now + 1, false); assert.ok(await active());
   const change = () => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run: 'one', message: 'Fix it', command: ['pi'] }), paths), before = store.get(id).updated_at;
+  // Without a Kitty to resume a closed one in, the task keeps waiting for its review.
+  const path = process.env.PATH, review = await active(); LocalStore.openTask(paths.database, session, file, undefined); process.env.PATH = join(root, 'none');
+  assert.match((await change()).error.message, /cannot find/); process.env.PATH = path; assert.deepEqual(await active(), { ...review, session: 'closed' }); assert.equal(LocalStore.changesWait(paths.database, number), false);
+  LocalStore.openTask(paths.database, session, file, number);
   assert.deepEqual((await change()).result, { changed: true, id: number, session: 'open' }); assert.deepEqual([store.get(id).state, store.get(id).updated_at], ['in_progress', before]);
   assert.deepEqual(LocalStore.requestedChanges(paths.database, file, number), { task: number, text: 'Fix it' }); assert.equal(await active(), undefined); assert.equal((await change()).error.code, 'conflict');
   // Accepted, it is the user's own completion.

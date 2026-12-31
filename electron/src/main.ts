@@ -726,8 +726,8 @@ async function boot() {
       const response = await judging.call('judge', request);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
-    merge: async (request, task) => {
-      const response = await judging.call('judge_merge', () => stillJudged(task)() && judgeSettings()?.mergesSince !== undefined ? request : undefined);
+    merge: async (request, signal) => {
+      const response = await judging.call('judge_merge', request, 0, signal);
       return response.ok ? response.result as MergeResult : { waits: response.error.message };
     },
     complete: async (request, task) => {

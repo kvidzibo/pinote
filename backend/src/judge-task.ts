@@ -1,6 +1,6 @@
 // Judge one stop of an ordinary task's agent and save the verdict.
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { judgedContent, LocalStore, type MergedPR, type Verdict } from '../../pi/extension/local-store.ts';
@@ -9,7 +9,7 @@ import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension } from './ask-model.ts';
 import { MARKDOWN } from './images.ts';
 import { judge, type Spec, type Work } from './judge.ts';
-import { mergePull, readPull, type MergeResult } from './pull-request.ts';
+import { diffDigest, mergePull, readPull, type MergeResult } from './pull-request.ts';
 import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id, type Note } from './store.ts';
 
@@ -112,12 +112,13 @@ function readTask(database: string, id: number): { note: Note; folder: string | 
 }
 /** Merges a pull request of a task that the judge found finished, unless its agent went on or the user typed something meanwhile. */
 export async function mergeJudged(database: string, { id, revision, run, url, head }: MergeRequest): Promise<MergeResult & { changed: boolean }> {
+  /** The digest of the diff the judge read, while its verdict counts. */
   const wanted = () => {
     const { note, content } = readTask(database, id);
-    return note.updated_at === revision && note.state === 'in_progress' && !note.agent_status && !!reviewLinks(note.agent_notes)?.includes(url) &&
-      LocalStore.openVerdicts(database, [id]).some(item => item.run === run && item.verdict === 'finished' && !item.touched && item.content === content && item.commits[url] === head);
+    const item = LocalStore.openVerdicts(database, [id]).find(item => item.run === run && item.verdict === 'finished' && !item.touched && item.content === content && item.commits[url] === head);
+    return note.updated_at === revision && note.state === 'in_progress' && !note.agent_status && reviewLinks(note.agent_notes)?.includes(url) ? item?.diffs[url] : undefined;
   };
-  const result: MergeResult = wanted() ? await mergePull(url, head, wanted) : { waits: 'the task or its agent went on' };
+  const digest = wanted(), result: MergeResult = digest ? await mergePull(url, head, digest, () => wanted() === digest) : { waits: 'the task or its agent went on' };
   return { changed: 'merged' in result, ...result };
 }
 /** Marks a task Done, or Agent complete, that the judge found finished, unless its agent went on or the user typed something meanwhile. */
@@ -132,8 +133,9 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
   return withDisplayLock(paths, false, () => {
     const store = new Store(database, { timeout: 0.1 });
     try {
-      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), review ? undefined : () =>
-        store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision }) !== null);
+      // Only the first of these changes the task, but the second one, too, is about this revision.
+      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), () => review ? store.get(BigInt(id)).updated_at === revision :
+        store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision }) !== null, review);
       if (!changed || review) return { changed, id };
       return { changed: true, id, next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
     } finally { store.close(); }
@@ -148,16 +150,18 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
 
 /** What the judge reads at most of pull requests and specs, in characters. The rest of a request is short. */
 const MAX_READ = 400_000, MAX_NAMED = 40_000;
-/** Markdown files that say what was asked for: those attached to the task, and those its text names by path, unless a pull request changes them. */
+/** Markdown files that say what was asked for: those attached to the task, and those its text names by path, unless a pull request changes them.
+ * A link in the folder must not lead to anything else. */
 function specs(store: Store, { text }: Note, folder: string | null, diffs: string[]): Spec[] {
   const attached = Array.from(text.matchAll(/\[((?:\\.|[^\\\]\n])*)\]\(pinote:sha256-([0-9a-f]{64})/g), ([, name, hash]) => ({ name: name.replace(/\\(.)/g, '$1'), file: store.image(hash) }));
+  const changed = diffs.flatMap(diff => diff.split('\n').filter(line => line.startsWith('diff --git '))); // Lines of a file never start like this.
   const named = new Set(Array.from(text.matchAll(/(?<![^\s`"'(<\[])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/-])/gi), match => match[1]));
   return [...attached.flatMap(({ name, file }) => file?.mime === MARKDOWN ? [{ name, text: Buffer.from(file.bytes).toString() }] : []), ...Array.from(named).flatMap(name => {
     const path = isAbsolute(expandHome(name)) ? expandHome(name) : folder && resolve(folder, name);
-    if (!path || folder && diffs.some(diff => diff.includes(` b/${relative(folder, path)}\n`))) return [];
+    if (!path || folder && changed.some(line => line.endsWith(` b/${relative(folder, path)}`))) return [];
     try {
-      const file = statSync(path, { throwIfNoEntry: false });
-      return file?.isFile() && file.size <= MAX_NAMED ? [{ name, text: readFileSync(path, 'utf8') }] : [];
+      const real = realpathSync(path), file = statSync(real), inside = !folder || relative(folder, path).startsWith('..') || !relative(realpathSync(folder), real).startsWith('..');
+      return inside && /\.md$/i.test(real) && file.isFile() && file.size <= MAX_NAMED ? [{ name, text: readFileSync(real, 'utf8') }] : [];
     } catch { return []; } // The agent may have had to do without it, too.
   })];
 }
@@ -171,7 +175,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     finally { store.close(); }
   };
   if (!read(() => true)) return { changed: false };
-  const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state === 'open' && head ? [[url, head]] : []));
+  const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
   const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   try {
     const pulls = await Promise.all(prs.map(async pr => ({ ...pr, now: pr.state === 'open' ? await readPull(pr.url) : undefined })));
@@ -186,7 +190,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     const { runs } = LocalStore.settledRuns(database, id);
     const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
     const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, runs }, { thinking: launchThinking, extension: await providerExtension(model) });
-    return save({ ...verdict, model });
+    return save({ ...verdict, model, diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) });
   } catch (error) {
     if (cancellationSignal.aborted) throw error;
     const { cause } = error as Error;

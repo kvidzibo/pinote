@@ -17,9 +17,9 @@ export type JudgeRunner = {
   /** Asks for another check of the task's pull requests. */
   recheck(task: number): void;
   judge(request: JudgeRequest): Promise<JudgeResult>;
-  /** Merges a pull request at the commit the judge read. This and the next three ask again whether they still may once it is their turn. */
-  merge(request: MergeRequest, task: JudgeTask): Promise<MergeResult>;
-  /** Marks a task Done or Agent complete; `failure` is safe to log. */
+  /** Merges a pull request at the commit the judge read, unless `signal` ends that first. */
+  merge(request: MergeRequest, signal: AbortSignal): Promise<MergeResult>;
+  /** Marks a task Done or Agent complete; `failure` is safe to log. This and the next two ask again whether Judge is on once it is their turn. */
   complete(request: DoneRequest, task: JudgeTask): Promise<DoneResult | { failure: string }>;
   /** Starts this task of a chain. */
   start(task: Pick<JudgeTask, 'id' | 'created_at'>): Promise<void>;
@@ -58,6 +58,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>();
   /** When Pinote merged into a repository last. Its other pull requests may have conflicts since. */
   const mergedInto = new Map<string, number>();
+  let merging: { task: number; url: string; since: number; stop: AbortController } | undefined;
   const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && judgeable(task);
   const hold = (run: string, task: number, why: string) => { if (holds.get(run) !== why) log(`Verdict on task ${task} not acted on: ${why}`); holds.set(run, why); };
   let busy = false, limit: { model: string; until: number } | undefined;
@@ -75,21 +76,26 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const change = (item: OpenVerdict, verdict: OpenVerdict['verdict'], reason: string, why: string) => {
     if (LocalStore.changeVerdict(database, item.run, verdict, reason)) log(`Verdict on task ${item.task} is now ${verdict}: ${why}`);
   };
+  /** What speaks against merging an approved pull request now, also while that is under way. */
+  const against = (note: JudgeTask, next: LinkedPR, since: number): string | undefined => {
+    const green = finishedPRs([next], since);
+    return !wanted(note) || settings()?.mergesSince === undefined ? 'Pinote may not merge' : typeof green === 'string' ? `it waits for ${green}` : alerted(note.id) ? 'the alert session works on it' : undefined;
+  };
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
-    const { task, run } = item, { url } = next, head = item.commits[url], repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? 0);
-    if (!head) return change(item, 'needs_user', `${url} was not merged: it was closed when the judge read the others.`, `${url} is open again`);
-    const green = finishedPRs([next], since);
-    if (typeof green === 'string') { blocked.delete(run); if (next.begunAt < since) recheck(task); return hold(run, task, `it waits for ${green}`); }
-    if (alerted(task)) return hold(run, task, 'the alert session works on it');
-    const result = await merge({ id: task, revision: note.updated_at, run, url, head }, note);
+    const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? 0);
+    if (!item.diffs[url]) { LocalStore.outdateVerdict(database, run, true); return log(`Verdict on task ${task} outdated: ${url} was not open`); }
+    const why = against(note, next, since);
+    if (why) { blocked.delete(run); if (next.begunAt < since) recheck(task); return hold(run, task, why); }
+    const head = item.commits[url], stop = new AbortController(); merging = { task, url, since, stop };
+    const result = await merge({ id: task, revision: note.updated_at, run, url, head }, stop.signal).finally(() => { merging = undefined; });
     if ('merged' in result) {
       mergedInto.set(repository, now()); blocked.delete(run); recheck(task);
       return log(`Judge merged ${url} at commit ${head.slice(0, 12)}${result.commit ? ` as ${result.commit.slice(0, 12)}` : ''} for task ${task}`);
     }
-    const from = blocked.get(run) ?? now(), refused = 'refused' in result, why = refused ? result.refused : result.waits; blocked.set(run, from);
-    if (refused || now() - from > MERGE_MS) return change(item, 'needs_user', `${url} was not merged: ${why}`, `${url} was not merged: ${why}`);
-    hold(run, task, `${url} cannot be merged yet: ${why}`); pauses.set(run, now() + NOTIFY_MS); recheck(task);
+    const from = blocked.get(run) ?? now(), refused = 'refused' in result, problem = refused ? result.refused : result.waits; blocked.set(run, from);
+    if (refused || now() - from > MERGE_MS) return change(item, 'needs_user', `${url} was not merged: ${problem}`, `${url} was not merged: ${problem}`);
+    hold(run, task, `${url} cannot be merged yet: ${problem}`); pauses.set(run, now() + NOTIFY_MS); recheck(task);
   };
   const finish = async (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]) => {
     if (linked.some(({ state }) => state !== 'merged')) {
@@ -160,10 +166,12 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       else await finish(item, note, prs(note));
     }
   };
-  /** Takes back a reason no session has taken yet, after Judge was switched off, the alert session got the task or a pull request got another commit. Also while a model is asked. */
+  /** Takes back a reason no session has taken yet, after Judge was switched off, the alert session got the task or a pull request got another commit. Also while a model is asked.
+   * Stops a merge that may no longer happen. */
   const withdraw = () => {
     try {
-      const open = new Map(tasks().map(task => [task.id, task])), own = settings();
+      const open = new Map(tasks().map(task => [task.id, task])), own = settings(), note = merging && open.get(merging.task), next = note && prs(note).find(({ url }) => url === merging!.url);
+      if (merging && (!next || against(note, next, merging.since))) merging.stop.abort();
       if (!own) return; // Not known while Pinote starts or closes.
       outdate(open);
       for (const { task, run, sent } of LocalStore.openVerdicts(database, [...open.keys()])) {

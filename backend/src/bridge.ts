@@ -232,12 +232,14 @@ async function requestChanges(store: Store, p: Record<string, any>, database: st
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
   }
   if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
+  const uncertain = (error: unknown) => error instanceof BridgeError && error.code === 'unknown';
+  let undo: (() => void) | undefined;
   await store.reopen(id, p.revision, found.at === undefined ? 'in_progress' : 'done', async note => {
-    LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
+    undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
     const { command, launchModel, launchThinking, piLaunch, tabTitle } = p;
     if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
-  }, error => error instanceof BridgeError && error.code === 'unknown');
+  }, uncertain).catch(error => { if (!uncertain(error)) undo?.(); throw error; });
   return { changed: true, id: p.id, session: state, ...(state === 'closed' && { resumed: session }) };
 }
 
