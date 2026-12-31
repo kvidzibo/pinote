@@ -160,8 +160,8 @@ function specs(store: Store, { text }: Note, folder: string | null, diffs: strin
     const path = isAbsolute(expandHome(name)) ? expandHome(name) : folder && resolve(folder, name);
     if (!path || folder && changed.some(line => line.endsWith(` b/${relative(folder, path)}`))) return [];
     try {
-      const real = realpathSync(path), file = statSync(real), inside = !folder || relative(folder, path).startsWith('..') || !relative(realpathSync(folder), real).startsWith('..');
-      return inside && /\.md$/i.test(real) && file.isFile() && file.size <= MAX_NAMED ? [{ name, text: readFileSync(real, 'utf8') }] : [];
+      const real = realpathSync(path), file = statSync(real), outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
+      return (!folder || outside(folder, path) || !outside(realpathSync(folder), real)) && /\.md$/i.test(real) && file.isFile() && file.size <= MAX_NAMED ? [{ name, text: readFileSync(real, 'utf8') }] : [];
     } catch { return []; } // The agent may have had to do without it, too.
   })];
 }
@@ -179,7 +179,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   try {
     const pulls = await Promise.all(prs.map(async pr => ({ ...pr, now: pr.state === 'open' ? await readPull(pr.url) : undefined })));
-    if (pulls.some(({ now, head }) => now && (now.state !== 'open' || now.head !== head))) return { changed: false, moved: true };
+    if (pulls.some(({ now, state, head }) => state === 'open' && (now?.state !== 'open' || now.head !== head))) return { changed: false, moved: true };
     const diffs = pulls.flatMap(({ now }) => now?.diff ?? []), found = read((store, note, folder) => ({ note, specs: specs(store, note, folder, diffs) }));
     if (!found) return { changed: false };
     const size = [...diffs, ...pulls.map(({ now }) => now?.description ?? ''), ...found.specs.map(({ text }) => text)].reduce((sum, text) => sum + text.length, 0);

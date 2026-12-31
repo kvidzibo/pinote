@@ -136,6 +136,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   pass(30_000); merges = { refused: 'it is a draft' }; assert.deepEqual(await acts(), [['merge', second]]); assert.deepEqual(verdict(), ['needs_user', `${second} was not merged: it is a draft`]); assert.deepEqual(await acts(), []);
   await judged('finished', [pr('passing', now + 2000)]); merges = { waits: 'GitHub does not allow it (blocked)' }; assert.deepEqual(await acts(), [['merge', url], 'recheck']);
   pass(300_001); linked = [pr('passing', now)]; assert.deepEqual(await acts(), [['merge', url]]); assert.match(verdict()[1], /blocked/);
+  await judged('finished', both(pr('passing', now + 2000), now + 2000)); await acts(); pass(300_001); linked = both(pr('merged')); assert.deepEqual(await acts(), [['merge', second], 'recheck']); assert.equal(verdict()[0], 'finished', 'The other one was merged by hand');
   await judged('finished', [pr('closed', now + 2000)]); linked = [pr('passing', now)]; answer = 'send_back'; assert.deepEqual(await acts(), [], 'The judge had not read it'); assert.equal(verdict()[0], 'send_back');
   // Under way it stops once it may no longer happen.
   merges = { merged: true }; for (const [stop, back] of [[() => { on = false; }, () => { on = true; }], [() => { mergesSince = undefined; }, () => { mergesSince = 0; }], [() => { alerted = true; }, () => { alerted = false; }], [() => { linked = [pr('failed', now)]; }, () => { linked = [pr('passing', now)]; }]] as const) {

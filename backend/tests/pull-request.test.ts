@@ -13,7 +13,7 @@ const head = 'a'.repeat(40), other = 'c'.repeat(40), commit = 'b'.repeat(40);
 test('pull requests are read and merged on both hosts, only at the judged commit and with nothing against it', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-pulls-')), bin = join(root, 'bin'), secret = join(root, 'pinote', 'forgejo-merge-token'), env = { ...process.env };
   /** What both hosts have. A merge is answered with `answer`, or works, and a diff with status `unread`, if there is one. */
-  let pull: Record<string, any>, reviews: object[], checks: object[], diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [];
+  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[], diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [];
   const server = createServer(async (request, response) => {
     let text = ''; for await (const part of request) text += part;
     const { pathname, searchParams } = new URL(request.url!, 'http://x'), github = pathname.startsWith('/github/'), say = (status: number, body: string) => { response.statusCode = status; response.end(body); };
@@ -22,7 +22,7 @@ test('pull requests are read and merged on both hosts, only at the judged commit
     const page = Number(searchParams.get('page')) - 1;
     if (pathname.endsWith('/reviews')) return say(200, JSON.stringify(reviews.slice(50 * page, 50 * page + 50)));
     if (pathname.endsWith(`/commits/${head}/status`)) return say(200, JSON.stringify({ statuses: page ? null : checks }));
-    if (pathname.endsWith('.diff') || request.headers.accept?.includes('diff')) return unread ? say(unread, '{}') : say(200, diff);
+    if (pathname.endsWith('.diff') || request.headers.accept?.includes('diff')) { meanwhile?.(); return unread ? say(unread, '{}') : say(200, diff); }
     say(200, JSON.stringify(pull));
   }).listen(0, '127.0.0.1');
   t.after(() => { server.close(); process.env = env; rmSync(root, { recursive: true, force: true }); });
@@ -38,21 +38,23 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
 });`, { mode: 0o700 });
   Object.assign(process.env, { PATH: bin, PI_CODING_AGENT_DIR: root, XDG_CONFIG_HOME: root, READ_TOKEN: 'reader' });
   for (const [host, url, api, sent] of [['GitHub', 'https://github.com/a/b/pull/7', '/github/repos/a/b/pulls/7', { merge_method: 'merge', sha: head }], ['Forgejo', `${instance}/a/b/pulls/7`, '/api/v1/repos/a/b/pulls/7', { Do: 'merge', head_commit_id: head }]] as const) await t.test(host, async () => {
-    const open = () => { pull = { state: 'open', merged: false, title: 'Fix', body: 'Why', draft: false, mergeable: true, mergeable_state: 'clean', merge_commit_sha: null, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; reviews = []; checks = [{ status: 'success' }, { status: 'skipped' }]; diff = 'diff --git a/x b/x\n'; answer = undefined; requests = []; };
+    const open = () => { meanwhile = undefined; pull = { updated_at: 'then', state: 'open', merged: false, title: 'Fix', body: 'Why', draft: false, mergeable: true, mergeable_state: 'clean', merge_commit_sha: null, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; reviews = []; checks = [{ status: 'success' }, { status: 'skipped' }]; diff = 'diff --git a/x b/x\n'; answer = undefined; requests = []; };
     const digest = diffDigest('diff --git a/x b/x\n'), merge = async (wanted = true) => { requests = []; return mergePull(url, head, digest, () => wanted); }, asked = () => requests.filter(({ path }) => path.endsWith('/merge'));
     open(); assert.deepEqual(await readPull(url), { state: 'open', head, title: 'Fix', description: 'Why', draft: false, diff });
-    diff = 'x'.repeat(5_000_000); assert.equal((await readPull(url)).diff, undefined); unread = 406; assert.equal((await readPull(url)).diff, undefined, 'GitHub finds it too long');
+    diff = 'x'.repeat(5_000_000); assert.equal((await readPull(url))!.diff, undefined); unread = 406; assert.equal((await readPull(url))!.diff, undefined, 'GitHub finds it too long');
     unread = 404; await assert.rejects(readPull(url), { message: `${host} answered with HTTP 404.` }); unread = undefined;
 
     open(); assert.deepEqual(await merge(), { merged: true, ...(host === 'GitHub' && { commit }) });
     assert.deepEqual(asked(), [{ method: host === 'GitHub' ? 'PUT' : 'POST', path: api + '/merge', token: host === 'GitHub' ? undefined : 'token merger', sent }]);
     if (host === 'Forgejo') assert.ok(requests.filter(({ path }) => !path.endsWith('/merge')).every(({ token }) => token === 'token reader'), 'Only the merge gets the other token');
+    // Whatever happens while it is read shows only afterwards.
+    open(); meanwhile = () => { pull.updated_at = 'now'; }; assert.equal(await readPull(url), undefined); open(); meanwhile = () => { pull.updated_at = 'now'; }; assert.deepEqual(await merge(), { waits: 'it changes just now' }); assert.deepEqual(asked(), []);
     // Nothing is asked of the host if something speaks against it.
     const not = async (change: object, result: object) => { open(); Object.assign(pull, change); assert.deepEqual(await merge(), result); assert.deepEqual(asked(), [], JSON.stringify(change)); };
     await not({ state: 'closed', merged: true, merge_commit_sha: commit, mergeable: false }, { merged: true, commit }); await not({ state: 'closed' }, { waits: 'it is closed' });
     await not({ head: { ...pull!.head, sha: other } }, { waits: 'it has another commit than the judge read' });
     await not({ draft: true }, { refused: 'it is a draft' }); await not({ base: { ...pull!.base, ref: 'next' } }, { refused: 'it goes into next instead of main' });
-    for (const repo of [{ id: 2 }, null]) await not({ head: { sha: head, repo } }, { refused: 'it comes from a fork' });
+    for (const repo of [{ id: 2 }, {}, null]) await not({ head: { sha: head, repo } }, { refused: 'it comes from a fork' });
     await not({ mergeable: false, mergeable_state: 'dirty' }, { waits: `${host} does not allow it (${host === 'GitHub' ? 'dirty' : 'not mergeable'})` });
     open(); diff = 'diff --git a/y b/y\n'; assert.deepEqual(await merge(), { waits: 'its diff is not the one the judge read' }, 'Such as with another target since'); assert.deepEqual(asked(), []);
     if (host === 'Forgejo') for (const status of ['pending', 'failure', 'warning']) { open(); checks.push({ status }); assert.deepEqual(await merge(), { waits: 'not all of its checks have passed' }); assert.deepEqual(asked(), []); }
@@ -67,11 +69,11 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     answer = { status: 409, message: 'Head branch was modified.' }; assert.deepEqual(await merge(), { waits: `${host} says: Head branch was modified.` });
     answer = { status: 405, message: 'Base branch was modified. Review and try the merge again.' }; assert.ok('waits' in await merge());
     answer = { status: 403 }; assert.deepEqual(await merge(), { refused: `${host} says: HTTP 403` }); answer = { status: 502 }; await assert.rejects(merge(), { message: `${host} answered with HTTP 502.` });
-    pull = { message: 'Hello' }; await assert.rejects(merge(), { message: `${host} gave an unexpected answer.` });
+    for (const base of [undefined, { repo: { id: 1, default_branch: 'main' } }, { ref: 'main', repo: { id: 1 } }, { ref: 'main', repo: { default_branch: 'main' } }]) { open(); pull.base = base; await assert.rejects(merge(), { message: `${host} gave an unexpected answer.` }); }
   });
   // The Forgejo token stays with the user and the instance it is for.
   const url = `${instance}/a/b/pulls/7`, fails = async (message: RegExp) => { requests = []; await assert.rejects(mergePull(url, head, diffDigest(diff), () => true), { message }); assert.ok(!requests.some(({ path }) => path.endsWith('/merge'))); };
-  pull = { state: 'open', merged: false, title: 'Fix', mergeable: true, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; answer = undefined;
+  meanwhile = undefined; pull = { updated_at: 'then', state: 'open', merged: false, title: 'Fix', mergeable: true, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; answer = undefined;
   reviews = []; checks = []; chmodSync(secret, 0o644); await fails(/readable only by you/); chmodSync(secret, 0o600);
   for (const text of ['merger\n', 'https://forgejo.example merger\n', `${instance}\n`]) { writeFileSync(secret, text); await fails(/no line for this instance/); }
   rmSync(secret); await fails(/no token/); trust(); await fails(/does not know the host/);

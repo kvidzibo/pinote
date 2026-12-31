@@ -33,9 +33,9 @@ async function forgejo(url: string, token: string | undefined, merge?: object): 
     // Never follow a redirect with a token.
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.any([cancellationSignal, AbortSignal.timeout(TIMEOUT)]), headers: { ...(token && { Authorization: `token ${token}` }), ...(merge && { 'Content-Type': 'application/json' }) },
       ...(merge && { method: 'POST', body: JSON.stringify(merge) }) });
-    const body = await response.arrayBuffer();
-    if (body.byteLength > MAX_BYTES) throw new TooLong();
-    return { status: response.status, body: Buffer.from(body).toString() };
+    const chunks: Uint8Array[] = []; let bytes = 0;
+    for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) { bytes += chunk.byteLength; if (bytes > MAX_BYTES) throw new TooLong(); chunks.push(chunk); }
+    return { status: response.status, body: Buffer.concat(chunks).toString() };
   } catch (error) {
     if (error instanceof TooLong) throw error;
     cancellationSignal.throwIfAborted();
@@ -90,12 +90,12 @@ async function list(repo: Repository, path: string, rows = (answer: unknown) => 
 }
 async function details(repo: Repository) {
   const pull = await read(repo, repo.pull);
-  if (!record(pull) || !['open', 'closed'].includes(pull.state) || typeof pull.merged !== 'boolean' || typeof pull.title !== 'string' || !record(pull.head) || typeof pull.head.sha !== 'string' || !record(pull.base) || !record(pull.base.repo))
-    throw new NoteError(`${repo.host} gave an unexpected answer.`);
+  if (!record(pull) || !['open', 'closed'].includes(pull.state) || typeof pull.merged !== 'boolean' || typeof pull.title !== 'string' || !record(pull.head) || typeof pull.head.sha !== 'string' || !record(pull.base) || typeof pull.base.ref !== 'string' ||
+      !record(pull.base.repo) || typeof pull.base.repo.id !== 'number' || typeof pull.base.repo.default_branch !== 'string' || typeof pull.updated_at !== 'string') throw new NoteError(`${repo.host} gave an unexpected answer.`);
   const { head, base } = pull;
-  return { state: pull.merged ? 'merged' as const : pull.state as 'open' | 'closed', head: head.sha.toLowerCase() as string, commit: typeof pull.merge_commit_sha === 'string' ? pull.merge_commit_sha : undefined,
+  return { at: pull.updated_at, state: pull.merged ? 'merged' as const : pull.state as 'open' | 'closed', head: head.sha.toLowerCase() as string, commit: typeof pull.merge_commit_sha === 'string' ? pull.merge_commit_sha : undefined,
     title: pull.title, description: typeof pull.body === 'string' ? pull.body : '', draft: pull.draft === true, fork: !record(head.repo) || head.repo.id !== base.repo.id,
-    target: String(base.ref), main: String(base.repo.default_branch),
+    target: base.ref, main: base.repo.default_branch,
     // GitHub also tells what its checks and rules say about this commit; Forgejo applies its rules when it merges.
     blocked: repo.host === 'GitHub' && !['clean', 'has_hooks'].includes(pull.mergeable_state) ? String(pull.mergeable_state) : pull.mergeable === true ? undefined : 'not mergeable' };
 }
@@ -121,11 +121,11 @@ async function changes(repo: Repository): Promise<string | undefined> {
 export const diffDigest = (diff: string): string => createHash('sha256').update(diff).digest('hex');
 
 export interface PullRequest { state: 'open' | 'merged' | 'closed'; head: string; title: string; description: string; draft: boolean; /** The whole diff, unless it is too long to read. */ diff?: string }
-export async function readPull(url: string): Promise<PullRequest> {
-  const repo = repository(url), diff = await changes(repo);
-  // Read last, so that the diff is at this commit or an older one, which the caller would notice.
-  const { state, head, title, description, draft } = await details(repo);
-  return { state, head, title, description, draft, ...(diff !== undefined && { diff }) };
+/** Nothing if it changes just now: its commit, target or reviews, say. No request tells of which commit a diff is. */
+export async function readPull(url: string): Promise<PullRequest | undefined> {
+  const repo = repository(url), { at } = await details(repo), diff = await changes(repo);
+  const { state, head, title, description, draft, ...now } = await details(repo);
+  return now.at === at ? { state, head, title, description, draft, ...(diff !== undefined && { diff }) } : undefined;
 }
 
 /** `refused`: it needs the user. `waits`: it may work later. Both say why. */
@@ -134,12 +134,13 @@ export type MergeResult = { merged: true; commit?: string } | { refused: string 
  * host. `digest`: that of the diff the judge read, which another target would change, too. The caller knows from the watchers that its checks have
  * passed. `wanted` is asked again right before the merge. */
 export async function mergePull(url: string, head: string, digest: string, wanted: () => boolean): Promise<MergeResult> {
-  const repo = repository(url), [objection, failing, diff] = await Promise.all([changesRequested(repo), red(repo, head), changes(repo)]);
-  // Read last: most of it can change at any moment.
-  const pull = await details(repo);
+  const repo = repository(url), { at } = await details(repo), diff = await changes(repo), objection = await changesRequested(repo);
+  // Last, as the hosts merge under no other condition than the commit and their own rules.
+  const [pull, failing] = await Promise.all([details(repo), red(repo, head)]);
   if (pull.state === 'merged') return { merged: true, ...(pull.commit && { commit: pull.commit }) };
   if (pull.state === 'closed') return { waits: 'it is closed' };
   if (pull.head !== head) return { waits: 'it has another commit than the judge read' };
+  if (pull.at !== at) return { waits: 'it changes just now' };
   // Anyone can open one from a fork of a public repository.
   const against = pull.draft ? 'it is a draft' : pull.fork ? 'it comes from a fork' : pull.target !== pull.main ? `it goes into ${pull.target} instead of ${pull.main}` : objection ? 'a review requests changes' : undefined;
   if (against) return { refused: against };

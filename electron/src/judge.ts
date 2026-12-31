@@ -54,8 +54,8 @@ const SENDS = 3;
 export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, log, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void } {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
-  // The same for open verdicts: when to try again, what was logged last, and since when its session cannot be reached or its pull request merged.
-  const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>();
+  // The same for open verdicts: when to try again, what was logged last, since when its session cannot be reached, and since when a pull request cannot be merged.
+  const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>(), unmerged = new Map<string, { url: string; since: number }>();
   /** When Pinote merged into a repository last. Its other pull requests may have conflicts since. */
   const mergedInto = new Map<string, number>();
   let merging: { task: number; url: string; since: number; stop: AbortController } | undefined;
@@ -86,14 +86,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? 0);
     if (!item.diffs[url]) { LocalStore.outdateVerdict(database, run, true); return log(`Verdict on task ${task} outdated: ${url} was not open`); }
     const why = against(note, next, since);
-    if (why) { blocked.delete(run); if (next.begunAt < since) recheck(task); return hold(run, task, why); }
+    if (why) { unmerged.delete(run); if (next.begunAt < since) recheck(task); return hold(run, task, why); }
     const head = item.commits[url], stop = new AbortController(); merging = { task, url, since, stop };
     const result = await merge({ id: task, revision: note.updated_at, run, url, head }, stop.signal).finally(() => { merging = undefined; });
     if ('merged' in result) {
-      mergedInto.set(repository, now()); blocked.delete(run); recheck(task);
+      mergedInto.set(repository, now()); recheck(task);
       return log(`Judge merged ${url} at commit ${head.slice(0, 12)}${result.commit ? ` as ${result.commit.slice(0, 12)}` : ''} for task ${task}`);
     }
-    const from = blocked.get(run) ?? now(), refused = 'refused' in result, problem = refused ? result.refused : result.waits; blocked.set(run, from);
+    const known = unmerged.get(run), from = known?.url === url ? known.since : now(), refused = 'refused' in result, problem = refused ? result.refused : result.waits; unmerged.set(run, { url, since: from });
     if (refused || now() - from > MERGE_MS) return change(item, 'needs_user', `${url} was not merged: ${problem}`, `${url} was not merged: ${problem}`);
     hold(run, task, `${url} cannot be merged yet: ${problem}`); pauses.set(run, now() + NOTIFY_MS); recheck(task);
   };
@@ -154,7 +154,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** Acts on verdicts, each in the task's current state. */
   const act = async () => {
     const read = () => new Map(tasks().map(task => [task.id, task])), items = LocalStore.openVerdicts(database, [...read().keys()]);
-    for (const known of [pauses, holds, blocked]) for (const run of known.keys()) if (!items.some(item => item.run === run)) known.delete(run);
+    for (const known of [pauses, holds, blocked, unmerged]) for (const run of known.keys()) if (!items.some(item => item.run === run)) known.delete(run);
     for (const item of items) {
       const { task, run, verdict } = item, note = read().get(task);
       if (!note || note.editing || outdate(new Map([[task, note]]))) continue;

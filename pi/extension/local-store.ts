@@ -484,12 +484,12 @@ export class LocalStore {
         WHERE a.done IS NOT NULL GROUP BY a.task_id`).all().map(row => [Number(row.task_id), { at: Number(row.done), checked: row.checked !== null }] as const), 'verdict_acts'));
     } catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
   }
-  /** The tasks the judge completed, by ID, or those of `started` it left to the user as Agent complete. Whether they are still completed, only their own store knows. */
-  static finishedTasks(database: string, started?: number[]): Map<number, FinishedTask> {
+  /** The tasks the judge completed, by ID, or those of `started`, given with their judged content, it left to the user as Agent complete. Whether they are still completed, only their own store knows. */
+  static finishedTasks(database: string, started?: ReadonlyMap<number, string>): Map<number, FinishedTask> {
     try { return LocalStore.judged(database, db => {
       const saved = hasTable(db, 'judge_done'), runs = db.prepare('SELECT started,finished FROM task_runs WHERE task_id=? AND finished<=?');
       const verdicts = db.prepare('SELECT v.*,a.taken FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
-      const waiting = started && db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(started)).flatMap(row => row.complete && !row.answered ? [row.run] : []);
+      const waiting = started && db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...started.keys()])).flatMap(row => row.complete && !row.answered && row.content === started.get(Number(row.task_id)) ? [row.run] : []);
       const rows = db.prepare(`SELECT a.run,a.task_id,coalesce(a.done,v.at) AS done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
         coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<coalesce(a.done,v.at)),0) AS earlier
         FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run JOIN task_runs r ON r.id=a.run ${saved ? 'LEFT JOIN judge_done d ON d.run=a.run' : ''}
