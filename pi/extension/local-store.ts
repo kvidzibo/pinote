@@ -164,8 +164,10 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
+/** In `outdated`: a pull request got another commit, so the same stop is judged again. */
+const ANOTHER_COMMIT = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
-  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
+  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${ANOTHER_COMMIT})`;
 // Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
 const OPEN_VERDICT = `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
@@ -391,12 +393,23 @@ export class LocalStore {
     finally { db.close(); }
   }
 
-  /** Those of these tasks whose agent stopped and was not judged since. */
+  /** Those of these tasks whose agent stopped and was not judged since, or only before another commit. */
   static stops(database: string, tasks: number[]): { task: number; run: string; at: number }[] {
     return LocalStore.judged(database, db => db.prepare(UNJUDGED + ' AND s.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(tasks))
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
 
+  /** Makes room for another verdict on a stop. The one outdated by a commit keeps its cost, and what its session took, under a key of its own. */
+  static judgeAgain(database: string, run: string) {
+    const store = LocalStore.open(database), old = randomUUID();
+    try {
+      store?.write(() => {
+        if (!store.db.prepare('UPDATE task_verdicts SET run=? WHERE run=? AND outdated=?').run(old, run, ANOTHER_COMMIT).changes) return;
+        store.db.prepare('UPDATE verdict_acts SET run=? WHERE run=?').run(old, run);
+        store.db.prepare("INSERT INTO verdict_acts(run,task_id,content) SELECT ?,task_id,'' FROM verdict_acts WHERE run=?").run(run, old);
+      });
+    } finally { store?.close(); }
+  }
   /** False when the agent has gone on meanwhile, or this stop has its verdict. */
   static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict, content: string): boolean {
     const store = LocalStore.open(database);
@@ -584,9 +597,10 @@ export class LocalStore {
     return db;
   }
 
-  static outdateVerdict(database: string, run: string) {
+  /** `commit`: a pull request got another one. */
+  static outdateVerdict(database: string, run: string, commit = false) {
     const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=1 WHERE run=?').run(run)); } finally { store?.close(); }
+    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=?').run(commit ? ANOTHER_COMMIT : 1, run)); } finally { store?.close(); }
   }
 
   /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */
