@@ -5,9 +5,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp, skipUndo } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
@@ -36,7 +35,7 @@ const requests = async () => (await readFile(kittyLog,'utf8').catch(()=>'')).spl
 const launched = async () => (await requests()).map(request=>request.task_id);
 const state = id => call('snapshot',{view:'active'}).notes.find(note=>note.id===id)?.state;
 const launch = async () => {
-  const app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  const app = await launchApp({ env });
   const page = await app.firstWindow();
   await page.locator('#draft[aria-readonly="false"]').waitFor();
   return { app, page };
@@ -223,7 +222,7 @@ try {
   await both.waitFor(); await shot('undo');
   assert.deepEqual(await keptRows(),[migrate],'The completed task of a pinned chain stays at the top');
   await row(migrate).getByRole('button',{name:/^Undo/}).focus();
-  await actions.waitFor({timeout:8000}); await shot('ready');
+  await skipUndo(page); await actions.waitFor(); await shot('ready');
   assert.ok(await actions.evaluate(node=>node===document.activeElement),'Focus never moves to the start of the next step');
   assert.deepEqual(await keptRows(),[migrate]);
   await row(migrate).getByRole('button',{name:/Unpin from top/}).click(); assert.deepEqual(await keptRows(),[]);
@@ -245,7 +244,7 @@ try {
   // A search that hides the completed task lets its Undo row go; it is back once the search ends.
   await row(migrate).locator('[data-row-element="done"]').click(); await both.waitFor();
   await page.keyboard.press('Control+f'); await page.keyboard.type('announce'); await row(announce).waitFor();
-  await row(migrate).waitFor({state:'detached',timeout:8000}); await page.keyboard.press('Escape');
+  await skipUndo(page); await row(migrate).waitFor({state:'detached'}); await page.keyboard.press('Escape');
   await actions.click(); await row(migrate).getByRole('button',{name:'Undo completion'}).click();
   await until(async()=>state(migrate)==='in_progress','Undo works after the search');
   await row(migrate).locator('[data-row-element="done"]').click(); await both.click();

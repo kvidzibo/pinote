@@ -2,10 +2,9 @@
 import { codexStream } from '../../pi/extension/codex-limits.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { closeApp } from './close-app.mjs';
 
@@ -23,7 +22,7 @@ const reading = (used, shares, runsOut = null) => {
   return { protocol: 1, ok: true, result: { now, five: limit, seven: { ...limit, start: now - 160 * HOUR, reset: now + 8 * HOUR }, week: null, recent: { minutes: 30, models: [{ name: 'claude-opus-5-6', share: 80 }, { name: 'claude-sonnet-5', share: 15 }, { name: 'claude-haiku-4-5', share: 5 }] },
     agents: shares.map(([task, share]) => ({ task, title: 'Task ' + task, state: 'working', model: 'claude-opus-5-6', context: 1000, share })) } };
 };
-const app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: ['--class=pinote-electron', resolve('dist/main.cjs')], env, chromiumSandbox: true, timeout: 20000 });
+const app = await launchApp({ env });
 let passed = false;
 try {
   const page = await app.firstWindow(), errors = []; page.on('pageerror', error => errors.push(String(error)));
