@@ -72,7 +72,7 @@ console.log(JSON.stringify({state:'multiple',items:value.split('\\n').map(url=>(
     await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: prs.map(url) })); ids.push(task.id);
   }
   const sql = (text: string) => { const db = new DatabaseSync(path); db.exec(text); db.close(); };
-  const register = () => automation.queue.register(true, undefined, false);
+  const register = () => automation.queue.mine() || automation.queue.register(true, undefined, false);
   return { url, ids, open, main, fix, merge, set, heads, targets, git, log,
     get automation() { return automation; },
     restart: async () => { await automation.close(); automation = await opened(); register(); },
@@ -265,4 +265,15 @@ test('one PR of a turn that is still in conflict holds nothing back, one that is
   f.main('repo', { first: 'main', second: 'main' }); await f.check();
   assert.deepEqual(await f.route(), ['repo#1', 'repo#2']); f.work('unsolved'); f.fix('repo#2'); await f.check();
   assert.deepEqual(await f.route(), ['repo#3']); assert.deepEqual(f.waits(), { 3: '2' });
+});
+
+test('a push that did not solve the conflict holds nothing back once the fix is given up', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1'], ['repo#2']]);
+  for (const pr of ['repo#1', 'repo#2']) f.open(pr, { version: pr });
+  f.main('repo', { version: '2' }); await f.check();
+  for (const { taskId, ids } of f.automation.alerts()) { await f.automation.compareConflicts(ids); f.automation.sendToSession(taskId, ids, 'all'); }
+  assert.deepEqual(f.waits(), { 2: '1' });
+  assert.ok(f.automation.nextForSession()); f.open('repo#1', { version: 'other' }); await f.check();
+  assert.deepEqual(await f.route(false), []); f.automation.sessionResult(f.ids[0], 'unsolved');
+  assert.deepEqual(await f.route(false), ['repo#2']);
 });

@@ -462,7 +462,8 @@ export class FieldAutomation {
         const id = existing?.notification_key === key ? existing.id : randomUUID();
         // Another problem, such as a conflict after failed checks, does not take over the age of the last one.
         if (existing && existing.message !== item.notification.message) this.db.prepare('DELETE FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url=?').run(watcher.id, task.id, item.url);
-        this.db.prepare('INSERT INTO fw_pr_notices(watcher_id,task_id,url,notification_key,id,message) VALUES (?,?,?,?,?,?) ON CONFLICT(watcher_id,task_id,url) DO UPDATE SET notification_key=excluded.notification_key,id=excluded.id,message=excluded.message')
+        this.db.prepare(`INSERT INTO fw_pr_notices(rowid,watcher_id,task_id,url,notification_key,id,message)
+          VALUES ((SELECT 1+MAX(COALESCE((SELECT MAX(rowid) FROM fw_pr_notices),0),COALESCE((SELECT MAX(since) FROM fw_alert_conflicts),0))),?,?,?,?,?,?) ON CONFLICT(watcher_id,task_id,url) DO UPDATE SET notification_key=excluded.notification_key,id=excluded.id,message=excluded.message`) // Never the age that a held conflict keeps.
           .run(watcher.id, task.id, item.url, key, id, item.notification.message);
       } else if (['passing', 'pending', 'merged', 'closed'].includes(item.state ?? '')) {
         this.db.prepare('DELETE FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url=?').run(watcher.id, task.id, item.url);
@@ -700,7 +701,7 @@ export class FieldAutomation {
         // Pending or failed checks can hide that a new commit still has the conflict.
         else if (pr!.state === 'passing') reason = 'it has no conflict';
         else if (manual && !entry.asked) reason = 'send all is off';
-      } else if (had === 'unsolved' ? alert : had && ['closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
+      } else if (had === 'unsolved' ? alert || current : had && ['closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
       else if (alert && entry.fixed && this.savedStatuses(task).some(({ watcherId, field, checkedAt }) => field === alert.field && watcherId === this.noticeRow(id)?.watcher_id && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
       if (!reason) continue;
       this.queue.forget(entry);
@@ -734,7 +735,8 @@ export class FieldAutomation {
     if (this.notes.read() === undefined) return;
     const tasks = new Map(this.notes.startedTasks().map((task) => [task.id, task])), before: OpenPR[] = [];
     const prs = [...tasks.values()].flatMap((task) => this.conflicts(task)).filter(({ id }) => ids.includes(id));
-    for (const pr of prs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))) {
+    const ages = this.noticeAges(); // The order in which they are sent.
+    for (const pr of prs.sort((a, b) => ages.get(a.id)! - ages.get(b.id)!)) {
       let blocked = false;
       for (const { other, key, known } of this.ahead(pr, tasks, before)) {
         let overlap = known?.overlap, why: string | undefined;
@@ -831,6 +833,7 @@ export class FieldAutomation {
         open.push(notice); this.conflictSent(taskId, notice.id, pr?.url);
       }
       if (stopped) { // All of them wait for the user, and nothing for them.
+        // Also not for a PR whose earlier fix is done: its next step needs the user.
         open = found.slice(0, 19); const urls = open.map(({ id }) => this.noticeRow(id)?.url);
         for (const entry of this.queue.conflicts()) if (entry.taskId === taskId && urls.includes(entry.url)) this.queue.forget(entry);
       }
