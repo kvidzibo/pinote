@@ -13,7 +13,7 @@ import { mergePull, readPull, type MergeResult } from './pull-request.ts';
 import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id, type Note } from './store.ts';
 
-/** A linked pull request, with checks only while it is open: all of them have passed, or it has none. */
+/** A linked pull request, with checks only while it is open. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none'; head?: string }
 /** `content` names the task text and fields that are judged. */
 export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; prs: JudgedPR[] }
@@ -171,7 +171,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     finally { store.close(); }
   };
   if (!read(() => true)) return { changed: false };
-  const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
+  const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state === 'open' && head ? [[url, head]] : []));
   const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   try {
     const pulls = await Promise.all(prs.map(async pr => ({ ...pr, now: pr.state === 'open' ? await readPull(pr.url) : undefined })));

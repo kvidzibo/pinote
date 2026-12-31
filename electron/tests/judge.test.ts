@@ -16,11 +16,10 @@ const pr = (state: string | undefined, begunAt = 20, more: Partial<LinkedPR> = {
 const idle: Pick<JudgeRunner, 'merge' | 'complete' | 'start' | 'resume' | 'notify' | 'alerted'> = {
   merge: async () => ({ waits: 'no' }), complete: async ({ id }) => ({ changed: false, id }), start: async () => {}, resume: async () => ({}), notify() {}, alerted: () => false };
 
-test('pull requests are ready once a check after the stop found all of them green', () => {
+test('pull requests are ready once each is green, merged or closed since the stop', () => {
   assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed')], 10),
     [['open', 'passed'], ['open', 'none'], ['merged'], ['closed']].map(([state, checks]) => ({ url, state, ...(checks && { checks }), head })), 'Nothing is known about the checks of a PR that is not open');
-  for (const waiting of [pr('passing', 5), pr('failed', 5), pr('pending'), pr('error'), pr(undefined), pr('closed', 5), pr('passing', 20, { head: undefined })]) assert.equal(finishedPRs([pr('passing'), waiting], 10), `the checks of ${url}`);
-  assert.equal(finishedPRs([pr('failed'), pr('conflict')], 10), `a fix of the failed checks on ${url}, a fix of the merge conflicts of ${url}`);
+  for (const waiting of [pr('passing', 5), pr('failed'), pr('conflict'), pr('pending'), pr('error'), pr(undefined), pr('closed', 5), pr('passing', 20, { head: undefined })]) assert.equal(typeof finishedPRs([pr('passing'), waiting], 10), 'string');
 });
 
 test('Judge follows the task, then Default, and skips assigned tasks and those for an answer, told by a line and not by a mention', () => {
@@ -50,9 +49,9 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   const { tick } = judgeRunner({ ...idle, alerted: () => alerted, database, settings: () => on ? { model: 'bridge/large', on: ({ id }) => id !== 2 } : undefined, tasks: () => tasks, prs: () => linked, recheck: id => rechecked.push(id),
     judge: async request => { asked.push(request); return answer; }, log: line => lines.push(line), now: () => now });
   const count = async () => { asked.length = 0; await tick(); return asked.length; };
-  assert.equal(await count(), 0); await tick(); assert.deepEqual(lines, [`Judging task 1 waits for the checks of ${url}`]);
+  assert.equal(await count(), 0); await tick(); assert.deepEqual(lines, [`Judging task 1 waits for the checks of ${url} (pending)`]);
   assert.deepEqual(rechecked, []); linked = [pr('closed', 1)]; assert.equal(await count(), 0); assert.deepEqual(rechecked, [1], 'It may be open again');
-  linked = [pr('failed', now)]; assert.equal(await count(), 0); assert.match(lines.at(-1)!, /waits for a fix of the failed checks/);
+  linked = [pr('failed', now)]; assert.equal(await count(), 0); assert.match(lines.at(-1)!, /\(failed\)$/);
   linked = [pr('passing', now)]; alerted = true; assert.equal(await count(), 0); assert.match(lines.at(-1)!, /waits for the alert session/); alerted = false;
   assert.equal(await count(), 1); assert.deepEqual(asked, [{ id: 1, revision: 'now', run: 'run1', content: asked[0].content, model: 'bridge/large', prs: [{ url, state: 'open', checks: 'passed', head }] }]);
   assert.equal(await count(), 0, 'Limited');
@@ -78,12 +77,12 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });
   notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,tag,text,agent_notes,state,agent_status); INSERT INTO notes VALUES(1,NULL,'Fix','{}','in_progress',NULL)");
   const task: JudgeTask = { id: 1, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
-  let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, merges: MergeResult = { merged: true }, mergesSince: number | undefined, marksDone = true, reopened = {}, alerted = false, late = false, on = true, answer: JudgeResult['verdict'], stop = 0;
+  let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, merges: MergeResult = { merged: true }, mergesSince: number | undefined, marksDone = true, reopened = {}, alerted = false, late = false, on = true, down = false, answer: JudgeResult['verdict'], stop = 0;
   let now = Date.now();
   t.mock.timers.enable({ apis: ['Date'], now });
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [], merged: MergeRequest[] = [];
   const { tick, withdraw } = judgeRunner({ database, settings: () => ({ model: 'bridge/large', mergesSince, marksDone, on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck: () => { did.push('recheck'); }, log: line => lines.push(line), now: () => now,
-    judge: async ({ id, run, content }) => ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state }) => state === 'passing' ? [[url, head]] : [])) }, content), verdict: answer }),
+    judge: async ({ id, run, content }) => down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state === 'passing' ? [[url, head!]] : [])) }, content), verdict: answer }),
     merge: async request => { merged.push(request); did.push(['merge', request.url]); return merges; },
     complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); },
     resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); if (late) { pass(300_001); assert.ok(!wanted(), 'Too late'); return { failed: 'late', retry: true }; } open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
@@ -110,15 +109,26 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   done = { changed: true, id: 1 };
   await judged('finished', [pr('passing', now + 2000)]); assert.deepEqual(await acts(), []);
   linked = [pr('merged')]; assert.deepEqual(await acts(), ['done']); assert.deepEqual(requests.at(-1)!.merged, [url]);
-  // A later conflict is the watchers' to report. The commit that fixes it is judged by itself.
-  await judged('finished', [pr('passing', now + 2000)]); linked = [pr('conflict', now + 1)]; assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['finished', 'Tests are missing.']);
-  linked = [pr('pending', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated');
-  answer = 'needs_user'; linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['needs_user', 'Tests are missing.']);
+  // A red one is the alerts' business: no verdict before it is fixed.
+  const fixed = (state: string, letter = 'b') => [pr(state, now, { head: letter.repeat(40) })], runs = () => LocalStore.stops(database, [1]).length;
+  for (const state of ['failed', 'conflict']) { await judged('finished', [pr(state, now + 2000)]); assert.deepEqual(await acts(), []); assert.equal(runs(), 1); }
+  linked = fixed('pending'); await tick(); assert.equal(runs(), 1); linked = fixed('passing'); await tick(); assert.deepEqual(verdict(), ['finished', 'Tests are missing.']);
+  // Red after "finished": nothing happens until another commit fixes it. Then the same stop is judged again.
+  await judged('finished', [pr('passing', now + 2000)]); linked = [pr('conflict', now + 1)]; assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'finished');
+  linked = fixed('pending'); assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated');
+  linked = fixed('failed'); assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated');
+  linked = fixed('passing'); down = true; await tick(); assert.equal(verdict(), 'outdated', 'Still shown when no model answers'); down = false; pass(60_000);
+  assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'finished'); assert.equal(runs(), 0);
+  linked = [pr('merged')]; assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'finished', 'Merged with yet another commit'); assert.deepEqual(await acts(), ['done']);
+  // Judged again, a reason is sent anew, but nothing is done after the user typed.
+  await judged('send_back', [pr('passing', now + 2000)]); assert.deepEqual(await acts(), ['notify']); linked = fixed('passing'); withdraw(); assert.equal(take(), undefined, 'Outdated');
+  assert.deepEqual(await acts(), []); assert.deepEqual(await acts(), ['notify']); assert.equal(take(), 'Tests are missing.');
+  await judged('finished', [pr('passing', now + 2000)]); LocalStore.recordInput(database, 1, now, true); linked = fixed('merged'); await tick(); assert.equal(verdict()[0], 'finished'); assert.deepEqual(await acts(), []);
   // Allowed to merge, Pinote does so in order: each once a check since the verdict, and since the last merge into its repository, finds it green.
   const second = 'https://github.com/a/b/pull/2', both = (first: LinkedPR, begunAt = now) => [first, pr('passing', begunAt, { url: second })];
   await judged('finished', [pr('passing', now + 2000)]); mergesSince = now; assert.deepEqual(await acts(), [], 'Approved before that');
   await judged('finished', both(pr('passing', now + 1005), now + 1005)); assert.deepEqual(await acts(), ['recheck'], 'Not checked since');
-  linked = both(pr('conflict', now)); assert.deepEqual(await acts(), [], 'In order'); assert.match(lines.at(-1)!, /its merge waits for a fix of the merge conflicts/);
+  linked = both(pr('conflict', now)); assert.deepEqual(await acts(), [], 'In order'); assert.match(lines.at(-1)!, /it waits for the checks of .* \(conflict\)$/);
   linked = both(pr('passing', now)); alerted = true; assert.deepEqual(await acts(), []); alerted = false; on = false; assert.deepEqual(await acts(), []); on = true;
   assert.deepEqual(await acts(), [['merge', url], 'recheck']); assert.deepEqual(merged, [{ id: 1, revision: 'now', run: 'run' + stop, url, head }]);
   pass(10); linked = both(pr('merged'), now - 11); assert.deepEqual(await acts(), ['recheck'], 'It may conflict since');
@@ -126,6 +136,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   pass(30_000); merges = { refused: 'it is a draft' }; assert.deepEqual(await acts(), [['merge', second]]); assert.deepEqual(verdict(), ['needs_user', `${second} was not merged: it is a draft`]); assert.deepEqual(await acts(), []);
   await judged('finished', [pr('passing', now + 2000)]); merges = { waits: 'GitHub does not allow it (blocked)' }; assert.deepEqual(await acts(), [['merge', url], 'recheck']);
   pass(300_001); linked = [pr('passing', now)]; assert.deepEqual(await acts(), [['merge', url]]); assert.match(verdict()[1], /blocked/);
+  await judged('finished', [pr('closed', now + 2000)]); linked = [pr('passing', now)]; assert.deepEqual(await acts(), [], 'The judge has not read it'); assert.match(verdict()[1], /it was closed/);
   mergesSince = undefined; marksDone = false; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true }); assert.match(lines.at(-1)!, /Agent complete/); marksDone = true;
   await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');
   await judged('finished'); tasks = [{ ...task, tag: 'other' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Another folder');

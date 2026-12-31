@@ -194,7 +194,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.124.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.125.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -605,8 +605,9 @@ test('a task the judge completed waits for a check, and changes reopen it only w
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
     LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
+  // One that another commit outdated still counts.
   const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one');
-  assert.ok(LocalStore.takeSentBack(paths.database, number, file)); verdict('two', 'finished', now + 1);
+  assert.ok(LocalStore.takeSentBack(paths.database, number, file)); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
   store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
   assert.equal((await call('judge_done', { id: number, revision: store.get(id).updated_at, run: 'two', merged: [url], prs })).changed, true);

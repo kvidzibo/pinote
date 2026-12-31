@@ -702,7 +702,7 @@ async function boot() {
   });
   const judgeSettings: JudgeRunner['settings'] = () => {
     const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone } = durableState;
-    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 124)) return;
+    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
     return { model: model ?? '', launchThinking, mergesSince, marksDone, on: task => !!judgeSource(durableState, task) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);

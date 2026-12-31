@@ -1235,13 +1235,15 @@ receives, plus:
 
 When it decides:
 
-- The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and all linked PRs are
-  green: their checks have passed and nothing conflicts. That needs the [PR watchers](../pi/README.md#field-watchers);
-  a PR they don't check is waited for, also with a saved watcher script from before pi-note 0.148.0.
-- Failed checks and merge conflicts are not the judge's concern. Their alert goes to you, or with **Send all alerts**
-  to the [alert session](#alert-session). The judge waits until they are fixed and the alert session is done with the task.
-- A verdict is dimmed as outdated once the agent works again or an open PR gets another commit. The judge
-  decides again about another commit once that is green.
+- The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and all linked PRs
+  are green: no conflict, and checks that passed, or none at all. Merged and closed PRs don't hold it up.
+  That needs the [PR watchers](../pi/README.md#field-watchers); a PR they don't check is waited for, also with a saved
+  watcher script from before pi-note 0.148.0.
+- Failed checks and merge conflicts are left to the watcher alerts, for you, the task's own agent or the
+  [alert session](#alert-session). Judge doesn't send the agent back for them, also after **Finished**. It also
+  waits while the alert session works on the task.
+- A verdict is dimmed as outdated once the agent works again or an open PR gets another commit. After
+  another commit, for example a fix by the alert session, the judge decides again once the PRs are green.
 - PRs and Markdown files of more than 400,000 characters together are too long: the task **Needs you**, without asking the model.
 - A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
   to an agent are never judged.
@@ -1253,7 +1255,7 @@ What Pinote does by itself:
 
 - **Your input comes first.** If you typed or sent something in the task's session after the agent
   stopped, Pinote does nothing until the agent stops again. `/quit`, `/new`, `/resume` and `/reload` don't count. An
-  outdated verdict, or one on a task you edited, retagged or started again since, does nothing either.
+  outdated verdict does nothing either. One on a task you edited, retagged or started again since is outdated too.
 - **Without PRs**, a finished task is complete only if Git confirms that each worktree saved on it is clean
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
 - **Follow-ups:** an agent sent back saves the follow-up tasks it suggested without asking you again. They
@@ -1262,7 +1264,7 @@ What Pinote does by itself:
   it does when the session cannot be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
 
-Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.124.0+. With an
+Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.125.0+. With an
 older pi-note, verdicts are only shown.
 
 #### Merging approved PRs

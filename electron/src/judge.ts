@@ -1,4 +1,4 @@
-// Judges every stop of an agent as soon as its linked pull requests are green, again after another commit, and acts on the verdict.
+// Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { judgeable } from './protocol.ts';
@@ -34,20 +34,18 @@ export type JudgeRunner = {
   now?(): number;
 };
 
-/** What has to happen before a pull request can be judged or merged. Results from before `since` may be about an older commit. */
-const missing = ({ url, state, begunAt }: LinkedPR, since: number) => begunAt >= since && state === 'failed' ? `a fix of the failed checks on ${url}`
-  : begunAt >= since && state === 'conflict' ? `a fix of the merge conflicts of ${url}` : `the checks of ${url}`;
-/** The pull requests to judge, or what is still missing. The watchers alert to failed checks and conflicts, and an agent fixes them: the judge only waits. */
-export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | string {
+/** The pull requests to judge, or which are not green yet. Results from before `since`, such as the stop, may be about an older commit. */
+export function finishedPRs(linked: LinkedPR[], since: number): JudgedPR[] | string {
   const result: JudgedPR[] = [], waiting: string[] = [];
-  for (const pr of linked) {
-    const { url, state, noChecks, head, begunAt } = pr, known = head && { head };
+  for (const { url, state, noChecks, head, begunAt } of linked) {
+    const known = head && { head };
     if (state === 'merged') result.push({ url, state, ...known }); // Not checked again.
     // An older copy of a watcher names no commit, so its verdict could never become outdated.
-    else if (begunAt < stopped || state !== 'closed' && (!head || state !== 'passing')) waiting.push(missing(pr, stopped));
-    else result.push({ url, state: state === 'closed' ? state : 'open', ...(state !== 'closed' && { checks: noChecks ? 'none' : 'passed' }), ...known });
+    else if (begunAt < since || state !== 'closed' && (!head || state !== 'passing')) waiting.push(`${url} (${begunAt < since ? 'not checked since' : state ?? 'unknown'})`);
+    else if (state === 'closed') result.push({ url, state, ...known });
+    else result.push({ url, state: 'open', checks: noChecks ? 'none' : 'passed', ...known });
   }
-  return waiting.length ? waiting.join(', ') : result;
+  return waiting.length ? `the checks of ${waiting.join(', ')}` : result;
 }
 
 const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000, MERGE_MS = 5 * 60_000;
@@ -80,8 +78,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
     const { task, run } = item, { url } = next, head = item.commits[url], repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? 0);
-    if (next.begunAt < since) { recheck(task); return hold(run, task, `it waits for another check of ${url}`); }
-    if (next.state !== 'passing') return hold(run, task, `its merge waits for ${missing(next, since)}`);
+    if (!head) return change(item, 'needs_user', `${url} was not merged: it was closed when the judge read the others.`, `${url} is open again`);
+    const green = finishedPRs([next], since);
+    if (typeof green === 'string') { blocked.delete(run); if (next.begunAt < since) recheck(task); return hold(run, task, `it waits for ${green}`); }
     if (alerted(task)) return hold(run, task, 'the alert session works on it');
     const result = await merge({ id: task, revision: note.updated_at, run, url, head }, note);
     if ('merged' in result) {
@@ -194,6 +193,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         }
         waits.delete(run);
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
+        LocalStore.judgeAgain(database, run);
         const started = now(), { model, launchThinking } = own;
         const result = await judge({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), prs: found });
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.

@@ -258,7 +258,7 @@ try {
     const sendAll = () => agentTasks(input => input('Send all alerts').click({force:true}));
     const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
-    // With Judge on, too: the judge waits until it is fixed.
+    // Also for a task with Judge on: the judge leaves its problems to the alerts.
     await selectTaskAction(page,lostTask.id,/^Launch options…/);
     const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
     await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
