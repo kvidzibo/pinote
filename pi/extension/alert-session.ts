@@ -27,7 +27,7 @@ export function alertSession(pi: ExtensionAPI) {
     if (!automation) return false;
     try {
       if (result) automation.sessionResult(result.task, result.outcome, result.note, result.began);
-      else if (task !== undefined) automation.queue.move(task, ['needs_you'], 'working');
+      else if (task !== undefined) { automation.queue.attempted(task); automation.queue.move(task, ['needs_you'], 'working'); }
     } catch { return false; }
     result = undefined; answered = false; return true;
   };

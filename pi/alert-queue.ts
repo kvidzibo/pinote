@@ -62,15 +62,15 @@ export class AlertQueue {
   take(job: AlertJob, ids: string[], messages: string[]): void {
     this.db.prepare("UPDATE fw_alert_jobs SET state='working',note=NULL,ids=?,messages=?,changed=? WHERE task_id=?").run(JSON.stringify(ids), JSON.stringify(messages), Date.now(), job.taskId);
   }
-  /** Records that the session starts on this task, and returns how its attempt before this one ended. */
+  /** How the session's last turn on this task ended. */
   attempt(taskId: number): AlertAttempt | undefined {
     const last = this.db.prepare('SELECT * FROM fw_alert_attempts WHERE task_id=?').get(taskId) as Row | undefined;
-    this.db.prepare('INSERT OR REPLACE INTO fw_alert_attempts VALUES (?,?,NULL,NULL,?)').run(taskId, Date.now(), this.session().file ?? null);
     return last && { at: new Date(Number(last.at)).toISOString(), outcome: (last.outcome ?? 'unreported') as AlertAttempt['outcome'],
       ...(last.note ? { note: String(last.note) } : {}), ...(last.file ? { transcript: String(last.file) } : {}) };
   }
-  attempted(taskId: number, outcome: AlertOutcome, note?: string): void {
-    this.db.prepare('UPDATE fw_alert_attempts SET at=?,outcome=?,note=? WHERE task_id=?').run(Date.now(), outcome, note?.slice(0, 1000) || null, taskId);
+  /** Without an outcome: a turn on this task began. */
+  attempted(taskId: number, outcome?: AlertOutcome, note?: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO fw_alert_attempts VALUES (?,?,?,?,?)').run(taskId, Date.now(), outcome ?? null, note?.slice(0, 1000) || null, this.session().file ?? null);
   }
   drop(taskId: number): void { this.db.prepare('DELETE FROM fw_alert_jobs WHERE task_id=?').run(taskId); }
   /** Jobs of tasks no longer in progress go, so that an open question on one does not hold up the queue. A turn still running reports first. */
