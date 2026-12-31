@@ -92,8 +92,8 @@ in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
 and `test-load.ts`. When the two `Test shard` steps drift more than 20 seconds
 apart, move files between them in `tests.yml`. The import drops inherited `PI_*`
 and `PINOTE*` variables, so keep it when running single files inside a Pi
-session. Only files run in parallel, and nearly all of their time is spent in
-`note` processes: keep a file below about 30 seconds.
+session. Only files run in parallel, five at a time in CI, and nearly all of
+their time is spent in `note` processes: keep a file below about 30 seconds.
 
 `electron/tests/run-e2e.mjs` lists the Electron E2E suites, longest first, and
 runs each on its own Xvfb server and D-Bus session. Add a new suite there: CI
@@ -109,7 +109,9 @@ them.
 
 Start the app with `launchApp` from `tests/launch.mjs`. It checks for a waited
 element more often than Playwright does, and for changes made outside the app
-every 200 ms instead of every second. `skipUndo` ends the 5 seconds for which a
+every 200 ms instead of every second. After several such changes to a task, wait
+for something only the last one shows before acting on the task in the app: an
+action on an older version is refused. `skipUndo` ends the 5 seconds for which a
 finished task keeps its row, except where a check is about that time.
 
 With `E2E_LOG_DIR` set to an existing directory, each suite writes its output

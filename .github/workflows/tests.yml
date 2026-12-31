@@ -148,7 +148,8 @@ jobs:
             esac
             if [ "$shard" = "$SHARD" ]; then files+=("$file"); fi
           done
-          node --import ./tests/clean-env.mjs --test --experimental-strip-types "${files[@]}"
+          # More files at once than the 4 CPUs: some tests mostly wait.
+          node --import ./tests/clean-env.mjs --test --test-concurrency=5 --experimental-strip-types "${files[@]}"
       - run: npm pack --dry-run --ignore-scripts
         if: matrix.node == '24' && matrix.shard == 1
 
