@@ -20,6 +20,7 @@ class TooLong extends NoteError { constructor() { super('The answer is too long.
 /** Newer versions of gh want this to print terminal escape sequences, which a diff can hold. Older ones don't know it. */
 const ESCAPES = '--allow-escape-sequences';
 async function gh(path: string, options: string[] = []): Promise<Reply> {
+  checkCancelled();
   const ask = (...more: string[]) => promisify(execFile)('gh', ['api', path, '--hostname', 'github.com', '--include', ...options, ...more],
     { timeout: TIMEOUT, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: MAX_BYTES });
   const { stdout } = await ask().catch(error => { if (String(error.stderr).includes(ESCAPES)) return ask(ESCAPES); throw error; }).catch(error => {
@@ -33,6 +34,7 @@ async function gh(path: string, options: string[] = []): Promise<Reply> {
   return { status: Number(head[1]), body: stdout.slice(head[0].length), date: Date.parse(/^date: (.+?)\r?$/im.exec(head[0])?.[1] ?? '') };
 }
 async function forgejo(url: string, token: string | undefined, merge?: object): Promise<Reply> {
+  checkCancelled(); // Maybe told so while the database or the token was read, which the signal does not know yet.
   try {
     // Never follow a redirect with a token.
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.any([cancellationSignal, AbortSignal.timeout(TIMEOUT)]), headers: { ...(token && { Authorization: `token ${token}` }), ...(merge && { 'Content-Type': 'application/json' }) },
@@ -161,7 +163,6 @@ export async function mergePull(url: string, head: string, digest: string, wante
   // Only the first two are about its rules. The others mean a conflict or red checks, or that it does not know yet.
   if (pull.blocked) return { waits: `${repo.host} does not allow it (${pull.blocked})`, ...(!['blocked', 'behind'].includes(pull.blocked) && { stale: true }) };
   if (!wanted()) return { waits: 'the task or its agent went on' };
-  checkCancelled(); // Also while the database was busy.
   const { status, body } = await repo.merge(head);
   let answer: unknown; try { answer = JSON.parse(body); } catch { /* Forgejo says nothing when it worked. */ }
   const said = record(answer) ? answer : {};

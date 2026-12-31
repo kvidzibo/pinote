@@ -127,7 +127,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   assert.deepEqual(await acts(), []); assert.deepEqual(await acts(), ['notify']); assert.equal(take(), 'Tests are missing.');
   await judged('finished', [pr('passing', now + 2000)]); LocalStore.recordInput(database, 1, now, true); linked = fixed('merged'); await tick(); assert.equal(verdict()[0], 'finished'); assert.deepEqual(await acts(), []);
   // Allowed to merge, Pinote does so in order: each once a check since the verdict, and since the last merge into its repository, finds it green.
-  const second = 'https://github.com/a/b/pull/2', both = (first: LinkedPR, begunAt = now) => [first, pr('passing', begunAt, { url: second })];
+  const second = 'https://github.com/a/b/pull/2', both = (first: LinkedPR, begunAt = now, url = second) => [first, pr('passing', begunAt, { url })];
   await judged('finished', [pr('passing', now + 2000)]); mergesSince = now; assert.deepEqual(await acts(), [], 'Approved before that');
   await judged('finished', both(pr('passing', now + 1005), now + 1005)); assert.deepEqual(await acts(), ['recheck'], 'Not checked since');
   linked = both(pr('conflict', now)); assert.deepEqual(await acts(), [], 'In order'); assert.match(lines.at(-1)!, /it waits for the checks of .* \(conflict\)$/);
@@ -139,12 +139,14 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   await judged('finished', [pr('passing', now + 2000)]); merges = { waits: 'GitHub does not allow it (blocked)' }; assert.deepEqual(await acts(), [['merge', url], 'recheck']);
   pass(300_001); linked = [pr('passing', now)]; assert.deepEqual(await acts(), [['merge', url]]); assert.match(verdict()[1], /blocked/);
   await judged('finished', both(pr('passing', now + 2000), now + 2000)); await acts(); pass(300_001); linked = both(pr('merged')); assert.deepEqual(await acts(), [['merge', second], 'recheck']); assert.equal(verdict()[0], 'finished', 'The other one was merged by hand');
-  // The same if it may have merged without hearing of it, or before it was started again.
-  await judged('finished', both(pr('passing', now + 2000), now + 2000)); merges = { failure: 'No answer.' }; await acts(); pass(30_000); linked = both(pr('merged'), now - 30_001); assert.deepEqual(await acts(), ['recheck']);
-  linked = both(pr('merged')); assert.deepEqual(await acts(), [['merge', second], 'recheck']); pass(1); ({ tick, withdraw } = judgeRunner(runner));
-  assert.deepEqual(await acts(), ['recheck']); pass(300_001); linked = both(pr('merged')); assert.deepEqual(await acts(), [['merge', second], 'recheck']);
+  // The same if it may have merged without hearing of it, or before it was started again. Upper and lower case are the same repository.
+  const cased = second.replace('a/b', 'A/B'); await judged('finished', both(pr('passing', now + 2000), now + 2000, cased)); merges = { failure: 'No answer.' }; await acts();
+  pass(30_000); linked = both(pr('merged'), now - 30_001, cased); assert.deepEqual(await acts(), ['recheck']);
+  linked = both(pr('merged'), now, cased); assert.deepEqual(await acts(), [['merge', cased], 'recheck']); pass(1); ({ tick, withdraw } = judgeRunner(runner));
+  assert.deepEqual(await acts(), ['recheck']); pass(300_001); linked = both(pr('merged'), now, cased); pass(1); assert.deepEqual(await acts(), [['merge', cased], 'recheck']);
   // Five minutes without an answer are for the user, too.
-  for (let i = 0; i < 11; i++) { assert.equal(verdict()[0], 'finished'); pass(30_000); await acts(); linked = both(pr('merged')); await acts(); } assert.deepEqual(verdict(), ['needs_user', `${second} was not merged: No answer.`]);
+  const again = async () => { linked = both(pr('merged'), now, cased); pass(1); assert.deepEqual((await acts())[0], ['merge', cased]); };
+  for (let i = 0; i < 10; i++) { assert.equal(verdict()[0], 'finished'); pass(30_000); assert.deepEqual(await acts(), ['recheck']); await again(); } assert.deepEqual(verdict(), ['needs_user', `${cased} was not merged: No answer.`]);
   // Closed since, it holds up the ones after it, until it is open again and green.
   await judged('finished', both(pr('passing', now + 2000), now + 2000)); linked = both(pr('closed', now)); assert.deepEqual(await acts(), []); assert.match(lines.at(-1)!, /pull\/1 is closed$/);
   linked = both(pr('passing', now)); assert.deepEqual((await acts())[0], ['merge', url]);

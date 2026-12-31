@@ -56,8 +56,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   // The same for open verdicts: when to try again, what was logged last, since when its session cannot be reached, and since when a pull request cannot be merged.
   const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>(), unmerged = new Map<string, { url: string; since: number; stale?: number }>();
-  /** When Pinote merged into a repository last, or may have. Its other pull requests may have conflicts since. It is not known from before `begun`. */
-  const mergedInto = new Map<string, number>(), begun = now();
+  /** When Pinote merged into a repository last, or may have. Its other pull requests may have conflicts since. It is not known from before `launched`. */
+  const mergedInto = new Map<string, number>(), launched = now();
   let merging: { note: JudgeTask; url: string; since: number; stop: AbortController } | undefined;
   const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && judgeable(task);
   const hold = (run: string, task: number, why: string) => { if (holds.get(run) !== why) log(`Verdict on task ${task} not acted on: ${why}`); holds.set(run, why); };
@@ -84,7 +84,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   };
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
-    const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? begun);
+    const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')).toLowerCase(), since = Math.max(item.at, mergedInto.get(repository) ?? launched);
     if (!item.diffs[url]) { LocalStore.outdateVerdict(database, run, true); return log(`Verdict on task ${task} outdated: ${url} was not read for a merge`); }
     const why = against(note, next, since);
     if (why) { if (next.begunAt < since) recheck(task); else unmerged.delete(run); return hold(run, task, why); }
