@@ -26,7 +26,7 @@ import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
-import { pullRequestValues, watcherPullRequests } from '../../pi/pull-requests.js';
+import { watcherPullRequests } from '../../pi/pull-requests.js';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -2651,7 +2651,8 @@ function rowStyle(preferences: Pick<TaskActionPreferences, 'styles'>, id: TaskRo
   if (!field || !fieldIconUrl(field)) return 'text';
   return style ?? (field.taskListIcon ? 'both' : 'text');
 }
-const linkedPRs = (task: Task) => watcherPullRequests(pullRequestValues({ PRs: fieldText(task.agent_notes.PRs ?? ''), PR: fieldText(task.agent_notes.PR ?? '') }));
+/** Every linked PR once, from PRs and the older PR field. */
+const linkedPRs = (task: Task) => [...new Map(['PRs', 'PR'].flatMap(name => watcherPullRequests(fieldText(task.agent_notes[name] ?? ''))).map(pr => [pr.url, pr])).values()];
 // The most urgent one colors the row. Without a state, no watcher has checked the PR.
 const PR_URGENCY = [['failed', 'error'], ['conflict', 'error'], ['pending', 'warning'], [undefined, 'muted'], ['error', 'muted'], ['stale', 'muted'], ['passing', 'success'], ['merged', 'accent']] as const;
 /** How many linked PRs pass or are merged. Closed ones do not count. */
@@ -8562,8 +8563,8 @@ async function readAlerts(): Promise<void> {
 /** A failed read keeps the last known states. */
 async function readPRStates(tasks: Task[]): Promise<void> {
   if (!rowFields.has(layoutFieldId('PRs'))) return;
-  const linked = tasks.filter(task => linkedPRs(task).length).map(({ id, agent_notes }) =>
-    ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }));
+  const linked = tasks.map(({ id, agent_notes }) => ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }))
+    .filter(task => Object.keys(task.agent_notes).length);
   const read = linked.length ? await api.prStates(linked).catch(() => undefined) : [];
   if (read) prStates = new Map(read.map(({ id, states }) => [id, states]));
 }

@@ -7,14 +7,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
-import { pullRequestValues, watcherPullRequests, reviewLinks } from './pull-requests.js';
+import { watcherPullRequests, reviewLinks } from './pull-requests.js';
 import { FAILURE_CAUSES, recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
 import { LocalStore } from './extension/local-store.ts';
 import { ACTIVE, AlertQueue, AUTO_ATTEMPTS, type AlertModel, type AlertOutcome } from './alert-queue.ts';
 import { getStateDir } from './config-path.js';
 import { describeFailure } from './failure-cause.ts';
-import { fieldText, fieldTexts, type FieldValue } from './field-values.ts';
+import { fieldText, type FieldValue } from './field-values.ts';
 
 const exec = promisify(execFile);
 const integer = z.number().int().nonnegative().safe();
@@ -510,17 +510,23 @@ export class FieldAutomation {
       return watcher && builtinPR(watcher) ? [{ watcher, status, items: prResults(watcher, status.field, status.value, status.result) ?? [] }] : [];
     });
   }
-  /** The current state of every linked PR a PR watcher has checked, by URL, for the task list. */
+  /** The state of every PR in these tasks' PR fields that was checked, by URL. Read every second for the task list, so
+   * it looks at each saved result once. As in prObservation, the newest usable state wins over a later error. */
   prStates(tasks: readonly Pick<Task, 'id' | 'agent_notes'>[]): { id: number; states: Record<string, string> }[] {
     this.reconcile();
     return tasks.map((task) => {
-      const statuses = this.savedStatuses(task), notes = fieldTexts(task.agent_notes);
-      return { id: task.id, states: Object.fromEntries(watcherPullRequests(pullRequestValues(notes)).flatMap(({ url }) => {
-        // Another watcher's summary of the field does not replace a PR state.
-        const { status, result } = prObservation(statuses, url, ({ state }) => !!state && state !== 'error' && Object.hasOwn(PR_COLORS, state));
-        const state = status?.stale ? 'stale' : result?.state;
-        return state && (state === 'stale' || Object.hasOwn(PR_COLORS, state)) ? [[url, state]] : [];
-      })) };
+      const states = new Map<string, string>(), usable = new Set<string>();
+      const statuses = this.savedStatuses(task).filter(({ field }) => field === 'PRs' || field === 'PR').sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''));
+      for (const { value, result, stale } of statuses) {
+        const links = result.items ? [] : watcherPullRequests(value);
+        for (const { url, state } of result.items ?? (links.length === 1 ? [{ url: links[0].url, state: result.state }] : [])) {
+          // Another watcher's summary of the field is no PR state.
+          if (!state || !Object.hasOwn(PR_COLORS, state)) continue;
+          if (!stale && state !== 'error') usable.add(url); else if (usable.has(url)) continue;
+          states.set(url, stale ? 'stale' : state);
+        }
+      }
+      return { id: task.id, states: Object.fromEntries(states) };
     });
   }
   /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. */
