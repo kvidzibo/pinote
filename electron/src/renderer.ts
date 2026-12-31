@@ -32,7 +32,7 @@ const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklis
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; if (!untouchedDraft(state.draft)) composerAdded.replaceChildren(); fitWindow(); saveSoon();
-}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(newTaskTags()));
+}, () => { void track(addTask()); }, slashOnLastLine, file => storeImage(file), () => commandUses(newTaskTags()));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
@@ -50,6 +50,20 @@ let active: Snapshot | null = null;
 let agentFilter = 'all', assignNext = false;
 /** The next-task action that is on, until the next task is added. */
 let nextAction: NextActionId | undefined;
+/** Judge or the cat set to Next only. Like the next action, one add uses them up and a restart forgets them. */
+let judgeNext = false, startNext = false;
+/** How often each was set to Next only: tells a choice made again during an add from the one that add uses up. */
+const nextPicks = { preset: 0, judge: 0, start: 0 };
+type Step = 'off' | 'next' | 'on';
+/** What a click on Judge, the cat or a preset changes it to. */
+const afterStep = { off: 'next', next: 'on', on: 'off' } as const;
+const stepTips = { off: ['Off', 'Click for the next task only'], next: ['Next task only', 'Click to keep on'], on: ['On', 'Click to turn off'] } as const;
+const stepWords = { off: 'Off', next: 'Next only', on: 'On' } as const;
+const judgeStep = (): Step => state.launchJudge ? 'on' : judgeNext ? 'next' : 'off';
+const startStep = (): Step => state.enterStarts ? 'on' : startNext ? 'next' : 'off';
+const presetStep = (id: NextActionId): Step => nextAction === id ? 'next' : state.pinnedPreset === id ? 'on' : 'off';
+/** Colours a button by its step: see style.css. */
+function pressStep(b: HTMLButtonElement, step: Step): void { b.dataset.step = step; b.setAttribute('aria-pressed', step === 'next' ? 'mixed' : String(step === 'on')); }
 /** The tags picked for new tasks, in that order: each gets a task of its own. Empty is No tag. */
 const creationTags = (): string[] => [state.creationTag ?? []].flat();
 const newTaskTags = (): (string | null)[] => state.creationTag ? creationTags() : [null];
@@ -572,7 +586,7 @@ function setComposerDraft(text: string): void {
   fitWindow(); saveSoon();
 }
 /** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
-let pendingAdds: { text: string; assign: boolean; action?: NextActionId; launches: TaskLaunch[]; failed?: boolean }[] = [];
+let pendingAdds: { text: string; assign: boolean; action?: NextActionId; judge: boolean; starts: boolean; launches: TaskLaunch[]; failed?: boolean }[] = [];
 let restoredDrafts = 0;
 function joinDrafts(texts: string[], draft: string): string { return [...texts, ...(untouchedDraft(draft) ? [] : [draft])].join('\n\n'); }
 const savedDraft = () => pendingAdds.length ? joinDrafts(pendingAdds.map(add => add.text), state.draft) : state.draft;
@@ -585,7 +599,10 @@ function restoreDrafts(): void {
   const text = pendingAdds.map(add => add.text).join('\n\n');
   // A toolbar without the switch never assigns.
   assignNext ||= toolbar.contains(assignControl) && pendingAdds.some(add => add.assign);
-  nextAction ??= pendingAdds.find(add => add.action)?.action;
+  // What was turned on since stays on.
+  nextAction ??= pendingAdds.find(add => add.action && add.action !== state.pinnedPreset)?.action;
+  judgeNext ||= !state.launchJudge && pendingAdds.some(add => add.judge);
+  startNext ||= !state.enterStarts && pendingAdds.some(add => add.starts);
   pendingAdds = []; restoredDrafts++;
   if (untouchedDraft(composerEditor.value) && !composerEditor.imagesPending) { setComposerDraft(text); return; }
   composerEditor.prepend(`${text}\n\n`);
@@ -598,10 +615,12 @@ function rememberCommands(before: string, after: string): void {
 }
 /** The last lost image the user has been told about. */
 let toldLostImage = 0;
-/** Adds the draft as a task, one per picked tag; `start` then runs Start in Kitty on each. */
-async function addTask(start: boolean): Promise<void> {
+/** Adds the draft as a task, one per picked tag; then runs Start in Kitty on each while Enter starts tasks. */
+async function addTask(): Promise<void> {
   // A paste still being stored belongs to this task.
   const restored = restoredDrafts, told = toldLostImage;
+  // The launch choices are the ones shown when Enter was pressed. A click during the wait is for the task after it.
+  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', chosen = chosenPreset(), picks = { ...nextPicks };
   await composerEditor.imagesSettled();
   // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
   if (restored !== restoredDrafts) return;
@@ -614,20 +633,23 @@ async function addTask(start: boolean): Promise<void> {
   const linked = !!state.creationLinked;
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
-  const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext, action = nextAction, used = usedNextAction();
-  const launch = used && presetOptions(used), launches = launch ? tags.map(() => launch) : [];
+  const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext;
+  // An assigned task pauses the preset.
+  const used = assign ? undefined : chosen, own = nextOptions(used, judge);
+  const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
     const reserved = { ...state.taskLaunch };
     const awaiting = [...launchCopies.values(), ...pendingAdds.flatMap(add => add.failed ? [] : add.launches), ...launches];
     // Bound the serialized size before we have task IDs or creation times.
     for (const [i, options] of awaiting.entries()) reserved[-Number.MAX_SAFE_INTEGER + i] = { created: '2000-01-01T00:00:00.000000+00:00', options };
-    if (Object.keys(reserved).length > TASK_LAUNCH_LIMIT) { report(`Not added: at most ${TASK_LAUNCH_LIMIT} tasks can have their own launch options. Cancel or unpin ${nextActionName(used!)} to add it.`); return; }
+    if (Object.keys(reserved).length > TASK_LAUNCH_LIMIT) { report(`Not added: at most ${TASK_LAUNCH_LIMIT} tasks can have their own launch options. Turn off ${[used && Object.keys(presetOptions(used)).length ? nextActionName(used) : '', judge ? 'Judge' : ''].filter(Boolean).join(' and ')} to add it.`); return; }
     if (!launchFits({ ...state, taskLaunch: reserved })) return;
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
-  const pending: typeof pendingAdds[number] = { text, assign, action, launches };
-  adding++; pendingAdds.push(pending); assignNext = false; nextAction = undefined;
+  const pending: typeof pendingAdds[number] = { text, assign, action, judge, starts, launches };
+  adding++; pendingAdds.push(pending); assignNext = false;
+  if (nextPicks.judge === picks.judge) judgeNext = false; if (nextPicks.start === picks.start) startNext = false; if (nextPicks.preset === picks.preset) nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
@@ -690,7 +712,7 @@ let adding = 0;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
 let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOverflow: () => void } | undefined;
-$('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
+$('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask()); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
 type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string; focused?: HTMLElement; settled?: () => Promise<void> };
@@ -1067,19 +1089,20 @@ const startBlocked = () => {
   return blocked.length ? `Start in Kitty is not available for ${creationTags().length > 1 ? blocked.join(', ') : 'this tag'}` : '';
 };
 const canToggleStarts = () => !readonly && !adding && !closing && !startBlocked();
-function toggleEnterStarts(returnToDefault = false): void {
+function setStarts(step: Step): void {
   if (!canToggleStarts()) return;
-  if (!returnToDefault || !state.pinnedPreset) state.enterStarts = !state.enterStarts;
-  delete state.pinnedPreset; saveSoon(); renderToolbar();
-  refreshEnterSwitch?.(); if (composing()) composer.focus();
+  startNext = step === 'next'; if (startNext) nextPicks.start++;
+  if (step !== 'next' && !!state.enterStarts !== (step === 'on')) { state.enterStarts = step === 'on'; saveSoon(); refreshEnterSwitch?.(); }
+  renderToolbar();
 }
-const addStartControl = button(addStartIcon, 'Enter adds and starts in Kitty', () => toggleEnterStarts(true));
+const cycleStarts = () => setStarts(afterStep[startStep()]);
+const addStartControl = button(addStartIcon, 'Enter adds and starts in Kitty', event => { cycleStarts(); if (event.detail && composing()) composer.focus(); });
 const launchDrop = button(null, 'Launch options · Default and presets', () => launchMenu());
 launchDrop.className = 'launch-drop'; launchDrop.setAttribute('aria-haspopup', 'dialog'); launchDrop.textContent = '▾';
 launchDrop.addEventListener('contextmenu', e => { e.preventDefault(); launchDrop.click(); });
 addStartControl.id = 'add-start';
-/** Enter only adds while starting is blocked. */
-const enterStarts = () => !!state.enterStarts && !startBlocked();
+/** The cat or the preset in use makes Enter start the task. It only adds while starting is blocked. */
+const enterStarts = () => (startStep() !== 'off' || !!usedNextAction()?.startInKitty) && !startBlocked();
 addStartControl.addEventListener('contextmenu', e => {
   e.preventDefault();
   if (!closing) launchMenu();
@@ -1102,7 +1125,7 @@ editorBox.addEventListener('dblclick', e => {
     // Beside text the editor selected the nearest word; typing must not replace it.
     placeDraftCaret(e);
   }
-  toggleEnterStarts();
+  setStarts(startStep() === 'on' ? 'off' : 'on'); if (composing()) composer.focus();
 });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
@@ -1205,54 +1228,52 @@ type EnterMode = 'starts' | 'adds';
 const enterMode = (): EnterMode => enterStarts() ? 'starts' : 'adds';
 /** The model without its provider and `claude-`. */
 const shortModel = (model: string) => model.slice(model.indexOf('/') + 1).replace('claude-', '');
-const presetOptions = ({ id, name, icon, ...options }: NextAction): TaskLaunch => options;
-const nextActionWorks = (action: NextAction) => Object.keys(presetOptions(action)).length > 0;
-const nextActionName = ({ name, kittyStartCommand: command, launchModel: model, launchThinking: thinking, launchJudge: judge }: NextAction) => name ||
+/** What a preset saves on the task. */
+const presetOptions = ({ id, name, icon, startInKitty, ...options }: NextAction): TaskLaunch => options;
+const nextActionWorks = (action: NextAction) => !!action.startInKitty || Object.keys(presetOptions(action)).length > 0;
+const nextActionName = ({ name, kittyStartCommand: command, launchModel: model, launchThinking: thinking, launchJudge: judge, startInKitty }: NextAction) => name ||
   [typeof command === 'string' ? '/' + command : command ? 'Prompt' : command === null ? 'No command' : '',
     model ? shortModel(model) : model === null ? 'Pi default' : '',
     judge ? 'judged' : judge === null ? 'not judged' : '',
-    thinking === 'off' ? 'no thinking' : thinking ? model ? thinking : thinking + ' thinking' : thinking === null ? 'Model default' : ''].filter(Boolean).join(' ') || 'New preset';
+    thinking === 'off' ? 'no thinking' : thinking ? model ? thinking : thinking + ' thinking' : thinking === null ? 'Model default' : ''].filter(Boolean).join(' ') || (startInKitty ? 'Start in Kitty' : 'New preset');
 const presetById = (id?: NextActionId) => id && state.toolbar?.next?.find(action => action.id === id && nextActionWorks(action));
-function pinPreset(id: NextActionId): void {
-  if (readonly || assignNext || closing || adding) return;
-  if (state.pinnedPreset === id) delete state.pinnedPreset;
+function cyclePreset(id: NextActionId): void {
+  if (readonly || assignNext || closing) return;
+  const step = afterStep[presetStep(id)];
+  if (step === 'next') { nextAction = id; nextPicks.preset++; }
   else {
-    if (startBlocked()) { report(`Cannot pin: ${startBlocked()}.`); return; }
-    state.pinnedPreset = id; state.enterStarts = true; nextAction = undefined; refreshEnterSwitch?.();
+    if (step === 'on') { nextAction = undefined; state.pinnedPreset = id; } else delete state.pinnedPreset;
+    saveSoon();
   }
-  saveSoon(); renderToolbar();
+  renderToolbar();
 }
-// A one-shot changes the summary's width. The second click can land on a
-// neighbour (or blank editor space), so route it to the original shortcut.
-function presetClicks(surface: HTMLElement): void {
-  let first: NextActionId | undefined, wasPinned = false;
-  surface.addEventListener('click', event => {
-    if (event.detail === 2 && first) {
-      event.preventDefault(); event.stopPropagation();
-      if (!wasPinned && presetById(first)) pinPreset(first);
-      if (surface.contains(toolbar)) composer.focus();
-      return;
+// A click can change the corner's width or hide the button. The next click of a fast
+// series can then land beside it, but still counts for that button.
+{
+  let first: HTMLButtonElement | undefined;
+  document.addEventListener('click', event => {
+    if (event.detail === 1) {
+      const b = (event.target as Element).closest('button');
+      first = b?.dataset.step && b !== launchDrop && $('composer').contains(b) ? b : undefined;
     }
-    const id = (event.target as HTMLElement).closest('button')?.dataset.next;
-    first = event.detail === 1 && id && isNextAction(id) ? id : undefined;
-    wasPinned = first === state.pinnedPreset;
+    if (event.detail < 2 || !first || first.contains(event.target as Node)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (first.isConnected) first.click();
+    composer.focus();
   }, true);
-  surface.addEventListener('dblclick', event => { if (first) event.stopPropagation(); }, true);
+  document.addEventListener('dblclick', event => { if (first) event.stopPropagation(); }, true);
 }
-presetClicks($('composer'));
 function presetButton(action: NextAction, toolbar: boolean): HTMLButtonElement {
   const { id } = action;
   const b = button({ src: customIconUrl(action.icon) }, '', event => {
     if (readonly || assignNext || closing) return;
-    if (id === state.pinnedPreset) pinPreset(id);
-    else { nextAction = nextAction === id ? undefined : id; renderToolbar(); }
+    cyclePreset(id);
     if (toolbar && event.detail) composer.focus();
   });
-  b.dataset.next = id; b.setAttribute('aria-keyshortcuts', 'Shift+Enter Shift+F10');
+  b.dataset.next = id; b.setAttribute('aria-keyshortcuts', 'Shift+F10');
   b.addEventListener('keydown', event => {
-    if (!event.shiftKey || event.key !== 'Enter' && event.key !== 'F10') return;
-    event.preventDefault();
-    if (event.key === 'F10') editPreset(action); else pinPreset(id);
+    if (!event.shiftKey || event.key !== 'F10') return;
+    event.preventDefault(); editPreset(action);
   });
   b.addEventListener('contextmenu', e => { e.preventDefault(); editPreset(action); });
   return b;
@@ -1269,14 +1290,12 @@ function nextActionButton(settings: ToolbarSettings, id: NextActionId, preview?:
   showNextAction(b, action);
   return b;
 }
-function showNextAction(b: HTMLButtonElement, action: NextAction, live = false): void {
-  const pinned = live && !assignNext && action.id === state.pinnedPreset, once = live && !assignNext && action.id === nextAction;
-  const label = [nextActionName(action), ...launchSummary(action), assignNext ? 'Paused · Assigned to agent' : pinned ? 'Pinned · Click to unpin' :
-    once ? 'Next task only · Click to cancel' : 'Click for the next task only'];
-  if (!pinned && !startBlocked()) label.push('Double-click or Shift+Enter to pin' + (enterStarts() ? '' : ' and enable Start in Kitty'));
-  label.push('Right-click to edit');
-  b.title = label.join(' · '); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', String(pinned || once));
-  b.setAttribute('aria-disabled', String(readonly || assignNext)); b.classList.toggle('pinned', pinned);
+function showNextAction(b: HTMLButtonElement, action: NextAction): void {
+  const step = assignNext ? 'off' : presetStep(action.id);
+  b.title = [nextActionName(action), ...launchSummary(action), ...action.startInKitty ? ['Start in Kitty: On'] : [],
+    ...assignNext ? ['Paused · Assigned to agent'] : stepTips[step], ...step === 'off' ? ['Right-click to edit'] : []].join(' · ');
+  b.setAttribute('aria-label', b.title); pressStep(b, step);
+  b.setAttribute('aria-disabled', String(readonly || assignNext));
 }
 // Keep three shortcuts in a narrow window. Each additional compact icon
 // takes 28px plus a 2px gap. Leave room for the other toolbar controls.
@@ -1306,13 +1325,15 @@ function currentItems(settings: ToolbarSettings) {
 }
 /** What the next tasks start with in place of Default: a preset, then options of the `tags` it leaves some to. The tags can disagree. */
 function nextLaunch(): { options?: TaskLaunch; differs: (key: LaunchKey) => boolean; tags: string[] } {
-  const used = usedNextAction(), preset = used ? presetOptions(used) : {}, all = assignNext ? [] : newTaskTags();
+  const used = usedNextAction(), preset = nextOptions(), all = assignNext ? [] : newTaskTags();
   const tags = all.filter(tag => tag !== null).filter(tag => Object.keys(tagLaunch(state, tag)).some(key => !(key in preset)));
-  return { options: used || tags.length ? { ...tagDefaults(all), ...preset } : undefined, differs: key => !(key in preset) && !!tagDefault(all, key).differs, tags };
+  return { options: used || judgeStep() === 'next' || tags.length ? { ...tagDefaults(all), ...preset } : undefined, differs: key => !(key in preset) && !!tagDefault(all, key).differs, tags };
 }
-function usedNextAction(): NextAction | undefined {
-  if (assignNext) return;
-  return presetById(nextAction) ?? presetById(state.pinnedPreset);
+const chosenPreset = () => presetById(nextAction) || presetById(state.pinnedPreset) || undefined;
+const usedNextAction = (): NextAction | undefined => assignNext ? undefined : chosenPreset();
+/** What the next task saves as its own launch options: the preset's, and Judge when it is on for that task only. */
+function nextOptions(used = usedNextAction(), judge = judgeStep() === 'next'): TaskLaunch {
+  return { ...used && presetOptions(used), ...judge && { launchJudge: true } };
 }
 /** The corner's buttons, or copies for a preview, which also names the launch values that are not set. */
 function cornerNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElement[] {
@@ -1348,14 +1369,17 @@ function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLEleme
       : copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window, and shows the Enter mode it is for.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
-    if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.classList.remove('overridden'); node.removeAttribute('aria-disabled'); node.setAttribute('aria-pressed', String(preview === 'starts')); }
-    if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; node.ariaLabel = 'Launch options · Default and presets'; }
+    if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.removeAttribute('aria-disabled'); pressStep(node as HTMLButtonElement, preview === 'starts' ? 'on' : 'off'); }
+    if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; showArrow(node, shownItems(settings, preview!)); node.ariaLabel = 'Launch options · Default and presets'; }
     if (copy && id === 'recentTags') recentTagsFit.observe(node);
     node.classList.toggle('compact', settings.compact.includes(id));
     nodes.push(node);
   }
   return nodes;
 }
+/** A preset in use that is not among the shown items. The arrow to Launch options takes its colour. */
+const hiddenPreset = (shown: ToolbarId[], id?: NextActionId) => !assignNext && id && !shown.includes(id) && presetById(id);
+function showArrow(arrow: HTMLElement, shown: ToolbarId[]): void { arrow.dataset.step = hiddenPreset(shown, nextAction) ? 'next' : hiddenPreset(shown, state.pinnedPreset) ? 'on' : 'off'; }
 let placedItems: string | undefined;
 const itemsKey = (settings = normalizeToolbar(state.toolbar)) => JSON.stringify([currentCorner(settings), currentItems(settings), !!usedNextAction()]);
 function placeCorner(settings: ToolbarSettings): void {
@@ -1369,7 +1393,7 @@ function placeToolbar(fit = true): void {
   const focused = document.activeElement, settings = normalizeToolbar(state.toolbar);
   if (settings.hidden.includes('assign')) assignNext = false;
   if (!presetById(nextAction)) nextAction = undefined;
-  if (!state.enterStarts || !presetById(state.pinnedPreset)) delete state.pinnedPreset;
+  if (!presetById(state.pinnedPreset)) delete state.pinnedPreset;
   placedItems = itemsKey(settings);
   placeCorner(settings);
   const nodes = toolbarNodes(settings);
@@ -1387,15 +1411,14 @@ function renderNextActions(): void {
   const settings = normalizeToolbar(state.toolbar), used = usedNextAction();
   for (const b of document.querySelectorAll<HTMLButtonElement>(':is(#toolbar, #draft-host) .next-action')) {
     const action = settings.next?.find(action => action.id === b.dataset.next);
-    if (action) showNextAction(b, action, true);
+    if (action) showNextAction(b, action);
   }
-  const { items: shown, overflow } = currentItems(settings);
-  const hidden = (id?: NextActionId) => !assignNext && id && !shown.includes(id) && !currentCorner(settings).includes(id) && presetById(id);
-  const hiddenPin = hidden(state.pinnedPreset), hiddenOnce = hidden(nextAction);
-  launchDrop.classList.toggle('pinned', !!hiddenPin); launchDrop.classList.toggle('next-only', !!hiddenOnce);
+  const { items, overflow } = currentItems(settings), shown = [...items, ...currentCorner(settings)];
+  const hiddenOn = hiddenPreset(shown, state.pinnedPreset), hiddenOnce = hiddenPreset(shown, nextAction);
+  showArrow(launchDrop, shown);
   launchDrop.textContent = overflow ? `+${overflow} ▾` : '▾';
   launchDrop.title = 'Launch options · Default and presets' + (overflow ? ` · ${overflow} more preset${overflow === 1 ? '' : 's'}` : '') +
-    (hiddenPin ? ' · Pinned: ' + nextActionName(hiddenPin) : '') + (hiddenOnce ? ' · Next only: ' + nextActionName(hiddenOnce) : '');
+    (hiddenOn ? ' · On: ' + nextActionName(hiddenOn) : '') + (hiddenOnce ? ' · Next only: ' + nextActionName(hiddenOnce) : '');
   launchDrop.setAttribute('aria-label', launchDrop.title);
   composerHint.replaceChildren(el('span', `Enter ${enterMode()}${used ? ' · ' + nextActionName(used) : ''}`), el('span', ' · Shift+Enter newline'));
 }
@@ -1403,22 +1426,21 @@ function renderToolbar(): void { timeDraw('toolbar', drawToolbar); }
 function drawToolbar(): void {
   const pickers = Object.values(launchPickers), used = usedNextAction(), next = nextLaunch(), pin = presetById(state.pinnedPreset);
   for (const picker of pickers) picker.render(next);
-  const scope = assignNext ? 'Agent' : nextAction ? enterStarts() ? 'Next only' : 'Add only · Next' : pin ? 'Pinned' : enterStarts() ? 'Default' : 'Add only';
+  const scope = assignNext ? 'Agent' : nextAction ? enterStarts() ? 'Next only' : 'Add only · Next' : pin ? enterStarts() ? 'On' : 'Add only · On' : enterStarts() ? 'Default' : 'Add only';
   // Icons say what Enter does; words only name a preset. Redrawn on a change only, as new images show late.
-  const scopeIcons = [enterIcon, assignNext ? bot : enterStarts() ? addStartIcon : 'add' as const, ...next.tags.length ? ['tag' as const] : [], ...used ? [{ src: nextAction ? customIconUrl(used.icon) : 'icons/lucide-pin.svg' }] : []].map(iconUrl);
-  const scopeWords = used ? [`${nextAction ? 'Next only' : 'Pinned'}: `, nextActionName(used)] : [], scopeKey = JSON.stringify([scopeIcons, scopeWords]);
+  const scopeIcons = [enterIcon, assignNext ? bot : enterStarts() ? addStartIcon : 'add' as const, ...next.tags.length ? ['tag' as const] : [], ...used ? [{ src: customIconUrl(used.icon) }] : []].map(iconUrl);
+  const scopeWords = used ? [`${nextAction ? 'Next only' : 'On'}: `, nextActionName(used)] : [], scopeKey = JSON.stringify([scopeIcons, scopeWords]);
   if (launchScope.dataset.key !== scopeKey) {
     launchScope.dataset.key = scopeKey;
     launchScope.replaceChildren(...scopeIcons.map(src => { const image = el('img'); image.src = src; image.alt = ''; return image; }));
     if (used) launchScope.append(el('span', scopeWords[0]), el('b', scopeWords[1]));
   }
   launchScope.classList.toggle('once', !!used && !!nextAction);
-  const details = ['Launch options', scope + (used ? ': ' + nextActionName(used) : '') + (next.tags.length ? ` · ${tagWords(next.tags)}` : ''), assignNext ? 'Enter adds and assigns to agent' : enterStarts() ? 'Enter adds and starts in Kitty' : 'Enter only adds',
+  const details = ['Launch options', scope + (used ? ': ' + nextActionName(used) : '') + (next.tags.length ? ` · ${tagWords(next.tags)}` : ''), assignNext ? 'Enter adds and assigns to agent' : enterStarts() ? `Enter adds and starts in Kitty${startStep() === 'next' && !used?.startInKitty ? ', for the next task only' : ''}` : 'Enter only adds',
     ...pickers.map(picker => picker.summary(next))];
   if (used && nextAction) details.push('Then: ' + (pin ? nextActionName(pin) : 'Default'));
   for (const summary of summaryButtons) summary.setAttribute('aria-label', details.join(' · '));
   optionsTip.textContent = details.join('\n');
-  for (const item of layers) if (item.kind === 'launch') item.update?.();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
@@ -1430,12 +1452,11 @@ function drawToolbar(): void {
   addStartControl.disabled = readonly || !!adding;
   // Blocked, it still opens Launch options.
   addStartControl.setAttribute('aria-disabled', String(addStartControl.disabled || !!blocked));
-  addStartControl.setAttribute('aria-pressed', String(enterStarts() && !pin));
-  addStartControl.classList.toggle('overridden', !!pin);
-  const cat = blocked ? `Enter only adds · To start in Kitty: ${blocked}` : pin ? `Return to Default · Unpin ${nextActionName(pin)}` +
-    (nextAction && used ? ` · Keep ${nextActionName(used)} for the next task` : '') :
-    enterStarts() ? 'Default · Enter adds and starts in Kitty · Click to only add' : 'Default · Enter only adds · Click to also start in Kitty';
-  addStartControl.title = cat + ' · Right-click for launch options';
+  const step = blocked ? 'off' : startStep(), [name, click] = stepTips[step];
+  pressStep(addStartControl, step);
+  addStartControl.title = (blocked ? `Enter only adds · To start in Kitty: ${blocked}` :
+    `Enter adds and starts in Kitty: ${name}${step === 'off' && used?.startInKitty ? `, but ${nextActionName(used)} starts tasks` : ''} · ${click}`) + ' · Right-click for launch options';
+  for (const item of layers) if (item.kind === 'launch') item.update?.();
   $('composer').classList.toggle('enter-starts', enterStarts());
   // Items may be shown for one Enter mode only, and launch values only while set.
   if (placedItems !== undefined && placedItems !== itemsKey()) placeToolbar(false); else renderNextActions();
@@ -1688,7 +1709,7 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
     const opening = fresh && chosen === tab;
     if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
-    if (!(opening && (create || item && isNextAction(item)) && panels[index].contains(document.activeElement))) tabs[index].focus();
+    if (!(opening && (create || item === JUDGE_MODEL || item && isNextAction(item)) && panels[index].contains(document.activeElement))) tabs[index].focus();
     reveal();
     if (state.settingsTab !== chosen) { state.settingsTab = chosen; saveSoon(); }
   }
@@ -1827,7 +1848,7 @@ function configureComposer(modal: Pane): void {
   }
   const create = labelled(button('add', 'New preset', () => edit()), 'New preset');
   const createLine = el('div', undefined, 'controls action-create');
-  createLine.append(create, el('span', 'Override the command, model or thinking level for one task, or pin a preset for new tasks.', 'settings-hint'));
+  createLine.append(create, el('span', 'Override the command, model or thinking level for the next task only, or for every new task.', 'settings-hint'));
   const reset = button('reset', 'Restore default layout…', () => confirmAction('Reset layout',
     'Items return to their default place, order, style and Show setting. Presets keep their settings and move to the end of the input corner.', 'Reset layout',
     async () => { if (readonly || holding) return; changed(resetToolbar(normalizeToolbar(draft))); }, { danger: true }), readonly);
@@ -1855,7 +1876,7 @@ function configureComposer(modal: Pane): void {
     try {
       await persist({ picks });
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); placeToolbar(); renderTasks(); applied = true; mark();
+      placeComposer(); placeToolbar(); renderToolbar(); renderTasks(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] = previous; throw error; }
     finally {
       saving = false; save.disabled = readonly; disable(readonly); modal.busy(false);
@@ -1872,7 +1893,13 @@ function configureComposer(modal: Pane): void {
 }
 // The section Settings → Pi last showed, until Pinote quits.
 let piSection = 'Start in Kitty';
-function configurePi(modal: Pane): void {
+const JUDGE_MODEL = 'judge-model';
+function openJudgeSettings(): void {
+  if (closing) return;
+  for (const open of layers.filter(item => item.kind === 'launch')) open.close();
+  piSection = 'Agent tasks'; void track(openSettings('kitty', JUDGE_MODEL));
+}
+function configurePi(modal: Pane, select?: string): void {
   // Start in Kitty: Electron-only working state.
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea'), alertPrompt = el('textarea'), alertTab = el('input');
   name.spellcheck = alertTab.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = alertPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2; alertPrompt.rows = 6;
@@ -2019,7 +2046,7 @@ function configurePi(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Draft prompt', prompt, placeholderChips(prompt, TASK_PLACEHOLDERS),
       'Placed in Pi\'s empty editor when not autostarting, but not sent. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Double-click blank editor space to switch. The cat switches this too, or returns to Default if a preset is pinned. Turning this off unpins the preset.'),
+    settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Double-click blank editor space to switch. The cat switches this too, and can turn it on for the next task only.'),
     settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')),
   settingSection('Autostart',
     settingRow('When', autostart, endings, endingsHint),
@@ -2170,13 +2197,12 @@ function configurePi(modal: Pane): void {
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextEnter !== !!state.enterStarts ||
           nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, pinnedPreset: state.pinnedPreset, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
-        if (!nextEnter) delete state.pinnedPreset;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
         state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
         const [auto, model, thinking, tabTitle] = alertDraft();
-        try { await persist({ alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); }
+        try { await persist({ alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }
       }
@@ -2200,7 +2226,10 @@ function configurePi(modal: Pane): void {
     finally { saving = false; update(); }
   }, true);
   modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return reload(); }), reload);
-  fill(); void load();
+  fill();
+  // The rules above it load later and push it down.
+  const reach = () => { judgeRow.focus(); judgeRow.scrollIntoView({ block: 'center' }); };
+  if (select === JUDGE_MODEL) { reach(); void load().then(() => { if (document.activeElement === judgeRow) reach(); }); } else void load();
 }
 function configureWindow(modal: Pane): void {
   let settings: WindowSettings | undefined, saving = false, failure = '';
@@ -6486,7 +6515,7 @@ function placeLaunchCopies(notes = active?.notes): void {
 function launchPreset(own: TaskLaunch, tag: string | null): NextAction | undefined {
   const used = { ...state, ...tagLaunch(state, tag), ...own }, fields = (preset: NextAction) => Object.entries(presetOptions(preset)) as [LaunchKey, TaskLaunch[LaunchKey]][];
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  return (state.toolbar?.order ?? []).flatMap(id => isNextAction(id) && presetById(id) || []).filter(preset => fields(preset).every(([key, value]) => same(used[key], value)))
+  return (state.toolbar?.order ?? []).flatMap(id => isNextAction(id) && presetById(id) || []).filter(preset => fields(preset).length && fields(preset).every(([key, value]) => same(used[key], value)))
     .sort((a, b) => fields(b).length - fields(a).length)[0];
 }
 /** The icon and description of what a task's own options or its tag's make it launch with, or nothing while it follows Default. */
@@ -6561,9 +6590,9 @@ function editStartPrompt(own?: OwnLaunch) {
 }
 function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor: string, hint: string) {
   const icon = { src: `icons/${iconName}.svg` }, name = label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase());
-  // Judge is on or off: a click changes it without a list.
+  // Judge has no list. On a task it is on or off; for new tasks a click cycles its three states.
   const isSwitch = key === 'launchJudge';
-  const node = button(icon, label, () => open());
+  const node = button(icon, label, event => { if (isSwitch && event.detail) composer.focus(); return open(); });
   node.className = 'launch-picker composer-field';
   if (!isSwitch) node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
@@ -6587,7 +6616,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       changeLaunch(own, { [key]: value }, remember ? { model, thinking: (value ?? undefined) as Thinking, selected: false } : undefined);
     }
   };
-  const toggle = (e: Event) => { e.preventDefault(); choose(undefined, state[key] ? null : state.clearedLaunch?.[key], true); };
+  const toggle = (e: Event) => { e.preventDefault(); if (isSwitch) openJudgeSettings(); else choose(undefined, state[key] ? null : state.clearedLaunch?.[key], true); };
   node.addEventListener('contextmenu', toggle);
   const preview = (prompt: string) => {
     const text = prompt.trim().replace(/\s+/g, ' ');
@@ -6613,11 +6642,16 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   /** A copy for Settings, without the next-task action that is on; a value that is not set shows its name. */
   const sample = () => { const badge = makeBadge(); drawBadge(badge); return badge; };
   function render(next: NextLaunch) {
-    const value = state[key], cleared = state.clearedLaunch?.[key];
-    node.disabled = readonly;
-    node.classList.toggle('chosen', !!value);
-    drawBadge(badge, next.options, next.differs(key)); caption.textContent = value ? short(value) : '';
-    node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
+    node.disabled = readonly; drawBadge(badge, next.options, next.differs(key));
+    if (isSwitch) {
+      const step = judgeStep(), [name, click] = stepTips[step];
+      pressStep(node, step); caption.textContent = step === 'off' ? '' : label;
+      node.title = `${label}: ${name}${step === 'off' || state.judgeModel ? '' : ' · no judge model'} · ${click} · Right-click for the judge model`;
+    } else {
+      const value = state[key], cleared = state.clearedLaunch?.[key];
+      node.classList.toggle('chosen', !!value); caption.textContent = value ? short(value) : '';
+      node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
+    }
     node.setAttribute('aria-label', node.title);
   }
   const summary = (next: NextLaunch) => `${label}: ${next.differs(key) ? 'Differs between tags' : display(effective(next.options))}`;
@@ -6648,12 +6682,19 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     const draw = () => {
       if (own) { drawOwn(own); return; }
       line.disabled = node.disabled; line.title = node.title; line.setAttribute('aria-label', node.title);
-      line.classList.toggle('chosen', !!state[key]);
-      value.textContent = state[key] ? display(state[key]) : unset;
+      line.classList.toggle('chosen', isSwitch ? judgeStep() !== 'off' : !!state[key]);
+      value.textContent = isSwitch ? stepWords[judgeStep()] + (judgeStep() === 'off' || state.judgeModel ? '' : ' · no judge model') : state[key] ? display(state[key]) : unset;
     };
     return { line, draw };
   }
   async function open(own?: OwnLaunch) {
+    if (isSwitch && !own) {
+      if (readonly || closing) return;
+      const step = afterStep[judgeStep()];
+      if (step === 'on') { if (!launchFits({ ...state, launchJudge: true })) return; state.launchJudge = true; } else delete state.launchJudge;
+      judgeNext = step === 'next'; if (judgeNext) nextPicks.judge++;
+      renderTasks(); renderToolbar(); saveSoon(); return;
+    }
     if (isSwitch) {
       choose(own, currentLaunch(own)[key] && !own?.differs(key) ? null : true);
       layers.at(-1)?.update?.(); return;
@@ -6769,20 +6810,20 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
 }
 /** The default and presets use the same picker rows as task overrides. */
 function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
-  const toggle = settingSwitch(), mode = el('label', 'Enter adds and starts in Kitty', 'setting-toggle');
-  toggle.addEventListener('change', () => toggleEnterStarts()); mode.append(toggle);
-  const heading = el('section', undefined, 'preset-heading'), badge = el('span'), cat = el('img');
-  cat.src = addStartIcon.src; cat.alt = ''; heading.append(cat, el('strong', 'Default'), badge);
+  const cat = button(addStartIcon, 'Enter adds and starts in Kitty', cycleStarts), starts = el('span', undefined, 'launch-value');
+  cat.className = 'launch-row'; cat.append(el('span', 'Enter adds and starts in Kitty'), starts); cat.addEventListener('contextmenu', e => e.preventDefault());
+  const heading = el('section', undefined, 'preset-heading'), badge = el('span'); heading.append(el('strong', 'Default'), badge);
   const presets = el('section', undefined, 'preset-heading');
   const add = labelled(button('add', 'New preset', () => editPreset()), 'New preset');
   presets.append(el('strong', 'Presets'), add);
   const list = el('div', undefined, 'preset-list scroll'), help = el('p', undefined, 'tag-hint'), priority = el('p', undefined, 'tag-hint');
-  panel.append(mode, heading, ...defaults, priority, presets, list, help);
-  presetClicks(list);
+  panel.append(cat, heading, ...defaults, priority, presets, list, help);
   let previous = '', rows: (() => void)[] = [];
   return () => {
     const layout = normalizeToolbar(state.toolbar), actions = layout.next ?? [];
-    toggle.checked = enterStarts(); toggle.disabled = !canToggleStarts(); mode.title = startBlocked();
+    const step = startBlocked() ? 'off' : startStep(), used = usedNextAction(), starter = step === 'off' && !startBlocked() && used?.startInKitty;
+    cat.disabled = !canToggleStarts(); putLabel(cat, addStartControl.title); cat.classList.toggle('chosen', enterStarts());
+    starts.textContent = stepWords[step] + (starter ? ` · ${nextActionName(used)} starts` : '');
     badge.textContent = assignNext ? 'Agent' : usedNextAction() ? '' : enterStarts() ? 'In use' : 'Add only';
     badge.classList.toggle('active', enterStarts());
     const { tags } = nextLaunch(), wins = 'Presets and a task’s own launch options take priority.';
@@ -6792,9 +6833,9 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
     const full = actions.length >= MAX_NEXT_ACTIONS;
     add.disabled = readonly || full;
     help.textContent = [assignNext ? 'Presets pause while Assign next task to agent is on.' :
-      actions.length ? 'Click a preset for one task. Double-click to pin it ' + (enterStarts() ? 'for every new task.' : 'and turn on Start in Kitty.') + ' Right-click to edit.' :
+      actions.length ? 'Click a preset for the next task only, again to keep it on, again to turn it off. Right-click to edit.' :
       'Create a preset to override the default for new tasks.', full ? `${MAX_NEXT_ACTIONS} presets saved. Remove one to create another.` : ''].join(' ').trim();
-    // Update in place: the second click must land on the same button.
+    // Update in place: the next click must land on the same button.
     const key = JSON.stringify([actions, layout.order]);
     if (key !== previous) {
       previous = key; list.replaceChildren(); rows = [];
@@ -6802,20 +6843,15 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
         const action = actions.find(item => item.id === id)!;
         const row = el('div', undefined, 'preset-row'), use = presetButton(action, false);
         const label = nextActionName(action), name = el('span', label), info = el('span', undefined, 'preset-info');
-        info.append(name, el('small', Object.values(launchPickers).flatMap(picker => picker.compact(action)).join(' · ')));
-        use.append(info);
-        const pin = button(null, '', () => pinPreset(id)), edit = button('edit', `Edit ${label}`, () => editPreset(action));
-        const image = el('img'); image.alt = ''; pin.append(image);
-        row.append(use, pin, edit); list.append(row);
+        info.append(name, el('small', Object.values(launchPickers).flatMap(picker => picker.compact(action)).concat(action.startInKitty ? 'starts' : []).join(' · ')));
+        const shown = el('span', undefined, 'preset-state'); use.append(info, shown);
+        const edit = button('edit', `Edit ${label}`, () => editPreset(action));
+        row.append(use, edit); list.append(row);
         rows.push(() => {
-          const pinned = state.pinnedPreset === id;
-          row.classList.toggle('pinned', pinned); row.classList.toggle('next-only', nextAction === id);
-          showNextAction(use, action, true);
+          showNextAction(use, action);
+          row.dataset.step = use.dataset.step; shown.textContent = stepWords[use.dataset.step as Step];
           use.disabled = readonly || assignNext || !nextActionWorks(action);
           edit.disabled = readonly;
-          pin.disabled = use.disabled || !!adding || !pinned && !!startBlocked();
-          pin.title = pin.ariaLabel = pinned ? `Unpin ${label}` : `Pin ${label} for every new task` + (enterStarts() ? '' : ' and enable Start in Kitty');
-          image.src = pinned ? 'icons/lucide-pin-off.svg' : 'icons/lucide-pin.svg';
         });
       }
     }
@@ -6839,13 +6875,15 @@ function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings;
   const choose = button({ src: customIconUrl(icon) }, '', () => chooseActionIcon(icon, picked => { icon = picked; draw(); }));
   choose.append(el('span', '▾', 'tag-chevron'));
   const title = el('div', undefined, 'preset-title'); title.append(choose, name);
-  let options = original ? presetOptions(original) : {};
+  let options = original ? presetOptions(original) : {}, starts = !!original?.startInKitty;
   const picks = [...settings?.picks ?? []], inherited = picks.length;
   const own: OwnLaunch = { picks, values: () => options, differs: () => false, set: next => { options = next; draw(); return true; } };
   const rows = Object.values(launchPickers).map(picker => picker.row(own));
+  const start = button({ src: 'icons/enter-play.svg' }, 'Start in Kitty', () => { starts = !starts; draw(); }), startValue = el('span', undefined, 'launch-value');
+  start.className = 'launch-row'; start.append(el('span', 'Start in Kitty'), startValue); start.addEventListener('contextmenu', e => { e.preventDefault(); starts = false; draw(); });
   const hint = el('p', undefined, 'tag-hint'); hint.setAttribute('role', 'status');
-  modal.panel.append(el('span', 'Name'), title, el('strong', 'Overrides'), ...rows.map(row => row.line), hint);
-  const action = (): NextAction => ({ id, icon, ...(name.value.trim() && { name: name.value.trim() }), ...options });
+  modal.panel.append(el('span', 'Name'), title, el('strong', 'Overrides'), ...rows.map(row => row.line), start, hint);
+  const action = (): NextAction => ({ id, icon, ...(name.value.trim() && { name: name.value.trim() }), ...options, ...(starts && { startInKitty: true }) });
   const commit = async (remove = false) => {
     if (readonly || closing || !modal.panel.isConnected) return;
     const next = normalizeToolbar(layout);
@@ -6883,6 +6921,8 @@ function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings;
   }
   function draw() {
     for (const row of rows) row.draw();
+    start.classList.toggle('chosen', starts); startValue.textContent = starts ? 'On' : 'Default';
+    putLabel(start, `Start in Kitty: ${starts ? 'On · Right-click to use default' : 'Use default (the cat)'}`);
     choose.querySelector('img')!.src = customIconUrl(icon);
     choose.title = choose.ariaLabel = `Choose icon: ${customIconFile(icon) ? 'Your own image' : icon.replaceAll('-', ' ')}`;
     const preset = action();
@@ -6891,7 +6931,7 @@ function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings;
     save.disabled = !!duplicate || !nextActionWorks(preset);
     hint.classList.toggle('warning', !!duplicate);
     hint.textContent = duplicate ? 'A preset with that name already exists.' : save.disabled ? 'Choose at least one override to save this preset.' :
-      'Default fields follow your launch settings. Only overrides are saved on the task.';
+      'Default fields follow your launch settings. Overrides are saved on the task. Start in Kitty acts only when you add it.';
   }
   name.addEventListener('input', draw);
   name.addEventListener('keydown', event => { if (!event.isComposing && event.key === 'Enter') { event.preventDefault(); save.click(); } });

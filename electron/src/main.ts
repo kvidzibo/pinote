@@ -212,6 +212,8 @@ function resize(width: number, height: number, anchored = true, top?: number) {
   const h = Math.max(collapsed ? COLLAPSED.least : 120, Math.min(Math.round(height), area.height));
   const x = Math.max(area.x, Math.min(old.x, area.x + area.width - w));
   const y = Math.max(area.y, Math.min(top ?? (anchored ? old.y + old.height - h : old.y), area.y + area.height - h));
+  // Settings can ask for more height than the screen has on every refresh. Repeating the same bounds would hide a resize by the user.
+  if (x === old.x && y === old.y && w === old.width && h === old.height) return;
   changingSize = true; window.setBounds({ x, y, width: w, height: h });
   setTimeout(() => { changingSize = false; }, 150);
 }
