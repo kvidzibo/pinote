@@ -672,7 +672,7 @@ async function addTask(): Promise<void> {
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
   const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext;
   // An assigned task pauses the preset.
-  const used = assign ? undefined : chosen, own = nextOptions(used, judge);
+  const used = assign ? undefined : chosen, own = nextOptions(used ?? null, judge);
   const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
@@ -1377,7 +1377,7 @@ function nextLaunch(): { options?: TaskLaunch; differs: (key: LaunchKey) => bool
 const chosenPreset = () => presetById(nextAction) || presetById(state.pinnedPreset) || undefined;
 const usedNextAction = (): NextAction | undefined => assignNext ? undefined : chosenPreset();
 /** What the next task saves as its own launch options: the preset's, and Judge when it is on for that task only. */
-function nextOptions(used = usedNextAction(), judge = judgeStep() === 'next'): TaskLaunch {
+function nextOptions(used: NextAction | null | undefined = usedNextAction(), judge = judgeStep() === 'next'): TaskLaunch {
   return { ...used && presetOptions(used), ...judge && { launchJudge: true } };
 }
 /** The corner's buttons, or copies for a preview, which also names the launch values that are not set. */
