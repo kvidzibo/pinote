@@ -262,7 +262,7 @@ export class FieldAutomation {
   readonly queue: AlertQueue;
   private decided: (line: string) => void = () => {};
   // In memory: a restart compares again. Undefined: Git could not tell, and is asked again later.
-  private overlaps = new Map<string, { overlap?: boolean; at: number }>();
+  private overlaps = new Map<string, { overlap?: boolean; why?: string; at: number }>();
   private constructor(db: DatabaseSync, path: string, notes: ReturnType<typeof notesVersion>, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure: WatcherFailureLog | SchedulerFailureLog) => void) {
     this.notes = notes;
     this.db = db; this.queue = new AlertQueue(db); this.path = path; this.changes = join(dirname(path), 'changed'); this.configuration = configuration; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
@@ -457,9 +457,11 @@ export class FieldAutomation {
       if (item.state === 'error') continue;
       if (item.notification) {
         const key = prKey(watcher, item.notification.key);
-        const existing = this.db.prepare('SELECT notification_key,id FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url=?')
-          .get(watcher.id, task.id, item.url) as { notification_key: string; id: string } | undefined;
+        const existing = this.db.prepare('SELECT notification_key,id,message FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url=?')
+          .get(watcher.id, task.id, item.url) as { notification_key: string; id: string; message: string } | undefined;
         const id = existing?.notification_key === key ? existing.id : randomUUID();
+        // Another problem, such as a conflict after failed checks, does not take over the age of the last one.
+        if (existing && existing.message !== item.notification.message) this.db.prepare('DELETE FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url=?').run(watcher.id, task.id, item.url);
         this.db.prepare('INSERT INTO fw_pr_notices(watcher_id,task_id,url,notification_key,id,message) VALUES (?,?,?,?,?,?) ON CONFLICT(watcher_id,task_id,url) DO UPDATE SET notification_key=excluded.notification_key,id=excluded.id,message=excluded.message')
           .run(watcher.id, task.id, item.url, key, id, item.notification.message);
       } else if (['passing', 'pending', 'merged', 'closed'].includes(item.state ?? '')) {
@@ -657,9 +659,10 @@ export class FieldAutomation {
       if (!alert.session && waits.length && fresh.every(({ id }) => held.has(id) || sent.has(id))) alert.waitsFor = [...new Set(waits.map(prNumber))];
       shown.push(alert);
     }
-    // 'Send all' takes them in this order: the oldest PR alert first, after those of other fields.
+    // 'Send all' takes them in this order: the oldest conflict first, after alerts without one.
     const order = new Map((this.db.prepare('SELECT id FROM fw_pr_notices ORDER BY rowid').all() as { id: string }[]).map(({ id }, index) => [id, index]));
-    const age = ({ ids }: FieldAlert) => Math.min(...ids.map((id) => order.get(id) ?? -1));
+    const ages = new Map(tasks.filter(({ id }) => shown.some(({ taskId }) => taskId === id)).map((task) => [task.id, this.conflicts(task).map(({ id }) => id)]));
+    const age = ({ taskId, ids }: FieldAlert) => { const found = ages.get(taskId)!.filter((id) => ids.includes(id)); return found.length ? Math.min(...found.map((id) => order.get(id)!)) : -1; };
     return shown.sort((a, b) => age(a) - age(b));
   }
   private noticeRow(id: string): { watcher_id: string; url?: string; field?: string } | undefined {
@@ -673,8 +676,7 @@ export class FieldAutomation {
   /** A task's PR as last checked, whichever watcher did. */
   private pullRequest(task: Task & { folder?: string }, url: string, id: string): OpenPR {
     const { status, result } = prObservation(this.savedStatuses(task), url), { head, target } = result?.observation ?? {};
-    const worktrees = noteText(task, 'Worktrees')?.split('\n').map((line) => line.trim().replace(/^-\s+/, '')) ?? [];
-    return { taskId: task.id, url, id, ...(status && !status.stale && { state: result?.state }), head, target, folders: [...(task.folder ? [task.folder] : []), ...worktrees] };
+    return { taskId: task.id, url, id, ...(status && !status.stale && { state: result?.state }), head, target, folder: task.folder };
   }
   /** The task's PR alerts that are about a conflict, oldest first. */
   private conflicts(task: Task): OpenPR[] {
@@ -693,7 +695,8 @@ export class FieldAutomation {
       else if (waits) {
         // A push can leave the conflict as it was: that is a new alert, but not a new place in the queue.
         if (current && !(manual && !entry.asked)) { if (current.id !== id) this.queue.keep({ ...entry, id: current.id }); }
-        else if (pr!.state && pr!.state !== 'error') reason = 'it has no conflict';
+        // Pending: it may not be known yet whether a new commit still has the conflict.
+        else if (pr!.state === 'passing' || pr!.state === 'failed') reason = 'it has no conflict';
         else if (manual && !entry.asked) reason = 'send all is off';
       } else if (had && ['unsolved', 'closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
       // Otherwise it is sent again by itself, and keeps its place.
@@ -705,7 +708,7 @@ export class FieldAutomation {
     }
   }
   /** The PRs already sent and not merged that this one may conflict with, and what is known about that. */
-  private ahead(pr: OpenPR, tasks: ReadonlyMap<number, Task>, also: readonly OpenPR[] = []): { other: OpenPR; key: string; known?: { overlap?: boolean; at: number } }[] {
+  private ahead(pr: OpenPR, tasks: ReadonlyMap<number, Task>, also: readonly OpenPR[] = []): { other: OpenPR; key: string; known?: { overlap?: boolean; why?: string; at: number } }[] {
     const entries = this.queue.conflicts(), own = entries.findIndex(({ taskId, url, waits }) => taskId === pr.taskId && url === pr.url && !waits);
     // One that was sent before and conflicts again waits only for those sent before it: two must never wait for each other.
     const sent = (own < 0 ? entries : entries.slice(0, own)).flatMap(({ taskId, url, id, waits }) => {
@@ -726,11 +729,12 @@ export class FieldAutomation {
     for (const pr of prs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))) {
       for (const { other, key, known } of this.ahead(pr, tasks, before)) {
         let overlap = known?.overlap, why: string | undefined;
-        if (overlap === undefined && !(known && Date.now() - known.at < RECHECK_MS)) {
+        // The target branch moves too, which can end an overlap.
+        if (overlap !== false && !(known && Date.now() - known.at < (overlap ? 10 : 1) * RECHECK_MS)) {
           const begun = Date.now(); ({ overlap, why } = await prsOverlap(pr, other, this.lifetime.signal));
           if (this.lifetime.signal.aborted) return;
-          this.overlaps.set(key, { overlap, at: Date.now() });
-          this.decided(`task ${pr.taskId} PR ${prNumber(pr.url)} compared with task ${other.taskId} PR ${prNumber(other.url)} in ${Date.now() - begun} ms: ${overlap === undefined ? `Git cannot tell, ${why}` : overlap ? 'they overlap' : 'no overlap'}`);
+          this.overlaps.set(key, { overlap, why, at: Date.now() });
+          if (!known || known.overlap !== overlap || known.why !== why) this.decided(`task ${pr.taskId} PR ${prNumber(pr.url)} compared with task ${other.taskId} PR ${prNumber(other.url)} in ${Date.now() - begun} ms: ${overlap === undefined ? `Git cannot tell, ${why}` : overlap ? 'they overlap' : 'no overlap'}`);
         }
         if (overlap !== false) break;
       }
@@ -764,19 +768,21 @@ export class FieldAutomation {
     if (!before || before.waits !== next.waits || before.id !== next.id || before.asked !== next.asked) this.queue.keep(next);
     if (before?.waits !== other.url) this.decided(`task ${pr.taskId} PR ${prNumber(pr.url)} held until task ${other.taskId} PR ${prNumber(other.url)} is merged: ${known?.overlap ? 'they overlap' : 'Git cannot compare them'}`);
   }
-  /** The user takes a task's held conflicts out of the queue: they wait until an agent is chosen. */
-  unhold(taskId: number): boolean {
+  /** The user takes a task's queued and held alerts out of the queue: they wait until an agent is chosen. */
+  takeOut(taskId: number): boolean {
     return this.queue.transaction(() => {
-      const held = this.queue.conflicts().filter((entry) => entry.taskId === taskId && entry.waits), job = this.queue.job(taskId);
-      if (!held.length || job && ACTIVE.includes(job.state)) return false;
+      const moved = this.queue.move(taskId, ['queued'], 'removed'), job = this.queue.job(taskId);
+      const held = this.queue.conflicts().filter((entry) => entry.taskId === taskId && entry.waits);
+      if (!held.length || job && ACTIVE.includes(job.state)) return moved;
       for (const entry of held) this.queue.forget(entry);
-      this.queue.put({ taskId, state: 'removed', ids: held.map(({ id }) => id), messages: [] });
+      this.queue.put({ taskId, state: 'removed', ids: [...(moved ? job!.ids : []), ...held.map(({ id }) => id)], messages: [] });
       return true;
     });
   }
   /** Queues a task's alerts for the alert session. Without a mode the user chose it for this alert, which is never held back.
-   * 'held': tried too often. 'waits': all of them wait for another PR's merge. */
-  sendToSession(taskId: number, ids: readonly string[], mode?: SendMode): 'queued' | 'held' | 'waits' | undefined {
+   * 'held': tried too often. 'waits': all of them wait for another PR's merge.
+   * `due`: from dueConflicts. The user may have decided otherwise about them since. */
+  sendToSession(taskId: number, ids: readonly string[], mode?: SendMode, due = false): 'queued' | 'held' | 'waits' | undefined {
     const auto = mode === 'auto';
     this.reconcile();
     if (this.notes.read() === undefined) return;
@@ -788,8 +794,9 @@ export class FieldAutomation {
       if (before && ACTIVE.includes(before.state)) return;
       // 'Send all' sends an alert once, and none that the user gave to the own agent. More than fit into one prompt wait for the next.
       const released = this.releases(taskId), sent = auto ? this.queue.sent(taskId) : undefined;
-      const found = this.openNotices(task, (id) => ids.includes(id) && (auto ? !released.has(id) && !sent!.has(id) : released.get(id) !== true));
-      const conflicts = this.conflicts(task), earlier = new Map(this.queue.conflicts().filter((entry) => entry.taskId === taskId).map((entry) => [entry.url, entry]));
+      const held = new Set(this.queue.conflicts().flatMap((entry) => entry.taskId === taskId && entry.waits ? [entry.id] : []));
+      const found = this.openNotices(task, (id) => ids.includes(id) && (!due || held.has(id)) && (auto ? !released.has(id) && !sent!.has(id) : released.get(id) !== true));
+      const conflicts = this.conflicts(task), prs = ['PRs', 'PR'].flatMap((name) => watcherPullRequests(noteText(task, name))).length;
       const open: FieldNotice[] = [];
       for (const notice of found) {
         if (open.length === 19) break;
@@ -798,13 +805,12 @@ export class FieldAutomation {
         open.push(notice); this.conflictSent(taskId, notice.id, pr?.url);
       }
       if (!open.length) return found.length ? 'waits' as const : undefined;
-      // What waited for a merge did not fail again.
-      const waited = open.every(({ id }) => [...earlier.values()].some((entry) => entry.waits && entry.id === id));
-      const held = auto && !waited && !this.queue.allowAuto(taskId);
+      // Overlapping PRs of one task go out one by one: each of them may once.
+      const limit = Math.max(AUTO_ATTEMPTS, prs), stopped = auto && !this.queue.allowAuto(taskId, limit);
       for (const { id } of open) this.db.prepare('DELETE FROM fw_releases WHERE task_id=? AND id=? AND delivered=0').run(taskId, id);
-      this.queue.put({ taskId, state: held ? 'unsolved' : 'queued', ids: open.map(({ id }) => id), messages: alertMessages(open),
-        ...(held ? { note: `The alert session tried ${AUTO_ATTEMPTS} times today, and the problem came back. It was not sent again.` } : {}) });
-      return held ? 'held' as const : 'queued' as const;
+      this.queue.put({ taskId, state: stopped ? 'unsolved' : 'queued', ids: open.map(({ id }) => id), messages: alertMessages(open),
+        ...(stopped ? { note: `The alert session tried ${limit} times today, and the problem came back. It was not sent again.` } : {}) });
+      return stopped ? 'held' as const : 'queued' as const;
     });
     if (result) this.changed();
     return result;

@@ -3,8 +3,9 @@ import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { parsePR } from './pr-url.js';
 
-/** One pull request to compare. `head`: its commit as last checked. `folders`: where a clone of its repository may be. */
-export type ComparedPR = { url: string; target?: string; head?: string; folders: readonly string[] };
+/** One pull request to compare. `head`: its commit as last checked. `folder`: where a clone of its repository may be. The user must
+ * have chosen it: Git runs commands that the clone's configuration names, to connect for example. */
+export type ComparedPR = { url: string; target?: string; head?: string; folder?: string };
 /** The repository of a pull request, as one key. */
 export const prRepository = (url: string) => url.replace(/\/pulls?\/\d+$/, '').toLowerCase();
 
@@ -45,7 +46,8 @@ export async function prsOverlap(a: ComparedPR, b: ComparedPR, signal: AbortSign
   const repository = new URL(prRepository(a.url)), path = repository.pathname.slice(1);
   const pull = (url: string) => `refs/pull/${parsePR(url)?.number}/head`;
   const refs = [`refs/heads/${target}`, pull(a.url), pull(b.url)];
-  for (const folder of new Set([...a.folders, ...b.folders].filter(isAbsolute))) {
+  for (const folder of new Set([a.folder, b.folder])) {
+    if (!folder || !isAbsolute(folder)) continue;
     const git = gitIn(folder, signal);
     try {
       const remotes = (await git(['remote', '-v'])).split('\n').flatMap(line => {

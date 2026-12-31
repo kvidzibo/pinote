@@ -84,7 +84,7 @@ console.log(JSON.stringify({state:'multiple',items:value.split('\\n').map(url=>(
     /** As the desktop does every few seconds. Returns the PRs that went out. */
     route: async (auto = true) => {
       const before = new Set(automation.queue.conflicts().filter(({ waits }) => !waits).map(entry => entry.id));
-      for (const { taskId, ids, mode } of await automation.dueConflicts(auto)) { await automation.compareConflicts(ids); automation.sendToSession(taskId, ids, mode); }
+      for (const { taskId, ids, mode } of await automation.dueConflicts(auto)) { await automation.compareConflicts(ids); automation.sendToSession(taskId, ids, mode, true); }
       if (auto) for (const alert of automation.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned) { await automation.compareConflicts(alert.ids); automation.sendToSession(alert.taskId, alert.ids, 'auto'); }
       return automation.queue.conflicts().filter(({ id, waits }) => !waits && !before.has(id)).map(entry => entry.url.replace(/.*example\/(.*)\/pull\//, '$1#'));
     },
@@ -151,11 +151,34 @@ test('a chosen alert goes out though it overlaps, and send all keeps its promise
   assert.equal(await sendAll(4), 'queued', 'Another target branch');
   assert.deepEqual(await f.route(false), []); assert.deepEqual(f.waits(), { 2: '1', 3: '1' });
   assert.equal(choose(3), 'queued');
-  assert.equal(f.automation.unhold(f.ids[1]), true); assert.deepEqual(f.waits(), {}); assert.equal(f.automation.alerts().find(({ taskId }) => taskId === f.ids[1])!.returned, 'removed');
+  assert.equal(f.automation.takeOut(f.ids[1]), true); assert.deepEqual(f.waits(), {}); assert.equal(f.automation.alerts().find(({ taskId }) => taskId === f.ids[1])!.returned, 'removed');
   assert.equal(await sendAll(2), 'waits');
   f.set('repo#1', 'merged'); await f.check(); assert.deepEqual(await f.route(false), []); assert.deepEqual(f.waits(), { 2: '3' });
   // Git cannot tell once the head is unknown to the server: it still waits.
   f.heads['repo#2'] = 'a'.repeat(40); f.set('repo#2', 'conflict'); await f.check(); assert.deepEqual(await f.route(false), []); assert.deepEqual(f.waits(), { 2: '3' });
   assert.match(f.log.join('\n'), /Git cannot tell/);
-  f.set('repo#3', 'merged'); await f.check(); assert.deepEqual(await f.route(false), ['repo#2']);
+  // Until it is known whether a new commit still has the conflict, the PR keeps its place.
+  f.set('repo#2', 'pending'); await f.check(); await f.route(false); f.set('repo#2', 'conflict');
+  f.set('repo#3', 'merged'); await f.check();
+  // The user decides otherwise while the release is on its way.
+  const [due] = await f.automation.dueConflicts(false); f.automation.takeOut(due.taskId);
+  assert.equal(f.automation.sendToSession(due.taskId, due.ids, due.mode, true), undefined);
+  assert.equal(await sendAll(2), 'queued');
+});
+
+test('overlapping conflicts of one task go one by one, oldest first, until the task is taken out', { timeout: 120_000 }, async t => {
+  const own = [1, 2, 3, 4, 5].map(number => `repo#${number}`), f = await fixture(t, [own, ['repo#6']]);
+  for (const pr of [...own, 'repo#6']) { f.open(pr, { version: pr }); f.set(pr, 'passing'); }
+  f.main('repo', { version: '2' });
+  // A conflict after failed checks is no older than its own first report.
+  f.set('repo#1', 'failed'); await f.check(); f.set('repo#6', 'conflict'); await f.check();
+  for (const pr of own) f.set(pr, 'conflict');
+  await f.check();
+  assert.deepEqual(await f.route(), ['repo#6']); f.work('fixed'); f.set('repo#6', 'merged'); await f.check();
+  for (const pr of own.slice(0, 4)) {
+    assert.deepEqual(await f.route(), [pr], 'More than three a day'); assert.equal(f.automation.queue.job(f.ids[0])!.state, 'queued');
+    if (pr !== 'repo#4') { f.work('fixed'); f.set(pr, 'merged'); await f.check(); }
+  }
+  assert.equal(f.automation.takeOut(f.ids[0]), true);
+  assert.deepEqual(await f.route(), [], 'Its held PR stays too'); assert.equal(f.automation.alerts()[0].returned, 'removed');
 });

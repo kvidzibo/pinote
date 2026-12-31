@@ -688,7 +688,7 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
-  const sendAlerts = async (id: number, ids: string[], mode?: SendMode) => {
+  const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false) => {
     const auto = mode === 'auto';
     if (mode) await watching?.compareConflicts(ids); // Git may take a while: a click on another alert need not wait for it.
     await alertTurn(async host => {
@@ -700,7 +700,7 @@ async function boot() {
       // Before queueing, or the new alert would go back to the user with those of the closed session.
       const closed = queue.starting();
       let result: ReturnType<typeof host.sendToSession>;
-      try { result = host.sendToSession(id, ids, mode); } catch (error) { if (closed) queue.notStarted(); throw error; }
+      try { result = host.sendToSession(id, ids, mode, due); } catch (error) { if (closed) queue.notStarted(); throw error; }
       log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : mode ? 'sent with send all' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
       judge.withdraw(); // Its own agent must not take up the judge's reason beside it.
       if (!closed) return;
@@ -721,7 +721,7 @@ async function boot() {
     if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.model) return;
     routing = true;
     try {
-      for (const { taskId, ids, mode } of await watching.dueConflicts(!!durableState.alertSession.auto)) await sendAlerts(taskId, ids, mode);
+      for (const { taskId, ids, mode } of await watching.dueConflicts(!!durableState.alertSession.auto)) await sendAlerts(taskId, ids, mode, true);
       if (!durableState.alertSession.auto) return;
       for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, 'auto');
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
@@ -1247,7 +1247,7 @@ async function boot() {
     },
     'unqueue-alert': (_event, id: unknown) => {
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !watching) throw new Error('Invalid watcher alerts');
-      log(`Watcher alerts of task ${id} taken out of the alert session's queue: ${watching.alertQueue.move(id, ['queued'], 'removed') || watching.unhold(id)}`);
+      log(`Watcher alerts of task ${id} taken out of the alert session's queue: ${watching.takeOut(id)}`);
     },
     'open-alert-session': () => alertTurn(async host => {
       const { state: now, pid, file } = host.alertQueue.session();

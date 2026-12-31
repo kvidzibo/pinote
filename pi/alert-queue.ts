@@ -94,9 +94,9 @@ export class AlertQueue {
         if (!started.has(id)) this.db.prepare(`DELETE FROM ${table} WHERE task_id=?`).run(id);
   }
   /** Whether 'send all' may send this task once more today; if so, it counts. */
-  allowAuto(taskId: number): boolean {
+  allowAuto(taskId: number, limit = AUTO_ATTEMPTS): boolean {
     this.db.prepare('DELETE FROM fw_alert_sends WHERE at<?').run(Date.now() - DAY);
-    if (Number(this.db.prepare('SELECT COUNT(*) AS n FROM fw_alert_sends WHERE task_id=?').get(taskId)!.n) >= AUTO_ATTEMPTS) return false;
+    if (Number(this.db.prepare('SELECT COUNT(*) AS n FROM fw_alert_sends WHERE task_id=?').get(taskId)!.n) >= limit) return false;
     this.db.prepare('INSERT INTO fw_alert_sends VALUES (?,?)').run(taskId, Date.now());
     return true;
   }
