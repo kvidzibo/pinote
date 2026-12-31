@@ -136,7 +136,7 @@ export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason
 export type TaskVerdict = Omit<Verdict, 'commits'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; content: string; file: string; sent: number | null; sends: number; touched: boolean };
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; content: string; file: string; sent: number | null; sends: number; touched: boolean };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
@@ -399,9 +399,9 @@ export class LocalStore {
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
 
-  /** Makes room for another verdict on a stop. The one outdated by a commit keeps its cost, and what its session took, under a key of its own. */
+  /** Makes room for another verdict on a stop. The one outdated by a commit keeps its cost, and what its session took, under a longer key. */
   static judgeAgain(database: string, run: string) {
-    const store = LocalStore.open(database), old = randomUUID();
+    const store = LocalStore.open(database), old = `${run}/${randomUUID()}`;
     try {
       store?.write(() => {
         if (!store.db.prepare('UPDATE task_verdicts SET run=? WHERE run=? AND outdated=?').run(old, run, ANOTHER_COMMIT).changes) return;
@@ -426,7 +426,7 @@ export class LocalStore {
   /** The verdicts on these tasks that Pinote can act on. */
   static openVerdicts(database: string, tasks: number[]): OpenVerdict[] {
     return LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
-      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), content: String(row.content),
+      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), content: String(row.content),
       file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched })), 'verdict_acts') ?? [];
   }
 
@@ -606,7 +606,8 @@ export class LocalStore {
   /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */
   static verdicts(database: string): Record<string, TaskVerdict> {
     try {
-      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED}${db.prepare("SELECT 1 FROM sqlite_master WHERE name='verdict_acts'").get() ? ' OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=v.run AND a.done IS NOT NULL)' : ''} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
+      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED}${db.prepare("SELECT 1 FROM sqlite_master WHERE name='verdict_acts'").get() ? ' OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=v.run AND a.done IS NOT NULL)' : ''} AS passed
+        FROM task_verdicts v JOIN task_runs r ON r.id=substr(v.run,1,instr(v.run||'/','/')-1) ORDER BY v.at`).all().map(row => [String(row.task_id),
         { verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
           usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }])) ?? []);
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }
