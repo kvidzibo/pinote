@@ -8,8 +8,8 @@ import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { toolbarIconSlot, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import type { ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
+import { CHANGES, toolbarIconSlot, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, SlashCommandStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -1468,6 +1468,15 @@ function renderNextActions(): void {
   composerHint.replaceChildren(el('span', `Enter ${enterMode()}${used ? ' · ' + nextActionName(used) : ''}`), el('span', ' · Shift+Enter newline'));
 }
 function renderToolbar(): void { timeDraw('toolbar', drawToolbar); }
+/** How many tasks finished by the agent the user has not checked, on a button. */
+function uncheckedPill(count: number): HTMLElement { const pill = el('span', count > 99 ? '99+' : String(count), 'check-count'); pill.setAttribute('aria-hidden', 'true'); return pill; }
+function showUnchecked(control: HTMLButtonElement, label: string, count: number, words = 'not checked'): void {
+  const title = label + (count ? ` · ${count} ${words}` : '');
+  if (control.title === title) return;
+  control.title = title; control.setAttribute('aria-label', title);
+  control.querySelector('.check-count')?.remove(); if (count) control.append(uncheckedPill(count));
+}
+const drawUnchecked = () => showUnchecked(toolbarItems.archive.node as HTMLButtonElement, 'Archive', active?.unchecked?.length ?? 0, 'finished by agent, not checked');
 function drawToolbar(): void {
   const pickers = Object.values(launchPickers), used = usedNextAction(), next = nextLaunch(), pin = presetById(state.pinnedPreset);
   for (const picker of pickers) picker.render(next);
@@ -1486,6 +1495,7 @@ function drawToolbar(): void {
   if (used && nextAction) details.push('Then: ' + (pin ? nextActionName(pin) : 'Default'));
   for (const summary of summaryButtons) summary.setAttribute('aria-label', details.join(' · '));
   optionsTip.textContent = details.join('\n');
+  drawUnchecked();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
@@ -1548,7 +1558,7 @@ async function chooseMenu(request: MenuRequest, returnTo: HTMLElement): Promise<
 }
 async function openMenu(event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
-  const action = await chooseMenu({ kind: 'app', ...menuPoint(source) }, source);
+  const action = await chooseMenu({ kind: 'app', ...menuPoint(source), ...(active?.unchecked && { unchecked: active.unchecked.length }) }, source);
   if (closing) return;
   switch (action) {
     case 'select':
@@ -7960,12 +7970,12 @@ const workerTimeLabel = (time: number) => 'Assigned agent, from start to report:
 const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
-type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; failed?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { finished?: FinishedByAgent; query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; failed?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
   const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, failed = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
   const [icon, outcome] = task.state === 'done' ? [archiveIcons.done, 'Completed'] as const : failed ? [archiveIcons.failed, 'Failed'] as const : [archiveIcons.deleted, 'Deleted'] as const;
-  const status = `${outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
+  const { finished } = data, status = `${finished ? `Finished by agent, ${finished.checked ? '' : 'not '}checked` : outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
     if (id === 'task-tag') return task.tag ? tagBadge(task.tag, rowStyle(layout, id, fields), archiveIcons.tag) : undefined;
     if (isLayoutField(id)) {
@@ -7975,7 +7985,9 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const node = el('span', undefined, 'archive-field'); node.title = `${field.name}: ${fieldText(task.agent_notes[field.name])}`; node.append(chips);
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
-    if (id === 'archive-state') { const image = iconImage(icon); image.className = 'archive-state'; image.alt = image.title = status; return image; }
+    if (id === 'archive-state') { const image = iconImage(icon); image.className = 'archive-state'; image.alt = image.title = status;
+      if (!finished || finished.checked) return image;
+      const box = el('span', undefined, 'archive-unchecked'); box.append(image); return box; }
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = taskHover(task.text); return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
@@ -8018,6 +8030,8 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (event.detail > 1 || (event.target as HTMLElement).closest('button, a') || selection && !selection.isCollapsed && heading.contains(selection.anchorNode)) return;
     data.toggle!();
   });
+  // The dot shows also without the status: hidden by the layout, or below the title of an open row.
+  if (finished?.checked === false && (layout.hidden.includes('archive-state') || data.expanded && layout.below.includes('archive-state'))) heading.prepend(item('archive-state')!);
   // The details repeat all of it in full.
   const below = data.expanded ? [] : shown(layout.below);
   // A tag or field may be cut off before the match, so only a mark in the title or summary counts as shown.
@@ -8029,6 +8043,75 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
   }
   if (below.length) { const line = el('div', undefined, 'archive-below'); line.append(...below); row.append(line); }
   return row;
+}
+/** Text with its web addresses as links, a pull request by its number. */
+function linkedText(text: string): (Node | string)[] {
+  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]])/).flatMap((part, index) => index % 2 ? webLink(part, /\/pulls?\/(\d+)$/.exec(part)?.[1].replace(/^/, '#') ?? part) : part || []);
+}
+function webLink(url: string, text: string, title = url): HTMLElement {
+  const link = el('a', text); link.href = url; link.title = title;
+  link.addEventListener('click', event => { event.preventDefault(); openLink(url); }); return link;
+}
+const checksText = { passed: 'checks passed', failed: 'checks failed', pending: 'checks not finished', none: 'no checks' };
+/** What the judge did for a task it completed. */
+function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown): HTMLElement {
+  const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
+  card.setAttribute('aria-label', 'Judge'); badge.setAttribute('aria-hidden', 'true');
+  text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text);
+  const fact = (name: string, lines: (Node | string)[][]) => {
+    if (!lines.length) return;
+    const value = el('dd'); for (const parts of lines) { const row = el('div'); row.append(...parts); value.append(row); }
+    facts.append(el('dt', name), value);
+  };
+  const tasks = (list: FinishedByAgent['next']) => list.map(({ id, title, state }) => { const open = textButton(compactTitle(title), () => show(id, state)); open.className = 'task-link'; open.title = `Open task #${id}`; return [open]; });
+  const { prs } = done;
+  fact('Merged', prs.length ? prs.map(({ url, merge, checks }) => [...linkedText(url), ...merge ? [' as ', webLink(url.replace(/\/pulls?\/\d+$/, '/commit/' + merge), merge.slice(0, 7), 'Open the merged commit')] : [], ...checks ? [' · ' + checksText[checks]] : []])
+    : [[fieldItems(task.agent_notes.Worktrees).length ? 'No PR. The work in its worktree is on the main branch.' : 'No PR.']]);
+  const at = (time: number) => el('time', new Date(time).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+  fact('Sent back', done.sent.length ? done.sent.map(({ at: time, reason }) => [at(time), ...linkedText(reason)]) : [['Never']]);
+  fact('Follow-ups', tasks(done.followUps)); fact('Started next', tasks(done.next));
+  fact('Judge', [[[done.model && shortModel(done.model), done.thinking && done.thinking + ' thinking', `${done.verdicts} verdict${done.verdicts === 1 ? '' : 's'}`, done.usd === null ? 'cost unknown' : costAmount(done.usd)].filter(Boolean).join(' · ')]]);
+  card.append(line, facts); return card;
+}
+/** The changes a completed task needs. The text stays in the state until it is sent. */
+function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations['request_changes']['result']) => void, close: () => void, settled: () => void) {
+  const box = el('div', undefined, 'judge-reply'), text = el('textarea'), hint = el('p', undefined, 'tag-hint'), failed = el('p', undefined, 'tag-hint failed'), actions = el('div', undefined, 'judge-actions');
+  const forget = () => { if (state.replies?.[task.id]) { delete state.replies[task.id]; saveSoon(); } };
+  text.rows = 3; text.maxLength = 65536; text.placeholder = 'What should change?'; text.setAttribute('aria-label', 'Requested changes');
+  const kept = state.replies?.[task.id]; if (kept?.about === CHANGES) text.value = kept.text;
+  hint.id = `changes-hint-${task.id}`; text.setAttribute('aria-describedby', hint.id); failed.setAttribute('role', 'alert'); failed.hidden = true;
+  const submitChanges = async () => {
+    if (send.disabled) return;
+    let failure = ''; failed.hidden = true; text.readOnly = cancel.disabled = true; setBusy([task.id], true);
+    try {
+      const result = await submit(true, async (): Promise<Result<Operations['request_changes']['result'] | null>> => {
+        const answer = await api.requestChanges({ ...target(task), run: done.run, message: text.value });
+        // Said here, beside the text. An unknown outcome needs the notice.
+        if (answer.ok || answer.error.code === 'unknown') return answer;
+        failure = answer.error.message; return { protocol: 1, ok: true, result: null };
+      });
+      if (result) { forget(); if (result.resumed) resumedAt.set(result.resumed, Date.now()); sent(result); }
+      else if (failure) { failed.textContent = `Not sent: ${failure} The task stays in the archive, and your text is kept.`; failed.hidden = false; }
+    } finally { text.readOnly = cancel.disabled = false; setBusy([task.id], false); settled(); }
+  };
+  const cancel = labelled(button('close', 'Cancel', close), 'Cancel'), send = labelled(button({ src: customIconUrl('send') }, 'Send changes (Ctrl+Enter)', () => whileBusy(send, submitChanges)), 'Send changes');
+  send.classList.add('primary');
+  const sync = () => {
+    const { session } = done, next = done.next.filter(({ state }) => state === 'in_progress');
+    hint.textContent = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
+      : session === 'busy' ? 'Its Pi session works on another task now. Send this once that session is free or closed.'
+      : `Reopens the task and ${{ open: 'sends this to its Pi session', closed: 'sends this to its Pi session, resumed in Kitty', gone: 'starts a new Pi session with this, as its own is gone' }[session]}. Merged code stays: the fix is new work.${next.length === 1 ? ` “${compactTitle(next[0].title)}” keeps going.` : next.length ? ` The ${next.length} tasks started next keep going.` : ''}`;
+    send.disabled = readonly || session === 'busy' || !text.value.trim() || Array.from(text.value).length > 32768;
+  };
+  text.addEventListener('input', () => { if (text.value) { (state.replies ??= {})[task.id] = { action: 'changes', text: text.value, about: CHANGES }; saveSoon(); } else forget(); sync(); });
+  text.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault(); void whileBusy(send, submitChanges);
+  });
+  actions.append(cancel, send); box.append(text, hint, failed, actions); sync();
+  return { id: task.id, box, text, 
+    // It stays open while the archive is read again.
+    update: (nowTask: Task, now: FinishedByAgent) => { task = nowTask; done = now; sync(); } };
 }
 function archiveDay(at: Date): string {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000);
@@ -8206,6 +8289,59 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
   let limit = page, typed = '', typing: number | undefined, searchTexts = new WeakMap<Task, string>(), searchedFields = fieldRevision;
   const expanded = new Set<number>(show === undefined ? [] : [show]), older = el('div', undefined, 'archive-older');
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
+  // Tasks finished by the agent: only those, the open box for changes, and what the last choice did.
+  let onlyFinished = false, reply: ReturnType<typeof changesBox> | undefined;
+  const strip = el('div', undefined, 'checked-strip'), finishedOf = (task: Task) => view === 'archive' ? snapshot?.finishedTasks?.[task.id] : undefined;
+  const say = (text?: string, action?: HTMLButtonElement) => { strip.hidden = !text; strip.replaceChildren(...text ? [el('span', text), ...action ? [action] : []] : []); };
+  const quoted = (task: Task) => { const title = compactTitle(task.text), most = innerWidth < 420 ? 28 : 60; return `“${title.length > most ? title.slice(0, most - 2).trimEnd() + '…' : title}”`; };
+  const focusOn = (id: number, selector: string) => { const node = list.querySelector<HTMLElement>(`[data-task="${id}"] ${selector}`); (node ?? modal.panel).focus({ preventScroll: true }); node?.scrollIntoView({ block: 'nearest' }); };
+  const focusNext = () => { const next = Array.from(list.querySelectorAll<HTMLElement>('[data-task]'), row => Number(row.dataset.task)).find(id => snapshot?.finishedTasks?.[id]?.checked === false); if (next !== undefined) focusOn(next, '[data-item="details"]'); else modal.panel.focus({ preventScroll: true }); };
+  const finishedFilter = button({ src: customIconUrl('gavel') }, 'Finished by agent', () => { onlyFinished = !onlyFinished; say(); limit = page; list.scrollTop = 0; draw(); });
+  /** Whether the user has checked it. The lists read it again later. */
+  const check = async (task: Task, checked: boolean) => {
+    const done = finishedOf(task); if (!done) return false;
+    if (!(await call('judge_check', { id: task.id, run: done.run, checked }))?.changed) return false;
+    const now = finishedOf(task); if (now) now.checked = checked;
+    if (active) { const rest = (active.unchecked ?? []).filter(id => id !== task.id); active.unchecked = checked ? rest : [...rest, task.id]; }
+    drawUnchecked(); return true;
+  };
+  const showTask = async (id: number, state?: string) => {
+    const kept = active?.notes.find(note => note.id === id);
+    if (kept && inLater(kept)) return auxiliary('later', id);
+    if (kept) { modal.close(); if (await showList()) { showSaved(id); renderTasks(); rowNodes.get(id)?.querySelector<HTMLElement>('.task-title')?.focus({ preventScroll: true }); } }
+    else await auxiliary(state === 'scheduled' ? 'scheduled' : 'archive', id);
+  };
+  const closeReply = () => { const id = reply!.id; reply = undefined; draw(); focusOn(id, '[data-act="changes"]'); };
+  const finishedCard = (task: Task, done: FinishedByAgent) => {
+    const card = judgeCard(task, done, showTask);
+    if (reply?.id === task.id) { reply.update(task, done); card.append(reply.box); }
+    else {
+      const actions = el('div', undefined, 'judge-actions'), act = (icon: IconSource, label: string, text: string, name: string, run: () => unknown) => {
+        const control: HTMLButtonElement = labelled(button(icon, label, () => whileBusy(control, run), readonly || busyTasks.has(task.id)), text); control.dataset.act = name; actions.append(control); return control;
+      };
+      act({ src: customIconUrl('message-square') }, 'Request changes', 'Request changes', 'changes', () => {
+        reply = changesBox(task, done, ({ session }) => {
+          reply = undefined; expanded.delete(task.id);
+          if (snapshot) snapshot.notes = snapshot.notes.filter(note => note.id !== task.id);
+          if (active?.unchecked) active.unchecked = active.unchecked.filter(id => id !== task.id);
+          drawUnchecked(); draw();
+          say(`Reopened ${quoted(task)}. ${{ open: 'Its Pi session gets your text.', closed: 'Resuming its Pi session with your text.', gone: 'Starting a new Pi session with your text.' }[session]}`,
+            labelled(button('back', 'Go to task', async () => { await refreshAfterWrite(); await showTask(task.id); }), 'Go to task'));
+          focusNext();
+        }, closeReply, draw);
+        draw(); reply.text.focus({ preventScroll: true }); reply.box.scrollIntoView({ block: 'nearest' });
+      });
+      if (done.checked) act('done', 'Mark as not checked', 'Checked', 'good', async () => { if (await check(task, false)) { say(); draw(); focusOn(task.id, '[data-act="good"]'); } }).setAttribute('aria-pressed', 'true');
+      else act('done', 'Looks good', 'Looks good', 'good', async () => {
+        if (!await check(task, true)) return;
+        expanded.delete(task.id); draw();
+        say(`Checked ${quoted(task)}.`, labelled(button('reset', 'Undo', async () => { if (await check(task, false)) { say(); expanded.add(task.id); draw(); focusOn(task.id, '[data-act="good"]'); } }), 'Undo'));
+        focusNext();
+      }).classList.add('primary');
+      card.append(actions);
+    }
+    return card;
+  };
   if (view === 'archive') {
     const bar = el('div', undefined, 'aux-tools'), range = segmented('Archived within', 'archive-range', [['0', 'All'], ['1', '1d'], ['7', '7d']]);
     const sorting = el('select'); sorting.title = 'Sort archive by'; sorting.setAttribute('aria-label', sorting.title);
@@ -8213,14 +8349,20 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     sorting.value = archiveSort();
     search.type = 'search'; search.placeholder = 'Find in archive…'; search.setAttribute('aria-label', 'Find in archive');
     // Another search, range or order starts at the top of its own list.
-    const find = () => { clearTimeout(typing); typed = search.value.trim(); days = Number(range.chosen()); limit = page; list.scrollTop = 0; draw(); };
+    const find = () => { clearTimeout(typing); typed = search.value.trim(); days = Number(range.chosen()); say(); limit = page; list.scrollTop = 0; draw(); };
     search.addEventListener('input', () => { clearTimeout(typing); typing = window.setTimeout(find, 150); });
     range.inputs[0].checked = true; range.box.addEventListener('change', find);
     // The default is not written. A choice that cannot be saved still applies until Pinote closes.
     sorting.addEventListener('change', () => { state.archiveSort = sorting.value === 'archived' ? undefined : sorting.value as ArchiveSort; find(); void persist().catch(() => undefined); });
     older.setAttribute('role', 'status'); older.hidden = true;
-    older.append(el('span'), textButton('Search all', () => { range.inputs[0].checked = true; find(); search.focus(); }));
-    bar.append(search, sorting, range.box); modal.panel.append(bar, older); search.focus();
+    older.append(el('span'), textButton('Search all', () => { range.inputs[0].checked = true; if (typed) onlyFinished = false; find(); search.focus(); }));
+    finishedFilter.classList.add('finished-filter'); strip.setAttribute('role', 'status'); say();
+    // Escape in the box for changes leaves only that.
+    list.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.isComposing || !reply?.box.contains(event.target as Node)) return;
+      event.preventDefault(); event.stopPropagation(); if (!reply.text.readOnly) closeReply();
+    });
+    bar.append(search, sorting, range.box, finishedFilter); modal.panel.append(bar, older, strip); search.focus();
     header.append(button('settings', 'Choose what Archive rows show…', () => openSettings('actions', 'archive')));
     fitWindow();
     const close = modal.close; modal.close = () => { clearTimeout(typing); readReports.clear(); close(); };
@@ -8244,18 +8386,33 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (searchedFields !== fieldRevision) { searchedFields = fieldRevision; searchTexts = new WeakMap(); }
     const searchText = (task: Task) => { let text = searchTexts.get(task); if (text === undefined) searchTexts.set(task, text = archiveSearchText(task)); return text; };
     const found = !query ? source : source.filter(t => searchText(t).includes(query) || !layout.hidden.includes('task-id') && ('#' + t.id).includes(query));
-    const inRange = !days ? found : found.filter(t => t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000);
-    const notes = (view === 'archive' ? sortArchive(inRange, sort, snapshot!, compactTitle) : inRange).slice(0, limit), more = inRange.length - notes.length, hidden = query ? found.length - inRange.length : 0;
+    const mine = onlyFinished ? found.filter(finishedOf) : found;
+    const inRange = !days ? mine : mine.filter(t => t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000);
+    let sorted = view === 'archive' ? sortArchive(inRange, sort, snapshot!, compactTitle) : inRange;
+    const checked = (task: Task) => !!finishedOf(task)?.checked, waiting = onlyFinished ? sorted.filter(t => !checked(t)).length : 0;
+    if (onlyFinished) sorted = [...sorted.filter(t => !checked(t)), ...sorted.filter(checked)];
+    // Matches that the range or the filter hides, else unchecked tasks from before the range.
+    const notes = sorted.slice(0, limit), more = sorted.length - notes.length, hidden = query ? found.length - inRange.length : onlyFinished ? mine.filter(t => !checked(t)).length - waiting : 0;
+    if (view === 'archive') {
+      const count = Object.values(snapshot!.finishedTasks ?? {}).filter(done => !done.checked).length;
+      finishedFilter.hidden = !onlyFinished && !state.judgeModel && !Object.keys(snapshot!.finishedTasks ?? {}).length;
+      finishedFilter.setAttribute('aria-pressed', String(onlyFinished)); showUnchecked(finishedFilter, 'Finished by agent', count);
+    }
     older.hidden = !hidden;
-    if (hidden) { const text = hidden === 1 ? '1 older task matches.' : `${hidden} older tasks match.`; if (older.firstElementChild!.textContent !== text) older.firstElementChild!.textContent = text; }
+    if (hidden) {
+      const text = query ? hidden === 1 ? '1 other task matches.' : `${hidden} other tasks match.` : hidden === 1 ? '1 older task is not checked.' : `${hidden} older tasks are not checked.`, all = older.lastElementChild as HTMLButtonElement;
+      if (older.firstElementChild!.textContent !== text) older.firstElementChild!.textContent = text;
+      all.textContent = all.title = query ? 'Search all' : 'Show all'; all.setAttribute('aria-label', all.title);
+    }
     const markdown = active?.config.markdownPreview !== false;
     const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
     const runs = (view === 'later' ? active : snapshot)?.taskRuns;
     // Only what is listed may start a summary, not a row opened before a search, or before its task left.
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
+    if (reply && !expanded.has(reply.id)) reply = undefined;
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -8273,11 +8430,14 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     const top = list.scrollTop; list.replaceChildren(); let lastDay = '';
     for (const task of notes) {
       const toggle = () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); };
-      if (view === 'archive' && (sort === 'archived' || sort === 'created')) {
+      if (onlyFinished) {
+        const group = checked(task) ? `Checked · ${sorted.length - waiting}` : `Not checked · ${waiting}`;
+        if (group !== lastDay) { lastDay = group; list.append(el('h3', group, 'archive-day')); }
+      } else if (view === 'archive' && (sort === 'archived' || sort === 'created')) {
         const at = sort === 'created' ? task.created_at : task.archived_at, day = at ? archiveDay(new Date(at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), failed: snapshot?.failed?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), failed: snapshot?.failed?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: onlyFinished || sort !== 'archived', finished: finishedOf(task), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -8293,6 +8453,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
         row.append(metadata);
       }
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink, openFile });
+        const done = finishedOf(task); if (done) body.prepend(finishedCard(task, done));
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;
@@ -8312,9 +8473,10 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
       });
       next.classList.add('archive-more'); list.append(next);
     }
-    if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
+    if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : onlyFinished ? 'No tasks finished by the agent yet. With Judge on in Launch options, tasks it finds finished appear here.' : 'The archive is empty.', 'empty'));
     list.scrollTop = top;
-    if (held) {
+    if (held && held === reply?.text) held.focus({ preventScroll: true });
+    else if (held) {
       const now = controls(heldTask), same = (node: HTMLElement) => held.dataset.item ? node.dataset.item === held.dataset.item : node.title === held.title && node.textContent === held.textContent;
       const next = now[heldAt] && same(now[heldAt]) ? now[heldAt] : now.find(same);
       // A row that left the list leaves the focus on the page.
@@ -8422,7 +8584,7 @@ async function poll(): Promise<void> {
       }
     }
     syncPins();
-    for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
+    for (const key of Object.keys(state.replies ?? {})) if (state.replies![key].about !== CHANGES && !busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
     const keptTags = creationTags().filter(name => next.tags.some(t => t.name === name));
     if (keptTags.length < creationTags().length) {
       // An external rename or deletion can change the tags without blurring the composer.
@@ -8691,6 +8853,7 @@ function showPhoneReport(next: PhoneReport): void {
   };
   phoneReport = { shown, draw }; draw();
 }
+api.onNotice(text => report(text));
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;

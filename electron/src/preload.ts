@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BackendApi, PinoteApi } from './protocol.ts';
 
-const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','command_history','focus_kitty','save_chain','remove_chain','image_add','image_prune'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
+const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','command_history','focus_kitty','save_chain','remove_chain','image_add','image_prune','judge_check'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
 const api: PinoteApi = {
   ...backend,
   manager: params => ipcRenderer.invoke('manager', params),
@@ -46,6 +46,7 @@ const api: PinoteApi = {
   chooseActionIcon: () => ipcRenderer.invoke('choose-action-icon'),
   actionFolder: task => ipcRenderer.invoke('action-folder', task),
   duplicateOpen: target => ipcRenderer.invoke('duplicate-open', target),
+  requestChanges: request => ipcRenderer.invoke('request-changes', request),
   startChain: ids => ipcRenderer.invoke('start-chain', ids),
   runAction: (action, target) => ipcRenderer.invoke('run-action', action, target),
   previewAction: (command, target, startInKitty) => ipcRenderer.invoke('expand-action', command, target, startInKitty),
@@ -56,6 +57,7 @@ const api: PinoteApi = {
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
   onPhoneReceived: callback => { ipcRenderer.removeAllListeners('phone-received'); ipcRenderer.on('phone-received', (_event, report, warning) => callback(report, warning)); },
+  onNotice: callback => { ipcRenderer.removeAllListeners('notice'); ipcRenderer.on('notice', (_event, text) => callback(text)); },
   onPhoneStatus: callback => { ipcRenderer.removeAllListeners('phone-status'); ipcRenderer.on('phone-status', (_event, status) => callback(status)); },
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: unsaved => ipcRenderer.invoke('finish-close', unsaved),

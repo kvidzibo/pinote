@@ -1086,8 +1086,8 @@ A to Z; or **Agent time** or **Agent cost**, highest first. Tasks without the va
 tasks by the day they were created. Except for **Archived**, rows show the archive date instead of the time.
 Sorting by tag, time or cost shows it in the rows even when the layout hides it. The choice is remembered.
 
-The Archive has no restore. **Duplicate task without its fields** adds the task again as a new one.
-Right after completing, failing or deleting a task, **Undo** brings it back; later, `pinote restore ID` does.
+Only [tasks finished by the agent](#tasks-finished-by-the-agent) can be reopened here, with **Request changes**.
+For others, **Duplicate task without its fields** adds the task again as a new one. Right after completing, failing or deleting a task, **Undo** brings it back; later, `pinote restore ID` does.
 
 The gear, or **Settings → Actions → Archive**, chooses what each row shows and in which order:
 
@@ -1213,7 +1213,7 @@ hover, and so does a line on the task page.
 
 | Verdict | Meaning | What Pinote does |
 | --- | --- | --- |
-| Finished | Everything asked for is done, and nothing is running or open | Marks the task Done, once you have merged all its PRs |
+| Finished | Everything asked for is done, and nothing is running or open | Marks the task Done, once you have merged all its PRs, and marks it in the [Archive](#tasks-finished-by-the-agent) until you have checked it |
 | Agent can go on | Something is missing or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
 | Needs you | You have to decide, answer or read something | Leaves the task to you |
 
@@ -1234,7 +1234,7 @@ task's PRs and worktrees.
   to an agent are never judged.
 - When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
   three times. The desktop's `app.log` says what was judged, what it waits for and why it failed.
-- Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits.
+- Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked.
 
 What Pinote does by itself:
 
@@ -1256,6 +1256,26 @@ What Pinote does by itself:
 
 Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.121.0+. With an
 older pi-note, verdicts are only shown.
+
+#### Tasks finished by the agent
+
+Check afterwards what the judge completed. A blue dot marks these tasks in the [Archive](#archive) until you
+have checked them, and the Archive button and menu item count them. The gavel next to the time range shows
+only these tasks, unchecked ones first. It is hidden while no judge model is set and nothing was finished.
+
+The details show why the task was judged finished, its merged PRs with their commits and checks, what was
+sent back, follow-up tasks its agent created, the chain steps started since, and the judge's model and cost.
+
+- **Looks good** clears the dot. **Undo**, or **Checked** in the details, brings it back.
+- **Request changes** reopens the task and sends your text to its Pi session once that is idle with an empty
+  editor. A closed session is resumed in Kitty; if its file is gone, a new session starts with your text.
+  Merged code stays: the fix is new work. Chain steps already started keep going.
+- If nothing can be sent, for example because the session works on another task or the tag has no folder,
+  the task stays in the archive and your text is kept.
+- Tasks completed before this was added show only links to their PRs. So does a PR last checked by an older
+  pi-note.
+
+Requires pi-note 0.153.0+ in the task's session and, with an external backend, Pinote 0.123.0+.
 
 ### Resume in Kitty
 

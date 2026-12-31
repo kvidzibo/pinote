@@ -214,6 +214,22 @@ export class PinoteSession {
       })();
     }, 75);
   }
+  /** Selects a started task in a conversation without one, whatever its menu shows. */
+  async select(id: number): Promise<void> {
+    const current = this.current(), task = await this.tool('get_task', { task_id: id }) as { updated_at?: unknown; state?: unknown } | null;
+    // One set back meanwhile must not start again.
+    if (!current() || !this.saved || this.view?.state.selectedId != null || task?.state !== 'in_progress' || typeof task?.updated_at !== 'string') return;
+    const { screen: _screen, field: _field, search: _search, ...state } = this.saved.state;
+    this.saved = { ...this.saved, state: { ...state, launch: { task_id: id, updated_at: task.updated_at } } };
+    try {
+      await this.refresh();
+      const view = this.view, control = view?.controls.find((item) => item.id === `select:${id}`);
+      if (view && control) await this.action(view, control);
+    } finally {
+      // Without this task, its launch must not keep the menu to it.
+      if (current() && this.saved?.state.launch) { this.saved = { ...this.saved, state }; await this.refresh().catch(() => {}); }
+    }
+  }
   startCommandSent(): void {
     if (!this.saved || !this.startCommand) return;
     this.startCommand.sent = true; this.saved.state.startCommandId = this.startCommand.id; this.persist(structuredClone(this.saved));

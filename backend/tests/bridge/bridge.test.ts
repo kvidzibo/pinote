@@ -193,7 +193,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.122.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.123.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -576,6 +576,53 @@ test('a task judged finished is Done once its work is on the main branch, and na
   assert.equal(store.get(id).state, 'done'); assert.deepEqual(store.ready_after(next), [], 'Not one beside it');
   store.transition(id, 'restore'); store.transition(id, 'start'); assert.deepEqual(await complete('run' + runs), no, 'Once');
   assert.equal(LocalStore.verdicts(paths.database)[String(id)].outdated, true);
+});
+
+test('a task the judge completed waits for a check, and changes reopen it only with a session to take them', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const file = join(root, 'session.jsonl'), url = 'https://github.com/a/b/pull/1', session = '0190a0a0-0000-7000-8000-000000000001'; writeFileSync(file, '');
+  await call('create_tag', { name: 'work', folder: root });
+  const [id, next] = ['First', 'Next'].map(text => store.add(text, { tag: 'work' })), number = Number(id);
+  store.save_chain([[id], [next]]); store.transition(id, 'start', { pi_session_id: session });
+  store.update_agent(id, { PRs: [url] }, [], { expected_updated_at: store.get(id).updated_at });
+  const follow = store.add_note('Later', { tag: 'work', origin: { session, related: id } }).id;
+  LocalStore.openTask(paths.database, session, file, number);
+  const verdict = (run: string, outcome: 'finished' | 'send_back', at: number) => {
+    LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+  };
+  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one');
+  assert.ok(LocalStore.takeSentBack(paths.database, number, file)); verdict('two', 'finished', now + 1);
+  store.add_note('For another task', { tag: 'work', origin: { session } });
+  const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
+  assert.equal((await call('judge_done', { id: number, revision: store.get(id).updated_at, run: 'two', merged: [url], prs })).changed, true);
+  const archive = async () => (await call('snapshot', { view: 'archive' })).finishedTasks?.[number], unchecked = async () => (await call('snapshot', { view: 'active' })).unchecked;
+  store.transition(next, 'start');
+  const shown = await archive();
+  assert.deepEqual({ ...shown, sent: shown.sent.map((sent: any) => sent.reason) }, { run: 'two', reason: 'finished', model: 'x/large', thinking: 'low', usd: 0.02, verdicts: 2, checked: false, prs, sent: ['send_back'], session: 'open',
+    followUps: [{ id: Number(follow), title: 'Later', state: 'active' }], next: [{ id: Number(next), title: 'Next', state: 'in_progress' }] });
+  const check = (checked: boolean) => call('judge_check', { id: number, run: 'two', checked });
+  assert.deepEqual(await unchecked(), [number]); await check(true); assert.equal(await unchecked(), undefined); assert.equal((await archive()).checked, true);
+  await check(false); assert.deepEqual(await unchecked(), [number]);
+
+  const change = async (message = 'Fix it') => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run: 'two', message, command: ['pi'] }), paths);
+  // The session is on another task, then closed without a Kitty to resume it in.
+  LocalStore.openTask(paths.database, session, file, Number(next)); assert.match((await change()).error.message, new RegExp(`works on task #${next} now`)); assert.equal(store.get(id).state, 'done');
+  LocalStore.openTask(paths.database, session, file, undefined); assert.equal((await archive()).session, 'closed');
+  const path = process.env.PATH; t.after(() => { process.env.PATH = path; }); process.env.PATH = join(root, 'none');
+  const untouched = store.get(id).updated_at;
+  assert.match((await change()).error.message, /cannot find/); process.env.PATH = path;
+  assert.deepEqual([store.get(id).state, store.get(id).updated_at], ['done', untouched]); assert.equal(LocalStore.changesWait(paths.database, number), false); assert.equal((await archive()).next.length, 1); assert.deepEqual(await unchecked(), [number], 'Still finished by the agent');
+  LocalStore.openTask(paths.database, session, file, number); LocalStore.openTask(paths.database, session, file, null);
+  assert.deepEqual((await change()).result, { changed: true, id: number, session: 'open' });
+  assert.equal(store.get(id).state, 'in_progress'); assert.deepEqual(LocalStore.requestedChanges(paths.database, file), { task: number, text: 'Fix it' });
+  assert.equal(await unchecked(), undefined); assert.equal(await archive(), undefined);
+  // Without a table from this version, and without a store that can be read.
+  const db = new DatabaseSync(paths.database + '.local.db'), other = store.add('Other');
+  // Completed by the user this time.
+  store.transition(id, 'done'); assert.equal(await archive(), undefined); assert.equal((await change()).error.code, 'conflict'); assert.equal(store.get(id).state, 'done'); assert.equal(LocalStore.requestedChanges(paths.database, file), undefined);
+  db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now() + 5000, 'two'); db.exec('DROP TABLE judge_done'); assert.deepEqual((await archive()).prs, [{ url }]);
+  db.exec('DROP TABLE task_runs; CREATE TABLE task_runs(id)'); db.close(); assert.ok((await call('snapshot', { view: 'active' })).notes.some((note: any) => note.id === other));
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {

@@ -33,7 +33,7 @@ import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 const processStarted = Date.now() - processAge(process.getCreationTime());
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -247,7 +247,7 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
     const menu = Menu.buildFromTemplate([
       item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, item('filter', 'Filter by tag…', 'view-filter'), separator,
       item('later', 'Later and reminders', 'preferences-system-notifications'),
-      item('archive', 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Usage', 'claude-usage'), separator,
+      item('archive', request.unchecked ? `Archive (${request.unchecked} to check)` : 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Usage', 'claude-usage'), separator,
       collapsed ? item('collapse', 'Expand checklist', 'view-expand') : item('collapse', 'Collapse checklist', 'view-collapse'),
       phoneOn ? item('phoneOff', 'Stop phone connection', 'smartphone') : item('phoneOn', 'Allow phone connection', 'smartphone'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
@@ -731,7 +731,8 @@ async function boot() {
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     complete: async (request, task) => {
-      const response = await callBackend('judge_done', request, undefined, stillJudged(task)) as Result<DoneResult>;
+      const { prs: _prs, ...older } = request; // Backends before 0.123.0 refuse how they were merged.
+      const response = await callBackend('judge_done', supportsBackend(identity.version, 123) ? request : older, undefined, stillJudged(task)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async task => { await startChain([task.id], stillJudged(task)); },
@@ -749,6 +750,18 @@ async function boot() {
     notify: () => watching?.refreshSessions(),
     alerted: id => { const job = watching?.alertQueue.job(id); return !!job && ACTIVE.includes(job.state); },
   });
+  // Text for the open session of a reopened task: it looks for it when told, at rest. By task, when it was sent.
+  const changesSent = new Map<number, { at: number; asked: number; noticed?: true }>();
+  const followChanges = () => {
+    for (const [id, sent] of changesSent) try {
+      if (!LocalStore.changesWait(database, id)) { changesSent.delete(id); log(`Requested changes of task ${id} taken by its Pi session`); continue; }
+      const now = Date.now();
+      if (now - sent.asked > 30_000) { sent.asked = now; watching?.refreshSessions(); }
+      if (now - sent.at < 60_000 || sent.noticed) continue;
+      sent.noticed = true; log(`Requested changes of task ${id} not taken by its Pi session yet`);
+      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your changes yet. It does once it is idle with an empty editor. If it was opened before pi-note 0.153.0, run /reload there.`);
+    } catch { /* Busy: the next tick looks again. */ }
+  };
   const waitingAlert = async (id: number) => {
     try { return !watchersStop && !!(await watchers)?.alerts().some(alert => alert.taskId === id && alert.released); }
     catch { return false; }
@@ -780,7 +793,7 @@ async function boot() {
         if (state.tagBaseFolder === undefined || folderIfNew !== tagFolderPath(state.tagBaseFolder, name)) return { protocol:1,ok:false,error:{code:'invalid',message:'The new tag folder no longer matches the base folder. Choose the tag again.'} };
       }
       // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
-      const journaled = mutating(op) && op !== 'image_prune';
+      const journaled = mutating(op) && op !== 'image_prune' && op !== 'judge_check';
       const queued = performance.now();
       const work = tasks.then(async () => {
         const waited = performance.now() - queued;
@@ -1044,8 +1057,29 @@ async function boot() {
       managerWork = backend.call('manager', { action: params.action });
       try { return await managerWork; } finally { managerWork = undefined; }
     },
+    'request-changes': async (_event, request: unknown): Promise<Result<Operations['request_changes']['result']>> => {
+      const refused = (message: string) => ({ protocol: 1 as const, ok: false as const, error: { code: 'invalid' as const, message } });
+      if (!validChangesRequest(request)) return refused('Invalid operation.');
+      if (!supportsBackend(identity.version, 123)) return refused('This needs Pinote 0.123.0 or newer.');
+      const { id } = request, archive = await backend.call('snapshot', { view: 'archive' });
+      if (!archive.ok) return archive;
+      const note = (archive.result as Snapshot).notes.find(task => task.id === id);
+      if (!note) return refused('This task changed elsewhere. Refresh before trying again.');
+      // Only a new session uses these, in place of one that is gone.
+      const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
+      // Its command may be limited to other tags, or start something that takes no text.
+      const own = action.handoff && /(?:^|\/)pi$/.test(action.command[0]) && actionForTag(action, note.tag);
+      const { command, launchModel, launchThinking, piLaunch } = actionOptions({ ...(own ? action : KITTY_ACTION), mode: 'kitty' }, launchSelection(id, note.created_at, note.tag, saved), saved);
+      const response = await callBackend('request_changes', { ...request, command, ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }), ...(piLaunch && { piLaunch }),
+        ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) }) as Result<Operations['request_changes']['result']>;
+      if (!response.ok) { log(`Changes to task ${id} not sent: backend error ${response.error.code}`); return response; }
+      const { session } = response.result;
+      log(`User requested changes to task ${id}: ${session === 'open' ? 'left for its open Pi session' : session === 'closed' ? 'its Pi session was resumed' : 'its Pi session is gone, a new one was started'}`);
+      if (session !== 'gone') { const now = Date.now(); changesSent.set(id, { at: now, asked: now }); watching?.refreshSessions(); }
+      return response;
+    },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'judge_done' || op === 'manager'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'judge_done' || op === 'request_changes' || op === 'manager'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -1374,7 +1408,7 @@ async function boot() {
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
-  setInterval(() => { void routeAlerts(); judge.withdraw(); void judge.tick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
+  setInterval(() => { void routeAlerts(); followChanges(); judge.withdraw(); void judge.tick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 let quitFlushed = false, quitting: Promise<void> | undefined;

@@ -166,6 +166,34 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   assert.equal(told().length, 3);
 });
 
+test('changes to a completed task go to its session, which selects it again when idle', async t => {
+  const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Judged', '--tag=Project'), session = randomUUID();
+  const plain = (action: string) => execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', action, String(task.id)], { env: { ...process.env, PI_SESSION_ID: undefined } });
+  const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' }, [], 'startup', '', 'tui', session);
+  const messages = () => client.userMessages.length, look = async () => { await client.choose(); await new Promise(resolve => setTimeout(resolve, 300)); };
+  const run = async () => { await client.handlers.get('agent_start')!({}, client.ctx); await client.handlers.get('agent_settled')!({}, client.ctx); return LocalStore.stops(database, [task.id])[0].run; };
+  /** The judge completes the task, and the user wants it changed. */
+  const change = async (text: string) => {
+    const id = await run(), notes = notesVersion(database); notes.read();
+    const content = judgedContent(notes.ownTasks()[0]); notes.close();
+    LocalStore.recordVerdict(database, task.id, id, { verdict: 'finished', reason: 'Done.', model: null, thinking: null, usd: null, commits: {} }, content);
+    assert.ok(LocalStore.finish(database, task.id, id, content, [], () => { plain('done'); return true; }));
+    await look(); assert.equal(client.selection().selectedId, null);
+    const { file, state } = LocalStore.finishedSession(database, task.id, id)!; assert.equal(state, 'open');
+    client.editor.text = 'draft'; plain('restore'); plain('start'); const started = notesVersion(database); started.read();
+    LocalStore.requestChanges(database, task.id, file, text, started.ownTasks()[0].started); started.close();
+  };
+  await change('Never mind.'); client.setIdle(false); client.editor.text = ''; await look(); assert.equal(messages(), 0, 'Busy');
+  for (const action of ['done', 'restore', 'start']) plain(action);
+  client.setIdle(true); await look(); await look(); assert.equal(messages(), 0, 'Started again for something else');
+  assert.equal(client.selection().selectedId, null); await client.choose('Judged'); await change('Keep the old order.');
+  await look(); assert.equal(messages(), 0, 'The user has a draft'); client.editor.text = '';
+  for (let i = 0; i < 20 && !messages(); i++) await look();
+  assert.equal(client.selection().selectedId, task.id); assert.equal(messages(), 1); assert.match(client.userMessages[0][0] as string, /needs changes.*\n\nKeep the old order\.$/s);
+  assert.equal(LocalStore.changesWait(database, task.id), false);
+});
+
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
   const { cli, temp, open } = kittySession(t);
   const database = join(temp, 'data/pinote/notes.db');

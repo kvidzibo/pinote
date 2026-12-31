@@ -96,7 +96,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
 
   // Without pull requests at once. Only next steps with their own Judge switch start.
   done = { changed: true, id: 1, next: [{ id: 2, created_at: 'then' }, { id: 3, created_at: 'then' }] };
-  await judged('finished'); assert.deepEqual(await acts(), ['done', ['start', 2]]); assert.deepEqual(requests, [{ id: 1, revision: 'now', run: 'run2', merged: [] }]);
+  await judged('finished'); assert.deepEqual(await acts(), ['done', ['start', 2]]); assert.deepEqual(requests, [{ id: 1, revision: 'now', run: 'run2', merged: [], prs: [] }]);
   done = { changed: false, id: 1, problem: 'The worktree /w has changes.' };
   await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.deepEqual(verdict(), ['needs_user', 'The worktree /w has changes.']); assert.deepEqual(await acts(), []);
   // With one, after its merge.

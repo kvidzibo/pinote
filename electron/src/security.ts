@@ -3,7 +3,7 @@ import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
-import type { MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
+import type { ChangesRequest, MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
 import { validLaunchModel, validLaunchThinking } from '../../backend/src/launch.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
@@ -90,7 +90,9 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
-  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge_done: { id, revision, run: v => str(v, 128), merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
+  image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {}, judge_check: { id, run: v => str(v, 128), checked: v => typeof v === 'boolean' },
+  request_changes: { id, revision, run: v => str(v, 128), message: agentText, ...launchOptions, piLaunch: actionOptions.piLaunch, command: v => command(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
+  judge_done: { id, revision, prs: v => v === undefined || Array.isArray(v) && v.length <= 512 && v.every(mergedPR), run: v => str(v, 128), merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
@@ -109,7 +111,7 @@ export function validParams(op: unknown, value: unknown): op is Operation {
 }
 export function validMenuRequest(value: unknown): value is MenuRequest {
   if (!record(value) || !['x', 'y'].every(k => typeof value[k] === 'number' && Number.isSafeInteger(value[k]) && value[k] >= 0 && value[k] <= 100000)) return false;
-  return value.kind === 'app' && Object.keys(value).every(k => ['kind', 'x', 'y'].includes(k));
+  return value.kind === 'app' && Object.keys(value).every(k => ['kind', 'x', 'y', 'unchecked'].includes(k)) && (value.unchecked === undefined || count(value.unchecked));
 }
 // Fixed start-up geometry: desktop coordinates and a size no smaller than the window minimum.
 export const MIN_WINDOW = { width: 280, height: 120 };
@@ -120,6 +122,10 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
     (value.position === undefined || ints(value.position, ['x', 'y'], () => -100000)) &&
     (value.size === undefined || ints(value.size, ['width', 'height'], k => MIN_WINDOW[k as 'width' | 'height']));
 }
+const mergedPR = (v: unknown) => record(v) && Object.keys(v).every(key => ['url', 'merge', 'checks'].includes(key)) && str(v.url, 2048) &&
+  (v.merge === undefined || str(v.merge, 64)) && [undefined, 'passed', 'failed', 'pending', 'none'].includes(v.checks as string | undefined);
+/** What the page asks for: the main process adds how to open a new session. */
+export const validChangesRequest = (v: unknown): v is ChangesRequest => exact(v, ['id', 'revision', 'run', 'message']) && id(v.id) && revision(v.revision) && str(v.run, 128) && agentText(v.message);
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
   !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','focus_kitty','alert_session','claude_usage','codex_usage','image','stats','action_command'].includes(op);
@@ -389,7 +395,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
-    for (const ids of [result.generated, result.outdated, result.workerTasks, result.failed]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
+    for (const ids of [result.generated, result.outdated, result.workerTasks, result.failed, result.unchecked]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
     if (result.workerTimes !== undefined && (!record(result.workerTimes) || !Object.entries(result.workerTimes).every(([key, time]) => id(Number(key)) && String(Number(key)) === key && count(time)))) return false;
     if (result.taskChildren !== undefined && (!record(result.taskChildren) || !Object.entries(result.taskChildren).every(([key, children]) => id(Number(key)) && String(Number(key)) === key &&
       exact(children, ['count','usd','partial']) && count(children.count) && workerCost(children.usd) && typeof children.partial === 'boolean'))) return false;
@@ -404,6 +410,13 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
       !Object.entries(result.verdicts).every(([key, judged]) => id(Number(key)) && String(Number(key)) === key && exact(judged, ['verdict','reason','model','thinking','usd','at','outdated']) &&
         ['finished','send_back','needs_user'].includes(String(judged.verdict)) && str(judged.reason, 1000) && nullable(judged.model) && nullable(judged.thinking) &&
         workerCost(judged.usd) && count(judged.at) && typeof judged.outdated === 'boolean'))) return false;
+    if (result.finishedTasks !== undefined && (!record(result.finishedTasks) ||
+      !Object.entries(result.finishedTasks).every(([key, done]) => id(Number(key)) && String(Number(key)) === key &&
+        exact(done, ['run','reason','model','thinking','usd','verdicts','checked','sent','session','followUps','next','prs']) &&
+        str(done.run, 128) && str(done.reason, 1000) && nullable(done.model) && nullable(done.thinking) && workerCost(done.usd) && count(done.verdicts) && typeof done.checked === 'boolean' &&
+        Array.isArray(done.prs) && done.prs.every(mergedPR) && Array.isArray(done.sent) && done.sent.every(sent => exact(sent, ['at','reason']) && count(sent.at) && str(sent.reason, 1000)) &&
+        ['open','busy','closed','gone'].includes(String(done.session)) &&
+        [done.followUps, done.next].every(list => Array.isArray(list) && list.every(task => exact(task, ['id','title','state']) && id(task.id) && str(task.title) && str(task.state, 32)))))) return false;
     if (result.agentRuns !== undefined) {
       if (!record(result.agentRuns)) return false;
       const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));
@@ -426,6 +439,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'judge') return (result.failure === undefined || str(result.failure)) && (result.retryAt === undefined || count(result.retryAt));
   if (operation === 'judge_done') return id(result.id) && (result.problem === undefined || str(result.problem)) &&
     (result.next === undefined || Array.isArray(result.next) && result.next.every(task => exact(task, ['id','created_at']) && id(task.id) && str(task.created_at, 128)));
+  if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.resumed === undefined || session(result.resumed));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
   if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);

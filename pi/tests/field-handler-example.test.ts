@@ -80,6 +80,11 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   const passing = { ...base, statusCheckRollup: [check] };
   assert.equal(run(passing, { event: 'check', value: '[PR](https://github.com/owner/repo/pull/42)' }).output.summary, 'PR #42 checks passing');
   assert.equal(run({ ...base, state: 'MERGED' }, { value: '- [fix](https://github.com/owner/repo/pull/42)' }).output.state, 'merged');
+  const mergeCommit = { oid: 'B'.repeat(40) }, merged = { ...passing, state: 'MERGED', mergeCommit }, how = { merge: 'b'.repeat(40), pending: 0, failed: 0, passed: 1 };
+  assert.deepEqual(run(merged).output.observation, { head: base.headRefOid }, 'An older scheduler refuses what it does not know');
+  assert.deepEqual(run(merged, { reportMerge: true }).output.observation, { head: base.headRefOid, ...how });
+  assert.deepEqual(run(merged, { reportMerge: true, field: 'PRs' }).output.items[0].observation, { head: base.headRefOid, ...how });
+  assert.deepEqual(run({ ...passing, mergeCommit: null }, { reportMerge: true }).output.observation, { head: base.headRefOid });
   assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.state, 'pending');
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };
