@@ -9,7 +9,7 @@ import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension } from './ask-model.ts';
 import { MARKDOWN } from './images.ts';
 import { judge, type Spec, type Work } from './judge.ts';
-import { diffDigest, mergePull, readPull, type MergeResult } from './pull-request.ts';
+import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id, type Note } from './store.ts';
 
@@ -153,12 +153,17 @@ const MAX_READ = 400_000, MAX_NAMED = 40_000;
 /** Markdown files that say what was asked for: those attached to the task, and those its text names by path, unless a pull request changes them.
  * A link in the folder must not lead to anything else. */
 function specs(store: Store, { text }: Note, folder: string | null, diffs: string[]): Spec[] {
-  const attached = Array.from(text.matchAll(/\[((?:\\.|[^\\\]\n])*)\]\(pinote:sha256-([0-9a-f]{64})/g), ([, name, hash]) => ({ name: name.replace(/\\(.)/g, '$1'), file: store.image(hash) }));
-  const changed = diffs.flatMap(diff => diff.split('\n').filter(line => line.startsWith('diff --git '))); // Lines of a file never start like this.
-  const named = new Set(Array.from(text.matchAll(/(?<![^\s`"'(<\[])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/-])/gi), match => match[1]));
-  return [...attached.flatMap(({ name, file }) => file?.mime === MARKDOWN ? [{ name, text: Buffer.from(file.bytes).toString() }] : []), ...Array.from(named).flatMap(name => {
-    const path = isAbsolute(expandHome(name)) ? expandHome(name) : folder && resolve(folder, name);
-    if (!path || folder && changed.some(line => line.endsWith(` b/${relative(folder, path)}`))) return [];
+  const found: Spec[] = [], links = /\[((?:\\.|[^\\\]\n])*)\]\(pinote:sha256-([0-9a-f]{64})/g;
+  for (const [hash, name] of new Map(Array.from(text.matchAll(links), ([, name, hash]) => [hash, name]))) {
+    const file = store.image(hash);
+    if (file?.mime === MARKDOWN) found.push({ name: name.replace(/\\(.)/g, '$1'), text: Buffer.from(file.bytes).toString() });
+  }
+  // Where a diff names its files. A line of a file never starts like this.
+  const changed = new Set(diffs.flatMap(diff => diff.split('\n').filter(line => /^(?:diff --git|rename to|copy to) /.test(line))));
+  const named = new Set(Array.from(text.replace(links, '').matchAll(/(?<![^\s`"'(<\[])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/-])/gi), match => match[1]));
+  return [...found, ...Array.from(named).flatMap(name => {
+    const path = isAbsolute(expandHome(name)) ? expandHome(name) : folder && resolve(folder, name), inner = path && folder && relative(folder, path);
+    if (!path || [`diff --git a/${inner} b/${inner}`, `rename to ${inner}`, `copy to ${inner}`].some(line => changed.has(line))) return [];
     try {
       const real = realpathSync(path), file = statSync(real), outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
       return (!folder || outside(folder, path) || !outside(realpathSync(folder), real)) && /\.md$/i.test(real) && file.isFile() && file.size <= MAX_NAMED ? [{ name, text: readFileSync(real, 'utf8') }] : [];
@@ -178,12 +183,18 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
   const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   try {
-    const pulls = await Promise.all(prs.map(async pr => ({ ...pr, now: pr.state === 'open' ? await readPull(pr.url) : undefined })));
-    if (pulls.some(({ now, state, head }) => state === 'open' && (now?.state !== 'open' || now.head !== head))) return { changed: false, moved: true };
+    const pulls: (JudgedPR & { now?: PullRequest })[] = []; let size = 0;
+    // One after the other, so that many long ones are not all kept.
+    for (const pr of prs) {
+      const now = pr.state === 'open' ? await readPull(pr.url) : undefined;
+      if (pr.state === 'open' && (now?.state !== 'open' || now.head !== pr.head)) return { changed: false, moved: true };
+      pulls.push({ ...pr, now }); size += now ? now.description.length + (now.diff?.length ?? Infinity) : 0;
+      if (size > MAX_READ) break;
+    }
     const diffs = pulls.flatMap(({ now }) => now?.diff ?? []), found = read((store, note, folder) => ({ note, specs: specs(store, note, folder, diffs) }));
     if (!found) return { changed: false };
-    const size = [...diffs, ...pulls.map(({ now }) => now?.description ?? ''), ...found.specs.map(({ text }) => text)].reduce((sum, text) => sum + text.length, 0);
-    if (size > MAX_READ || pulls.some(({ now }) => now && now.diff === undefined)) {
+    size += found.specs.reduce((sum, { text }) => sum + text.length, 0);
+    if (size > MAX_READ) {
       const reason = `The judge reads at most ${MAX_READ.toLocaleString('en')} characters of pull requests and Markdown files, and these have more. Check them yourself.`;
       return save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
     }

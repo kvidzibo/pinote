@@ -486,7 +486,7 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
 test('each stop of an agent is judged once, until the agent goes on', async t => {
   const store = new Store(paths.database); t.after(() => store.close());
   // Its text names a file that says what to do, one its pull request changes and one that does not exist.
-  mkdirSync(join(root, 'folder', 'docs'), { recursive: true }); writeFileSync(join(root, 'folder', 'docs', 'plan.md'), 'Step 1'); writeFileSync(join(root, 'folder', 'README.md'), 'Readme');
+  mkdirSync(join(root, 'folder', 'docs'), { recursive: true }); writeFileSync(join(root, 'folder', 'docs', 'plan.md'), 'Step 1'); writeFileSync(join(root, 'folder', 'README.md'), 'Readme'); writeFileSync(join(root, 'folder', 'spec.md'), 'Not named');
   // Links to what the task does not name are left out, also one to Markdown elsewhere.
   writeFileSync(join(root, 'secret'), 'Secret'); writeFileSync(join(root, 'private.md'), 'Private'); symlinkSync(join(root, 'secret'), join(root, 'folder', 'secret.md')); symlinkSync(join(root, 'private.md'), join(root, 'folder', 'link.md')); symlinkSync(root, join(root, 'folder', '..links'));
   writeFileSync(join(root, 'spec.md'), 'Attached'); store.create_tag('work', { folder: join(root, 'folder') });
@@ -504,9 +504,9 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const answer = (says: string) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) echo 'pinote-provider "/opt/bridge.ts"'; exit;; esac\n{ echo "$*"; cat; } > '${asked}'\n${says}\n`, { mode: 0o700 });
   const run = (run: string, started: number, finished: number | null = started + 1000) => LocalStore.recordRun(paths.database, { id: run, task: id, file, started, finished, usd: null });
   // GitHub tells about the pull request and, asked for it, its diff.
-  const says = (...parts: string[]) => `printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat '${join(root, ...parts)}'`, head = 'a'.repeat(40), diff = 'diff --git a/README.md b/README.md\n+New\n+diff --git a/docs/plan.md b/docs/plan.md\n';
+  const says = (...parts: string[]) => `printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; cat '${join(root, ...parts)}'`, head = 'a'.repeat(40), diff = 'diff --git a/README.md b/README.md\n+New\n+diff --git a/docs/plan.md b/docs/plan.md\ndiff --git a/x b/docs/plan.md b/x b/docs/plan.md\n';
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *diff*) ${says('diff')};; *) ${says('pull')};; esac\n`, { mode: 0o700 });
-  const github = (change = {}, changes = diff) => { writeFileSync(join(root, 'diff'), changes); writeFileSync(join(root, 'pull'), JSON.stringify({ state: 'open', merged: false, title: 'Fix it', body: 'Because', draft: false, updated_at: 'then', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } }, ...change })); };
+  const github = (change = {}, changes = diff) => { writeFileSync(join(root, 'diff'), changes); writeFileSync(join(root, 'pull'), JSON.stringify({ state: 'open', merged: false, title: 'Fix it', body: 'Because', draft: false, updated_at: '2026-01-01T00:00:00Z', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } }, ...change })); };
   github();
   const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, revision, run, content: 'judged', model: 'bridge/large', prs }), paths)).result;
   const shown = async () => (await call('snapshot', { view: 'active' })).verdicts?.[String(id)];
@@ -662,7 +662,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   };
   const now = Date.now(); finished('one', now);
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH;
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> '${asked}'\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; case "$*" in *reviews*) echo '[]'; exit;; esac; echo '${JSON.stringify({ state: 'closed', merged: true, title: '', merge_commit_sha: commit, updated_at: 'then', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } })}'\n`, { mode: 0o700 });
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> '${asked}'\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; case "$*" in *reviews*) echo '[]'; exit;; esac; echo '${JSON.stringify({ state: 'closed', merged: true, title: '', merge_commit_sha: commit, updated_at: '2026-01-01T00:00:00Z', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } })}'\n`, { mode: 0o700 });
   const merge = (change = {}) => call('judge_merge', { id: number, revision: store.get(id).updated_at, run: 'one', url, head, ...change }), no = { changed: false, waits: 'the task or its agent went on' };
   for (const change of [{ revision: 'older' }, { run: 'other' }, { url: 'https://github.com/a/b/pull/2' }, { head: commit }]) assert.deepEqual(await merge(change), no, JSON.stringify(change));
   assert.ok(!existsSync(asked), 'The host is not asked'); assert.deepEqual(await merge(), { changed: true, merged: true, commit });

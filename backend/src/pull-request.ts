@@ -77,16 +77,14 @@ async function read(repo: Repository, path: string): Promise<unknown> {
   if (status !== 200) throw new NoteError(`${repo.host} answered with HTTP ${status}.`);
   try { return JSON.parse(body); } catch { throw new NoteError(`${repo.host} gave an unexpected answer.`); }
 }
-/** Every page of a list. A server may give fewer entries than asked for, so only an empty page is the end: the usual second one is read along with the first. */
-async function list(repo: Repository, path: string, rows = (answer: unknown) => answer): Promise<Record<string, any>[]> {
-  const found: Record<string, any>[] = [];
-  for (let page = 1; page <= 20; page += 2) for (const answer of await Promise.all([page, page + 1].map(page => read(repo, `${path}?page=${page}&per_page=50&limit=50`)))) {
-    const more = rows(answer);
+/** A list in one round trip, if it ends within this many pages. A server may give fewer entries per page than asked for, so only an empty one is the end. */
+async function entries(repo: Repository, path: string, pages: number, rows = (answer: unknown) => answer): Promise<Record<string, any>[] | undefined> {
+  const found = await Promise.all(Array.from({ length: pages }, async (_, page) => {
+    const more = rows(await read(repo, `${path}?page=${page + 1}&per_page=50&limit=50`));
     if (!Array.isArray(more) || !more.every(record)) throw new NoteError(`${repo.host} gave an unexpected answer.`);
-    if (!more.length) return found;
-    found.push(...more);
-  }
-  throw new NoteError('This pull request has more reviews or checks than Pinote reads.');
+    return more;
+  }));
+  return found.some(page => !page.length) ? found.flat() : undefined;
 }
 async function details(repo: Repository) {
   const pull = await read(repo, repo.pull);
@@ -100,16 +98,10 @@ async function details(repo: Repository) {
     blocked: repo.host === 'GitHub' && !['clean', 'has_hooks'].includes(pull.mergeable_state) ? String(pull.mergeable_state) : pull.mergeable === true ? undefined : 'not mergeable' };
 }
 /** Whether the last word of a reviewer is that changes are needed. */
-async function changesRequested(repo: Repository): Promise<boolean> {
-  const reviews = await list(repo, repo.pull + '/reviews');
+function changesRequested(reviews: Record<string, any>[]): boolean {
   const at = ({ submitted_at }: Record<string, any>) => Date.parse(submitted_at) || 0, last = new Map<unknown, boolean>();
-  for (const { user, state, dismissed } of reviews.sort((a, b) => at(a) - at(b))) if (/^(?:APPROVED|DISMISSED|CHANGES_REQUESTED|REQUEST_CHANGES)$/.test(state)) last.set(user?.id, /CHANGES/.test(state) && !dismissed);
+  for (const { user, state, dismissed } of reviews.toSorted((a, b) => at(a) - at(b))) if (/^(?:APPROVED|DISMISSED|CHANGES_REQUESTED|REQUEST_CHANGES)$/.test(state)) last.set(user?.id, /CHANGES/.test(state) && !dismissed);
   return [...last.values()].includes(true);
-}
-/** Whether a check of this commit has not passed, as far as Forgejo knows right now. */
-async function red(repo: Repository, head: string): Promise<boolean> {
-  if (repo.host === 'GitHub') return false; // Told by its details.
-  return (await list(repo, `/commits/${head}/status`, answer => record(answer) ? answer.statuses ?? [] : undefined)).some(({ status }) => !['success', 'skipped'].includes(status));
 }
 /** The whole diff, or nothing if it is too long to read. */
 async function changes(repo: Repository): Promise<string | undefined> {
@@ -121,33 +113,44 @@ async function changes(repo: Repository): Promise<string | undefined> {
 export const diffDigest = (diff: string): string => createHash('sha256').update(diff).digest('hex');
 
 export interface PullRequest { state: 'open' | 'merged' | 'closed'; head: string; title: string; description: string; draft: boolean; /** The whole diff, unless it is too long to read. */ diff?: string }
-/** Whether nothing happened to a pull request between two reads. No request tells of which commit and target a diff is, so it is read between them. */
-const unchanged = (before: Awaited<ReturnType<typeof details>>, now: typeof before) => before.at === now.at && before.head === now.head && before.target === now.target;
+/** Whether nothing happened to a pull request between two reads of its details, of which the first began at `begun`. No request tells of which commit and
+ * target a diff is, so it is read between them. The time of its last change counts whole seconds: another one in the same second would not show. */
+const unchanged = (before: Awaited<ReturnType<typeof details>>, now: typeof before, begun: number) =>
+  before.at === now.at && before.head === now.head && before.target === now.target && Date.parse(now.at) < begun - 2000;
 /** Nothing if it changes just now. */
 export async function readPull(url: string): Promise<PullRequest | undefined> {
-  const repo = repository(url), before = await details(repo), diff = await changes(repo), now = await details(repo), { state, head, title, description, draft } = now;
-  return unchanged(before, now) ? { state, head, title, description, draft, ...(diff !== undefined && { diff }) } : undefined;
+  const repo = repository(url), begun = Date.now(), before = await details(repo), diff = await changes(repo), now = await details(repo), { state, head, title, description, draft } = now;
+  return unchanged(before, now, begun) ? { state, head, title, description, draft, ...(diff !== undefined && { diff }) } : undefined;
 }
 
-/** `refused`: it needs the user. `waits`: it may work later. Both say why. */
-export type MergeResult = { merged: true; commit?: string } | { refused: string } | { waits: string };
+/** What speaks for or against a merge right now, in one round trip: the last one before it, as the hosts make a merge depend only on the commit and their own rules. */
+async function standing(repo: Repository, head: string) {
+  for (let pages = 2; pages <= 32; pages *= 2) {
+    const [pull, reviews, checks] = await Promise.all([details(repo), entries(repo, repo.pull + '/reviews', pages),
+      repo.host === 'GitHub' ? [] // Told by its details.
+        : entries(repo, `/commits/${head}/status`, pages, answer => record(answer) ? answer.statuses ?? [] : undefined)]);
+    if (reviews && checks) return { pull, objection: changesRequested(reviews), failing: checks.some(({ status }) => !['success', 'skipped'].includes(status)) };
+  }
+  throw new NoteError('This pull request has more reviews or checks than Pinote reads.');
+}
+
+/** `refused`: it needs the user. `waits`: it may work later. Both say why. `stale`: the watcher's next check will tell it, too. */
+export type MergeResult = { merged: true; commit?: string } | { refused: string } | { waits: string; stale?: true };
 /** Merges a pull request into the default branch at exactly this commit, unless something speaks against it. Never forces it or bypasses a rule of the
  * host. `digest`: that of the diff the judge read, which another target would change, too. The caller knows from the watchers that its checks have
  * passed. `wanted` is asked again right before the merge. */
 export async function mergePull(url: string, head: string, digest: string, wanted: () => boolean): Promise<MergeResult> {
-  const repo = repository(url), before = await details(repo), diff = await changes(repo), objection = await changesRequested(repo);
-  // Last, as the hosts merge under no other condition than the commit and their own rules.
-  const [pull, failing] = await Promise.all([details(repo), red(repo, head)]);
+  const repo = repository(url), begun = Date.now(), before = await details(repo), diff = await changes(repo), { pull, objection, failing } = await standing(repo, head);
   if (pull.state === 'merged') return { merged: true, ...(pull.commit && { commit: pull.commit }) };
-  if (pull.state === 'closed') return { waits: 'it is closed' };
-  if (pull.head !== head) return { waits: 'it has another commit than the judge read' };
-  if (!unchanged(before, pull)) return { waits: 'it changes just now' };
+  if (pull.state === 'closed') return { waits: 'it is closed', stale: true };
+  if (pull.head !== head) return { waits: 'it has another commit than the judge read', stale: true };
+  if (!unchanged(before, pull, begun)) return { waits: 'it changes just now', stale: true };
   // Anyone can open one from a fork of a public repository.
   const against = pull.draft ? 'it is a draft' : pull.fork ? 'it comes from a fork' : pull.target !== pull.main ? `it goes into ${pull.target} instead of ${pull.main}` : objection ? 'a review requests changes' : undefined;
   if (against) return { refused: against };
   // Forgejo needs a moment to see that the commits below it are merged by now.
   if (diff === undefined || diffDigest(diff) !== digest) return { waits: 'its diff is not the one the judge read' };
-  if (failing) return { waits: 'not all of its checks have passed' };
+  if (failing) return { waits: 'not all of its checks have passed', stale: true };
   if (pull.blocked) return { waits: `${repo.host} does not allow it (${pull.blocked})` };
   if (!wanted()) return { waits: 'the task or its agent went on' };
   const { status, body } = await repo.merge(head);

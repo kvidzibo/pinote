@@ -145,6 +145,8 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   }
   // Stopped after five minutes of waiting, it is still approved.
   await judged('finished', [pr('passing', now + 2000)]); revoke = undefined; merges = { waits: 'x' }; await acts(); pass(300_001); linked = [pr('passing', now)]; revoke = () => { alerted = true; withdraw(); }; await acts(); assert.equal(verdict()[0], 'finished'); alerted = false;
+  // So it is after the host knew more than the watcher.
+  pass(1000); linked = [pr('passing', now)]; revoke = undefined; merges = { waits: 'red', stale: true }; await acts(); assert.equal(verdict()[0], 'finished'); assert.match(lines.at(-1)!, /cannot be merged yet: red/);
   revoke = undefined;
   mergesSince = undefined; marksDone = false; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true }); assert.match(lines.at(-1)!, /Agent complete/); marksDone = true;
   await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');
