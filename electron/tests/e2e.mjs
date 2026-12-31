@@ -1424,7 +1424,7 @@ try {
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
     const count = settings.getByRole('button',{name:'Reorder Body character count in row'});
-    assert.equal(await count.textContent(),'+7');
+    assert.equal(await count.textContent(),'+19');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
     await remove('Open task'); await remove('Pin to top'); await remove('Actions');
