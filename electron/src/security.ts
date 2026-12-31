@@ -3,6 +3,7 @@ import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
+import type { JudgeProgress } from '../../backend/src/judge-task.ts';
 import type { ChangesRequest, MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
 import { validLaunchModel, validLaunchThinking } from '../../backend/src/launch.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
@@ -70,7 +71,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
-  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, claude_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, codex_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
+  rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, judge_log: {}, judge_try: { try: v => typeof v === 'number' && Number.isSafeInteger(v) && v !== 0 }, claude_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, codex_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
@@ -129,7 +130,7 @@ const mergedPR = (v: unknown) => record(v) && Object.keys(v).every(key => ['url'
 export const validChangesRequest = (v: unknown): v is ChangesRequest => exact(v, ['id', 'revision', 'run', 'message']) && id(v.id) && revision(v.revision) && str(v.run, 128) && agentText(v.message);
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','focus_kitty','alert_session','claude_usage','codex_usage','image','stats','action_command'].includes(op);
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','judge_log','judge_try','focus_kitty','alert_session','claude_usage','codex_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -333,6 +334,20 @@ const validChain = (value: unknown) => exact(value, ['id','steps']) && id(value.
     (task.status !== 'failed' || str(task.error))));
 const validFinished = (value: unknown) => exact(value, ['id','text','tag','updated_at','accepted','progress']) && id(value.id) && taskText(value.text) && nullable(value.tag) && str(value.updated_at) &&
   typeof value.accepted === 'boolean' && typeof value.progress === 'boolean';
+const VERDICTS = ['finished','send_back','needs_user'], judgeText = (v: unknown) => str(v, 16 * 1024 * 1024), list = (v: unknown, valid: (item: unknown) => boolean) => Array.isArray(v) && v.every(valid);
+/** An object with at most these keys: a missing one fails only if its check does. */
+const shaped = (v: unknown, checks: Record<string, (v: unknown) => boolean>): v is Record<string, unknown> => record(v) && Object.keys(v).every(key => Object.hasOwn(checks, key)) && Object.entries(checks).every(([key, valid]) => valid(v[key]));
+const maybe = (valid: (v: unknown) => boolean) => (v: unknown) => v === undefined || valid(v), orNull = (valid: (v: unknown) => boolean) => (v: unknown) => v === null || valid(v);
+const judgedPR = { url: (v: unknown) => str(v, 2048), state: (v: unknown) => str(v, 32), checks: maybe(v => str(v, 32)), draft: maybe(v => v === true) }, worktree = { path: (v: unknown) => str(v), merged: (v: unknown) => typeof v === 'boolean' };
+const judgeFound = { prs: (v: unknown) => list(v, pr => shaped(pr, judgedPR)), worktrees: (v: unknown) => list(v, tree => shaped(tree, worktree)) };
+const judgeStep = (v: unknown) => shaped(v, { at: count, step: v => str(v, 32), why: maybe(v => str(v)), verdict: maybe(v => VERDICTS.includes(String(v))), count: maybe(count), of: maybe(count), until: maybe(count), task: maybe(id), url: maybe(v => str(v, 2048)), prs: maybe(judgeFound.prs), worktrees: maybe(judgeFound.worktrees) });
+/** What a judgement reports while it goes on. */
+export const validJudgeProgress = (v: unknown): v is JudgeProgress => shaped(v, { checked: maybe(v => shaped(v, judgeFound)), sent: maybe(v => str(v, 32)), session: maybe(session), again: maybe(v => v === true), thinking: maybe(judgeText), text: maybe(judgeText) });
+const validJudgeEntry = (v: unknown) => shaped(v, { id: v => typeof v === 'number' && Number.isSafeInteger(v) && v !== 0, run: v => str(v, 128), task: id, title: v => str(v), state: v => str(v, 32), tag: nullable, stopped: count, started: count, ended: orNull(count), model: nullable,
+  usd: workerCost, verdict: orNull(v => VERDICTS.includes(String(v))), reason: nullable, failure: nullable, steps: count, outcome: orNull(v => ['done','complete','taken','outdated','sent','merges'].includes(String(v))), prs: v => list(v, url => str(url, 2048)) });
+const validJudgeDetails = (v: unknown) => shaped(v, { id: v => typeof v === 'number', steps: v => list(v, judgeStep), model: nullable, thinking: nullable, usd: workerCost, session: maybe(session), path: maybe(nullable), prompt: maybe(judgeText), thought: maybe(judgeText), answer: maybe(judgeText),
+  tokens: maybe(v => shaped(v, { input: count, output: count })), input: maybe(v => shaped(v, { task: judgeText, specs: v => list(v, spec => shaped(spec, { name: judgeText, text: maybe(judgeText) })), fields: record, conversation: v => list(v, item => shaped(item, { from: judgeText, text: judgeText })),
+    prs: v => list(v, pr => shaped(pr, { ...judgedPR, title: maybe(judgeText), description: maybe(judgeText), diff: maybe(judgeText) })), worktrees: judgeFound.worktrees })) });
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
@@ -340,6 +355,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'completions') return Array.isArray(result) && result.every(id);
   if (operation === 'focus_kitty' || operation === 'alert_session') return exact(result, ['found']) && typeof result.found === 'boolean';
   if (operation === 'tag_usage') return exact(result, ['tasks','open']) && count(result.tasks) && count(result.open) && (result.open as number) <= (result.tasks as number);
+  if (operation === 'judge_log') return list(result, validJudgeEntry);
+  if (operation === 'judge_try') return validJudgeDetails(result);
   if (operation === 'command_history') return exact(result, ['since','runs']) && (result.since === null || count(result.since)) && Array.isArray(result.runs) && result.runs.every(run => record(run) &&
     exact(run, ['id','title','state','command','args','tag','started','kind','usd', ...(run.finished === undefined ? [] : ['finished'])]) && id(run.id) && str(run.title) && ['active','in_progress','scheduled','done','removed'].includes(String(run.state)) &&
     str(run.command) && str(run.args) && nullable(run.tag) && count(run.started) && ['run','queued','estimated'].includes(String(run.kind)) && (run.finished === undefined || run.finished === null || count(run.finished)) && workerCost(run.usd));

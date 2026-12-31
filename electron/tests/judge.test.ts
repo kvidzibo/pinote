@@ -73,6 +73,28 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   LocalStore.outdateVerdict(database, 'run1'); assert.equal(await count(), 0, 'The task was edited');
 });
 
+test('the judge log keeps every try with what led to it and followed, and tells what is judged now or next', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
+  let now = Date.now(), linked = [pr('pending', now)], failing = true; const tasks: JudgeTask[] = [1, 2].map(id => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} })), lines: string[] = [], live: (string | undefined)[] = [];
+  for (const { id } of tasks) { LocalStore.recordRun(database, { id: 'run' + id, task: id, file: 'x', started: now - 2, finished: now - 1, usd: null }); LocalStore.recordStop(database, id, 'run' + id, now - 1); }
+  const runner = judgeRunner({ ...idle, database, settings: () => ({ model: 'bridge/large', marksDone: true, on: () => true }), tasks: () => tasks, prs: ({ id }) => id === 1 ? linked : [], recheck() {}, log: line => lines.push(line), now: () => now,
+    complete: async ({ id }) => ({ changed: true, id, next: [{ id: 9, created_at: 'then' }] }), changed: text => { if (text) live.push(runner.live()?.thought); },
+    judge: async ({ id, run, content }, progress) => {
+      if (id === 2) return { changed: false };
+      progress({ checked: { prs: [{ url, state: 'open' }], worktrees: [] } }); progress({ sent: 'low' }); progress({ session: 'abc' }); progress({ thinking: 'Private ' }); progress({ thinking: 'thought' }); assert.deepEqual(runner.upcoming().map(({ task, state }) => [task, state]), [[1, 'judging'], [2, 'next']]);
+      if (failing) return { changed: false, failure: 'No answer.' };
+      return { changed: LocalStore.recordVerdict(database, id, run, { verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01, commits: {} }, content), verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01 };
+    } });
+  const next = () => runner.upcoming().map(({ task, state, why, count }) => [task, state, why ?? count]), steps = (at: number) => LocalStore.tries(database)[at].steps.map(({ step }) => step);
+  await runner.tick(); assert.deepEqual(next(), [[1, 'waiting', `the checks of ${url} (pending)`], [2, 'next', undefined]]); assert.deepEqual(LocalStore.tries(database), [], 'Nothing was asked');
+  linked = [pr('passing', now)]; await runner.tick(); assert.deepEqual(next()[0], [1, 'retry', 2]); assert.deepEqual(live, ['Private ', 'Private thought']);
+  assert.deepEqual(steps(0), ['waited', 'checked', 'sent', 'thought', 'failed', 'retry']); now += 60_000; failing = false; linked = [];
+  // The answer keeps its own time, as it does in the backend.
+  t.mock.timers.enable({ apis: ['Date'], now }); await runner.tick(); await runner.tick();
+  assert.deepEqual(steps(0), ['try', 'checked', 'sent', 'thought', 'answered', 'done', 'started']); const [last, first] = LocalStore.tries(database);
+  assert.deepEqual([last.verdict, last.usd, last.session, last.outdated, first.failure, first.verdict, first.outdated], ['finished', 0.01, 'abc', false, 'No answer.', null, false]); assert.ok(!lines.join().includes('Private'));
+});
+
 test('every verdict is acted on once, up to the limit, and never after the user typed or it is outdated', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'), notes = new DatabaseSync(database);
   t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });

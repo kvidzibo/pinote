@@ -294,7 +294,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const back = LocalStore.takeSentBack(database(), task, file);
       if (!back) return;
       watcherDispatchPending = true;
-      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, back.reason) }, { triggerTurn: true, deliverAs: 'followUp' }); }
+      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, clean(back.reason)) }, { triggerTurn: true, deliverAs: 'followUp' }); }
       catch (error) { watcherDispatchPending = false; back.undo(); throw error; }
     } catch { /* The desktop asks again while the reason waits. */ }
   };

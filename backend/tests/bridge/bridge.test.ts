@@ -194,7 +194,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.125.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.126.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -522,7 +522,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   answer(piSays('{"reason":"Nothing is left.","verdict":"finished"}', { usd: 0.01 }));
   const open = { url, state: 'open', checks: 'passed', head };
   github({ head: { sha: 'b'.repeat(40) } }); assert.deepEqual(await judge('one', [open]), { changed: false, moved: true }, 'Another commit meanwhile'); github();
-  assert.deepEqual(await judge('one', [open]), { changed: true, verdict: 'finished', model: 'bridge/large', thinking: 'low', usd: 0.01 });
+  assert.deepEqual(await judge('one', [open]), { changed: true, verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01 });
   assert.ok(readFileSync(asked, 'utf8').includes(`"worktrees":[{"path":"${repo}","merged":false}]`), 'Uncommitted work');
   assert.ok(!existsSync(ran), 'Nothing from the repository ran');
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
@@ -539,7 +539,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
 
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
   answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two'); github({}, 'x'.repeat(400_001));
-  assert.deepEqual(await judge('two', [open]), { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null });
+  { const { reason, ...rest } = await judge('two', [open]); assert.deepEqual(rest, { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null }); assert.match(reason, /characters/); }
   assert.match((await shown()).reason, /at most 400,000 characters/);
   // Two sessions on one task: the one that ends last is judged, in the task's current revision.
   run('three', 5000, null); run('four', 5500); assert.equal((await shown()).outdated, true);
