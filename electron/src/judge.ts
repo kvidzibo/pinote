@@ -1,4 +1,4 @@
-// Judges every stop of an agent once, as soon as the checks of its linked pull requests have finished, and acts on the verdict.
+// Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import { judgeable } from './protocol.ts';
 import { judgedContent, LocalStore, TAKE_MS, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
@@ -30,27 +30,19 @@ export type JudgeRunner = {
   now?(): number;
 };
 
-const bad = ({ checks }: JudgedPR) => checks === 'failed' || checks === 'conflict';
-/** The pull requests to judge, or what is still missing. Results from before the stop may be about an older commit. */
+/** The pull requests to judge, or which are not green yet. Results from before the stop may be about an older commit. */
 export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | string {
-  const result: JudgedPR[] = [], waiting: string[] = [], pending: string[] = [];
+  const result: JudgedPR[] = [], waiting: string[] = [];
   for (const { url, state, noChecks, head, begunAt } of linked) {
-    const checks = noChecks ? 'none' : 'passed', known = head && { head };
+    const known = head && { head };
     if (state === 'merged') result.push({ url, state, ...known }); // Not checked again.
     // An older copy of a watcher names no commit, so its verdict could never become outdated.
-    else if (begunAt < stopped || state !== 'closed' && (!head || !['passing', 'pending', 'failed', 'conflict'].includes(state ?? ''))) waiting.push(url);
+    else if (begunAt < stopped || state !== 'closed' && (!head || state !== 'passing')) waiting.push(`${url} (${begunAt < stopped ? 'not checked since the stop' : state ?? 'unknown'})`);
     else if (state === 'closed') result.push({ url, state, ...known });
-    else {
-      if (state === 'pending') pending.push(url);
-      result.push({ url, state: 'open', checks: state === 'pending' || state === 'failed' || state === 'conflict' ? state : checks, ...known });
-    }
+    else result.push({ url, state: 'open', checks: noChecks ? 'none' : 'passed', ...known });
   }
-  // Checks still running cannot make up for a problem.
-  if (!result.some(bad)) waiting.push(...pending);
   return waiting.length ? `the checks of ${waiting.join(', ')}` : result;
 }
-
-const problems = (prs: JudgedPR[]) => prs.filter(bad).map(({ url, checks }) => checks === 'failed' ? `Checks failed on ${url}.` : `${url} has merge conflicts.`).join(' ');
 
 const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000;
 /** How often an agent is sent back without a message from the user. */
@@ -69,7 +61,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
     for (const { task, run, commits } of LocalStore.judgedCommits(database, [...open.keys()])) {
       const note = open.get(task), moved = note && prs(note).find(({ url, head }) => head && commits[url] && commits[url] !== head);
       if (!moved) continue;
-      LocalStore.outdateVerdict(database, run); found = true;
+      LocalStore.outdateVerdict(database, run, true); found = true;
       log(`Verdict on task ${task} outdated: ${moved.url} has commit ${moved.head!.slice(0, 12)}`);
     }
     return found;
@@ -79,9 +71,6 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
   };
   const finish = async (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]) => {
     if (linked.some(({ state }) => state !== 'merged')) {
-      // The alert session leaves this task to its own agent, so a problem since the verdict sends that one back.
-      const found = finishedPRs(linked.filter(({ state }) => state !== 'closed'), item.at);
-      if (typeof found !== 'string' && found.some(bad)) change(item, 'send_back', problems(found), 'its pull requests have a problem');
       // No other check of a closed one is planned, but it may be opened and merged again.
       if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < now() - CLOSED_MS)) recheck(note.id);
       return;
@@ -177,14 +166,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
           waits.set(run, found); continue;
         }
         waits.delete(run);
-        // Bad checks need no model.
-        if (!found.some(bad) && (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now())) continue;
+        if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
+        LocalStore.judgeAgain(database, run);
         const started = now(), { model, launchThinking } = own;
         const result = await judge({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), prs: found });
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.failure === undefined) {
-          log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` : `Judged task ${id}: ${result.verdict} by ` +
-            (result.model ? `${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'its pull request checks'));
+          log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` :
+            `Judged task ${id}: ${result.verdict} by ${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms`);
           continue;
         }
         if (result.retryAt) { limit = { model, until: result.retryAt }; log(`Task ${id} not judged by ${model}: ${result.failure} Trying again at ${new Date(result.retryAt).toISOString()}`); continue; }
