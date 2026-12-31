@@ -10,7 +10,7 @@ import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
 import { CHANGES, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
-import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
+import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, SlashCommandStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -1058,7 +1058,7 @@ let refreshToolbarPreview: (() => void) | undefined;
 let refreshEnterSwitch: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'slash-command', 'personal prompts',
-    'Choosing a command leaves Model and Thinking unchanged.'),
+    'Commands start without arguments. Choosing one leaves Model and Thinking unchanged.'),
   launchModel: launchPicker('launchModel', 'Launch model', 'lucide-cpu', 'Pi models',
     'Most recently selected first. Choosing a model restores its last thinking level.'),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
@@ -2685,11 +2685,16 @@ function appendSlashCommand(content: HTMLElement, task: Task, preferences: TaskA
   if (at < 0 || text[at + 1] !== '/' || text.length - at - 1 > 4000) return;
   const line = text.slice(at + 1);
   if (/[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) return;
-  const name = /^\/([\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.:-]*)(?: |$)/u.exec(line.trimEnd())?.[1];
+  const [, name, args = ''] = /^\/([\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.:-]*)(?: (.*))?$/u.exec(line.trimEnd()) ?? [], style = preferences.slashCommand;
   if (!name) return;
   const chip = el('span', undefined, 'command-chip');
   chip.title = line;
-  chip.append(el('span', name));
+  if (style === 'icon') { chip.setAttribute('role', 'img'); chip.setAttribute('aria-label', line); }
+  else {
+    const text = el('span', name);
+    if (args.trim() && !style) text.append(el('span', ' ' + args.trim(), 'command-args'));
+    chip.append(text);
+  }
   content.append(chip);
 }
 
@@ -2840,6 +2845,8 @@ function fitTaskRows(): void {
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
     const command = content.querySelector<HTMLElement>('.command-chip');
     if (command) command.hidden = false;
+    const args = command?.querySelector<HTMLElement>('.command-args');
+    if (args) args.hidden = false;
     const characterCount = content.querySelector<HTMLElement>('.character-count');
     if (characterCount) characterCount.hidden = false;
     const taskId = content.querySelector<HTMLElement>('.task-id');
@@ -2872,7 +2879,10 @@ function fitTaskRows(): void {
     };
     // The launch icon goes before the button it is on does.
     const paired = content.querySelector<HTMLElement>('.launch-pair, .launch-gap');
-    if (paired) { paired.classList.remove('narrow'); paired.classList.toggle('narrow', content.scrollWidth > content.clientWidth); }
+    paired?.classList.remove('narrow');
+    // The command's arguments go first, so its name stays longer.
+    if (args && content.scrollWidth > content.clientWidth) args.hidden = true;
+    paired?.classList.toggle('narrow', content.scrollWidth > content.clientWidth);
     // The pin of a pinned task tells it apart, so it goes last.
     const pin = actions.find(action => action.classList.contains('pinned-check')), [main, ...others] = actions.filter(action => action !== pin);
     for (const action of others.reverse()) hideAction(action);
@@ -4423,8 +4433,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, slashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, slashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -4593,11 +4603,17 @@ function configureTaskActions(modal: Pane, select?: string): void {
       label.append(caption, input); styles.append(label);
     };
     toggle(name('task-id'), inRow('task-id'), split('task-id', isInRow('task-id')));
-    const icon = el('img'), caption = el('span', undefined, 'action-name'), slash = (state: TaskActionState) => !draft[state].hideSlashCommand;
+    const icon = el('img'), caption = el('span', undefined, 'action-name'), slash = el('label'), shows = el('select');
     icon.src = launchPickers.startCommand.icon.src; icon.alt = ''; caption.append(icon, 'Slash command');
-    toggle(caption, scoped('Show Slash command in row', 'task-text', slash, (state, shown) => {
-      if (shown) delete draft[state].hideSlashCommand; else draft[state].hideSlashCommand = true;
-    }), split('task-text', slash), 'Show the slash command from the last line of the task.');
+    shows.append(new Option('Name + arguments', 'arguments'), new Option('Name only', 'name'), new Option('Icon only', 'icon'), new Option('Hidden', 'hidden'));
+    const mixed = scopedSelect(shows, 'Slash command in row', 'task-text', state => draft[state].hideSlashCommand ? 'hidden' : draft[state].slashCommand ?? 'arguments', (state, value) => {
+      delete draft[state].hideSlashCommand; delete draft[state].slashCommand;
+      if (value === 'hidden') draft[state].hideSlashCommand = true;
+      else if (value !== 'arguments') draft[state].slashCommand = value as SlashCommandStyle;
+    });
+    slash.title = 'What to show of the slash command on the last line of the task.';
+    slash.append(caption, shows); if (mixed) { slash.classList.add('noted'); slash.append(note(mixed)); }
+    styles.append(slash);
     const count = (state: TaskActionState) => !draft[state].hideBodyCount;
     toggle(name('more-lines'), scoped('Show Body character count in row', 'task-text', count, (state, shown) => {
       if (shown) delete draft[state].hideBodyCount; else draft[state].hideBodyCount = true;
@@ -4650,7 +4666,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const node = el('div', undefined, `task-row layout-preview${shown === 'in_progress' ? ' progress' : shown === 'marked' ? ' marked' : ''}`);
     node.dataset.state = shown; node.setAttribute('role', 'group'); node.setAttribute('aria-label', `Row order · ${actionStateLabels[shown]}`); node.inert = locked() || !every && shown !== selected;
     const preferences = draft[shown], row = preferences.row.filter(id => visible(id, shown)), before = [...row];
-    const sample: Task = { id: 0, text: 'Configure the task row\n/review', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\n/review src/main.ts', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     const content = taskContent(sample, { ...preferences, row }, { badgeStatus: previewStatus(shown) }), wire = reorderer(row, locked, (id, to) => {
       moveAll('row', shown, id, before, row); drawPreview(id, shown); position(id, to, row.length);
     }, true);
@@ -6738,17 +6754,23 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       modelRows(list, modelHistory(own?.picks), resets, value, active ?? undefined, model => choose(own, model));
       return;
     }
-    let names: readonly string[] | undefined = key === 'launchThinking' ? THINKING_LEVELS : undefined;
+    let names: readonly string[] | undefined = key === 'launchThinking' ? THINKING_LEVELS : undefined, hints = new Map<string, string>();
     list.draw(() => {
       resets();
       if (key === 'kittyStartCommand' && list.match('Prompt')) list.choice('Prompt…', !!value && typeof value === 'object', () => editStartPrompt(own));
-      for (const name of names ?? []) if (list.match(name)) list.choice(display(name), name === value, () => choose(own, name));
+      for (const name of names ?? []) if (list.match(name)) {
+        const row = list.choice(display(name), name === value, () => choose(own, name)), args = hints.get(name);
+        if (!args) continue;
+        row.querySelector('.tag-name')!.append(el('span', ` ${args}`, 'argument-hint'));
+        row.title += ` ${args}`; row.ariaDescription = `Arguments: ${args}`;
+      }
       list.status(names);
     });
     if (key !== 'kittyStartCommand') return;
-    const [available, history] = await Promise.all([api.piPromptNames(), api.launchHistory()]);
+    const [prompts, history] = await Promise.all([api.piPrompts(), api.launchHistory()]);
+    hints = new Map(prompts.map(({ name, hint }) => [name, hint]));
     const rank = new Map(history.map((item, index) => [item.kittyStartCommand, index]));
-    names = [...available].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
+    names = prompts.map(({ name }) => name).sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
     list.refresh();
   }
   const compact = (options: TaskLaunch) => {

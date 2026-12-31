@@ -142,9 +142,10 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
   if (!record(value)) return false;
-  const optional = legacy ? [] : ['styles', 'when', 'hideAgentOrigin', 'hideSlashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon'].filter(key => Object.hasOwn(value, key));
+  const optional = legacy ? [] : ['styles', 'when', 'hideAgentOrigin', 'hideSlashCommand', 'slashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon'].filter(key => Object.hasOwn(value, key));
   if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
   for (const key of ['hideAgentOrigin', 'hideSlashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
+  if (Object.hasOwn(value, 'slashCommand') && value.slashCommand !== 'name' && value.slashCommand !== 'icon') return false;
   if (Object.hasOwn(value, 'when') && !(record(value.when) && Object.entries(value.when).every(([id, when]) => action(id) && (when === 'active' || when === 'inactive')))) return false;
   // Older orders can predate Duplicate, Export, Delegate, Resume, Link tasks, Launch options, Go to Kitty tab and Pin to top.
   const order = value.order;

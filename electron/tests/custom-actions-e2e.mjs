@@ -239,7 +239,7 @@ try {
   await retagDuringStart();
   // A persistent launch preference, not a field of the already-created task or an option for other actions.
   await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
-  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'Review this task.');
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'---\nargument-hint: "[--cl] [scope]"\n---\nReview this task.');
   await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','test.md'),'Test this task.');
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
@@ -263,7 +263,8 @@ try {
   await startCommand.click();
   const commandPicker = page.getByRole('dialog',{name:'Start command',exact:true});
   await commandPicker.getByRole('searchbox').fill('/rev');
-  await commandPicker.getByRole('button',{name:'/review',exact:true}).waitFor();
+  assert.equal(await commandPicker.getByRole('button',{name:'/review',exact:true}).textContent(),'/review [--cl] [scope]','The picker shows arguments');
+  await page.screenshot({path:join(root,'start-command-arguments.png')});
   await page.keyboard.press('Enter');
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
   await page.screenshot({path:join(root,'launch-options.png')});
@@ -815,7 +816,7 @@ try {
   await startCommand.click();
   const review = commandPicker.getByRole('button',{name:'/review',exact:true});
   await review.waitFor();
-  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review']);
+  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review [--cl] [scope]']);
   await review.click();
   assert.equal(await thinking.textContent(),'off','The command never changes Thinking');
   await startCommand.click();
