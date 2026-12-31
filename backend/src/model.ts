@@ -63,7 +63,7 @@ export class ReminderModel {
       for (const [id, { at }] of judgeEnded) if (!((completed.get(id) ?? Infinity) <= at)) judgeEnded.delete(id);
       const unchecked = [...judgeEnded].filter(([, { checked }]) => !checked).map(([id]) => id);
       const finishedTasks = view === 'archive' && judgeEnded.size ? Object.fromEntries([...LocalStore.finishedTasks(this.paths.database)].filter(([id]) => judgeEnded.has(id)).map(([id, { at, runs, ...task }]) => [String(id), { ...task,
-        // Before 0.122.0 only the links were known.
+        // Before 0.123.0 only the links were known.
         prs: task.prs ?? (reviewLinks(notes.find(n => Number(n.id) === id)?.agent_notes ?? {}) ?? []).map(url => ({ url })), ...store.outcome(BigInt(id), at, runs) }])) : {};
       const judged = view === 'active' ? LocalStore.verdicts(this.paths.database) : {};
       const verdicts = Object.fromEntries(notes.flatMap(n => n.state === 'in_progress' && !n.agent_status && judged[String(n.id)] ? [[String(n.id), judged[String(n.id)]]] : []));

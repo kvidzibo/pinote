@@ -678,9 +678,10 @@ async function boot() {
     alertWork = work.catch(() => {}); return work;
   };
   const startAlertSession = async (host: NonNullable<typeof watching>, session?: string) => {
-    const { model, thinking } = durableState.alertSession ?? {};
-    const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }) });
-    log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}: ${started.ok ? 'ok' : started.error.code}`);
+    const { model, thinking, tabTitle } = durableState.alertSession ?? {};
+    const named = tabTitle && supportsBackend(identity.version, 122);
+    const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }), ...(named && { tabTitle }) });
+    log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}${tabTitle ? named ? ', own tab name' : ', default tab name: the backend is too old' : ''}: ${started.ok ? 'ok' : started.error.code}`);
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
@@ -730,8 +731,8 @@ async function boot() {
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     complete: async (request, task) => {
-      const { prs: _prs, ...older } = request; // Backends before 0.122.0 refuse how they were merged.
-      const response = await callBackend('judge_done', supportsBackend(identity.version, 122) ? request : older, undefined, stillJudged(task)) as Result<DoneResult>;
+      const { prs: _prs, ...older } = request; // Backends before 0.123.0 refuse how they were merged.
+      const response = await callBackend('judge_done', supportsBackend(identity.version, 123) ? request : older, undefined, stillJudged(task)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async task => { await startChain([task.id], stillJudged(task)); },
@@ -758,7 +759,7 @@ async function boot() {
       if (now - sent.asked > 30_000) { sent.asked = now; watching?.refreshSessions(); }
       if (now - sent.at < 60_000 || sent.noticed) continue;
       sent.noticed = true; log(`Requested changes of task ${id} not taken by its Pi session yet`);
-      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your changes yet. It does once it is idle with an empty editor. If it was opened before pi-note 0.152.0, run /reload there.`);
+      if (window && !window.isDestroyed()) window.webContents.send('notice', `The Pi session of task #${id} has not taken your changes yet. It does once it is idle with an empty editor. If it was opened before pi-note 0.153.0, run /reload there.`);
     } catch { /* Busy: the next tick looks again. */ }
   };
   const waitingAlert = async (id: number) => {
@@ -1059,7 +1060,7 @@ async function boot() {
     'request-changes': async (_event, request: unknown): Promise<Result<Operations['request_changes']['result']>> => {
       const refused = (message: string) => ({ protocol: 1 as const, ok: false as const, error: { code: 'invalid' as const, message } });
       if (!validChangesRequest(request)) return refused('Invalid operation.');
-      if (!supportsBackend(identity.version, 122)) return refused('This needs Pinote 0.122.0 or newer.');
+      if (!supportsBackend(identity.version, 123)) return refused('This needs Pinote 0.123.0 or newer.');
       const { id } = request, archive = await backend.call('snapshot', { view: 'archive' });
       if (!archive.ok) return archive;
       const note = (archive.result as Snapshot).notes.find(task => task.id === id);

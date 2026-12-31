@@ -236,14 +236,17 @@ test('the alert session starts turns, reports their end and drops earlier alerts
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   process.env.PINOTE_ALERT_SESSION = '1';
   const sent: any[] = [], models: string[] = [], results: unknown[] = [], entries: any[] = [], jobs = [{ taskId: 7, messages: ['PR #1 x/y: PR has merge conflicts'], model: 'cheap/a/b', thinking: 'low' }, { taskId: 8, messages: ['Failed'], model: 'none/x' }];
-  let tool: any, idle = true, busy = false, ended = false, opened = 0, open = false, connected = true, locked = false, reading = () => {};
-  const alerts = alertSession({ registerTool: (definition: any) => { tool = definition; }, sendMessage: (message: any, options: any) => sent.push({ message, options }),
+  let tool: any, waiting = 0, active: any[] = [], idle = true, busy = false, ended = false, opened = 0, open = false, connected = true, locked = false, reading = () => {};
+  const kitty = { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', SSH_CONNECTION: '', SSH_TTY: '' }, before = Object.keys(kitty).map(key => [key, process.env[key]] as const), marks: string[] = [];
+  Object.assign(process.env, kitty);
+  t.after(() => { for (const [key, value] of before) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  const alerts = alertSession({ exec: async (_command: string, args: string[]) => { marks.push(args.slice(5).join(' ')); return { code: 0, stdout: '', stderr: '', killed: false }; }, registerTool: (definition: any) => { tool = definition; }, sendMessage: (message: any, options: any) => sent.push({ message, options }),
     setModel: async (model: any) => { models.push(model.id); return true; }, setThinkingLevel: (level: string) => models.push(level) } as any);
   assert.equal(process.env.PINOTE_ALERT_SESSION, undefined, 'A Pi started from here is not another alert session');
   const session = { tool: async (_name: string, { task_id }: any) => { reading(); return { text: 'Task ' + task_id, tag: 'work', state: ended ? 'done' : 'in_progress', agent_notes: { PRs: 'x' } }; },
     get automation() { return connected ? automation : undefined; }, reopenAutomation: () => { opened++; connected = true; } };
-  const automation = { ownAgentBusy: () => busy, nextForSession: () => { if (locked) throw new Error('locked'); if (open || !jobs.length) return; open = true; return jobs.shift(); }, sessionResult: (...args: unknown[]) => { results.push(args); open = args[1] === 'needs_you'; },
-    queue: { register: (launched: boolean) => launched, jobs: () => [], attempt: () => undefined, attempted() {}, drop: () => { open = false; jobs.unshift(first); }, move: (id: number, _from: string[], state: string) => { if (state === 'queued') { open = false; jobs.unshift(first); } return true; } } };
+  const automation = { ownAgentBusy: () => busy, nextForSession: () => { if (locked) throw new Error('locked'); if (open || !jobs.length) return; open = true; const job = jobs.shift()!; active = [{ taskId: job.taskId, state: 'working' }]; return job; }, sessionResult: (...args: unknown[]) => { results.push(args); open = args[1] === 'needs_you'; if (!open) active = []; },
+    queue: { register: (launched: boolean) => launched, jobs: () => [...active, ...Array(waiting).fill({ state: 'queued' })], attempt: () => undefined, attempted() {}, drop: () => { open = false; active = []; jobs.unshift(first); }, move: (id: number, _from: string[], state: string) => { if (state === 'queued') { open = false; active = []; jobs.unshift(first); } return true; } } };
   const first = jobs[0];
   const ctx = { isIdle: () => idle, ui: { notify() {} }, model: { provider: 'costly', id: 'z' }, modelRegistry: { find: (provider: string, id: string) => provider === 'cheap' ? { provider, id } : undefined },
     sessionManager: { getSessionId: () => 's', getSessionFile: () => '/s', getBranch: () => entries } };
@@ -274,5 +277,8 @@ test('the alert session starts turns, reports their end and drops earlier alerts
   assert.deepEqual([results.pop(), sent.length], [[8, 'unsolved', 'Pi cannot use none/x. Choose another model for the alert session.', false], 1], 'Never another model without saying so');
   const alert = (text: string) => ({ role: 'custom', customType: 'pinote-alert', content: text }), system = { role: 'system' };
   assert.deepEqual(alerts.trim([system, alert('one'), { role: 'assistant' }, system, alert('two'), { role: 'user' }] as any), [system, system, alert('two'), { role: 'user' }]);
-  alerts.stop();
+  assert.deepEqual(marks.splice(0), ['pinote_alerts=0:7', 'pinote_alerts=0', 'pinote_alerts=0:7', 'pinote_alerts=0:8'], 'Kitty shows the task in work, and none once its alert is given back');
+  waiting = 2; t.mock.timers.tick(2000); await settle();
+  alerts.stop(); await alerts.release(true);
+  assert.deepEqual(marks, ['pinote_alerts=2', 'pinote_alerts'], 'It shows the queue, and quitting clears the mark');
 });
