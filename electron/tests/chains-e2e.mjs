@@ -77,7 +77,8 @@ try {
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await edit.waitFor({state:'detached'});
   const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
-  await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).taskLaunch?.[last]?.options.kittyStartCommand?.prompt===prompt,'Prompt reaches the last step');
+  // Missing until the first save.
+  await until(async()=>JSON.parse(await readFile(stateFile,'utf8').catch(()=>'{}')).taskLaunch?.[last]?.options.kittyStartCommand?.prompt===prompt,'Prompt reaches the last step');
   const savedLaunch = JSON.parse(await readFile(stateFile,'utf8')).taskLaunch;
   assert.equal(savedLaunch[first].options.launchThinking,'low');
   for (const id of [left,right,folderless,last]) assert.deepEqual(savedLaunch[id].options,{launchThinking:'low',kittyStartCommand:{prompt}});
