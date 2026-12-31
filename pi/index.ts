@@ -300,8 +300,8 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!owner || !ready || running || selecting || local.waiting || watcherDispatchPending || !state || state.dispatchedId !== undefined || ctx.mode !== 'tui' || !file ||
       !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
     try {
-      const changes = LocalStore.requestedChanges(database(), file);
-      if (!changes || typeof state.selectedId === 'number' && state.selectedId !== changes.task) return;
+      const changes = LocalStore.requestedChanges(database(), file, typeof state.selectedId === 'number' ? state.selectedId : undefined);
+      if (!changes) return;
       if (state.selectedId !== changes.task) {
         selecting = true;
         // Its view then brings this back with the task selected.

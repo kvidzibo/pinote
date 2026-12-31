@@ -7959,7 +7959,7 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: 
   card.append(line, facts); return card;
 }
 /** The changes a completed task needs. The text stays in the state until it is sent. */
-function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations['request_changes']['result']) => void, close: () => void) {
+function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations['request_changes']['result']) => void, close: () => void, settled: () => void) {
   const box = el('div', undefined, 'judge-reply'), text = el('textarea'), hint = el('p', undefined, 'tag-hint'), failed = el('p', undefined, 'tag-hint failed'), actions = el('div', undefined, 'judge-actions');
   const forget = () => { if (state.replies?.[task.id]) { delete state.replies[task.id]; saveSoon(); } };
   text.rows = 3; text.maxLength = 65536; text.placeholder = 'What should change?'; text.setAttribute('aria-label', 'Requested changes');
@@ -7968,7 +7968,7 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
   const next = done.next.filter(({ state }) => state === 'in_progress');
   const submitChanges = async () => {
     if (send.disabled) return;
-    let failure = ''; failed.hidden = true; text.readOnly = true; setBusy([task.id], true);
+    let failure = ''; failed.hidden = true; text.readOnly = cancel.disabled = true; setBusy([task.id], true);
     try {
       const result = await submit(true, async (): Promise<Result<Operations['request_changes']['result'] | null>> => {
         const answer = await api.requestChanges({ ...target(task), run: done.run, message: text.value });
@@ -7978,7 +7978,7 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
       });
       if (result) { forget(); if (result.resumed) resumedAt.set(result.resumed, Date.now()); sent(result); }
       else if (failure) { failed.textContent = `Not sent: ${failure} The task stays in the archive, and your text is kept.`; failed.hidden = false; }
-    } finally { setBusy([task.id], false); text.readOnly = false; }
+    } finally { text.readOnly = cancel.disabled = false; setBusy([task.id], false); settled(); }
   };
   const cancel = labelled(button('close', 'Cancel', close), 'Cancel'), send = labelled(button({ src: customIconUrl('send') }, 'Send changes (Ctrl+Enter)', () => whileBusy(send, submitChanges)), 'Send changes');
   send.classList.add('primary');
@@ -8201,7 +8201,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (reply?.id === task.id) { reply.update(done.session); card.append(reply.box); }
     else {
       const actions = el('div', undefined, 'judge-actions'), act = (icon: IconSource, label: string, text: string, name: string, run: () => unknown) => {
-        const control: HTMLButtonElement = labelled(button(icon, label, () => whileBusy(control, run), readonly), text); control.dataset.act = name; actions.append(control); return control;
+        const control: HTMLButtonElement = labelled(button(icon, label, () => whileBusy(control, run), readonly || busyTasks.has(task.id)), text); control.dataset.act = name; actions.append(control); return control;
       };
       act({ src: customIconUrl('message-square') }, 'Request changes', 'Request changes', 'changes', () => {
         reply = changesBox(task, done, ({ session }) => {
@@ -8212,7 +8212,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
           say(`Reopened ${quoted(task)}. ${{ open: 'Its Pi session gets your text.', closed: 'Resuming its Pi session with your text.', gone: 'Starting a new Pi session with your text.' }[session]}`,
             labelled(button('back', 'Go to task', async () => { await refreshAfterWrite(); await showTask(task.id); }), 'Go to task'));
           focusNext();
-        }, closeReply);
+        }, closeReply, draw);
         draw(); reply.text.focus({ preventScroll: true }); reply.box.scrollIntoView({ block: 'nearest' });
       });
       if (done.checked) act('done', 'Mark as not checked', 'Checked', 'good', async () => { if (await check(task, false)) { say(); draw(); focusOn(task.id, '[data-act="good"]'); } }).setAttribute('aria-pressed', 'true');
@@ -8296,7 +8296,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (reply && !expanded.has(reply.id)) reply = undefined;
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(finishedOf), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {

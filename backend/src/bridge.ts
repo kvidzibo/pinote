@@ -222,6 +222,7 @@ async function startChained(store: Store, p: Record<string, any>) {
  * Without a session nothing changes. */
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
   const id = BigInt(p.id), [, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
+  if (!((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
   const { state, session, file } = found, prompt = changesMessage(p.id, p.message.replace(/\r\n?/g, '\n'));
   if (state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
   let directory = '';
@@ -231,7 +232,7 @@ async function requestChanges(store: Store, p: Record<string, any>, database: st
   }
   if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
   await store.reopen(id, p.revision, async note => {
-    if (state !== 'gone') LocalStore.requestChanges(database, p.id, file, p.message, store.last_start(id));
+    LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
     const { command, launchModel, launchThinking, piLaunch, tabTitle } = p;
     if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);

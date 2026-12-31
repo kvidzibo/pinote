@@ -618,7 +618,7 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   // Without a table from this version, and without a store that can be read.
   const db = new DatabaseSync(paths.database + '.local.db'), other = store.add('Other');
   // Completed by the user this time.
-  store.transition(id, 'done'); assert.equal(await archive(), undefined); assert.equal(LocalStore.requestedChanges(paths.database, file), undefined);
+  store.transition(id, 'done'); assert.equal(await archive(), undefined); assert.equal((await change()).error.code, 'conflict'); assert.equal(store.get(id).state, 'done'); assert.equal(LocalStore.requestedChanges(paths.database, file), undefined);
   db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now() + 5000, 'two'); db.exec('DROP TABLE judge_done'); assert.deepEqual((await archive()).prs, [{ url }]);
   db.exec('DROP TABLE task_runs; CREATE TABLE task_runs(id)'); db.close(); assert.ok((await call('snapshot', { view: 'active' })).notes.some((note: any) => note.id === other));
 });

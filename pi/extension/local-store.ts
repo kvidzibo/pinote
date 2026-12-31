@@ -457,10 +457,18 @@ export class LocalStore {
       complete() && !!db.prepare('INSERT INTO judge_done VALUES(?,?,?,NULL)').run(run, task, JSON.stringify(prs)).changes &&
       !!db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes);
   }
+  /** When the judge completed tasks last, and whether the user has checked them: for every refresh of the list. */
+  static finishedAt(database: string): Map<number, { at: number; checked: boolean }> {
+    try {
+      return new Map(LocalStore.judged(database, db => db.prepare(`SELECT a.task_id,MAX(a.done) AS done,${LocalStore.savedChecks(db) ? 'd.checked FROM verdict_acts a LEFT JOIN judge_done d ON d.run=a.run' : 'NULL AS checked FROM verdict_acts a'}
+        WHERE a.done IS NOT NULL GROUP BY a.task_id`).all().map(row => [Number(row.task_id), { at: Number(row.done), checked: row.checked !== null }] as const), 'verdict_acts'));
+    } catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
+  }
+  private static savedChecks(db: DatabaseSync): boolean { return !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='judge_done'").get(); } // Created by the first newer writer.
   /** The tasks the judge completed, by ID. Whether they are still completed, only their own store knows. */
   static finishedTasks(database: string): Map<number, FinishedTask> {
     try { return LocalStore.judged(database, db => {
-      const saved = db.prepare("SELECT 1 FROM sqlite_master WHERE name='judge_done'").get(); // Created by the first newer writer.
+      const saved = LocalStore.savedChecks(db);
       const verdicts = db.prepare('SELECT v.*,a.sent FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
       const rows = db.prepare(`SELECT a.run,a.task_id,a.done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
         coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<a.done),0) AS earlier
@@ -493,19 +501,20 @@ export class LocalStore {
     const other = live.find(row => row.open === 1 && row.task_id !== task), session = String(saved);
     return other ? { state: 'busy', session, other: Number(other.task_id) } : { state: live.length ? 'open' : existsSync(file) ? 'closed' : 'gone', session };
   }
-  /** Where the user's changes to a task go that this run of the judge completed. */
-  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string } | undefined {
+  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. */
+  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at: number } | undefined {
     return LocalStore.judged(database, db => {
-      const file = db.prepare('SELECT r.file FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.task_id=? AND a.done IS NOT NULL').get(run, task)?.file;
-      return file === undefined ? undefined : { ...LocalStore.freeSession(db, task, String(file)), file: String(file) };
+      const row = db.prepare('SELECT r.file,a.done FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=?)').get(run, task);
+      return row && { ...LocalStore.freeSession(db, task, String(row.file)), file: String(row.file), at: Number(row.done) };
     }, 'verdict_acts');
   }
-  /** Leaves the user's text on a reopened task for its session, which takes it once it has the task again. `started`: that start of the task. */
-  static requestChanges(database: string, task: number, file: string, text: string, started: string) {
+  /** Leaves the user's text on a reopened task for its session, which takes it once it has the task again. `started`: that start of the task.
+   * Without a file, a new session gets the text another way. */
+  static requestChanges(database: string, task: number, file: string | undefined, text: string, started: string) {
     const store = LocalStore.open(database, true)!, at = Date.now();
     try {
       store.write(() => {
-        store.db.prepare('INSERT OR REPLACE INTO requested_changes VALUES(?,?,?,?,NULL)').run(task, file, text, started);
+        if (file !== undefined) store.db.prepare('INSERT OR REPLACE INTO requested_changes VALUES(?,?,?,?,NULL)').run(task, file, text, started);
         // A message of the user, so the judge may send the agent back as often as before.
         store.db.prepare('INSERT INTO task_input VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET sent=excluded.sent').run(task, at, at);
       });
@@ -521,9 +530,9 @@ export class LocalStore {
       return rows.filter(row => open.get(row.task_id!, row.started!)).map(row => ({ task: Number(row.task_id), file: String(row.file), text: String(row.text) }));
     } finally { notes.close(); }
   }
-  /** Text the user left for this session, with the task it is about. */
-  static requestedChanges(database: string, file: string): { task: number; text: string } | undefined {
-    const found = LocalStore.waitingChanges(database).find(row => row.file === file);
+  /** Text the user left for this session, with the task it is about: the one it has, if any. */
+  static requestedChanges(database: string, file: string, selected?: number): { task: number; text: string } | undefined {
+    const found = LocalStore.waitingChanges(database).find(row => row.file === file && (selected === undefined || row.task === selected));
     return found && { task: found.task, text: found.text };
   }
   /** Marks that text as taken, once; `undo` when it could not be told. */
