@@ -52,6 +52,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     refreshSessions: () => automation.changed(),
     sendToSession: (id: number, ids: string[], auto: boolean) => automation.sendToSession(id, ids, auto),
     linkedPRs: (id: number, fields: Record<string, string | string[]>) => automation.linkedPRs({ id, agent_notes: fields }),
+    prStates: (tasks: { id: number; agent_notes: Record<string, string> }[]) => automation.prStates(tasks),
     recheckPRs: (id: number) => automation.recheckPRs(id),
     reviewPRs(id: number, prs: string) {
       const urls = new Set(parsePullRequests(prs).map(({ url }) => url));

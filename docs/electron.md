@@ -477,6 +477,12 @@ last tabs. Settings reopens on the tab used last.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Hover to see the field name and full value.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
+  For **PRs** it shows how many linked PRs pass their checks or are merged, such as
+  `1/2`, with a pull request icon unless you choose another or clear **Show icon**. Red
+  means a PR failed its checks or has a conflict, otherwise amber means one is pending,
+  grey one was not checked or is unavailable, green all pass and blue all are merged.
+  Closed PRs do not count; when all are closed, it says **closed**. Hover for each PR's
+  state. It needs an enabled PR [watcher](#field-watchers). The Archive shows the links instead.
   A green dot means agents maintain the field. Choice and checkbox fields saved
   by earlier versions become text and keep their task values.
   Saved commands and prompts that name a formerly disabled field with

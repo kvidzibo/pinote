@@ -192,6 +192,8 @@ export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-ic
 export type IconChoices = Record<string, string>;
 /** The toolbar's slots belong to the Editor tab, all others to the Actions tab. */
 export const toolbarIconSlot = (slot: string) => slot.startsWith('toolbar-');
+/** Whether a field's icon shows in the task list until chosen: PRs shows a count there, which needs its icon. */
+export const rowIconDefault = (field: { name: string }) => field.name === 'PRs';
 /** A field's icon, where it names a shipped one. */
 export const fieldIconUrl = (field: { icon?: string }) => field.icon && (CUSTOM_ACTION_ICONS as readonly string[]).includes(field.icon) ? customIconUrl(field.icon) : undefined;
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
@@ -725,6 +727,9 @@ export type FieldSettings = { raw: string | null; footer: FooterSettings };
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
 /** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links. */
 export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'icon'>;
+/** A listed task's linked PRs: the text of its PR fields, and the state of each PR that was checked, by URL. */
+export type TaskPRs = { id: number; agent_notes: Record<string, string> };
+export type TaskPRStates = { id: number; states: Record<string, string> };
 export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
 export type BackupPolicy = Omit<import('../../backend/src/backups.ts').BackupSettings, 'folder'>;
 export type BackupAction = 'stats' | 'choose' | 'reset' | 'open' | 'save' | 'create' | 'review' | 'cleanup';
@@ -754,6 +759,8 @@ export type PinoteApi = BackendApi & {
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
   /** Saved watcher display data matching the current PRs text. */
   reviewPRs(id: number, prs: string): Promise<ReviewPR[]>;
+  /** Saved PR watcher states for the task list; none until the watchers have started. */
+  prStates(tasks: TaskPRs[]): Promise<TaskPRStates[]>;
   /** Watcher alerts of started tasks that no agent has received. */
   watcherAlerts(): Promise<WatcherAlert[]>;
   /** Releases the alerts shown on the task to its agent. */

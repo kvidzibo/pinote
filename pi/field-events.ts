@@ -7,14 +7,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
-import { watcherPullRequests, reviewLinks } from './pull-requests.js';
+import { pullRequestValues, watcherPullRequests, reviewLinks } from './pull-requests.js';
 import { FAILURE_CAUSES, recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
 import { LocalStore } from './extension/local-store.ts';
 import { ACTIVE, AlertQueue, AUTO_ATTEMPTS, type AlertModel, type AlertOutcome } from './alert-queue.ts';
 import { getStateDir } from './config-path.js';
 import { describeFailure } from './failure-cause.ts';
-import { fieldText, type FieldValue } from './field-values.ts';
+import { fieldText, fieldTexts, type FieldValue } from './field-values.ts';
 
 const exec = promisify(execFile);
 const integer = z.number().int().nonnegative().safe();
@@ -508,6 +508,19 @@ export class FieldAutomation {
     return statuses.filter((status) => !status.stale).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? '')).flatMap((status) => {
       const watcher = this.enabled.find((w) => w.id === status.watcherId);
       return watcher && builtinPR(watcher) ? [{ watcher, status, items: prResults(watcher, status.field, status.value, status.result) ?? [] }] : [];
+    });
+  }
+  /** The current state of every linked PR a PR watcher has checked, by URL, for the task list. */
+  prStates(tasks: readonly Pick<Task, 'id' | 'agent_notes'>[]): { id: number; states: Record<string, string> }[] {
+    this.reconcile();
+    return tasks.map((task) => {
+      const statuses = this.savedStatuses(task), notes = fieldTexts(task.agent_notes);
+      return { id: task.id, states: Object.fromEntries(watcherPullRequests(pullRequestValues(notes)).flatMap(({ url }) => {
+        // Another watcher's summary of the field does not replace a PR state.
+        const { status, result } = prObservation(statuses, url, ({ state }) => !!state && state !== 'error' && Object.hasOwn(PR_COLORS, state));
+        const state = status?.stale ? 'stale' : result?.state;
+        return state && (state === 'stale' || Object.hasOwn(PR_COLORS, state)) ? [[url, state]] : [];
+      })) };
     });
   }
   /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. */

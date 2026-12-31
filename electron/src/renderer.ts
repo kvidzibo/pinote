@@ -9,7 +9,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { CHANGES, toolbarIconSlot, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, SlashCommandStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -18,7 +18,7 @@ import { findFolded, folded } from './search-text';
 import { moveAlike, strays } from './action-order';
 import { agentTime, sortArchive, sortTasks, type ArchiveSort, type TaskSort } from './task-order';
 import { openImagesOnClick } from './image-open';
-import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
+import { mergeBar, mergeEdits, mergeFooter, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
 import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_ALERT_TAB_TITLE, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
@@ -26,6 +26,7 @@ import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
+import { pullRequestValues, watcherPullRequests } from '../../pi/pull-requests.js';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -85,11 +86,12 @@ async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   const read = await api.agentFields().catch(() => []);
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) {
     fieldDefinitions = read; fieldRevision++;
-    rowFields = new Map(read.filter(field => field.taskList).map(field => [layoutFieldId(field.name), field]));
+    rowFields = new Map(read.filter(field => field.taskList).map(field => [layoutFieldId(field.name), { ...field, taskListIcon: field.taskListIcon ?? rowIconDefault(field),
+      ...(field.name === 'PRs' && !fieldIconUrl(field) ? { icon: 'git-pull-request' } : {}) }]));
     refreshTaskRow?.();
     rowKeys.clear();
   }
-  if (active) renderTasks();
+  if (active) { await readPRStates(active.notes); renderTasks(); }
   return fieldDefinitions;
 }
 void loadFieldDefinitions();
@@ -101,6 +103,8 @@ window.addEventListener('focus', () => void api.agentFields().then(read => {
 let readonly = false, closing = false, collapsed = false, baseline = false, stateLoaded = false;
 let polling: Promise<void> | undefined;
 let watcherAlerts = new Map<number, WatcherAlert>();
+/** The checked PRs of the listed tasks: each one's state by URL. Read only while the list shows them. */
+let prStates = new Map<number, Record<string, string>>();
 // Alerts that need the user or are being handled: one line, shown only while there are any.
 const alertBar = el('div', undefined, 'alert-bar'); alertBar.hidden = true; alertBar.setAttribute('role', 'group'); alertBar.setAttribute('aria-label', 'Watcher alerts');
 let alertBarKey = '';
@@ -2647,11 +2651,34 @@ function rowStyle(preferences: Pick<TaskActionPreferences, 'styles'>, id: TaskRo
   if (!field || !fieldIconUrl(field)) return 'text';
   return style ?? (field.taskListIcon ? 'both' : 'text');
 }
+const linkedPRs = (task: Task) => watcherPullRequests(pullRequestValues({ PRs: fieldText(task.agent_notes.PRs ?? ''), PR: fieldText(task.agent_notes.PR ?? '') }));
+// The most urgent one colors the row. Without a state, no watcher has checked the PR.
+const PR_URGENCY = [['failed', 'error'], ['conflict', 'error'], ['pending', 'warning'], [undefined, 'muted'], ['error', 'muted'], ['stale', 'muted'], ['passing', 'success'], ['merged', 'accent']] as const;
+/** How many linked PRs pass or are merged. Closed ones do not count. */
+function prRowLabel(prs: { name: string; state?: string }[], field: FieldDefinition, style: TaskRowStyle): HTMLElement {
+  const open = prs.filter(pr => pr.state !== 'closed'), good = open.filter(pr => pr.state === 'passing' || pr.state === 'merged').length;
+  const label = el('span', undefined, 'task-field pr-status');
+  label.dataset.color = PR_URGENCY.find(([state]) => open.some(pr => pr.state === state))?.[1] ?? 'muted';
+  if (style !== 'text') { const icon = el('span', undefined, 'field-icon'); icon.style.setProperty('--pr-icon', `url(${fieldIconUrl(field)})`); label.append(icon); }
+  if (style !== 'icon') label.append(open.length ? `${good}/${open.length}` : 'closed');
+  const stateText = (state?: string) => !state ? 'Not checked' : state === 'error' ? 'Unavailable' : state[0]!.toUpperCase() + state.slice(1) + (state === 'closed' && open.length ? ', not counted' : '');
+  label.title = [open.length ? `PRs: ${good} of ${open.length} passing or merged` : 'PRs: closed', ...prs.map(pr => `${pr.name} ${stateText(pr.state)}`)].join('\n');
+  // The color says more than the count.
+  label.setAttribute('role', 'img'); label.setAttribute('aria-label', label.title);
+  label.classList.toggle('small', field.taskListSmall !== false); label.classList.toggle('icon-only', style === 'icon');
+  return label;
+}
 function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: Pick<TaskActionPreferences, 'styles'>, sample = false, fields = rowFields): HTMLElement | undefined {
   const style = rowStyle(preferences, id, fields);
   if (id === 'task-tag') return task.tag ? tagBadge(task.tag, style) : undefined;
   const field = fields.get(id);
   if (!field) return;
+  // The Archive shows the links themselves: watchers follow only open tasks.
+  if (field.name === 'PRs' && fields === rowFields) {
+    const states = prStates.get(task.id), prs = sample ? ['app#12', 'app#13'].map(name => ({ name, state: 'passing' }))
+      : linkedPRs(task).map(({ url, number }) => ({ name: `${new URL(url).pathname.split('/').at(-3)}#${number}`, state: states?.[url] }));
+    if (prs.length) return prRowLabel(prs, field, style);
+  }
   const raw = Object.hasOwn(task.agent_notes, field.name) ? fieldText(task.agent_notes[field.name]) : '';
   if (!sample && !raw.trim()) return;
   const value = sample ? field.name : raw;
@@ -4015,7 +4042,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), judgePlan(task, settings[taskActionState(task)]), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id]]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), judgePlan(task, settings[taskActionState(task)]), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -7401,9 +7428,7 @@ const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: sour
   ...(source.fieldsOnNewLine === undefined ? {} : { fieldsOnNewLine: source.fieldsOnNewLine }),
   ...(source.bar ? { bar: source.bar } : {}),
   // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
-  ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
-    ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
-      ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
+  ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(field => { const { saved: _saved, ...input } = plain(field); return input; }) } : {}) });
 const reloadButton = (reload: () => Promise<void>) => labelled(button('refresh', 'Reload and keep my edit', reload), 'Reload and keep my edit');
 const retryButton = (load: () => Promise<void>) => labelled(button('refresh', 'Try again', load), 'Try again');
 const STALE = 'Not saved: pi-note.json changed elsewhere.';
@@ -7567,12 +7592,12 @@ function configureFields(modal: Pane): void {
     // Redrawn for the new icon, focus returns to the icon button.
     const setIcon = (icon?: string) => { if (icon) item.icon = icon; else delete item.icon; update(); draw(); editor.querySelector<HTMLButtonElement>('.action-icon-choice button')?.focus(); };
     iconLine.append(button(iconSrc ? { src: iconSrc } : 'add', 'Choose icon…', () => chooseActionIcon(item.icon ?? '', setIcon, false)),
-      el('span', iconSrc ? item.icon : item.icon ? `${item.icon} (not available)` : 'No icon', 'settings-hint'),
+      el('span', iconSrc ? item.icon : (item.icon ? `${item.icon} (not available)` : 'No icon') + (item.name === 'PRs' ? ' · the task list shows a pull request icon' : ''), 'settings-hint'),
       ...item.icon ? [button('close', 'Remove icon', () => setIcon())] : []);
     const taskListOptions = el('div', undefined, 'task-list-options');
     taskListOptions.hidden = !item.taskList;
     taskListOptions.append(
-      toggle('Show icon', !!item.taskListIcon, checked => { item.taskListIcon = checked; update(); }),
+      toggle('Show icon', item.taskListIcon ?? rowIconDefault(item), checked => { item.taskListIcon = checked; update(); }),
       toggle('Small size', item.taskListSmall !== false, checked => { item.taskListSmall = checked; update(); }));
     const label = el('input'), format = el('input'); label.value = item.label; format.value = item.format;
     label.addEventListener('input', () => { item.label = label.value; update(); });
@@ -7599,7 +7624,7 @@ function configureFields(modal: Pane): void {
         "Used for Pi's footer and for list entries in previews." + (tokens.includes('<diff>') ? " <diff> shows lines added and removed in Pi's footer only." : '')),
       settingRow('Footer width', width),
       toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; update(); },
-        'Set the position and display style for each task state in Actions.'),
+        `${item.name === 'PRs' ? 'Shows how many linked PRs pass their checks or are merged, in the color of the most urgent one. Needs a PR watcher. ' : ''}Set the position and display style for each task state in Actions.`),
       taskListOptions,
       toggle('Link URLs', item.link, checked => { item.link = checked; update(); }),
     ];
@@ -8534,12 +8559,20 @@ async function readAlerts(): Promise<void> {
   if (alerts) watcherAlerts = new Map(alerts.map(alert => [alert.taskId, alert]));
   drawAlertBar(); for (const item of layers) if (item.kind === 'alert') item.update?.();
 }
+/** A failed read keeps the last known states. */
+async function readPRStates(tasks: Task[]): Promise<void> {
+  if (!rowFields.has(layoutFieldId('PRs'))) return;
+  const linked = tasks.filter(task => linkedPRs(task).length).map(({ id, agent_notes }) =>
+    ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }));
+  const read = linked.length ? await api.prStates(linked).catch(() => undefined) : [];
+  if (read) prStates = new Map(read.map(({ id, states }) => [id, states]));
+}
 /** Starts a backend process only when there may be something new to show. */
 async function tick(): Promise<void> {
   if (polling) return;
   if (shownVersion === undefined || performance.now() - refreshedAt >= RECHECK_AFTER || await dataVersion() !== shownVersion) return refresh();
   // Watcher results are in neither database.
-  await readAlerts();
+  await Promise.all([readAlerts(), readPRStates(active?.notes ?? [])]);
   if (polling || closing) return;
   // Running clocks and expiring marks still advance.
   renderTasks(); renderToolbar();
@@ -8558,6 +8591,7 @@ async function poll(): Promise<void> {
       // Read before the snapshot: a change made meanwhile is then seen at the next tick.
       version = await dataVersion();
       [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]);
+      if (next) await readPRStates(next.notes);
       snapshotMs = performance.now() - started;
       if (!next) return;
     } while (epoch !== editEpoch);

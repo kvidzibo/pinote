@@ -19,6 +19,7 @@ const api: PinoteApi = {
   watcherAlerts: () => ipcRenderer.invoke('watcher-alerts'), wakeAgent: (id, alerts) => ipcRenderer.invoke('wake-agent', id, alerts),
   sendAlerts: (id, alerts) => ipcRenderer.invoke('send-alerts', id, alerts), unqueueAlert: id => ipcRenderer.invoke('unqueue-alert', id), openAlertSession: () => ipcRenderer.invoke('open-alert-session'),
   reviewPRs: (id, prs) => ipcRenderer.invoke('review-prs', id, prs),
+  prStates: tasks => ipcRenderer.invoke('pr-states', tasks),
   popupMenu: request => ipcRenderer.invoke('popup-menu', request),
   dataVersion: () => ipcRenderer.invoke('data-version'),
   loadState: () => ipcRenderer.invoke('load-state'),
