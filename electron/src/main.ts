@@ -756,7 +756,7 @@ async function boot() {
       const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === !!judgeSettings()?.marksDone) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
-    start: async task => { await startChain([task.id], stillJudged(task)); },
+    start: async task => { const started = await startChain([task.id], stillJudged(task)); return started.ok && started.result.started.includes(task.id); },
     resume: async (task, session, wanted) => {
       const { id, updated_at: revision } = task;
       const settled = await tagFolder(id).catch(() => undefined);

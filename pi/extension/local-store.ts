@@ -147,7 +147,7 @@ export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'faile
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
-export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'done' | 'started';
+export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'done' | 'started' | 'not_started';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string;
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
@@ -660,12 +660,13 @@ export class LocalStore {
         .run(id, run, task, stopped, started, ended, model, thinking, usd, session, verdict, reason, failure, JSON.stringify(steps)).lastInsertRowid));
     } finally { store.close(); }
   }
-  /** Adds what happened after a stop was judged to its newest try. */
+  /** Adds what happened after a stop was judged to its newest try. The merge of a pull request is noted once. */
   static addStep(database: string, run: string, step: JudgeStep) {
     const store = LocalStore.open(database);
     try {
       store?.write(() => store.db.prepare(`UPDATE judge_log SET steps=json_insert(steps,'$[#]',json(?))
-        WHERE id=(SELECT MAX(id) FROM judge_log WHERE run=?) AND json_array_length(steps)<${MAX_STEPS}`).run(JSON.stringify(step), run));
+        WHERE id=(SELECT MAX(id) FROM judge_log WHERE run=?) AND json_array_length(steps)<${MAX_STEPS}
+        AND NOT EXISTS (SELECT 1 FROM json_each(steps) WHERE value->>'step'='merged' AND value->>'url'=?)`).run(JSON.stringify(step), run, step.step === 'merged' ? step.url! : null));
     } finally { store?.close(); }
   }
   /** Every try, newest first, and the verdicts from before tries were saved; only the one with this ID if there is one. */

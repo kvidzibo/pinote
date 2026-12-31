@@ -15,7 +15,7 @@ const url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40);
 const pr = (state: string | undefined, begunAt = 20, more: Partial<LinkedPR> = {}): LinkedPR => ({ url, state, noChecks: false, head, begunAt, ...more });
 
 const idle: Pick<JudgeRunner, 'merge' | 'complete' | 'start' | 'resume' | 'notify' | 'alerted'> = {
-  merge: async () => ({ waits: 'no' }), complete: async ({ id }) => ({ changed: false, id }), start: async () => {}, resume: async () => ({}), notify() {}, alerted: () => false };
+  merge: async () => ({ waits: 'no' }), complete: async ({ id }) => ({ changed: false, id }), start: async () => true, resume: async () => ({}), notify() {}, alerted: () => false };
 
 test('pull requests are ready once each is green, merged or closed since the stop', () => {
   assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed')], 10),
@@ -78,12 +78,12 @@ test('the judge log keeps every try with what led to it and followed, and tells 
   let now = Date.now(), linked = [pr('pending', now)], failing = true; const tasks: JudgeTask[] = [1, 2].map(id => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} })), lines: string[] = [], live: (string | undefined)[] = [];
   for (const { id } of tasks) { LocalStore.recordRun(database, { id: 'run' + id, task: id, file: 'x', started: now - 2, finished: now - 1, usd: null }); LocalStore.recordStop(database, id, 'run' + id, now - 1); }
   const runner = judgeRunner({ ...idle, database, settings: () => ({ model: 'bridge/large', marksDone: true, on: () => true }), tasks: () => tasks, prs: ({ id }) => id === 1 ? linked : [], recheck() {}, log: line => lines.push(line), now: () => now,
-    complete: async ({ id }) => ({ changed: true, id, next: [{ id: 9, created_at: 'then' }] }), changed: text => { if (text) live.push(runner.live()?.thought); },
+    complete: async ({ id }) => ({ changed: true, id, next: [8, 9].map(id => ({ id, created_at: 'then' })) }), start: async ({ id }) => id === 9, changed: text => { if (text) live.push(runner.live()?.thought); },
     judge: async ({ id, run, content }, progress) => {
       if (id === 2) return { changed: false };
       progress({ checked: { prs: [{ url, state: 'open' }], worktrees: [] } }); progress({ sent: 'low' }); progress({ session: 'abc' }); progress({ thinking: 'Private ' }); progress({ thinking: 'thought' }); assert.deepEqual(runner.upcoming().map(({ task, state }) => [task, state]), [[1, 'judging'], [2, 'next']]);
       if (failing) return { changed: false, failure: 'No answer.' };
-      return { changed: LocalStore.recordVerdict(database, id, run, { verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01, commits: {} }, content), verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01 };
+      return { changed: LocalStore.recordVerdict(database, id, run, { verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01, commits: Object.fromEntries((id === 1 ? linked : []).map(({ url }) => [url, head])) }, content), verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01 };
     } });
   const next = () => runner.upcoming().map(({ task, state, why, count }) => [task, state, why ?? count]), steps = (at: number) => LocalStore.tries(database)[at].steps.map(({ step }) => step);
   await runner.tick(); assert.deepEqual(next(), [[1, 'waiting', `the checks of ${url} (pending)`], [2, 'next', undefined]]); assert.deepEqual(LocalStore.tries(database), [], 'Nothing was asked');
@@ -91,8 +91,12 @@ test('the judge log keeps every try with what led to it and followed, and tells 
   assert.deepEqual(steps(0), ['waited', 'checked', 'sent', 'thought', 'failed', 'retry']); now += 60_000; failing = false; linked = [];
   // The answer keeps its own time, as it does in the backend.
   t.mock.timers.enable({ apis: ['Date'], now }); await runner.tick(); await runner.tick();
-  assert.deepEqual(steps(0), ['try', 'checked', 'sent', 'thought', 'answered', 'done', 'started']); const [last, first] = LocalStore.tries(database);
+  assert.deepEqual(steps(0), ['try', 'checked', 'sent', 'thought', 'answered', 'done', 'not_started', 'started']); const [last, first] = LocalStore.tries(database);
   assert.deepEqual([last.verdict, last.usd, last.session, last.outdated, first.failure, first.verdict, first.outdated], ['finished', 0.01, 'abc', false, 'No answer.', null, false]); assert.ok(!lines.join().includes('Private'));
+  // A merge is noted once, whoever did it, while another one is still open.
+  const other = 'https://github.com/a/b/pull/2'; now += 1000; t.mock.timers.setTime(now); LocalStore.recordRun(database, { id: 'more', task: 1, file: 'x', started: now - 2, finished: now - 1, usd: null }); LocalStore.recordStop(database, 1, 'more', now - 1);
+  linked = [pr('passing', now), pr('passing', now, { url: other })]; await runner.tick(); linked = [pr('merged'), linked[1]]; await runner.tick(); LocalStore.addStep(database, 'more', { at: now, step: 'merged', url });
+  assert.deepEqual(LocalStore.tries(database)[0].steps.flatMap(({ step, url }) => step === 'merged' ? [url] : []), [url]);
 });
 
 test('every verdict is acted on once, up to the limit, and never after the user typed or it is outdated', async t => {
@@ -107,7 +111,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   const runner: JudgeRunner = { database, settings: () => ({ model: 'bridge/large', mergesSince, marksDone, on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => { if (locked) throw new Error('database is locked'); return linked; }, recheck: () => { did.push('recheck'); }, log: line => lines.push(line), now: () => now,
     judge: async ({ id, run, content, ...request }) => !validParams('judge', { id, run, content, ...request }) ? { changed: false, failure: 'Invalid.' } : down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state !== 'merged' ? [[url, head!]] : [])), diffs: Object.fromEntries(linked.flatMap(({ url, state }) => state === 'passing' ? [[url, 'digest']] : [])) }, content), verdict: answer }),
     merge: async (request, signal) => { merged.push(request); did.push(['merge', request.url]); revoke?.(); return signal.aborted ? { waits: 'no longer wanted' } : merges; },
-    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); },
+    complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); return true; },
     resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); if (late) { pass(300_001); assert.ok(!wanted(), 'Too late'); return { failed: 'late', retry: true }; } open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted };
   let { tick, withdraw } = judgeRunner(runner);
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };

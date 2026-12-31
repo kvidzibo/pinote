@@ -2752,7 +2752,7 @@ function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   badge.removeAttribute('title'); badge.removeAttribute('role'); badge.removeAttribute('aria-label'); badge.setAttribute('aria-hidden', 'true');
   text.append(el('strong', `Judge${outdated ? ' (outdated)' : ''}: ${verdictLabels[verdict]}. `), reason);
   line.title = [model ? `${model} · ${thinking} thinking` : 'From the PR checks, without a model', usd === null ? '' : '$' + usd.toFixed(3), new Date(at).toLocaleString()].filter(Boolean).join(' · ');
-  line.append(badge, text, showInJudgeLog(task));
+  line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
 }
 type RunState = { working: boolean; since: number };
@@ -8120,7 +8120,7 @@ const checksText = { passed: 'checks passed', failed: 'checks failed', pending: 
 function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown): HTMLElement {
   const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
   card.setAttribute('aria-label', 'Judge'); badge.setAttribute('aria-hidden', 'true');
-  text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text, showInJudgeLog(task.id, done.run));
+  text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text, showInJudgeLog({ task: task.id, run: done.run }));
   const fact = (name: string, lines: (Node | string)[][]) => {
     if (!lines.length) return;
     const value = el('dd'); for (const parts of lines) { const row = el('div'); row.append(...parts); value.append(row); }
@@ -8324,7 +8324,9 @@ function commandHistory(): void {
   fitWindow(); void track(update());
 }
 const scrollIcon = { src: 'icons/lucide-scroll.svg' };
-const showInJudgeLog = (task: number, run?: string) => button(scrollIcon, 'Show in Judge log', () => judgeLog({ task, run }));
+/** Where a verdict is in the judge log: by its run, or by when it was given. */
+type JudgeTarget = { task: number; run?: string; at?: number };
+const showInJudgeLog = (target: JudgeTarget) => button(scrollIcon, 'Show in Judge log', () => judgeLog(target));
 /** A time span in its largest units. */
 const span = (ms: number) => { const seconds = Math.max(0, Math.round(ms / 1000)), minutes = Math.floor(seconds / 60); return seconds < 60 ? `${seconds} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`; };
 const sentence = (text: string) => { const parts = linkedText(text), [first] = parts; return typeof first === 'string' ? [first.charAt(0).toUpperCase() + first.slice(1), ...parts.slice(1)] : parts; };
@@ -8337,8 +8339,8 @@ function judgeOutcome({ outcome, prs, verdict, failure, ended }: JudgeEntry): st
 }
 /** Hears the main process while the judge log is open. */
 let judgeLive: ((live: JudgeNow | null) => void) | undefined;
-/** Every judgement: those going on and waiting, then the tries by day, each with what the judge got and said. `show` is a task to open, at the stop of `run` if given. */
-async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
+/** Every judgement: those going on and waiting, then the tries by day, each with what the judge got and said. `show` is a verdict to open. */
+async function judgeLog(show?: JudgeTarget): Promise<void> {
   const existing = layers.find(l => l.kind === 'judge-log');
   if (existing) { if (!show) return showPage(existing); if (!await uncover(existing)) return; await closeLayer(existing); }
   const modal = layer('Judge log', 'judge-log'); modal.overlay.classList.add('aux-page');
@@ -8365,7 +8367,8 @@ async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
   const rows = (): { now: Row[]; past: Row[] } => {
     const query = folded(search.value.trim()), wanted = filter.value;
     const current = now.map(row => { const last = entries?.find(({ run }) => run === row.run); return { key: 'run:' + row.run, task: row.task, now: row, entry: row.state === 'judging' ? last?.id === row.id ? last : undefined : last?.failure ? last : undefined }; });
-    const above = new Set(current.map(({ now, entry }) => now.id ?? entry?.id));
+    // Without that part of the page, a failed try is with the others.
+    const above = new Set(current.map(({ now, entry }) => now.id ?? (wanted ? undefined : entry?.id)));
     const past = (entries ?? []).filter(({ id }) => !above.has(id)).map(entry => ({ key: 'try:' + entry.id, task: entry.task, entry }));
     const found = (row: Row) => {
       if (!query) return true;
@@ -8394,8 +8397,8 @@ async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
       ['Task', () => [part(input.task), ...input.specs.flatMap(({ name, text }) => [el('h4', name), text === undefined ? el('p', 'Too long: the judge got only its name.') : part(text)])]],
       ['Saved fields', () => Object.keys(input.fields).length ? Object.entries(input.fields).map(([name, value]) => { const line = el('p'); line.append(el('strong', name + ' '), ...linkedText(fieldText(value))); return line; }) : ['None.']],
       ['PRs and worktrees', () => input.prs.length + input.worktrees.length ? [...input.prs.flatMap(pr => [prLine(pr as Parameters<typeof prLine>[0]), ...pr.title ? [el('h4', pr.title)] : [], ...pr.description ? [part(pr.description)] : [], ...pr.diff ? [part(pr.diff, 'judge-diff')] : []]), ...input.worktrees.map(treeLine)] : ['None.']],
-      [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', from === 'person' ? 'You' : 'Agent'), text); return line; }),
-        el('p', 'As the judge got them: without tool calls and progress notes. Long messages are cut, and old ones may be missing.', 'judge-note')]],
+      [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text, interrupted }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', (from === 'person' ? 'You' : 'Agent') + (interrupted ? ' (cut off)' : '')), text); return line; }),
+        el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);
   /** One step on the timeline: its icon, title, what stands beside that, and what is below. Nothing for one that says nothing. */
   function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
@@ -8416,14 +8419,14 @@ async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
       case 'answering': writing = part(live?.answer ?? '', 'judge-answer writing'); return [own('gavel'), 'Judge is answering', '', [writing]];
       case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', data?.answer ? [part(data.answer, 'judge-answer')] : line(why)];
       case 'dropped': return [icon('information'), 'Verdict not used', '', line('The task changed or its agent went on meanwhile.')];
-      case 'failed': return [icon('warning'), 'Not judged', '', line(why)];
+      case 'failed': return [icon('warning'), 'Not judged', '', [...line(why), ...data?.answer ? [part(data.answer, 'judge-answer')] : []]];
       case 'limit': return [own('timer'), 'Usage limit reached', `waits until ${time(until!)}`];
       case 'retry': return [own('timer'), 'Pinote tries again', `${count} of ${of} at ${time(until!, true)}`];
       case 'gave_up': return [icon('warning'), 'Pinote gave up', `after ${count} tries`, line('It judges the task again once its agent stops again.')];
       case 'outdated': return [icon('information'), 'Verdict outdated', '', line(why)];
       case 'changed': return [mark(verdict!), `Pinote changed the verdict: ${verdictLabels[verdict!]}`, '', line(why)];
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
-      case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
+      case 'merged': return [own('git-merge'), why ? [...linkedText(url ?? ''), ' was merged'] : ['Pinote merged ', ...linkedText(url ?? '')]];
       case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
         return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said))]]])]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
@@ -8433,7 +8436,7 @@ async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
       case 'withdrawn': return [icon('undo'), 'Pinote took that back', '', line(why)];
       case 'complete': return [icon(badgeIcons.complete), 'Pinote marked the task Agent complete'];
       case 'done': return [icon('done'), 'Pinote marked the task Done'];
-      case 'started': { const link = textButton(`#${task}`, () => openById(task!, 'in_progress')); link.className = 'task-link'; link.setAttribute('aria-label', `Open task #${task}`); return [icon('start'), ['Pinote started ', link], 'the next step of its chain']; }
+      case 'not_started': case 'started': { const link = textButton(`#${task}`, () => openById(task!, 'in_progress')); link.className = 'task-link'; link.setAttribute('aria-label', `Open task #${task}`); return step === 'started' ? [icon('start'), ['Pinote started ', link], 'the next step of its chain'] : [icon('warning'), [link, ' did not start'], 'the next step of its chain']; }
     }
   }
   function timeline(row: Row): HTMLElement {
@@ -8510,9 +8513,8 @@ async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
   }
   /** Opens a row and goes to it. */
   const reveal = (key: string) => {
-    opened.add(key); let at = rows().past.findIndex(row => row.key === key);
-    if (at < 0) { search.value = filter.value = ''; at = rows().past.findIndex(row => row.key === key); }
-    limit = Math.max(limit, at + 1); draw(); load();
+    opened.add(key); if (![...rows().now, ...rows().past].some(row => row.key === key)) search.value = filter.value = '';
+    limit = Math.max(limit, rows().past.findIndex(row => row.key === key) + 1); draw(); load();
     const node = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`); node?.scrollIntoView({ block: 'start' }); node?.querySelector<HTMLElement>('[data-act="details"]')?.focus({ preventScroll: true });
   };
   /** Reads what the open rows show. While a judgement goes on, its session appears a moment after its ID. */
@@ -8554,8 +8556,8 @@ async function judgeLog(show?: { task: number; run?: string }): Promise<void> {
       try { const result = await call('judge_log', {}, false, true); if (!layers.includes(modal)) return; if (result) { entries = result; failed = false; } else stale = failed = true; }
       finally { loading = false; }
       if (entries && show) {
-        const { task, run } = show, entry = entries.find(entry => entry.task === task && (!run || entry.run === run)) ?? entries.find(entry => entry.task === task); show = undefined;
-        follow(); draw(); if (entry) { const waiting = now.find(row => row.id === entry.id); if (!waiting) reveal('try:' + entry.id); return; }
+        const { task, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
+        follow(); draw(); const { now: current, past } = rows(), row = entry && [...current, ...past].find(({ now, entry: found }) => (now?.id ?? found?.id) === entry.id); if (row) { reveal(row.key); return; }
       }
     }
     follow(); draw(); load();

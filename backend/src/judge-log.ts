@@ -7,10 +7,11 @@ import type { Store } from './store.ts';
 /** `outcome`: what became of the verdict. `prs`: what `merges` still waits for. `steps`: how many there are, to tell a changed try. */
 export type JudgeEntry = Pick<JudgeTry, 'run' | 'task' | 'stopped' | 'started' | 'ended' | 'model' | 'usd' | 'verdict' | 'reason' | 'failure'> & { id: number; title: string; state: string; tag: string | null; steps: number;
   outcome: 'done' | 'complete' | 'taken' | 'outdated' | 'sent' | 'merges' | null; prs: string[] };
-export type JudgeMessage = { from: string; text: string };
+/** `interrupted`: from a run that a crash cut off, so it can be progress. */
+export type JudgeMessage = { from: string; text: string; interrupted?: true };
 /** What the judge got, as in its session. */
 export type JudgeInput = { task: string; specs: { name: string; text?: string }[]; fields: Record<string, string | string[]>; conversation: JudgeMessage[];
-  prs: { url: string; state: string; checks?: string; title?: string; description?: string; diff?: string }[]; worktrees: { path: string; merged: boolean }[] };
+  prs: { url: string; state: string; checks?: string; draft?: true; title?: string; description?: string; diff?: string }[]; worktrees: { path: string; merged: boolean }[] };
 /** One try in full. `path` is its session, null when that is gone, and missing when it never had one. */
 export type JudgeDetails = { id: number; steps: JudgeStep[]; model: string | null; thinking: string | null; usd: number | null; session?: string; path?: string | null;
   prompt?: string; input?: JudgeInput; thought?: string; answer?: string; tokens?: { input: number; output: number } };
@@ -40,9 +41,9 @@ function readInput(text: string): JudgeInput | undefined {
   try { value = JSON.parse(text); } catch { return; }
   if (!record(value) || typeof value.task !== 'string') return;
   const { task, specs, fields, work, conversation } = value;
-  return { task, specs: list(specs).map(spec => ({ name: '', ...texts(spec, ['name', 'text']) })), conversation: list(conversation).map(item => ({ from: '', text: '', ...texts(item, ['from', 'text']) })),
+  return { task, specs: list(specs).map(spec => ({ name: '', ...texts(spec, ['name', 'text']) })), conversation: list(conversation).map(item => ({ from: '', text: '', ...texts(item, ['from', 'text']), ...(item?.interrupted === true && { interrupted: true as const }) })),
     fields: record(fields) ? Object.fromEntries(Object.entries(fields).map(([name, saved]) => [name, Array.isArray(saved) ? saved.map(String) : String(saved)])) : {},
-    prs: list(work?.pull_requests).map(pr => ({ url: '', state: '', ...texts(pr, ['url', 'state', 'checks', 'title', 'description', 'diff']) })), worktrees: list(work?.worktrees).map(({ path, merged }) => ({ path: String(path), merged: merged === true })) };
+    prs: list(work?.pull_requests).map(pr => ({ url: '', state: '', ...texts(pr, ['url', 'state', 'checks', 'title', 'description', 'diff']), ...(pr?.draft === true && { draft: true as const }) })), worktrees: list(work?.worktrees).map(({ path, merged }) => ({ path: String(path), merged: merged === true })) };
 }
 function readSession(path: string): Partial<JudgeDetails> {
   const found: Partial<JudgeDetails> = {}, tokens = { input: 0, output: 0 }, count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
