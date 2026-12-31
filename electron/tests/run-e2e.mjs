@@ -1,14 +1,14 @@
 // Runs the end-to-end suites concurrently, each on its own Xvfb server and private D-Bus session.
 // They wait on application timers rather than the CPU, so parallel runs divide the wall time.
-// E2E_SCREEN sets the screen (default 1280x900x24), E2E_JOBS the number of concurrent suites.
-// With E2E_SPLIT set, as in CI, only the suites for that screen run: a run at each of the two covers every suite once.
+// Every suite runs once, on the screen named beside it below. E2E_SCREEN runs them all on that screen instead,
+// or, with E2E_SPLIT as in CI, only those named for it. E2E_JOBS sets the number of concurrent suites.
 // Extra arguments run only `tests/e2e.mjs` with them, e.g. `--handoff-only` or `--part=queue`.
 import { spawn, spawnSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { basename, join } from 'node:path';
 
-// Longest first, so the slowest suite never waits for a free slot. Each names its screen for E2E_SPLIT: both have about equal totals.
+// Longest first, so the slowest suite never waits for a free slot. The totals of the two screens are about equal.
 const wide = '1280x900x24', small = '800x600x24';
 const all = [
   [wide, 'tests/custom-actions-e2e.mjs'], [small, 'tests/archive-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tasks'],
@@ -23,9 +23,9 @@ const all = [
 // A hung suite is stopped after this long, which keeps its log and files. The longest takes about a minute.
 const LIMIT_MS = 10 * 60 * 1000;
 
-const extra = process.argv.slice(2), screen = process.env.E2E_SCREEN || wide, logs = process.env.E2E_LOG_DIR;
-const suites = extra.length ? [['tests/e2e.mjs', ...extra]]
-  : all.filter(([own]) => !process.env.E2E_SPLIT || own === screen).map(([, ...suite]) => suite);
+const extra = process.argv.slice(2), only = process.env.E2E_SCREEN, logs = process.env.E2E_LOG_DIR;
+const suites = extra.length ? [[only || wide, 'tests/e2e.mjs', ...extra]]
+  : all.filter(([own]) => !process.env.E2E_SPLIT || own === only).map(([own, ...suite]) => [only || own, ...suite]);
 if (!suites.length) throw new Error(`With E2E_SPLIT, E2E_SCREEN is ${wide} or ${small}`);
 const jobs = Number(process.env.E2E_JOBS || Math.min(suites.length, availableParallelism()));
 if (!Number.isInteger(jobs) || jobs < 1) throw new Error('E2E_JOBS must be a positive integer');
@@ -38,8 +38,8 @@ let stopped = false;
 const signalAll = signal => { for (const child of running) try { process.kill(-child.pid, signal); } catch { /* Already gone. */ } };
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stopped = true; process.exitCode = 1; signalAll(signal); });
 
-const run = (suite, index) => new Promise(done => {
-  const started = performance.now(), name = suite.join(' ');
+const run = ([screen, ...suite], index) => new Promise(done => {
+  const started = performance.now(), name = `${suite.join(' ')} at ${screen}`;
   // Displays far apart: xvfb-run gives up when several servers starting at once race for the same numbers.
   // A process group of its own lets a hung suite be stopped as a whole.
   const child = spawn('xvfb-run', ['-n', String(100 + index * 10), '-a', '-s', `-screen 0 ${screen}`, 'dbus-run-session', '--', process.execPath, ...suite], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -72,5 +72,5 @@ const run = (suite, index) => new Promise(done => {
 const queue = suites.map((suite, index) => [suite, index]), started = performance.now();
 let failed = false;
 await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length && !stopped) if (!await run(...queue.shift())) failed = true; }));
-console.log(`${suites.length} suites, ${Math.min(jobs, suites.length)} at a time, at ${screen}: ${((performance.now() - started) / 1000).toFixed(1)} s`);
+console.log(`${suites.length} suites, ${Math.min(jobs, suites.length)} at a time: ${((performance.now() - started) / 1000).toFixed(1)} s`);
 if (failed) process.exitCode = 1;

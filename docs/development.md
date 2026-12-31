@@ -101,10 +101,11 @@ runs the same list, each suite once, on the screen named beside it. The
 smaller screen exercises window bounds and viewer fit. Keep a suite below about
 45 seconds and split longer ones, as `tests/e2e.mjs` is by `--part=`: `rows`,
 `settings`, `queue` (the agent queue), `tasks`, `editor`, `tags` and `recovery`
-(lifecycle and recovery). Locally, `npm run test:e2e` runs every suite on one screen:
-`E2E_SCREEN` sets it (default `1280x900x24`) and `E2E_JOBS` the number of
-concurrent suites (default one per CPU, at most one per suite). Arguments after
-`--` run only `tests/e2e.mjs` with them.
+(lifecycle and recovery). Locally, `npm run test:e2e` runs all of them, as both CI
+jobs together do. `E2E_SCREEN` (`1280x900x24` or `800x600x24`) runs every suite on
+that screen, and `E2E_JOBS` sets the number of concurrent suites (default one per
+CPU, at most one per suite). Arguments after `--` run only `tests/e2e.mjs` with
+them.
 
 Start the app with `launchApp` from `tests/launch.mjs`. It checks for a waited
 element more often than Playwright does, and for changes made outside the app
@@ -112,12 +113,11 @@ every 200 ms instead of every second. `skipUndo` ends the 5 seconds for which a
 finished task keeps its row, except where a check is about that time.
 
 With `E2E_LOG_DIR` set to an existing directory, each suite writes its output
-there (`<suite>.log`) and its Playwright
-calls there with their times, selectors and outcomes (`<suite>.api.log`): what a
-hung suite waited on and which waits were slow. A failed suite saves each
-window's screenshot, focused element and visible text as `failure.png` and
-`failure.txt` in its temporary directory. CI uploads the logs of every run as
-`electron-e2e-logs-<screen>`, and a failed
+(`<suite>.log`) and its Playwright calls with their times, selectors and
+outcomes (`<suite>.api.log`) there: what a hung suite waited on and which waits
+were slow. A failed suite saves each window's screenshot, focused element and
+visible text as `failure.png` and `failure.txt` in its temporary directory. CI
+uploads the logs of every run as `electron-e2e-logs-<screen>`, and a failed
 suite's directory as `electron-e2e-<screen>`. Type/unit
 checks run in the 800×600 job and packaged-app validation in the 1280×900 job.
 Pass an unpacked app directory to `test:package` for relocation checks; CI tests
@@ -181,7 +181,6 @@ npm --prefix electron ci --ignore-scripts
 npm --prefix electron run setup
 npm --prefix electron run check && npm --prefix electron test
 npm --prefix electron run test:e2e
-E2E_SCREEN=800x600x24 npm --prefix electron run test:e2e
 # Focused saved-fields/session-ID preview check; prints its /tmp screenshot path:
 npm --prefix electron run test:e2e -- --handoff-only
 npm --prefix electron run build
@@ -192,31 +191,9 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 `ci --ignore-scripts` installs locked npm packages without lifecycle scripts;
 `setup` prepares the bundled backend and downloads Electron.
 
-For a faster local check after setup, build once and run all suites (including
-manager) on both screens concurrently. On constrained hosts, run the two
-`test:e2e` commands above sequentially instead. Never run them concurrently in
-one checkout: both builds replace `backend/dist`. Use five workers per screen;
-with ten per screen, Xvfb failed to start in local testing.
-
-```sh
-(
-  cd electron || exit 1
-  npm run build || exit 1
-  logs=$(mktemp -d) || exit 1
-  echo "E2E logs: $logs"
-  export E2E_JOBS=5
-  unset E2E_LOG_DIR  # Don't share per-suite trace files across screens.
-  E2E_SCREEN=1280x900x24 node tests/run-e2e.mjs >"$logs/1280x900x24.log" 2>&1 &
-  large=$!
-  E2E_SCREEN=800x600x24 node tests/run-e2e.mjs >"$logs/800x600x24.log" 2>&1 &
-  small=$!
-
-  rc=0
-  wait "$large" || { echo "FAILED: $logs/1280x900x24.log" >&2; rc=1; }
-  wait "$small" || { echo "FAILED: $logs/800x600x24.log" >&2; rc=1; }
-  exit "$rc"
-)
-```
+`test:e2e` builds, then runs every suite once, on the screen CI uses for it; that
+takes about a minute. On constrained hosts, set `E2E_JOBS`. Never run it twice at
+a time in one checkout: both builds replace `backend/dist`.
 
 - Always use Xvfb and a private D-Bus session, never the actual desktop. The
   harness uses its own HOME/XDG directories and private i3 socket, and clears
