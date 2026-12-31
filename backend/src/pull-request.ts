@@ -129,7 +129,7 @@ async function standing(repo: Repository, head: string) {
   for (let pages = 2; pages <= 32; pages *= 2) {
     const [pull, reviews, checks] = await Promise.all([details(repo), entries(repo, repo.pull + '/reviews', pages),
       repo.host === 'GitHub' ? [] // Told by its details.
-        : entries(repo, `/commits/${head}/status`, pages, answer => !record(answer) ? undefined : answer.total_count === 0 ? answer.statuses ?? [] : answer.statuses?.length && answer.statuses)]);
+        : entries(repo, `/commits/${head}/status`, pages, answer => !record(answer) ? undefined : answer.total_count === 0 ? answer.statuses ?? [] : answer.sha === head && answer.statuses?.length && answer.statuses)]);
     if (reviews && checks) return { pull, objection: changesRequested(reviews), failing: checks.some(({ status }) => !['success', 'skipped'].includes(status)) };
   }
   throw new NoteError('This pull request has more reviews or checks than Pinote reads.');

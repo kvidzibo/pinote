@@ -150,29 +150,28 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
 
 /** What the judge reads at most of pull requests and specs, and of one file the task only names, in characters. The rest of a request is short. */
 const MAX_READ = 400_000, MAX_NAMED = 40_000;
-/** Markdown files that say what was asked for: those attached to the task, and those its text names by path, unless a pull request changes them.
- * A link in the folder must not lead to anything else. */
-function specs(store: Store, { text }: Note, folder: string | null, diffs: string[]): Spec[] {
-  const found: Spec[] = [], links = /\[((?:\\.|[^\\\]\n])*)\]\(pinote:sha256-([0-9a-f]{64})/g;
+/** Markdown files that say what was asked for: those attached to the task, and those its text names by path, as they are in its folder. Ends once they
+ * have more than `room` characters. */
+function specs(store: Store, { text }: Note, folder: string | null, room: number): Spec[] {
+  const found: Spec[] = [], seen = new Set<string>(), links = /\[((?:\\.|[^\\\]\n])*)\]\(pinote:sha256-([0-9a-f]{64})/g;
+  const add = (spec: Spec) => { found.push(spec); room -= spec.text?.length ?? 0; };
   for (const [hash, name] of new Map(Array.from(text.matchAll(links), ([, name, hash]) => [hash, name]))) {
+    if (room < 0) return found;
     const file = store.image(hash);
-    if (file?.mime === MARKDOWN) found.push({ name: name.replace(/\\(.)/g, '$1'), text: Buffer.from(file.bytes).toString() });
+    if (file?.mime === MARKDOWN) add({ name: name.replace(/\\(.)/g, '$1'), text: Buffer.from(file.bytes).toString() });
   }
-  // Where a diff names its files. A line of a file never starts like this.
-  const changed = new Set(diffs.flatMap(diff => diff.split('\n').filter(line => /^(?:diff --git|rename to|copy to) /.test(line))));
-  // A name may have spaces: of those that end at the same place, the longest one that exists counts. It starts first.
-  const ends = new Set<number>(), seen = new Set<string>(), outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
-  for (const { index, 0: { length }, 1: name } of text.replace(links, '').matchAll(/(?<![^\s`"'“‘(<\[*])(?:file:\/\/)?(?=(\S[^\n]{0,200}?\.md)(?![\w/~-]|\.\w))/gi)) try {
-    const end = index + length + name.length, path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
-    if (ends.has(end) || !isAbsolute(path)) continue;
-    const real = realpathSync(path), file = statSync(real), inner = folder && relative(folder, path);
-    if (!file.isFile()) continue;
-    ends.add(end);
-    if (seen.has(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real) || !/\.md$/i.test(real) ||
-      [`diff --git a/${inner} b/${inner}`, `rename to ${inner}`, `copy to ${inner}`].some(line => changed.has(line))) continue;
+  const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
+  // A name may have spaces if it is all that is in quotes.
+  for (const [, quoted, plain] of text.replace(links, '').matchAll(/(?<!\w)["'`“<]([^"'`”>\n]+\.md)["'`”>]|(?<![^\s"'`“(<\[*])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/~-]|\.\w)/gi)) try {
+    if (room < 0) return found;
+    const name = plain ?? quoted.replace(/^file:\/\//, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
+    if (!isAbsolute(path)) continue;
+    const real = realpathSync(path), file = statSync(real);
+    // A link in the folder must not lead to anything else.
+    if (seen.has(real) || !file.isFile() || !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) continue;
     seen.add(real);
     const text = file.size <= 4 * MAX_NAMED ? readFileSync(real, 'utf8') : undefined; // At most four bytes each.
-    found.push({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
+    add({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
   } catch { /* There is no such file. The agent may have had to do without it, too. */ }
   return found;
 }
@@ -197,7 +196,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
       pulls.push({ ...pr, now }); size += now ? now.description.length + (now.diff?.length ?? Infinity) : 0;
       if (size > MAX_READ) break;
     }
-    const diffs = pulls.flatMap(({ now }) => now?.diff ?? []), found = read((store, note, folder) => ({ note, specs: specs(store, note, folder, diffs) }));
+    const found = read((store, note, folder) => ({ note, specs: specs(store, note, folder, MAX_READ - size) }));
     if (!found) return { changed: false };
     size += found.specs.reduce((sum, { text }) => sum + (text?.length ?? 0), 0);
     if (size > MAX_READ) {

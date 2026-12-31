@@ -152,7 +152,14 @@ try {
     await says('It is blue.'); await review.click();
     const pane = page.locator('.review-page'), card = pane.locator('.judge-card'); await card.waitFor(); await shot('judge-complete-page');
     assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
-    await pane.getByRole('button',{name:'Request changes',exact:true}).click(); await pane.locator('.review-reply textarea').fill('Make it green'); await shot('judge-complete-changes');
+    await pane.getByRole('button',{name:'Request changes',exact:true}).click(); const changes = pane.locator('.review-reply textarea'); await changes.fill('Make it green'); await shot('judge-complete-changes');
+    // Text kept unsent is not about what the agent does after it.
+    await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'}); await says('{"reason":"It is red now.","verdict":"finished"}');
+    await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+3500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is red.'}})+'\n');
+    await record({id:'last',task:judged.id,file,started:at+3000,finished:at+4000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'last'); return true; },'The stop is recorded');
+    await until(async()=>LocalStore.verdicts(database)[judged.id]?.reason==='It is red now.','It is judged again'); await says('It is red.');
+    await review.click(); await card.filter({hasText:'It is red now.'}).waitFor(); assert.equal(await changes.inputValue(),'Make it green');
+    assert.match(await pane.locator('.review-reply [role=status]').textContent(),/^The report changed/); assert.ok(await pane.getByRole('button',{name:'Send changes',exact:true}).isDisabled());
     await pane.getByRole('button',{name:'Cancel',exact:true}).click();
     await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
     assert.equal(note('agent','get',String(judged.id)).state,'done');

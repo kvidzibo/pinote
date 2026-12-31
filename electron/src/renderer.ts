@@ -3788,7 +3788,8 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   const forget = () => { if (state.replies?.[id]) { delete state.replies[id]; saveSoon(); } };
   // Text for an earlier question or report stays, but is sent only after an edit.
   let changed = false;
-  const about = () => Array.from(task.agent_report ?? '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
+  const report = () => { const found = judgedComplete(task); return found ? found.run + found.reason : task.agent_report ?? ''; };
+  const about = () => Array.from(report()).reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
   const blocked = () => {
     const kept = state.replies?.[id];
     return readonly || busyTasks.has(id) || closedEdits.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
