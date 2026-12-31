@@ -9,8 +9,8 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { CHANGES, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
-import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, SlashCommandStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
+import { CHANGES, toolbarIconSlot, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, SlashCommandStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -266,12 +266,48 @@ function recoveryWarning(text: string, preserveDrafts = false): void {
   if (preserveDrafts) void track(persist({ recovery: true })).catch(() => undefined);
 }
 /** An application icon, or a custom action's own. */
-type IconSource = Icon | { src: string };
+type IconSource = Icon | { src: string; slot?: string };
 const iconUrl = (icon: IconSource) => typeof icon === 'string' ? `icons/${icons[icon]}-symbolic.svg` : icon.src;
+/** An icon the user can change in Settings: `slot` names it in `state.icons`. */
+type SlotIcon = { src: string; slot: string };
+const slotted = (slot: string, icon: IconSource): SlotIcon => ({ src: iconUrl(icon), slot });
+/** Shows `icon`, or what the user chose for its slot. The choice is a CSS variable, so a change needs no new image. */
+function showIcon(image: HTMLImageElement, icon: IconSource): void {
+  image.src = iconUrl(icon);
+  if (typeof icon === 'string' || !icon.slot) { delete image.dataset.icon; return; }
+  image.dataset.icon = icon.slot; image.style.setProperty('--icon', `var(--icon-${icon.slot})`);
+}
+function iconImage(icon: IconSource): HTMLImageElement { const image = el('img'); image.alt = ''; showIcon(image, icon); return image; }
+/** Applies chosen icons to everything in `node`. With `owns`, they also hide the saved choices of those slots. */
+function applyIcons(node: HTMLElement, icons: IconChoices = {}, owns?: (slot: string) => boolean): void {
+  for (const name of Array.from(node.style)) if (name.startsWith('--icon-')) node.style.removeProperty(name);
+  if (owns) for (const slot of Object.keys(state.icons ?? {})) if (owns(slot)) node.style.setProperty(`--icon-${slot}`, 'initial');
+  for (const [slot, icon] of Object.entries(icons)) node.style.setProperty(`--icon-${slot}`, `url("${customIconUrl(icon)}")`);
+}
+/** The icons a Settings tab changes, as a draft shown only inside its `panel` until saved. */
+function iconDraft(panel: HTMLElement, owns: (slot: string) => boolean, locked: () => boolean, changed: () => void) {
+  const saved = (own = true) => Object.fromEntries(Object.entries(state.icons ?? {}).filter(([slot]) => owns(slot) === own)), keyOf = (icons: IconChoices) => JSON.stringify(Object.entries(icons).sort());
+  let icons = saved();
+  const show = () => applyIcons(panel, icons, owns);
+  const set = (slot: string, icon?: string) => { if (locked()) return; if (icon) icons[slot] = icon; else delete icons[slot]; show(); changed(); };
+  /** The button that changes an icon, or the plain image where there is nothing to change. */
+  const control = (icon: IconSource, label: string): HTMLElement => typeof icon === 'string' || !icon.slot ? iconImage(icon)
+    : iconButton(icon, label, () => chooseActionIcon(icons[icon.slot!] ?? '', chosen => set(icon.slot!, chosen), true, { src: icon.src, take: () => set(icon.slot!) }), locked());
+  return { control, key: () => keyOf(icons), savedKey: () => keyOf(saved()),
+    /** Back to the shipped icons of the slots `among` takes. */
+    reset: (among: (slot: string) => boolean = () => true) => { for (const slot of Object.keys(icons)) if (among(slot)) delete icons[slot]; show(); },
+    discard: () => { icons = saved(); show(); },
+    /** Every tab's choices with this draft's, for `state.icons`. */
+    merged: (): IconChoices | undefined => { const all = { ...saved(false), ...icons }; return Object.keys(all).length ? all : undefined; } };
+}
+function iconButton(icon: IconSource, label: string, choose: () => unknown, disabled: boolean): HTMLButtonElement {
+  const b = button(icon, `Change icon: ${label.replace(/…$/, '')}`, choose, disabled); b.className = 'icon-change'; return b;
+}
+function setSavedIcons(icons?: IconChoices): void { if (icons) state.icons = icons; else delete state.icons; applyIcons(document.documentElement, icons); }
 function button(icon: IconSource | null, label: string, action: (event: MouseEvent) => unknown, disabled = false): HTMLButtonElement {
   const b = el('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
   if (icon) {
-    const image = el('img'); image.src = iconUrl(icon); image.alt = ''; image.setAttribute('aria-hidden', 'true');
+    const image = iconImage(icon); image.setAttribute('aria-hidden', 'true');
     b.append(image);
   }
   b.disabled = disabled;
@@ -289,10 +325,11 @@ function button(icon: IconSource | null, label: string, action: (event: MouseEve
 function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | null): void {
   put(label, { textContent: name || 'No tag' }); control.classList.toggle('no-tag', !name);
 }
-function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
+const tagIcon = slotted('row-tag', 'tag');
+function tagBadge(name: string, style: TaskRowStyle = 'both', icon = tagIcon): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
   if (style !== 'text') {
-    const image = el('img'); image.src = `icons/${icons.tag}-symbolic.svg`; image.alt = ''; image.setAttribute('aria-hidden', 'true');
+    const image = iconImage(icon); image.setAttribute('aria-hidden', 'true');
     badge.append(image);
   }
   if (style !== 'icon') badge.append(el('span', name));
@@ -1065,7 +1102,9 @@ const launchPickers = {
     'Model default keeps the model’s level. Off disables thinking when supported.'),
   launchJudge: launchPicker('launchJudge', 'Judge', 'lucide-gavel', '', ''),
 };
-const launchIcon = { src: 'icons/launch-options.svg' }, tagLaunchIcon = { src: 'icons/tag-play.svg' };
+const launchIcon = { src: 'icons/launch-options.svg' };
+// Beside a task's first button, unless a preset's own icon is.
+const ownLaunchIcon = slotted('launch-own', launchIcon), tagLaunchIcon = slotted('launch-tag', { src: 'icons/tag-play.svg' });
 // The editor's top right corner: next-task actions, and launch values, where each run of them is one of these buttons.
 const draftOptions = el('div', undefined, 'draft-options');
 const optionsTip = el('div', undefined, 'options-tip'); optionsTip.setAttribute('aria-hidden', 'true');
@@ -1076,12 +1115,12 @@ const summaryButtons = LAUNCH_ITEMS.map(() => {
   for (const event of ['pointerenter', 'focus']) summary.addEventListener(event, () => draftOptions.classList.remove('dismissed'));
   return summary;
 });
-const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
-const assignControl = button(bot, 'Assign next task to agent', () => {
+const assignIcon = slotted('toolbar-assign', { src: customIconUrl('bot') }), managerIcon = { src: 'icons/lucide-network.svg' };
+const assignControl = button(assignIcon, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
 assignControl.id = 'assign-agent';
-const addStartIcon = { src: customIconUrl('kitty') }, enterIcon = { src: 'icons/lucide-corner-down-left.svg' };
+const addStartIcon = slotted('toolbar-addStart', { src: customIconUrl('kitty') }), enterIcon = { src: 'icons/lucide-corner-down-left.svg' };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
 const startBlocked = () => {
   if (assignNext) return 'turn off Assign next task to agent first';
@@ -1181,7 +1220,7 @@ rowItemsControl.addEventListener('contextmenu', async e => { e.preventDefault();
 const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
-  assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
+  assign: { icon: assignIcon, label: 'Assign next task to agent', node: assignControl },
   ...launchPickers,
   addStart: { icon: addStartIcon, label: 'Enter adds and starts in Kitty', node: addStartControl },
   launch: { icon: launchIcon, label: 'Launch options', node: launchDrop },
@@ -1201,6 +1240,12 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
   rowItems: { icon: rowItemsIcon, label: 'Row items', node: rowItemsControl },
 };
+// Items that draw something else than an icon, such as the usage gauge, have none to change.
+for (const [id, item] of Object.entries(toolbarItems)) {
+  const image = item.node.querySelector('img');
+  if (image) showIcon(image, item.icon = slotted(`toolbar-${id}`, item.icon));
+}
+const expandIcon = slotted('toolbar-expand', 'expand');
 // Find tasks: a search field takes the place of the new-task items, except the tag in a wide window, and the list shows the tasks holding its text.
 const findField = el('div', undefined, 'find-field'), findInput = el('input'), findCount = el('span', undefined, 'find-count');
 findField.setAttribute('role', 'search'); findInput.type = 'text'; findInput.placeholder = 'Find in tasks…'; findInput.setAttribute('aria-label', 'Find in tasks');
@@ -1437,11 +1482,11 @@ function drawToolbar(): void {
   for (const picker of pickers) picker.render(next);
   const scope = assignNext ? 'Agent' : nextAction ? enterStarts() ? 'Next only' : 'Add only · Next' : pin ? enterStarts() ? 'On' : 'Add only · On' : enterStarts() ? 'Default' : 'Add only';
   // Icons say what Enter does; words only name a preset. Redrawn on a change only, as new images show late.
-  const scopeIcons = [enterIcon, assignNext ? bot : enterStarts() ? addStartIcon : 'add' as const, ...next.tags.length ? ['tag' as const] : [], ...used ? [{ src: customIconUrl(used.icon) }] : []].map(iconUrl);
+  const scopeIcons = [enterIcon, assignNext ? assignIcon : enterStarts() ? addStartIcon : 'add' as const, ...next.tags.length ? ['tag' as const] : [], ...used ? [{ src: customIconUrl(used.icon) }] : []];
   const scopeWords = used ? [`${nextAction ? 'Next only' : 'On'}: `, nextActionName(used)] : [], scopeKey = JSON.stringify([scopeIcons, scopeWords]);
   if (launchScope.dataset.key !== scopeKey) {
     launchScope.dataset.key = scopeKey;
-    launchScope.replaceChildren(...scopeIcons.map(src => { const image = el('img'); image.src = src; image.alt = ''; return image; }));
+    launchScope.replaceChildren(...scopeIcons.map(iconImage));
     if (used) launchScope.append(el('span', scopeWords[0]), el('b', scopeWords[1]));
   }
   launchScope.classList.toggle('once', !!used && !!nextAction);
@@ -1494,7 +1539,7 @@ function drawToolbar(): void {
   filterControl.classList.toggle('filter-active', state.filters !== null || agentFilter !== 'all');
   if (finding && active) findCount.textContent = findQuery ? `${active.notes.filter(visible).length + [...finishedRows.values()].filter(found).length} of ${count + finishedRows.size}` : '';
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
-  collapseControl.querySelector('img')!.src = `icons/${icons[collapsed ? 'expand' : 'collapse']}-symbolic.svg`;
+  showIcon(collapseControl.querySelector('img')!, collapsed ? expandIcon : toolbarItems.collapse.icon);
   refreshToolbarPreview?.(); fitWindow();
 }
 function menuPoint(element: HTMLElement): MenuPoint {
@@ -1766,7 +1811,7 @@ function configureComposer(modal: Pane): void {
     settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
     settingRow('Slash behavior', slash, 'In the title, / stays at the cursor. Below it, Last line starts a command at the end, reusing a blank line, empty bullet or empty heading.'),
     settingRow('Autosave', automatic, 'Save settings and task edits as you go. When off, use Save or Ctrl+S. Tags, Data and Phone apply changes immediately either way. Watchers always asks before saving.')));
-  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || !!picks.length || toolbarKey(draft) !== toolbarKey(state.toolbar));
+  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || !!picks.length || icons.key() !== icons.savedKey() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of inputs) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   let draft = state.toolbar;
@@ -1777,6 +1822,7 @@ function configureComposer(modal: Pane): void {
       (all.next ?? []).map(action => [action.id, action]).sort()]);
   };
   let holding = false;
+  const icons = iconDraft(modal.panel, toolbarIconSlot, () => readonly || holding, () => { mark(); modal.edited(true); });
   // One preview per Enter mode.
   const modes = el('div', undefined, 'toolbar-modes'), previews = ([['adds', 'Enter adds'], ['starts', 'Enter starts']] as const).map(([mode, name]) => {
     const preview = el('div', undefined, `composer-preview ${mode}`), input = el('div', undefined, 'preview-input'), corner = el('div', undefined, 'draft-options'), bar = el('div', undefined, 'toolbar-preview layout-preview');
@@ -1801,7 +1847,7 @@ function configureComposer(modal: Pane): void {
   /** The row and control holding the keyboard, for `draw` to return it to. */
   const focused = (): [ToolbarId?, string?] => {
     const active = document.activeElement, row = active instanceof HTMLElement ? active.closest<HTMLElement>('.toolbar-settings-list [data-element]') : null;
-    return row ? [row.dataset.element as ToolbarId, active!.id ? `#${active!.id}` : ['.style-select', '.show-select', '.action-edit'].find(selector => active!.matches(selector))] : [];
+    return row ? [row.dataset.element as ToolbarId, active!.id ? `#${active!.id}` : ['.style-select', '.show-select', '.action-edit', '.icon-change'].find(selector => active!.matches(selector))] : [];
   };
   function draw(focus?: ToolbarId, control?: string): void {
     const locked = readonly || holding, layout = normalizeToolbar(draft);
@@ -1812,10 +1858,15 @@ function configureComposer(modal: Pane): void {
     const heading = (id: string): id is typeof start | typeof edge => id === start || id === edge;
     const cornerItem = (id: string) => isNextAction(id) || LAUNCH_ITEMS.some(item => item === id);
     orderedList(list, order, id => heading(id) ? '' : labelOf(id, layout), id => {
-      const name = el('span', undefined, 'action-name'), image = el('img');
+      const name = el('span', undefined, 'action-name');
       if (heading(id)) return name;
-      image.src = isNextAction(id) ? customIconUrl(layout.next!.find(action => action.id === id)!.icon) : iconUrl(toolbarItems[id].icon); image.alt = '';
-      name.append(image, el('span', labelOf(id, layout))); return name;
+      const label = labelOf(id, layout);
+      const preset = isNextAction(id) && layout.next!.find(action => action.id === id)!;
+      name.append(preset ? iconButton({ src: customIconUrl(preset.icon) }, label, () => chooseActionIcon(preset.icon, icon => {
+        layout.next = layout.next!.map(action => action === preset ? { ...preset, icon } : action); changed(layout, id, '.icon-change');
+      }), locked) : icons.control(toolbarItems[id as ToolbarItemId].icon, label), el('span', label));
+      if (id === 'collapse') name.append(icons.control(expandIcon, 'Expand'));
+      return name;
     }, () => readonly || holding, id => {
       if (heading(id)) return;
       const inCorner = layout.corner.includes(id), corner = order.slice(1, order.indexOf(edge)) as ToolbarId[], bar = order.slice(order.indexOf(edge) + 1) as ToolbarId[];
@@ -1860,8 +1911,8 @@ function configureComposer(modal: Pane): void {
   const createLine = el('div', undefined, 'controls action-create');
   createLine.append(create, el('span', 'Override the command, model or thinking level for the next task only, or for every new task.', 'settings-hint'));
   const reset = button('reset', 'Restore default layout…', () => confirmAction('Reset layout',
-    'Items return to their default place, order, style and Show setting. Presets keep their settings and move to the end of the input corner.', 'Reset layout',
-    async () => { if (readonly || holding) return; changed(resetToolbar(normalizeToolbar(draft))); }, { danger: true }), readonly);
+    'Items return to their default place, order, icon, style and Show setting. Presets keep their settings and move to the end of the input corner.', 'Reset layout',
+    async () => { if (readonly || holding) return; icons.reset(); changed(resetToolbar(normalizeToolbar(draft))); }, { danger: true }), readonly);
   const toolbar = settingSection('Input corner and toolbar', modes, createLine, headings, list, position,
     el('p', 'Show: Always, only while Enter starts tasks (green editor), only while it just adds them (blue), or Hidden. Drag or use ↑ / ↓: top to bottom is left to right. Launch values and presets can move between the input corner and the toolbar. In the toolbar, items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive, Command history, Usage and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
@@ -1875,19 +1926,20 @@ function configureComposer(modal: Pane): void {
     const quiet = autosave();
     const at = focused();
     saving = true; save.disabled = true; if (!quiet) { holding = true; disable(true); draw(); } modal.busy(true);
-    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] as const;
+    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] as const, previousIcons = state.icons;
     // Only a changed value is written.
     if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
     if (atTop.checked !== (previous[2] === true)) state.composerAtTop = atTop.checked;
     if (slash.value !== savedSlash()) state.slashOnLastLine = slash.value === 'last';
     if (automatic.checked !== autosave()) state.autosave = automatic.checked ? undefined : false;
     if (toolbarKey(draft) !== toolbarKey(previous[3])) state.toolbar = structuredClone(draft);
+    if (icons.key() !== icons.savedKey()) setSavedIcons(icons.merged());
     if (!presetById(state.pinnedPreset)) delete state.pinnedPreset;
     try {
       await persist({ picks });
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
       placeComposer(); placeToolbar(); renderToolbar(); renderTasks(); applied = true; mark();
-    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] = previous; throw error; }
+    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] = previous; setSavedIcons(previousIcons); throw error; }
     finally {
       saving = false; save.disabled = readonly; disable(readonly); modal.busy(false);
       if (holding) { holding = false; if (modal.panel.isConnected) draw(...at); }
@@ -1898,7 +1950,7 @@ function configureComposer(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved new task editor changes', () => {
     if (readonly || saving) return;
     toggle.checked = state.composerStartAsMarkdown === true; atTop.checked = state.composerAtTop === true; automatic.checked = autosave();
-    slash.value = savedSlash(); draft = state.toolbar; picks.length = 0; draw(); mark();
+    slash.value = savedSlash(); draft = state.toolbar; icons.discard(); picks.length = 0; draw(); mark();
   }));
 }
 // The section Settings → Pi last showed, until Pinote quits.
@@ -2735,7 +2787,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   const content = el('div', undefined, 'task-content');
   // The first of these buttons in the row also shows what the task launches with.
   let launchLeft = !!preferences.launchIcon && !task.agent_status && !mark;
-  const menuButton = () => button('more', `Actions for task ${task.id}`, event => { if (sample) return; if (taskActions?.task.id === task.id) closeTaskActions(); else openTaskActions(task, event.currentTarget as HTMLElement); });
+  const menuButton = () => button(actionIcons.actions, `Actions for task ${task.id}`, event => { if (sample) return; if (taskActions?.task.id === task.id) closeTaskActions(); else openTaskActions(task, event.currentTarget as HTMLElement); });
   for (const id of preferences.row) {
     const limited = customAction(id);
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
@@ -2778,15 +2830,15 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     else {
       if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
-      const paired = launchLeft && (id === 'kitty' || id === 'done' && isProgress(task)), launch = paired ? sample ? { icon: launchIcon, label: '' } : launchLook(task) : undefined;
+      const paired = launchLeft && (id === 'kitty' || id === 'done' && isProgress(task)), launch = paired ? sample ? { icon: ownLaunchIcon, label: '' } : launchLook(task) : undefined;
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Open task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}${launch?.label ? ` · ${launch.label}` : ''}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
-      const b = button(id === 'preview' && unread(task) ? 'unread' : pinnedCheck ? pinnedIcon : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
+      const b = button(id === 'preview' && unread(task) ? actionIcons.unread : pinnedCheck ? actionIcons.pinned : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
       b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
       if (paired) {
         launchLeft = false; b.classList.add(launch ? 'launch-pair' : 'launch-gap');
-        if (launch) { const image = el('img'); image.src = iconUrl(launch.icon); image.alt = ''; b.append(image); }
+        if (launch) b.append(iconImage(launch.icon));
       }
       if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
@@ -2917,14 +2969,18 @@ let anchor: number | undefined;
 const bulkBar = el('div', undefined, 'bulk-bar'), selectVisible = el('input'), countSelected = el('span');
 let bulkBusy = false;
 const linkIcon = { src: 'icons/link-play.svg' };
+const bulkIcons: Record<BulkActionId, SlotIcon> = {
+  link: slotted('bulk-link', linkIcon), edit: slotted('bulk-edit', 'edit'), later: slotted('bulk-later', laterIcon), done: slotted('bulk-done', 'done'),
+  archive: slotted('bulk-archive', 'trash'), phone: slotted('bulk-phone', { src: customIconUrl('smartphone') }),
+};
 const bulkButtons = {
-  link: labelled(button(linkIcon, 'Link selected tasks', linkSelected), 'Link'),
-  edit: button('edit', 'Edit selected tasks', bulkEdit),
-  later: button(laterIcon, 'Move selected tasks to Later', moveSelectedToLater),
-  done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
-  archive: button('trash', 'Delete selected tasks; started ones are marked as failed', () => transitionSelected('rm')),
+  link: labelled(button(bulkIcons.link, 'Link selected tasks', linkSelected), 'Link'),
+  edit: button(bulkIcons.edit, 'Edit selected tasks', bulkEdit),
+  later: button(bulkIcons.later, 'Move selected tasks to Later', moveSelectedToLater),
+  done: button(bulkIcons.done, 'Complete selected tasks', () => transitionSelected('done')),
+  archive: button(bulkIcons.archive, 'Delete selected tasks; started ones are marked as failed', () => transitionSelected('rm')),
   // A disconnected phone must not block shutdown: do not track the delivery promise.
-  phone: button({ src: customIconUrl('smartphone') }, 'Send to Phone', () => { void sendToPhone(); }),
+  phone: button(bulkIcons.phone, 'Send to Phone', () => { void sendToPhone(); }),
 };
 const cancelSelection = button('close', 'Cancel selection', () => selectionMode(false));
 function bulkNodes(settings: BulkActions, linking = false): HTMLElement[] {
@@ -3486,8 +3542,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       if (!layers.length && document.activeElement === document.body) { const row = rowNodes.get(id); (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); }
     }, mount);
   };
-  const editText = button('edit', 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
-  const copyNote = button('copy', 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
+  const editText = button(actionChoices.edit.icon, 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
+  const copyNote = button(actionChoices.copy.icon, 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
   tools.append(copyNote, editText, size);
   const tagSlot = el('span', undefined, 'tag-slot'), judgeSlot = el('span', undefined, 'judge-slot');
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
@@ -3534,13 +3590,13 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
         editor = undefined;
         for (const part of parts) part.remove(); parts = [];
         page.overlay.classList.remove('editing'); rendered = '';
-        editText.querySelector('img')!.src = iconUrl('edit'); name(copyNote, 'Copy note');
+        showIcon(editText.querySelector('img')!, actionChoices.edit.icon); name(copyNote, 'Copy note');
         if (direct || leaving) { page.close(); return; }
         const stay = awayFrom(page);
         page.update?.(); if (!stay) reportBody.focus({ preventScroll: true }); showLine(place);
       } };
       layers.push(item); editing = item; page.overlay.classList.add('editing');
-      editText.querySelector('img')!.src = iconUrl('preview'); name(editText, 'Stop editing (Esc)'); name(copyNote, 'Copy draft');
+      showIcon(editText.querySelector('img')!, actionChoices.preview.icon); name(editText, 'Stop editing (Esc)'); name(copyNote, 'Copy draft');
       return item;
     },
     place: (value, warning, host, fields) => {
@@ -3611,7 +3667,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       const stay = awayFrom(page);
       const scrolled = [content, reportBody, sidebar].map(node => [node, node.scrollTop] as const);
       title.textContent = title.title = compactTitle(task.text);
-      const untagged = button('tag', 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
+      const untagged = button(actionChoices.tag.icon, 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
       tagSlot.replaceChildren(task.tag ? taskTagButton(task, task.tag) : untagged);
       editText.disabled = readonly || task.agent_status === 'complete';
       name(editText, task.agent_status === 'complete' ? 'Edit text: request changes first' : readonly ? 'Edit text: not available while Pinote is read-only' : 'Edit text (Ctrl+E)');
@@ -3771,14 +3827,14 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
       add('done', 'Accept & mark Done', () => reviewAction(task, 'accept')).classList.add('primary');
     }
   } else {
-    if (!task.agent_status) { const launch = button(launchIcon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
-    add(bot, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
+    if (!task.agent_status) { const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
+    add(actionChoices.delegate.icon, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
     if (!task.agent_status) {
       const next = isProgress(task) ? 'done' : 'start';
-      add(next, actionChoices[next].label, () => transition(task, next)).classList.add('primary');
+      add(actionChoices[next].icon, actionChoices[next].label, () => transition(task, next)).classList.add('primary');
     }
     if (task.agent_status === 'needs_input') addSend('Send reply');
-    if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
+    if (task.agent_status === 'working') add(actionIcons.reset, 'Reset to Assigned', () => requeue(task));
   }
 }
 
@@ -3924,10 +3980,10 @@ function finishedRow(task: ChainFinished): HTMLElement {
   row.dataset.id = String(task.id); row.setAttribute('aria-label', 'Completed'); row.append(content);
   if (bulkBar.hidden) {
     if (chainPinned(task.id)) {
-      const pin = button(pinnedIcon, `Task ${task.id}: Unpin from top`, () => togglePin(task));
+      const pin = button(actionIcons.pinned, `Task ${task.id}: Unpin from top`, () => togglePin(task));
       pin.classList.add('row-action', 'checkbox', 'pinned-check'); pin.dataset.rowElement = 'pin'; content.append(pin);
     }
-    const more = button('more', `Actions for task ${task.id}`, () => { if (taskActions?.task.id === task.id) closeTaskActions(); else openFinishedActions(task, more); });
+    const more = button(actionIcons.actions, `Actions for task ${task.id}`, () => { if (taskActions?.task.id === task.id) closeTaskActions(); else openFinishedActions(task, more); });
     more.dataset.rowElement = 'actions'; content.append(more);
   }
   return row;
@@ -3936,9 +3992,9 @@ function openFinishedActions(task: ChainFinished, source: HTMLElement): void {
   const pinned = chainPinned(task.id);
   const items = [
     button('undo', 'Undo completion', () => undoFinished(task), readonly),
-    button(pinned ? { src: 'icons/lucide-pin-off.svg' } : actionChoices.pin.icon, pinned ? 'Unpin from top' : 'Pin to top', () => { closeTaskActions(); togglePin(task); }),
-    button(linkIcon, 'Link tasks…', () => { closeTaskActions(); const chain = chainOf(task.id); if (chain) editChain([], chain); }, readonly),
-    button('copy', 'Copy note', () => { closeTaskActions(); return api.copy(task.text); }),
+    button(pinned ? actionIcons.unpin : actionChoices.pin.icon, pinned ? 'Unpin from top' : 'Pin to top', () => { closeTaskActions(); togglePin(task); }),
+    button(actionChoices.link.icon, 'Link tasks…', () => { closeTaskActions(); const chain = chainOf(task.id); if (chain) editChain([], chain); }, readonly),
+    button(actionChoices.copy.icon, 'Copy note', () => { closeTaskActions(); return api.copy(task.text); }),
   ];
   for (const item of items) item.dataset.group = 'finished';
   showTaskActions(task, source, items);
@@ -4141,7 +4197,7 @@ function animateDone(id: number): void {
   if (taskActions?.task.id === id) closeTaskActions();
   exiting.add(id); row.setAttribute('aria-label', 'Completed');
   for (const b of row.querySelectorAll('button')) b.disabled = true;
-  const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) image.src = `icons/${icons.done}-symbolic.svg`; }
+  const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) showIcon(image, actionChoices.done.icon); }
   leaveRow(id, row, 'completed');
 }
 type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
@@ -4301,7 +4357,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
   focus: { icon: { src: customIconUrl('square-terminal') }, label: 'Go to Kitty tab' },
   launch: { icon: launchIcon, label: 'Launch options…' }, link: { icon: linkIcon, label: 'Link tasks…' },
-  delegate: { icon: bot, label: 'Assign to agent' },
+  delegate: { icon: { src: customIconUrl('bot') }, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
@@ -4309,25 +4365,41 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   schedule: { icon: 'schedule', label: 'Later or reminder…' }, pin: { icon: { src: customIconUrl('pin') }, label: 'Pin to top' }, tag: { icon: 'tag', label: 'Change tag…' },
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Open task' },
 };
+for (const [id, choice] of Object.entries(actionChoices)) choice.icon = slotted(`action-${id}`, choice.icon);
+/** Icons an action shows in some states only. CSS shows `started` and `unpin` in a row; their slots are named there too. */
+const actionIcons = {
+  reset: slotted('action-reset', 'reset'), started: slotted('action-started', { src: 'icons/task-started-symbolic.svg' }), force_done: slotted('action-force_done', 'force_done'), failed: slotted('action-failed', 'failed'),
+  unread: slotted('action-unread', 'unread'), pinned: slotted('action-pinned', { src: 'icons/pin-filled.svg' }), unpin: slotted('action-unpin', { src: 'icons/lucide-pin-off.svg' }), actions: slotted('action-actions', 'more'),
+};
+/** Row badges, drawn by CSS as masks. */
+const badgeIcons = {
+  origin: slotted('agent-origin', { src: customIconUrl('bot') }), assigned: slotted('agent-assigned', { src: customIconUrl('clock') }), working: slotted('agent-working', { src: customIconUrl('orbit') }),
+  needs_input: slotted('agent-needs_input', { src: customIconUrl('message-square') }), complete: slotted('agent-complete', { src: customIconUrl('eye') }),
+  slash: slotted('row-slash', { src: 'icons/slash-command.svg' }), judge: slotted('judge-planned', { src: 'icons/lucide-gavel.svg' }), finished: slotted('judge-finished', { src: 'icons/lucide-circle-check-big.svg' }),
+  send_back: slotted('judge-send_back', { src: 'icons/lucide-undo-2.svg' }), needs_user: slotted('judge-needs_user', { src: 'icons/lucide-message-circle-question-mark.svg' }),
+};
+const archiveIcons = {
+  tag: slotted('archive-tag', 'tag'),
+  done: slotted('archive-done', 'archived_done'), failed: slotted('archive-failed', 'archived_failed'), deleted: slotted('archive-deleted', 'archived_deleted'), details: slotted('archive-details', 'show_details'), hide: slotted('archive-hide', 'hide_details'),
+  duplicate: slotted('archive-duplicate', 'duplicate'), summary: slotted('archive-summary', 'summary'), time: slotted('archive-time', { src: customIconUrl('timer') }), children: slotted('archive-children', { src: 'icons/pi-child.svg' }),
+};
 function taskActionState(task: Task): TaskActionState {
   return marked.has(task.id) ? 'marked' : task.agent_status ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
 }
 const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
-  if (id === 'delegate' && shown === 'assigned') return { icon: bot, label: 'Unassign' };
-  if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
-  if (id === 'archive' && shown === 'in_progress') return { icon: 'failed', label: 'Mark as failed' };
+  if (id === 'delegate' && shown === 'assigned') return { icon: actionChoices.delegate.icon, label: 'Unassign' };
+  if (id === 'start' && shown === 'in_progress') return { icon: actionIcons.reset, label: 'Reset progress' };
+  if (id === 'archive' && shown === 'in_progress') return { icon: actionIcons.failed, label: 'Mark as failed' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
-const turnIcon: IconSource = { src: 'icons/lucide-message-square.svg' };
-const pinnedIcon: IconSource = { src: 'icons/pin-filled.svg' };
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
-  if (id === 'pin' && isPinned(task)) return { id, icon: { src: 'icons/lucide-pin-off.svg' }, label: 'Unpin from top' };
-  if (id === 'done' && task.agent_status) return { id: 'force_done', icon: 'force_done', label: 'Force complete' };
-  if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
+  if (id === 'pin' && isPinned(task)) return { id, icon: actionIcons.unpin, label: 'Unpin from top' };
+  if (id === 'done' && task.agent_status) return { id: 'force_done', icon: actionIcons.force_done, label: 'Force complete' };
+  if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: actionIcons.reset, label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
-  if (id === 'launch') return { id, icon: launchIcon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
+  if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
@@ -4439,11 +4511,13 @@ function configureTaskActions(modal: Pane, select?: string): void {
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
   const archive = archiveLayout(), archiveKey = (layout = state.archiveLayout) => { const { title, below, hidden, styles } = archiveLayout(layout); return JSON.stringify([title, below, [...hidden].sort(), Object.entries(styles ?? {}).sort()]); };
-  const draftKey = () => key(draft) + bulkKey(bulk) + archiveKey(archive);
-  let edited = draftKey(), changed = false, editor: ActionEditor | undefined;
+  const icons = iconDraft(modal.panel, slot => !toolbarIconSlot(slot), () => locked(), () => mark());
+  const draftKey = () => key(draft) + bulkKey(bulk) + archiveKey(archive) + icons.key();
+  let changed = false, editor: ActionEditor | undefined;
+  let edited = draftKey();
   const mark = () => {
     const now = draftKey(); editor?.sync();
-    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions) + archiveKey();
+    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions) + archiveKey() + icons.savedKey();
     modal.dirty(changed || !!editor?.dirty());
     if (now !== edited) { edited = now; modal.edited(); }
   };
@@ -4517,14 +4591,22 @@ function configureTaskActions(modal: Pane, select?: string): void {
   page.append(tabLine, scope, panel, createLine, status);
   modal.panel.append(page);
   const choice = (id: TaskRowElementId, shown = selected): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
-    : id === 'task-id' ? { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' } : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
-    : id === 'run-state' ? { icon: turnIcon, label: 'Your turn' } : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
+    : id === 'task-id' ? { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' } : id === 'task-tag' ? { icon: tagIcon, label: 'Tag' } : id === 'actions' ? { icon: actionIcons.actions, label: 'Actions' }
+    : id === 'run-state' ? { icon: badgeIcons.needs_input, label: 'Your turn' } : id === 'agent-status' ? { icon: badgeIcons.origin, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, shown);
   const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'archive' ? 'Delete / Mark as failed' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
+  /** A name after its icon, and before the icons it has in other cases. Each icon is a button that changes it. */
+  const named = (text: string, first: HTMLElement, ...others: [IconSource, string][]) => {
+    const label = el('span', undefined, 'action-name'); label.append(first, el('span', text), ...others.map(([icon, name]) => icons.control(icon, name))); return label;
+  };
+  const otherIcons = (id: TaskRowElementId): [IconSource, string][] => id === 'start' && every ? [[actionIcons.reset, 'Reset progress']] : id === 'archive' && every ? [[actionIcons.failed, 'Mark as failed']]
+    : id === 'done' && (every || selected === 'in_progress') ? [[actionIcons.started, 'Started task'], ...every ? [[actionIcons.force_done, 'Force complete'] as [IconSource, string]] : []]
+    : id === 'preview' ? [[actionIcons.unread, 'Unread agent update']] : id === 'pin' ? [[actionIcons.pinned, 'Pinned task'], [actionIcons.unpin, 'Unpin from top']]
+    : id === 'run-state' ? [[badgeIcons.working, 'Agent working']] : [];
   const name = (id: TaskRowElementId, text = title(id)) => {
-    const label = el('span', undefined, 'action-name'), image = el('img');
-    image.src = iconUrl(choice(id).icon); image.alt = '';
-    label.append(image, el('span', text)); return label;
+    const { icon, label } = choice(id), custom = customAction(id);
+    // The icon of a custom action is saved with it, in its editor.
+    return named(text, custom ? iconButton(icon, label, () => openEditor(custom, undefined, undefined, true), locked()) : icons.control(icon, text === title(id) ? label : text), ...otherIcons(id));
   };
   const position = (id: TaskRowElementId, to: number, of: number) => { mark(); status.textContent = `${title(id)}, position ${to + 1} of ${of}`; };
   const check = (label: string, checked: boolean, changed: (checked: boolean) => void) => {
@@ -4579,6 +4661,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
     select.onchange = () => { for (const state of among) set(state, select.value); redraw(label); mark(); };
     return used.length > 1 ? used.map(([value, text]) => `${text}: ${names(among.filter(state => get(state) === value))}`).join(' · ') : '';
   }
+  // The icon buttons stand before the control that the text of a line is for.
+  const labelFor = (label: HTMLLabelElement, control: HTMLElement) => { label.htmlFor = control.id = `setting-${++settingIds}`; };
   function drawStyles(): void {
     styles.replaceChildren();
     for (const id of ['task-tag', ...rowFields.keys()] as const) {
@@ -4594,17 +4678,16 @@ function configureTaskActions(modal: Pane, select?: string): void {
       const missing = field && !fieldIconUrl(field);
       if (missing) select.disabled = true;
       label.title = missing ? 'Choose an icon in Fields to enable icon styles.' : text;
-      label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
+      labelFor(label, select); label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
       if (mixed) { label.classList.add('noted'); label.append(note(mixed)); }
       styles.append(label);
     }
     const toggle = (caption: HTMLElement, input: HTMLInputElement, text: string, hint = '') => {
       const label = el('label'); label.title = hint; if (text) caption.append(note(text));
-      label.append(caption, input); styles.append(label);
+      labelFor(label, input); label.append(caption, input); styles.append(label);
     };
     toggle(name('task-id'), inRow('task-id'), split('task-id', isInRow('task-id')));
-    const icon = el('img'), caption = el('span', undefined, 'action-name'), slash = el('label'), shows = el('select');
-    icon.src = launchPickers.startCommand.icon.src; icon.alt = ''; caption.append(icon, 'Slash command');
+    const slash = el('label'), shows = el('select');
     shows.append(new Option('Name + arguments', 'arguments'), new Option('Name only', 'name'), new Option('Icon only', 'icon'), new Option('Hidden', 'hidden'));
     const mixed = scopedSelect(shows, 'Slash command in row', 'task-text', state => draft[state].hideSlashCommand ? 'hidden' : draft[state].slashCommand ?? 'arguments', (state, value) => {
       delete draft[state].hideSlashCommand; delete draft[state].slashCommand;
@@ -4612,7 +4695,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       else if (value !== 'arguments') draft[state].slashCommand = value as SlashCommandStyle;
     });
     slash.title = 'What to show of the slash command on the last line of the task.';
-    slash.append(caption, shows); if (mixed) { slash.classList.add('noted'); slash.append(note(mixed)); }
+    labelFor(slash, shows); slash.append(named('Slash command', icons.control(badgeIcons.slash, 'Slash command')), shows); if (mixed) { slash.classList.add('noted'); slash.append(note(mixed)); }
     styles.append(slash);
     const count = (state: TaskActionState) => !draft[state].hideBodyCount;
     toggle(name('more-lines'), scoped('Show Body character count in row', 'task-text', count, (state, shown) => {
@@ -4625,15 +4708,18 @@ function configureTaskActions(modal: Pane, select?: string): void {
       }), limits('turn'), 'Show on tasks you started whether the agent works or waits for you, and for how long.');
     }
     if (every || LAUNCH_ICON_STATES.includes(selected)) {
-      const optIn = (key: 'launchIcon' | 'judgeIcon', image: IconSource, name: string, label: string, hint: string) => {
-        const icon = el('img'), caption = el('span', undefined, 'action-name'), on = (state: TaskActionState) => !!draft[state][key];
-        icon.src = iconUrl(image); icon.alt = ''; caption.append(icon, name);
+      const optIn = (key: 'launchIcon' | 'judgeIcon', caption: HTMLElement, label: string, hint: string) => {
+        const on = (state: TaskActionState) => !!draft[state][key];
         toggle(caption, scoped(label, 'launch-icon', on, (state, shown) => {
           if (shown) draft[state][key] = true; else delete draft[state][key];
         }), [limits('launch-icon'), split('launch-icon', on)].filter(Boolean).join(' · '), hint);
       };
-      optIn('launchIcon', launchIcon, 'Preset icon', 'Show Preset icon in row', 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
-      optIn('judgeIcon', launchPickers.launchJudge.icon, 'Judge icon', 'Show Judge icon in row and on task page', 'Show a gavel in the row and on the task page of tasks the judge will check once their agent stops.');
+      optIn('launchIcon', named('Preset icon', icons.control(ownLaunchIcon, 'Own launch options'), [tagLaunchIcon, 'Launch options from the tag']), 'Show Preset icon in row', 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
+      optIn('judgeIcon', named('Judge icon', icons.control(badgeIcons.judge, 'Will be judged'), [badgeIcons.finished, verdictLabels.finished], [badgeIcons.send_back, verdictLabels.send_back], [badgeIcons.needs_user, verdictLabels.needs_user]), 'Show Judge icon in row and on task page', 'Show a gavel in the row and on the task page of tasks the judge will check once their agent stops.');
+    }
+    if (every || selected === 'assigned') {
+      const line = el('div', undefined, 'status-icons'); line.title = 'The badge of a task assigned to the manager. It always shows.';
+      line.append(named('Agent status', icons.control(badgeIcons.assigned, agentLabels.assigned), [badgeIcons.working, agentLabels.working], [badgeIcons.needs_input, agentLabels.needs_input], [badgeIcons.complete, agentLabels.complete])); styles.append(line);
     }
     if (!every && selected === 'assigned') return;
     const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;
@@ -4775,8 +4861,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     previewBulk();
     const label = (id: BulkActionId) => bulkButtons[id].title.replace(' selected tasks', '').replace(/;.*/, '');
     orderedList(bulkList, bulk.order, label, id => {
-      const name = el('span', undefined, 'action-name');
-      name.append(bulkButtons[id].firstElementChild!.cloneNode(), el('span', label(id))); return name;
+      return named(label(id), icons.control(bulkIcons[id], label(id)));
     }, locked, (id, to) => {
       drawBulk(id); mark(); status.textContent = `${label(id)}, position ${to + 1} of ${bulk.order.length}`;
     }, (row, id) => row.append(check(`Show ${label(id)} in selection toolbar`, !bulk.hidden.includes(id), shown => {
@@ -4795,14 +4880,15 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const fields = archiveFields();
     const about = (id: ArchiveItemId): { icon: IconSource; label: string } => {
       if (isLayoutField(id)) return { icon: 'list', label: id.slice(6) };
-      return ({ 'archive-state': { icon: 'archived_done', label: 'Status' }, 'task-id': { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' }, 'task-text': { icon: 'edit', label: 'Task text' },
-        'more-lines': { icon: 'list', label: 'Body character count' }, 'task-tag': { icon: 'tag', label: 'Tag' }, 'archived-at': { icon: { src: customIconUrl('clock') }, label: 'Archive time' }, details: { icon: 'show_details', label: 'Show details' },
-        duplicate: { icon: 'duplicate', label: 'Duplicate task' }, summary: { icon: 'summary', label: 'Agent summary' }, 'work-time': { icon: { src: customIconUrl('timer') }, label: 'Agent time' }, cost: { icon: { src: 'icons/cost.svg' }, label: 'Agent cost' }, children: { icon: { src: 'icons/pi-child.svg' }, label: 'Pi Child tasks' } } as Record<string, { icon: IconSource; label: string }>)[id];
+      return ({ 'archive-state': { icon: archiveIcons.done, label: 'Status' }, 'task-id': { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' }, 'task-text': { icon: 'edit', label: 'Task text' },
+        'more-lines': { icon: 'list', label: 'Body character count' }, 'task-tag': { icon: archiveIcons.tag, label: 'Tag' }, 'archived-at': { icon: { src: customIconUrl('clock') }, label: 'Archive time' }, details: { icon: archiveIcons.details, label: 'Show details' },
+        duplicate: { icon: archiveIcons.duplicate, label: 'Duplicate task' }, summary: { icon: archiveIcons.summary, label: 'Agent summary' }, 'work-time': { icon: archiveIcons.time, label: 'Agent time' }, cost: { icon: { src: 'icons/cost.svg' }, label: 'Agent cost' }, children: { icon: archiveIcons.children, label: 'Pi Child tasks' } } as Record<string, { icon: IconSource; label: string }>)[id];
     };
     const caption = (id: ArchiveItemId) => {
-      const field = isLayoutField(id) ? fields.get(id) : undefined, node = el('span', undefined, 'action-name');
+      const field = isLayoutField(id) ? fields.get(id) : undefined, { icon, label } = about(id);
       if (field && fieldIconUrl(field)) return withFieldIcon(el('span', field.name, 'action-name'), field);
-      const image = el('img'); image.src = iconUrl(about(id).icon); image.alt = ''; node.append(image, el('span', about(id).label)); return node;
+      const others: [IconSource, string][] = id === 'archive-state' ? [[archiveIcons.failed, 'Status: Failed'], [archiveIcons.deleted, 'Status: Deleted']] : id === 'details' ? [[archiveIcons.hide, 'Hide details']] : [];
+      return named(label, icons.control(icon, id === 'archive-state' ? 'Status: Completed' : label), ...others);
     };
     const sample = { id: 1234, text: 'Fix the login redirect\n\nKeep the page that was open.', tag: 'Tag', state: 'done', archived_at: new Date().toISOString(), agent_notes: {}, agent_report: 'The login now returns to the page that was open.' } as unknown as Task;
     const preview = el('div', undefined, 'layout-preview archive-preview'); preview.inert = true;
@@ -4865,7 +4951,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     setTimeout(() => { if (editor) editor.focus(); else if (modal.panel.isConnected && !modal.panel.hidden) (items.querySelector<HTMLElement>(`[data-element="${focus}"] .action-edit`) ?? create).focus({ preventScroll: true }); });
   };
   // `like` is the action a copy is made of: the copy starts in the rows that one is in.
-  function openEditor(existing?: CustomAction, copy?: CustomAction, like?: TaskActionId): void {
+  function openEditor(existing?: CustomAction, copy?: CustomAction, like?: TaskActionId, icon = false): void {
     const open = () => {
       const id = existing ? customActionId(existing) : like;
       editor = customActionEditor(existing, copy, state => !!id && draft[state].row.includes(id), {
@@ -4884,38 +4970,39 @@ function configureTaskActions(modal: Pane, select?: string): void {
         },
         duplicate: action => openEditor(undefined, action, id),
       });
-      modal.footer.parentElement!.before(editor.panel); modal.panel.classList.add('editing'); editor.focus();
+      modal.footer.parentElement!.before(editor.panel); modal.panel.classList.add('editing'); editor.focus(); if (icon) editor.chooseIcon();
     };
     if (editor) editor.close(open); else open();
   }
   const reset = button('reset', 'Restore default task actions…', () => {
-    const [name, description] = archived ? ['Archive rows', 'The items of the Archive’s rows, their order and styles return to their defaults.']
-      : multi ? ['Multi-select', 'The actions of the selection toolbar and their order return to their defaults.']
+    const [name, description] = archived ? ['Archive rows', 'The items of the Archive’s rows, their order, icons and styles return to their defaults.']
+      : multi ? ['Multi-select', 'The actions of the selection toolbar, their order and icons return to their defaults.']
       : [actionStateLabels[selected], `The row and menu of “${actionStateLabels[selected]}” tasks return to their defaults. Custom actions stay, in the menu only.`];
     confirmAction(`Reset ${name}`, description, `Reset ${name}`, async () => {
       if (locked()) return;
-      if (archived) { delete archive.styles; Object.assign(archive, archiveLayout(defaultArchiveLayout())); }
-      else if (multi) Object.assign(bulk, defaultBulkActions());
+      if (archived) { icons.reset(slot => slot.startsWith('archive-')); delete archive.styles; Object.assign(archive, archiveLayout(defaultArchiveLayout())); }
+      else if (multi) { icons.reset(slot => slot.startsWith('bulk-')); Object.assign(bulk, defaultBulkActions()); }
       else draft[selected] = actionSettings(defaultTaskActions())[selected];
       draw();
     }, { danger: true });
   }, readonly);
   const resetAll = button({ src: customIconUrl('refresh-cw') }, 'Restore default actions for all states…', () => confirmAction('Reset all states',
-    'The row and menu of every task state return to their defaults. Custom actions stay, in the menus only.', 'Reset all states',
-    async () => { if (locked()) return; Object.assign(draft, actionSettings(defaultTaskActions())); draw(); }, { danger: true }), readonly);
+    'The row, menu and icons of every task state return to their defaults. Custom actions stay, in the menus only.', 'Reset all states',
+    async () => { if (locked()) return; icons.reset(slot => !/^(archive|bulk)-/.test(slot)); Object.assign(draft, actionSettings(defaultTaskActions())); draw(); }, { danger: true }), readonly);
   const save = button('save', 'Save task actions', async () => {
     if (readonly || stopped() || storing || !stateLoaded) return;
     const quiet = autosave();
     storing = true; save.disabled = true; if (!quiet) saving = true; modal.busy(true); if (!quiet) draw();
-    const previous = state.taskActions, previousBulk = state.bulkActions, previousArchive = state.archiveLayout;
+    const previous = state.taskActions, previousBulk = state.bulkActions, previousArchive = state.archiveLayout, previousIcons = state.icons;
     if (archiveKey(archive) !== archiveKey()) state.archiveLayout = structuredClone(archive);
     state.taskActions = structuredClone(draft);
     if (bulkKey(bulk) !== bulkKey(previousBulk)) state.bulkActions = structuredClone(bulk);
+    if (icons.key() !== icons.savedKey()) setSavedIcons(icons.merged());
     try {
       await persist(); closeTaskActions(false); renderTasks(); for (const layer of [...layers]) if (layer.kind === 'archive') layer.update?.();
     } catch (error) {
       if (previousArchive) state.archiveLayout = previousArchive; else delete state.archiveLayout;
-      state.taskActions = previous;
+      state.taskActions = previous; setSavedIcons(previousIcons);
       if (previousBulk) state.bulkActions = previousBulk; else delete state.bulkActions;
       // A write queued meanwhile holds the failed settings: the restored ones follow it.
       void persist().catch(() => undefined);
@@ -4929,7 +5016,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   modal.footer.append(labelled(applyAll, applyAll.title), labelled(reset, 'Reset…'), labelled(resetAll, 'Reset all…'));
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
-    Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
+    icons.discard(); Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
     // An open custom action asks before it loses its own changes.
     if (editor?.dirty()) editor.close();
   }));
@@ -4940,7 +5027,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   // The sample stays in sight while it leaves room for the settings under it.
   new ResizeObserver(() => fitSample()).observe(panel); new ResizeObserver(fitRows).observe(page); fitRows(); draw(); fitWindow();
 }
-type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void;
+type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; chooseIcon: () => void; close: (then?: () => void) => void;
   /** Follows the page: the rows the action is in, and the task the preview is for. */
   sync: () => void };
 type ActionEditorHost = { changed: () => void; closed: () => void; duplicate: (copy: CustomAction) => void;
@@ -4957,10 +5044,11 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const name = field('Name', from?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
   let icon = from?.icon ?? 'play', tags = [...(from?.tags ?? [])], busy = false, stored = false;
   const iconName = el('span', undefined, 'settings-hint');
-  const showIcon = () => { pick.querySelector('img')!.src = customIconUrl(icon); iconName.textContent = customIconFile(icon) ? 'Your own image' : icon; };
-  const pick = button({ src: customIconUrl(icon) }, 'Choose icon…', () => chooseActionIcon(icon, chosen => { icon = chosen; showIcon(); changed(); }), readonly);
+  const drawIcon = () => { pick.querySelector('img')!.src = customIconUrl(icon); iconName.textContent = customIconFile(icon) ? 'Your own image' : icon; };
+  const chooseIcon = () => chooseActionIcon(icon, chosen => { icon = chosen; drawIcon(); changed(); });
+  const pick = button({ src: customIconUrl(icon) }, 'Choose icon…', chooseIcon, readonly);
   const iconLine = el('div', undefined, 'action-icon-choice'), iconGroup = el('div', undefined, 'field-group');
-  iconLine.append(pick, iconName); iconGroup.append(el('span', 'Icon'), iconLine); showIcon();
+  iconLine.append(pick, iconName); iconGroup.append(el('span', 'Icon'), iconLine); drawIcon();
   const commandLabel = el('label', 'Command · one argument per line, no shell'), command = el('textarea');
   command.rows = 6; command.spellcheck = false; command.value = from?.command.join('\n') ?? ''; command.disabled = readonly; commandLabel.append(command);
   // A first line written like a shell command would be looked for as one program of that whole name.
@@ -5124,18 +5212,22 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (tagNames() !== offered) showTags();
     if (revision(sample()) !== asked) preview(0); else offerTest();
   };
-  return { panel, dirty, close, sync, focus: () => (readonly ? closeButton : name.input).focus() };
+  return { panel, dirty, close, sync, chooseIcon, focus: () => (readonly ? closeButton : name.input).focus() };
 }
 /** Field icons are shared with Pi and have no app data: they offer only the shipped icons. */
-function chooseActionIcon(current: string, choose: (icon: string) => void, files = true): void {
+function chooseActionIcon(current: string, choose: (icon: string) => void, files = true, shipped?: { src: string; take: () => void }): void {
   const modal = layer('Icon'); modal.panel.classList.add('icon-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = `Search ${CUSTOM_ACTION_ICONS.length} icons…`; search.setAttribute('aria-label', 'Search icons');
   const grid = el('div', undefined, 'icon-grid'), none = el('p', 'No icon matches.', 'settings-hint'); none.hidden = true;
   const take = (icon: string) => { modal.close(); choose(icon); };
-  const choices = CUSTOM_ACTION_ICONS.map(icon => {
+  const choices: [string, HTMLButtonElement][] = CUSTOM_ACTION_ICONS.map(icon => {
     const b = button({ src: customIconUrl(icon) }, icon.replaceAll('-', ' '), () => take(icon)); b.setAttribute('aria-pressed', String(icon === current));
-    grid.append(b); return [icon, b] as const;
+    grid.append(b); return [icon, b];
   });
+  if (shipped) {
+    const b = button({ src: shipped.src }, 'Default icon', () => { modal.close(); shipped.take(); }); b.setAttribute('aria-pressed', String(!current));
+    grid.prepend(b); choices.unshift(['default-icon', b]);
+  }
   search.addEventListener('input', () => {
     const words = search.value.toLowerCase().split(/[\s-]+/).filter(Boolean);
     for (const [icon, b] of choices) b.hidden = !words.every(word => icon.includes(word));
@@ -5716,7 +5808,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   const addEntries = () => fieldsLocked || [...adders.values()].map(adder => adder.add()).every(Boolean);
   const warning = el('p', undefined, 'warning'); warning.setAttribute('role', 'status');
   const status = el('span', undefined, 'edit-status'); status.setAttribute('role', 'status');
-  const tagControl = button('tag', 'Change tag', () => tagsMenu('task', task, async (name, folder, folderIfNew) => {
+  const tagControl = button(actionChoices.tag.icon, 'Change tag', () => tagsMenu('task', task, async (name, folder, folderIfNew) => {
     // Choosing a tag is an explicit retry, so a failed tag change can be corrected. A Save in flight holds the choice.
     if (readonly || closing || conflict || held()) return false;
     queuedTag = name; queuedFolder = folder; queuedFolderIfNew = folderIfNew;
@@ -5732,7 +5824,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   tagControl.className = 'edit-tag'; tagControl.setAttribute('aria-haspopup', 'dialog');
   const tagName = el('span'); tagControl.append(tagName, el('span', '▾', 'tag-chevron'));
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu([task], { tag: currentTag, values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
+  const launchButton = button(actionChoices.launch.icon, 'Launch options', () => launchMenu([task], { tag: currentTag, values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return false;
     const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
     const pending = editDraft(options, targets);
@@ -5753,7 +5845,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   // Disabled once saved: the text keeps the keyboard focus.
   const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement) && !awayFrom(modal)) editor.view.focus(); }));
   actions.append(retryButton, saveButton, undoButton, launchButton,
-    button('export', 'Export draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
+    button(actionChoices.export.icon, 'Export draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
   modal.panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     if (event.key === 'Enter') { event.preventDefault(); finish(); }
@@ -6567,7 +6659,7 @@ function launchLook(task: Task): { icon: IconSource; label: string } | undefined
   const fromTag = !Object.keys(own).length && !task.agent_status ? tagLaunch(state, task.tag) : {}, tagged = !!Object.keys(fromTag).length;
   if (!Object.keys(own).length && !tagged) return;
   const preset = launchPreset(own, task.tag);
-  return { icon: preset ? { src: customIconUrl(preset.icon) } : tagged ? tagLaunchIcon : launchIcon,
+  return { icon: preset ? { src: customIconUrl(preset.icon) } : tagged ? tagLaunchIcon : ownLaunchIcon,
     label: [...preset ? [`Preset: ${nextActionName(preset)}`] : [], ...tagged ? [`From tag ${task.tag}`] : [], ...launchSummary(tagged ? fromTag : own)].join(' · ') };
 }
 const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
@@ -6632,7 +6724,7 @@ function editStartPrompt(own?: OwnLaunch) {
   check(); input.focus();
 }
 function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor: string, hint: string) {
-  const icon = { src: `icons/${iconName}.svg` }, name = label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase());
+  const icon = slotted(`toolbar-${key === 'kittyStartCommand' ? 'startCommand' : key}`, { src: `icons/${iconName}.svg` }), name = label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase());
   // Judge has no list. On a task it is on or off; for new tasks a click cycles its three states.
   const isSwitch = key === 'launchJudge';
   const node = button(icon, label, event => { if (isSwitch && event.detail) composer.focus(); return open(); });
@@ -6640,8 +6732,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   if (!isSwitch) node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
   const makeBadge = () => {
-    const badge = el('span', undefined, key), image = el('img'); image.src = icon.src; image.alt = '';
-    badge.append(image, el('span')); return badge;
+    const badge = el('span', undefined, key);
+    badge.append(iconImage(icon), el('span')); return badge;
   };
   /** Its part of the summary in the editor's corner. */
   const badge = makeBadge();
@@ -7033,8 +7125,7 @@ function templatesMenu(): void {
 function launchPanel(menu: Layer, icon: IconSource): void {
   menu.panel.classList.add('launch-panel');
   const header = menu.panel.querySelector('header')!;
-  const image = el('img'); image.src = iconUrl(icon); image.alt = '';
-  header.prepend(layers.length > 1 ? button('back', 'Back', menu.close) : image);
+  header.prepend(layers.length > 1 ? button('back', 'Back', menu.close) : iconImage(icon));
 }
 /** Search and reset behavior shared by all launch, summary and alert pickers. */
 function launchList(title: string, icon: IconSource, searchFor: string, hint: string, model?: string) {
@@ -7883,10 +7974,10 @@ type ArchiveRowData = { finished?: FinishedByAgent; query?: string; run?: TaskRu
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
   const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, failed = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
-  const [icon, outcome] = task.state === 'done' ? ['archived_done', 'Completed'] as const : failed ? ['archived_failed', 'Failed'] as const : ['archived_deleted', 'Deleted'] as const;
+  const [icon, outcome] = task.state === 'done' ? [archiveIcons.done, 'Completed'] as const : failed ? [archiveIcons.failed, 'Failed'] as const : [archiveIcons.deleted, 'Deleted'] as const;
   const { finished } = data, status = `${finished ? `Finished by agent, ${finished.checked ? '' : 'not '}checked` : outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
-    if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
+    if (id === 'task-tag') return task.tag ? tagBadge(task.tag, rowStyle(layout, id, fields), archiveIcons.tag) : undefined;
     if (isLayoutField(id)) {
       const label = taskRowLabel(task, id, layout, sample, fields), field = fields.get(id)!, style = rowStyle(layout, id, fields);
       if (!label || sample || style === 'icon' || !isListType(field.type)) return label;
@@ -7894,21 +7985,21 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const node = el('span', undefined, 'archive-field'); node.title = `${field.name}: ${fieldText(task.agent_notes[field.name])}`; node.append(chips);
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
-    if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(icon); image.alt = image.title = status;
+    if (id === 'archive-state') { const image = iconImage(icon); image.className = 'archive-state'; image.alt = image.title = status;
       if (!finished || finished.checked) return image;
       const box = el('span', undefined, 'archive-unchecked'); box.append(image); return box; }
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = taskHover(task.text); return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
     if (id === 'archived-at') { const time = el('span', (data.dated ? at?.toLocaleDateString() : at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) ?? '', 'archive-time'); time.title = status; return time; }
-    if (id === 'details') return button(data.expanded ? 'hide_details' : 'show_details', data.expanded ? 'Hide details' : 'Show details', () => data.toggle?.());
-    if (id === 'duplicate') return button('duplicate', 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled);
+    if (id === 'details') return button(data.expanded ? archiveIcons.hide : archiveIcons.details, data.expanded ? 'Hide details' : 'Show details', () => data.toggle?.());
+    if (id === 'duplicate') return button(archiveIcons.duplicate, 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled);
     if (id === 'summary') {
       const progress = summaryState(task.id, run), age = reportAge(run, generated, outdated), found = query && task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query));
       const note = found ? '' : progress === 'running' ? 'Summarizing…' : progress === 'failed' ? 'Could not summarize the latest work.' : '';
       const text = note || (task.agent_report ? summaryLine(task.agent_report, query) : '');
       if (!text) return;
-      const line = el('span', undefined, 'archive-summary'), image = el('img'); image.src = iconUrl('summary'); image.alt = '';
+      const line = el('span', undefined, 'archive-summary'), image = iconImage(archiveIcons.summary);
       // A task completed by force keeps the agent's last question as its report, so this does not promise an outcome.
       const from = note ? '' : age ? age + ', from the agent: ' : 'From the agent: ';
       line.title = from + text; line.append(image, el('span', from, 'sr-only'));
@@ -7917,12 +8008,12 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     }
     if (id === 'work-time') {
       if (!run && workerTime === undefined) return;
-      const node = el('span', undefined, 'archive-metric'), image = el('img'); image.src = customIconUrl('timer'); image.alt = ''; node.append(image, el('span', archiveTime(run, workerTime)));
+      const node = el('span', undefined, 'archive-metric'), image = iconImage(archiveIcons.time); node.append(image, el('span', archiveTime(run, workerTime)));
       node.title = archiveTimeTitle(run, workerTime); return node;
     }
     if (id === 'children') {
       if (!children) return;
-      const node = el('span', undefined, 'archive-metric'), image = el('img'); image.src = 'icons/pi-child.svg'; image.alt = 'Pi Child tasks'; node.append(image, el('span', childrenText(children)));
+      const node = el('span', undefined, 'archive-metric'), image = iconImage(archiveIcons.children); image.alt = 'Pi Child tasks'; node.append(image, el('span', childrenText(children)));
       node.title = childrenLabel(children); return node;
     }
     // A worker's price is its last session only, or unknown, so any sum with one is a lower bound.
@@ -8573,10 +8664,10 @@ function lastRowItem(): RowItem | undefined { const last = state.rowToggles?.las
 function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
   if (id === 'task-id') return { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' };
   if (id === 'more-lines') return { icon: 'list', label: 'Body character count' };
-  if (id === 'run-state') return { icon: turnIcon, label: 'Your turn' };
-  if (id === 'origin') return { icon: bot, label: 'Agent origin' };
-  if (id === 'slash') return { icon: launchPickers.startCommand.icon, label: 'Slash command' };
-  if (id === 'actions') return { icon: 'more', label: 'Actions button' };
+  if (id === 'run-state') return { icon: badgeIcons.needs_input, label: 'Your turn' };
+  if (id === 'origin') return { icon: badgeIcons.origin, label: 'Agent origin' };
+  if (id === 'slash') return { icon: badgeIcons.slash, label: 'Slash command' };
+  if (id === 'actions') return { icon: actionIcons.actions, label: 'Actions button' };
   const { icon, label } = actionChoice(id, 'active'); return { icon, label: customAction(id) ? label : label.replace(/…$/, '') };
 }
 const rowItemStates = (id: RowItem) => TASK_ACTION_STATES.filter(shown => id === 'unmark' ? shown === 'marked' : id === 'run-state' ? shown === 'in_progress' : id === 'focus' && shown === 'active' ? false
@@ -8801,7 +8892,7 @@ async function init(): Promise<void> {
   const order = state.bulkActions?.order;
   if (order && !order.includes('link')) order.unshift('link');
   if (order && !order.includes('later')) order.splice(order.indexOf('edit') + 1, 0, 'later');
-  collapsed = state.collapsed ?? false; placeToolbar(); checklist.hidden = collapsed; placeComposer();
+  applyIcons(document.documentElement, state.icons); collapsed = state.collapsed ?? false; placeToolbar(); checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;

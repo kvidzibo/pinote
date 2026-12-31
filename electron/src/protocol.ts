@@ -188,6 +188,10 @@ export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat'
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
 export const validActionIcon = (icon: string) => (CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) || customIconFile(icon);
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${OWN_ICONS.includes(icon) ? '' : 'lucide-'}${icon}.svg`;
+/** Icons chosen in Settings → Editor and Settings → Actions in place of the shipped ones, by the slot each one is shown in, such as `action-start`. */
+export type IconChoices = Record<string, string>;
+/** The toolbar's slots belong to the Editor tab, all others to the Actions tab. */
+export const toolbarIconSlot = (slot: string) => slot.startsWith('toolbar-');
 /** A field's icon, where it names a shipped one. */
 export const fieldIconUrl = (field: { icon?: string }) => field.icon && (CUSTOM_ACTION_ICONS as readonly string[]).includes(field.icon) ? customIconUrl(field.icon) : undefined;
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
@@ -574,6 +578,7 @@ export type UIState = LaunchSelection & {
   /** Row items: the last item switched, and the rows each hidden item was in. */
   rowToggles?: { last?: string; was: Record<string, Partial<Record<TaskActionState, TaskRowElementId[]>>> };
   bulkActions?: BulkActions;
+  icons?: IconChoices;
   /** What the Archive's rows show; the default until changed. */
   archiveLayout?: ArchiveLayout;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
