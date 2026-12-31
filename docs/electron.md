@@ -1218,9 +1218,9 @@ What Pinote does by itself:
   it does when the session cannot be reached or resumed, or does not take the reason within five minutes.
 - If a PR gets a conflict or failed checks after **Finished**, the agent is sent back. **Send all alerts**
   skips tasks with Judge on, so that no second agent works on the same PR.
-- Tabs that Pinote opens this way don't take the focus.
+- Pinote always opens a new tab for this, without taking the focus.
 
-Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.119.0+. With an
+Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.121.0+. With an
 older pi-note, verdicts are only shown.
 
 ### Resume in Kitty
@@ -1232,6 +1232,13 @@ selects the task there, marking it in progress, if the session no longer has it 
 after completing it or switching tasks). This needs pi-note 0.116.2+. An agent task stays with
 its own worker. Resume never sends a prompt and applies no launch pickers. A
 watcher alert starts a turn only when you choose the task's own agent for it.
+
+With backend 0.120.0+, Pi opens in the task's existing Kitty tab if one has nothing running, such as a
+tab Kitty restored after a restart. The tab must still have the name **Start in Kitty** would give it. A
+shell that has not run a command is replaced, so the tab closes with Pi; one that has stays underneath
+and returns when Pi exits. A command typed but not run stays in its pane beside Pi. Detecting an idle
+shell needs Kitty's shell integration, which is on by default. Otherwise a new tab opens. Resuming the
+manager or the alert session works the same way.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
