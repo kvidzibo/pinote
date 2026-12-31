@@ -86,8 +86,12 @@ console.log(JSON.stringify({state:'multiple',items:value.split('\\n').map(url=>(
     /** As the desktop does every few seconds. Returns the PRs that went out. */
     route: async (auto = true) => {
       const before = new Set(automation.queue.conflicts().filter(({ waits }) => !waits).map(entry => entry.id));
-      for (const { taskId, ids } of await automation.dueConflicts(auto)) { await automation.compareConflicts(ids); automation.sendToSession(taskId, ids, 'all', true); }
-      if (auto) for (const alert of automation.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned) { await automation.compareConflicts(alert.ids); automation.sendToSession(alert.taskId, alert.ids, 'auto'); }
+      const due = await automation.dueConflicts(auto);
+      for (const alert of automation.alerts()) {
+        const { taskId } = alert, held = due.get(taskId), ids = auto ? alert.ids : held;
+        if (!held && (!auto || alert.session || alert.waiting || alert.waitsFor || alert.returned)) continue;
+        await automation.compareConflicts(ids!, auto); automation.sendToSession(taskId, ids!, auto ? 'auto' : 'all', !auto);
+      }
       return automation.queue.conflicts().filter(({ id, waits }) => !waits && !before.has(id)).map(entry => entry.url.replace(/.*example\/(.*)\/pull\//, '$1#'));
     },
     waits: () => Object.fromEntries(automation.alerts().flatMap(({ taskId, waitsFor }) => waitsFor ? [[ids.indexOf(taskId) + 1, waitsFor.join()]] : [])),
@@ -163,8 +167,8 @@ test('a chosen alert goes out though it overlaps, and send all keeps its promise
   f.set('repo#2', 'pending'); await f.check(); await f.route(false); f.set('repo#2', 'conflict');
   f.set('repo#3', 'merged'); await f.check();
   // The user decides otherwise while the release is on its way.
-  const [due] = await f.automation.dueConflicts(false); f.automation.takeOut(due.taskId);
-  assert.equal(f.automation.sendToSession(due.taskId, due.ids, 'all', true), undefined);
+  const [[task, due]] = await f.automation.dueConflicts(false); f.automation.takeOut(task);
+  assert.equal(f.automation.sendToSession(task, due, 'all', true), undefined);
   assert.equal(await sendAll(2), 'queued');
 });
 
@@ -234,4 +238,20 @@ test('of one task’s conflicts those that overlap with none go together, and pa
   f.work('fixed'); for (const pr of ['repo#1', 'repo#3', 'repo#4']) f.set(pr, 'merged');
   f.sql(`INSERT INTO fw_alert_sends VALUES (${f.ids[0]},${Date.now()}),(${f.ids[0]},${Date.now()})`); await f.check();
   assert.deepEqual(await f.route(), []); assert.equal(f.automation.alerts()[0].session!.state, 'unsolved'); assert.deepEqual(f.automation.queue.conflicts(), []);
+});
+
+test('held conflicts keep their age and the user’s order to send them, and what was dropped before its turn holds nothing back', { timeout: 120_000 }, async t => {
+  const prs = [1, 2, 3, 4].map(number => `repo#${number}`), f = await fixture(t, prs.map(pr => [pr]));
+  for (const pr of prs) { f.open(pr, { version: pr }); f.set(pr, 'passing'); }
+  f.main('repo', { version: '2' });
+  for (const pr of prs) { f.set(pr, 'conflict'); await f.check(); }
+  for (const { taskId, ids } of f.automation.alerts()) { await f.automation.compareConflicts(ids); f.automation.sendToSession(taskId, ids, 'all'); }
+  assert.deepEqual(f.waits(), { 2: '1', 3: '1', 4: '1' });
+  // A push to the first before its turn: no agent has it any more.
+  f.set('repo#1', 'pending'); await f.check(); assert.equal(f.automation.nextForSession(), undefined);
+  assert.deepEqual(await f.route(false), ['repo#2']); assert.deepEqual(f.waits(), { 3: '2', 4: '2' });
+  // One to the third: it conflicts again only after a while, but goes before the fourth. The setting may change meanwhile.
+  f.set('repo#3', 'pending'); await f.check(); await f.route(); f.set('repo#3', 'conflict'); await f.check(); await f.route();
+  f.work('fixed'); f.set('repo#2', 'merged'); await f.check(); assert.deepEqual(await f.route(), ['repo#3']);
+  f.work('fixed'); f.set('repo#3', 'merged'); await f.check(); assert.deepEqual(await f.route(false), ['repo#4']);
 });

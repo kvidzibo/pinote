@@ -692,7 +692,7 @@ async function boot() {
   /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
   const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false, before = placeInQueue(id)) => {
     const auto = mode === 'auto';
-    if (mode) await watching?.compareConflicts(ids); // Git may take a while: a click on another alert need not wait for it.
+    if (mode) await watching?.compareConflicts(ids, auto); // Git may take a while: a click on another alert need not wait for it.
     await alertTurn(async host => {
       if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
       if (mode && placeInQueue(id) !== before) return log(`Watcher alerts of task ${id} not sent: the task's place in the alert queue changed meanwhile`);
@@ -724,9 +724,13 @@ async function boot() {
     if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.model) return;
     routing = true;
     try {
-      for (const { taskId, ids } of await watching.dueConflicts(!!durableState.alertSession.auto)) await sendAlerts(taskId, ids, 'all', true);
-      if (!durableState.alertSession.auto) return;
-      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, 'auto');
+      const auto = !!durableState.alertSession.auto, due = await watching.dueConflicts(auto);
+      // One order for both: an older alert goes before what a merge released.
+      if (auto || due.size) for (const alert of watching.alerts()) {
+        const { taskId } = alert, ids = due.get(taskId);
+        if (!auto && ids) await sendAlerts(taskId, ids, 'all', true);
+        else if (auto && durableState.alertSession?.auto && (ids || !alert.session && !alert.waiting && !alert.waitsFor && !alert.returned)) await sendAlerts(taskId, alert.ids, 'auto');
+      }
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };

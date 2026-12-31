@@ -52,7 +52,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     alertQueue: automation.queue,
     refreshSessions: () => automation.changed(),
     sendToSession: (id: number, ids: string[], mode?: SendMode, due?: boolean) => automation.sendToSession(id, ids, mode, due),
-    compareConflicts: (ids: string[]) => automation.compareConflicts(ids),
+    compareConflicts: (ids: string[], auto: boolean) => automation.compareConflicts(ids, auto),
     dueConflicts: (auto: boolean) => automation.dueConflicts(auto),
     takeOut: (id: number) => automation.takeOut(id),
     linkedPRs: (id: number, fields: Record<string, string | string[]>) => automation.linkedPRs({ id, agent_notes: fields }),

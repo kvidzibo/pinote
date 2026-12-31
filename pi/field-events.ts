@@ -660,9 +660,9 @@ export class FieldAutomation {
       shown.push(alert);
     }
     // 'Send all' takes them in this order: the oldest conflict first, after alerts without one.
-    const order = this.noticeOrder();
+    const since = this.noticeAges();
     const ages = new Map(tasks.filter(({ id }) => shown.some(({ taskId }) => taskId === id)).map((task) => [task.id, this.conflicts(task).map(({ id }) => id)]));
-    const age = ({ taskId, ids }: FieldAlert) => { const found = ages.get(taskId)!.filter((id) => ids.includes(id)); return found.length ? Math.min(...found.map((id) => order.indexOf(id))) : -1; };
+    const age = ({ taskId, ids }: FieldAlert) => { const found = ages.get(taskId)!.filter((id) => ids.includes(id)); return found.length ? Math.min(...found.map((id) => since.get(id)!)) : -1; };
     return shown.sort((a, b) => age(a) - age(b));
   }
   private noticeRow(id: string): { watcher_id: string; url?: string; field?: string } | undefined {
@@ -723,10 +723,14 @@ export class FieldAutomation {
       return { other, key, known: this.overlaps.get(key) };
     });
   }
-  /** The IDs of all PR alerts, oldest first. */
-  private noticeOrder(): string[] { return (this.db.prepare('SELECT id FROM fw_pr_notices ORDER BY rowid').all() as { id: string }[]).map(({ id }) => id); }
-  /** Compares these conflicts with those sent before them, as far as that is not known. Run before sendToSession, which cannot wait for Git. */
-  async compareConflicts(ids: readonly string[]): Promise<void> {
+  /** The age of each PR alert, by ID: lower is older. */
+  private noticeAges(): Map<string, number> {
+    const rows = this.db.prepare('SELECT rowid AS since,id FROM fw_pr_notices').all() as { since: number; id: string }[];
+    return new Map([...rows, ...this.queue.conflicts()].flatMap(({ id, since }) => since ? [[id, since] as const] : []));
+  }
+  /** Compares these conflicts with those sent before them, as far as that is not known. Run before sendToSession, which cannot wait for Git.
+   * `auto`: those the session had already are not sent. */
+  async compareConflicts(ids: readonly string[], auto = false): Promise<void> {
     if (this.notes.read() === undefined) return;
     const tasks = new Map(this.notes.startedTasks().map((task) => [task.id, task])), before: OpenPR[] = [];
     const prs = [...tasks.values()].flatMap((task) => this.conflicts(task)).filter(({ id }) => ids.includes(id));
@@ -743,19 +747,18 @@ export class FieldAutomation {
         }
         if (overlap !== false) { blocked = true; break; }
       }
-      if (!blocked) before.push(pr);
+      if (!blocked && !(auto && this.queue.sent(pr.taskId).has(pr.id) && !this.queue.conflicts().some(({ id, waits }) => id === pr.id && waits))) before.push(pr);
     }
   }
-  /** The user's held conflicts that wait for nothing any more, by task, oldest first. `auto`: whether the setting still sends alerts by
-   * itself. Those it may send are no longer held then, and take their place among the other alerts. */
-  async dueConflicts(auto: boolean): Promise<{ taskId: number; ids: string[] }[]> {
+  /** The held conflicts that wait for nothing any more, by task. `auto`: whether the setting still sends alerts by itself. */
+  async dueConflicts(auto: boolean): Promise<Map<number, string[]>> {
     this.reconcile();
-    if (!this.queue.conflicts().length || this.notes.read() === undefined) return [];
+    if (!this.queue.conflicts().length || this.notes.read() === undefined) return new Map();
     const started = () => new Map(this.notes.startedTasks().map((task) => [task.id, task]));
-    const held = () => { const order = this.noticeOrder(); return this.queue.conflicts().filter(({ waits }) => waits).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)); };
+    const held = () => { const since = this.noticeAges(); return this.queue.conflicts().filter(({ waits }) => waits).sort((a, b) => since.get(a.id)! - since.get(b.id)!); };
     this.queue.transaction(() => { this.queue.settle(); this.settleConflicts(started(), !auto); });
     await this.compareConflicts(held().map(({ id }) => id));
-    if (this.lifetime.signal.aborted) return [];
+    if (this.lifetime.signal.aborted) return new Map();
     const tasks = started(), due = new Map<number, string[]>();
     for (const entry of held()) {
       const task = tasks.get(entry.taskId), pr = task && this.conflicts(task).find(({ id }) => id === entry.id), job = this.queue.job(entry.taskId);
@@ -763,10 +766,9 @@ export class FieldAutomation {
       const by = this.ahead(pr, tasks).find(({ known }) => known?.overlap !== false);
       if (by) { this.hold(pr, by, entry.asked); continue; }
       if (this.ownAgentBusy(entry.taskId)) continue; // It may be fixing the conflict already. Others go first, as in the session's queue.
-      if (auto && !this.queue.sent(entry.taskId).has(entry.id)) this.queue.forget(entry);
-      else due.set(entry.taskId, [...due.get(entry.taskId) ?? [], entry.id]);
+      due.set(entry.taskId, [...due.get(entry.taskId) ?? [], entry.id]);
     }
-    return [...due].map(([taskId, ids]) => ({ taskId, ids }));
+    return due;
   }
   private hold(pr: OpenPR, { other, known }: { other: OpenPR; known?: { overlap?: boolean } }, asked: boolean): void {
     const before = this.queue.conflicts().find(({ taskId, url }) => taskId === pr.taskId && url === pr.url);
@@ -817,7 +819,7 @@ export class FieldAutomation {
       // 'Send all' sends none that the user gave to the own agent, and by itself each once. More than fit into one prompt wait for the next.
       const released = this.releases(taskId), sent = auto ? this.queue.sent(taskId) : undefined;
       const held = new Set(this.queue.conflicts().flatMap((entry) => entry.taskId === taskId && entry.waits ? [entry.id] : []));
-      const found = this.openNotices(task, (id) => ids.includes(id) && (!due || held.has(id)) && (mode ? !released.has(id) && !sent?.has(id) : released.get(id) !== true));
+      const found = this.openNotices(task, (id) => ids.includes(id) && (!due || held.has(id)) && (mode ? !released.has(id) && (!sent?.has(id) || held.has(id)) : released.get(id) !== true));
       const conflicts = this.conflicts(task);
       let open: FieldNotice[] = [], stopped = false;
       for (const notice of found) {
