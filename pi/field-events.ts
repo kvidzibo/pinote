@@ -689,7 +689,7 @@ export class FieldAutomation {
     for (const held of [false, true]) for (const entry of this.queue.conflicts().filter((found) => !!found.waits === held)) {
       const { taskId, url, id, waits } = entry, task = tasks.get(taskId), pr = task && this.pullRequest(task, url, id), job = this.queue.job(taskId);
       const current = task && this.conflicts(task).find((open) => open.url === url), had = job?.ids.includes(id) ? job.state : undefined;
-      const reported = task && entry.fixed ? this.openNotices(task, (open) => open === id)[0] : undefined; // Still open.
+      const alert = task && this.openNotices(task, (open) => open === id)[0]; // Of several PRs in one turn, some may be fixed.
       let reason: string | undefined;
       if (!task) reason = 'its task is no longer in progress';
       else if (!['PRs', 'PR'].some((name) => watcherPullRequests(noteText(task, name)).some((link) => link.url === url))) reason = 'it is no longer linked';
@@ -700,8 +700,8 @@ export class FieldAutomation {
         // Pending or failed checks can hide that a new commit still has the conflict.
         else if (pr!.state === 'passing') reason = 'it has no conflict';
         else if (manual && !entry.asked) reason = 'send all is off';
-      } else if (had && ['unsolved', 'closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
-      else if (reported && this.savedStatuses(task).some(({ watcherId, field, checkedAt }) => field === reported.field && watcherId === this.noticeRow(id)?.watcher_id && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
+      } else if (had === 'unsolved' ? alert : had && ['closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
+      else if (alert && entry.fixed && this.savedStatuses(task).some(({ watcherId, field, checkedAt }) => field === alert.field && watcherId === this.noticeRow(id)?.watcher_id && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
       if (!reason) continue;
       this.queue.forget(entry);
       if (!waits) this.overlaps.clear();
@@ -772,7 +772,7 @@ export class FieldAutomation {
   }
   private hold(pr: OpenPR, { other, known }: { other: OpenPR; known?: { overlap?: boolean } }, asked: boolean): void {
     const before = this.queue.conflicts().find(({ taskId, url }) => taskId === pr.taskId && url === pr.url);
-    const next = { taskId: pr.taskId, url: pr.url, id: pr.id, waits: other.url, asked: asked || !!before?.waits && before.asked };
+    const next = { taskId: pr.taskId, url: pr.url, id: pr.id, waits: other.url, asked: asked || !!before?.waits && before.asked, again: !!before && (!before.waits || before.again) };
     if (!before || before.waits !== next.waits || before.id !== next.id || before.asked !== next.asked) this.queue.keep(next);
     if (before?.waits !== other.url) this.decided(`task ${pr.taskId} PR ${prNumber(pr.url)} held until task ${other.taskId} PR ${prNumber(other.url)} is merged: ${known?.overlap ? 'they overlap' : 'Git cannot compare them'}`);
   }
@@ -820,6 +820,7 @@ export class FieldAutomation {
       const released = this.releases(taskId), sent = auto ? this.queue.sent(taskId) : undefined;
       const held = new Set(this.queue.conflicts().flatMap((entry) => entry.taskId === taskId && entry.waits ? [entry.id] : []));
       const found = this.openNotices(task, (id) => ids.includes(id) && (!due || held.has(id)) && (mode ? !released.has(id) && (!sent?.has(id) || held.has(id)) : released.get(id) !== true));
+      const ages = this.noticeAges(); found.sort((a, b) => (ages.get(a.id) ?? 0) - (ages.get(b.id) ?? 0));
       const conflicts = this.conflicts(task);
       let open: FieldNotice[] = [], stopped = false;
       for (const notice of found) {
@@ -845,9 +846,8 @@ export class FieldAutomation {
   /** An agent has this alert now: others that overlap with its PR wait until that is merged. */
   private conflictSent(taskId: number, id: string, conflict?: string): void {
     // A later alert of the same PR, such as a failed check, is part of the way to its merge.
-    const url = conflict ?? this.noticeRow(id)?.url;
-    if (!url || !conflict && !this.queue.conflicts().some((entry) => entry.taskId === taskId && entry.url === url && !entry.waits)) return;
-    this.queue.keep({ taskId, url, id, asked: false });
+    const url = conflict ?? this.noticeRow(id)?.url, again = this.queue.conflicts().some((entry) => entry.taskId === taskId && entry.url === url && (!entry.waits || entry.again));
+    if (url && (conflict || again)) this.queue.keep({ taskId, url, id, asked: false, again });
   }
   /** For the alert session: its next job, unless one is unfinished or the task's own agent is in its turn. */
   nextForSession(): SessionJob | undefined {

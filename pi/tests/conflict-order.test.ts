@@ -225,8 +225,11 @@ test('a reported fix that did not help holds nothing back, though its task has a
   assert.deepEqual(f.waits(), { 2: '1', 3: '1' });
   f.sql('UPDATE fw_alert_conflicts SET fixed=fixed-60000 WHERE fixed IS NOT NULL'); await f.check();
   assert.deepEqual(await f.route(), ['repo#3']); assert.deepEqual(f.waits(), { 3: '3' });
+  // Failed checks after the fix that pass again before anyone looked change nothing.
+  f.work('fixed'); f.set('repo#3', 'failed'); await f.check(); await f.route(); assert.equal(f.automation.queue.job(f.ids[1])!.state, 'queued');
+  f.set('repo#3', 'passing'); await f.check(); assert.equal(f.automation.nextForSession(), undefined); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 3: '3' });
   // What waits only for a merge outlives the session.
-  f.work('fixed'); f.set('repo#3', 'passing'); await f.check(); f.closeSession(); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 3: '3' }); f.set('repo#3', 'merged'); await f.check();
+  f.closeSession(); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 3: '3' }); f.set('repo#3', 'merged'); await f.check();
   assert.deepEqual(await f.route(), ['repo#4']);
 });
 
@@ -254,4 +257,12 @@ test('held conflicts keep their age and the user’s order to send them, and wha
   f.set('repo#3', 'pending'); await f.check(); await f.route(); f.set('repo#3', 'conflict'); await f.check(); await f.route();
   f.work('fixed'); f.set('repo#2', 'merged'); await f.check(); assert.deepEqual(await f.route(), ['repo#3']);
   f.work('fixed'); f.set('repo#3', 'merged'); await f.check(); assert.deepEqual(await f.route(false), ['repo#4']);
+});
+
+test('one PR of a turn that is still in conflict holds nothing back, one that is fixed does', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1', 'repo#2'], ['repo#3'], ['repo#4']]);
+  f.open('repo#1', { first: 'one' }); f.open('repo#3', { first: 'three' }); f.open('repo#2', { second: 'two' }); f.open('repo#4', { second: 'four' });
+  f.main('repo', { first: 'main', second: 'main' }); await f.check();
+  assert.deepEqual(await f.route(), ['repo#1', 'repo#2']); f.work('unsolved'); f.fix('repo#2'); await f.check();
+  assert.deepEqual(await f.route(), ['repo#3']); assert.deepEqual(f.waits(), { 3: '2' });
 });
