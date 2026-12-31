@@ -672,7 +672,7 @@ async function addTask(): Promise<void> {
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
   const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext;
   // An assigned task pauses the preset.
-  const used = assign ? undefined : chosen, own = nextOptions(used ?? null, judge);
+  const used = assign ? undefined : chosen, own = nextOptions(used, judge);
   const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
@@ -1370,14 +1370,14 @@ function currentItems(settings: ToolbarSettings) {
 }
 /** What the next tasks start with in place of Default: a preset, then options of the `tags` it leaves some to. The tags can disagree. */
 function nextLaunch(): { options?: TaskLaunch; differs: (key: LaunchKey) => boolean; tags: string[] } {
-  const used = usedNextAction(), preset = nextOptions(), all = assignNext ? [] : newTaskTags();
+  const used = usedNextAction(), preset = nextOptions(used, judgeStep() === 'next'), all = assignNext ? [] : newTaskTags();
   const tags = all.filter(tag => tag !== null).filter(tag => Object.keys(tagLaunch(state, tag)).some(key => !(key in preset)));
   return { options: used || judgeStep() === 'next' || tags.length ? { ...tagDefaults(all), ...preset } : undefined, differs: key => !(key in preset) && !!tagDefault(all, key).differs, tags };
 }
 const chosenPreset = () => presetById(nextAction) || presetById(state.pinnedPreset) || undefined;
 const usedNextAction = (): NextAction | undefined => assignNext ? undefined : chosenPreset();
 /** What the next task saves as its own launch options: the preset's, and Judge when it is on for that task only. */
-function nextOptions(used: NextAction | null | undefined = usedNextAction(), judge = judgeStep() === 'next'): TaskLaunch {
+function nextOptions(used: NextAction | undefined, judge: boolean): TaskLaunch {
   return { ...used && presetOptions(used), ...judge && { launchJudge: true } };
 }
 /** The corner's buttons, or copies for a preview, which also names the launch values that are not set. */
