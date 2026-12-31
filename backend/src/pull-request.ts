@@ -21,7 +21,7 @@ async function gh(path: string, options: string[] = []): Promise<Reply> {
     { timeout: TIMEOUT, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: MAX_BYTES }).catch(error => {
     if (error.name === 'AbortError') throw error;
     if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new TooLong();
-    if (typeof error.code === 'number' && String(error.stdout).startsWith('HTTP/')) return error as { stdout: string }; // An error status is an answer, too.
+    if (typeof error.code === 'number' && /^HTTP\/\S+ [45]/.test(error.stdout)) return error as { stdout: string }; // An error status is an answer, too. Any other one was cut off.
     throw new NoteError(error.code === 'ENOENT' ? 'gh is not installed.' : error.killed ? 'GitHub did not answer in time.' : error.code === 4 ? 'gh is not signed in to GitHub.' : 'GitHub cannot be reached.');
   });
   const head = /^HTTP\/\S+ (\d{3})[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n/.exec(stdout);
@@ -77,11 +77,11 @@ async function read(repo: Repository, path: string): Promise<unknown> {
   if (status !== 200) throw new NoteError(`${repo.host} answered with HTTP ${status}.`);
   try { return JSON.parse(body); } catch { throw new NoteError(`${repo.host} gave an unexpected answer.`); }
 }
-/** Every page of a list. */
+/** Every page of a list. A server may give fewer entries than asked for, so only an empty page is the end: the usual second one is read along with the first. */
 async function list(repo: Repository, path: string, rows = (answer: unknown) => answer): Promise<Record<string, any>[]> {
   const found: Record<string, any>[] = [];
-  for (let page = 1; page <= 20; page++) {
-    const more = rows(await read(repo, `${path}?page=${page}&per_page=50&limit=50`));
+  for (let page = 1; page <= 20; page += 2) for (const answer of await Promise.all([page, page + 1].map(page => read(repo, `${path}?page=${page}&per_page=50&limit=50`)))) {
+    const more = rows(answer);
     if (!Array.isArray(more) || !more.every(record)) throw new NoteError(`${repo.host} gave an unexpected answer.`);
     if (!more.length) return found;
     found.push(...more);
@@ -121,11 +121,12 @@ async function changes(repo: Repository): Promise<string | undefined> {
 export const diffDigest = (diff: string): string => createHash('sha256').update(diff).digest('hex');
 
 export interface PullRequest { state: 'open' | 'merged' | 'closed'; head: string; title: string; description: string; draft: boolean; /** The whole diff, unless it is too long to read. */ diff?: string }
-/** Nothing if it changes just now: its commit, target or reviews, say. No request tells of which commit a diff is. */
+/** Whether nothing happened to a pull request between two reads. No request tells of which commit and target a diff is, so it is read between them. */
+const unchanged = (before: Awaited<ReturnType<typeof details>>, now: typeof before) => before.at === now.at && before.head === now.head && before.target === now.target;
+/** Nothing if it changes just now. */
 export async function readPull(url: string): Promise<PullRequest | undefined> {
-  const repo = repository(url), { at } = await details(repo), diff = await changes(repo);
-  const { state, head, title, description, draft, ...now } = await details(repo);
-  return now.at === at ? { state, head, title, description, draft, ...(diff !== undefined && { diff }) } : undefined;
+  const repo = repository(url), before = await details(repo), diff = await changes(repo), now = await details(repo), { state, head, title, description, draft } = now;
+  return unchanged(before, now) ? { state, head, title, description, draft, ...(diff !== undefined && { diff }) } : undefined;
 }
 
 /** `refused`: it needs the user. `waits`: it may work later. Both say why. */
@@ -134,13 +135,13 @@ export type MergeResult = { merged: true; commit?: string } | { refused: string 
  * host. `digest`: that of the diff the judge read, which another target would change, too. The caller knows from the watchers that its checks have
  * passed. `wanted` is asked again right before the merge. */
 export async function mergePull(url: string, head: string, digest: string, wanted: () => boolean): Promise<MergeResult> {
-  const repo = repository(url), { at } = await details(repo), diff = await changes(repo), objection = await changesRequested(repo);
+  const repo = repository(url), before = await details(repo), diff = await changes(repo), objection = await changesRequested(repo);
   // Last, as the hosts merge under no other condition than the commit and their own rules.
   const [pull, failing] = await Promise.all([details(repo), red(repo, head)]);
   if (pull.state === 'merged') return { merged: true, ...(pull.commit && { commit: pull.commit }) };
   if (pull.state === 'closed') return { waits: 'it is closed' };
   if (pull.head !== head) return { waits: 'it has another commit than the judge read' };
-  if (pull.at !== at) return { waits: 'it changes just now' };
+  if (!unchanged(before, pull)) return { waits: 'it changes just now' };
   // Anyone can open one from a fork of a public repository.
   const against = pull.draft ? 'it is a draft' : pull.fork ? 'it comes from a fork' : pull.target !== pull.main ? `it goes into ${pull.target} instead of ${pull.main}` : objection ? 'a review requests changes' : undefined;
   if (against) return { refused: against };

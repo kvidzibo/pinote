@@ -48,7 +48,10 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     assert.deepEqual(asked(), [{ method: host === 'GitHub' ? 'PUT' : 'POST', path: api + '/merge', token: host === 'GitHub' ? undefined : 'token merger', sent }]);
     if (host === 'Forgejo') assert.ok(requests.filter(({ path }) => !path.endsWith('/merge')).every(({ token }) => token === 'token reader'), 'Only the merge gets the other token');
     // Whatever happens while it is read shows only afterwards.
-    open(); meanwhile = () => { pull.updated_at = 'now'; }; assert.equal(await readPull(url), undefined); open(); meanwhile = () => { pull.updated_at = 'now'; }; assert.deepEqual(await merge(), { waits: 'it changes just now' }); assert.deepEqual(asked(), []);
+    for (const change of [{ updated_at: 'now' }, { base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }]) {
+      open(); if (change.base) pull.base.ref = 'next'; meanwhile = () => Object.assign(pull, change); assert.equal(await readPull(url), undefined);
+      open(); if (change.base) pull.base.ref = 'next'; meanwhile = () => Object.assign(pull, change); assert.deepEqual(await merge(), { waits: 'it changes just now' }); assert.deepEqual(asked(), []);
+    }
     // Nothing is asked of the host if something speaks against it.
     const not = async (change: object, result: object) => { open(); Object.assign(pull, change); assert.deepEqual(await merge(), result); assert.deepEqual(asked(), [], JSON.stringify(change)); };
     await not({ state: 'closed', merged: true, merge_commit_sha: commit, mergeable: false }, { merged: true, commit }); await not({ state: 'closed' }, { waits: 'it is closed' });
@@ -77,5 +80,7 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
   reviews = []; checks = []; chmodSync(secret, 0o644); await fails(/readable only by you/); chmodSync(secret, 0o600);
   for (const text of ['merger\n', 'https://forgejo.example merger\n', `${instance}\n`]) { writeFileSync(secret, text); await fails(/no line for this instance/); }
   rmSync(secret); await fails(/no token/); trust(); await fails(/does not know the host/);
+  // Cut off, a diff is not taken for the whole one.
+  writeFileSync(join(bin, 'gh'), "#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\ndiff --git'; exit 1\n"); await assert.rejects(readPull('https://github.com/a/b/pull/7'), { message: 'GitHub cannot be reached.' });
   process.env.PATH = join(root, 'none'); await assert.rejects(readPull('https://github.com/a/b/pull/7'), { message: 'gh is not installed.' });
 });

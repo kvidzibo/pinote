@@ -1236,7 +1236,8 @@ receives, plus:
 When it decides:
 
 - The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and all linked PRs
-  are green: no conflict, and checks that passed, or none at all. Merged and closed PRs don't hold it up.
+  are green: no conflict, and checks that passed, or none at all. A draft on Forgejo is not green, as it doesn't
+  tell whether it has conflicts. Merged and closed PRs don't hold it up.
   That needs the [PR watchers](../pi/README.md#field-watchers); a PR they don't check is waited for, also with a saved
   watcher script from before pi-note 0.148.0.
 - Failed checks and merge conflicts are left to the watcher alerts, for you, the task's own agent or the

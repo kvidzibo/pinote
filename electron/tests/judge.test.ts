@@ -141,8 +141,10 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   // Under way it stops once it may no longer happen.
   merges = { merged: true }; for (const [stop, back] of [[() => { on = false; }, () => { on = true; }], [() => { mergesSince = undefined; }, () => { mergesSince = 0; }], [() => { alerted = true; }, () => { alerted = false; }], [() => { linked = [pr('failed', now)]; }, () => { linked = [pr('passing', now)]; }]] as const) {
     await judged('finished', [pr('passing', now + 2000)]); linked = [pr('passing', now)]; revoke = () => { withdraw(); stop(); withdraw(); };
-    await acts(); assert.match(lines.at(-1)!, /no longer wanted/); back();
+    await acts(); assert.match(lines.at(-1)!, /was stopped/); back();
   }
+  // Stopped after five minutes of waiting, it is still approved.
+  await judged('finished', [pr('passing', now + 2000)]); revoke = undefined; merges = { waits: 'x' }; await acts(); pass(300_001); linked = [pr('passing', now)]; revoke = () => { alerted = true; withdraw(); }; await acts(); assert.equal(verdict()[0], 'finished'); alerted = false;
   revoke = undefined;
   mergesSince = undefined; marksDone = false; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true }); assert.match(lines.at(-1)!, /Agent complete/); marksDone = true;
   await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');

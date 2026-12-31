@@ -93,6 +93,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       mergedInto.set(repository, now()); recheck(task);
       return log(`Judge merged ${url} at commit ${head.slice(0, 12)}${result.commit ? ` as ${result.commit.slice(0, 12)}` : ''} for task ${task}`);
     }
+    if (stop.signal.aborted) return hold(run, task, `the merge of ${url} was stopped`); // The next tick says why.
     const known = unmerged.get(run), from = known?.url === url ? known.since : now(), refused = 'refused' in result, problem = refused ? result.refused : result.waits; unmerged.set(run, { url, since: from });
     if (refused || now() - from > MERGE_MS) return change(item, 'needs_user', `${url} was not merged: ${problem}`, `${url} was not merged: ${problem}`);
     hold(run, task, `${url} cannot be merged yet: ${problem}`); pauses.set(run, now() + NOTIFY_MS); recheck(task);
@@ -113,9 +114,10 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
     log(`Judge marked task ${id} ${review ? 'Agent complete' : 'Done'}${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
-    // The switch may change while an earlier one opens.
+    // Both settings may change while an earlier one opens.
     for (const task of result.next ?? []) {
-      if (settings()?.on(task)) await start(task); else log(`Task ${task.id} not started: Judge is off`);
+      if (!settings()?.on(task)) log(`Task ${task.id} not started: Judge is off`);
+      else if (settings()?.marksDone) await start(task);
     }
   };
   /** A session that stays out of reach is the user's to sort out. */
