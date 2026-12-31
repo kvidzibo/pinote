@@ -1058,7 +1058,7 @@ let refreshToolbarPreview: (() => void) | undefined;
 let refreshEnterSwitch: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'slash-command', 'personal prompts',
-    'Choosing a command leaves Model and Thinking unchanged.'),
+    'Commands start without arguments. Choosing one leaves Model and Thinking unchanged.'),
   launchModel: launchPicker('launchModel', 'Launch model', 'lucide-cpu', 'Pi models',
     'Most recently selected first. Choosing a model restores its last thinking level.'),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
@@ -6728,17 +6728,23 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       modelRows(list, modelHistory(own?.picks), resets, value, active ?? undefined, model => choose(own, model));
       return;
     }
-    let names: readonly string[] | undefined = key === 'launchThinking' ? THINKING_LEVELS : undefined;
+    let names: readonly string[] | undefined = key === 'launchThinking' ? THINKING_LEVELS : undefined, hints = new Map<string, string>();
     list.draw(() => {
       resets();
       if (key === 'kittyStartCommand' && list.match('Prompt')) list.choice('Prompt…', !!value && typeof value === 'object', () => editStartPrompt(own));
-      for (const name of names ?? []) if (list.match(name)) list.choice(display(name), name === value, () => choose(own, name));
+      for (const name of names ?? []) if (list.match(name)) {
+        const row = list.choice(display(name), name === value, () => choose(own, name)), args = hints.get(name);
+        if (!args) continue;
+        row.querySelector('.tag-name')!.append(el('span', ` ${args}`, 'argument-hint'));
+        row.title += ` ${args}`; row.ariaDescription = `Arguments: ${args}`;
+      }
       list.status(names);
     });
     if (key !== 'kittyStartCommand') return;
-    const [available, history] = await Promise.all([api.piPromptNames(), api.launchHistory()]);
+    const [prompts, history] = await Promise.all([api.piPrompts(), api.launchHistory()]);
+    hints = new Map(prompts.map(({ name, hint }) => [name, hint]));
     const rank = new Map(history.map((item, index) => [item.kittyStartCommand, index]));
-    names = [...available].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
+    names = prompts.map(({ name }) => name).sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
     list.refresh();
   }
   const compact = (options: TaskLaunch) => {
