@@ -262,7 +262,7 @@ export class LocalStore {
         run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, content TEXT NOT NULL, sent INTEGER, taken INTEGER, done INTEGER);
       CREATE TABLE IF NOT EXISTS judge_done (run TEXT PRIMARY KEY, task_id INTEGER NOT NULL, prs TEXT, checked INTEGER);
       CREATE TABLE IF NOT EXISTS requested_changes (
-        task_id INTEGER PRIMARY KEY, file TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, taken INTEGER);
+        task_id INTEGER PRIMARY KEY, file TEXT NOT NULL, text TEXT NOT NULL, started TEXT NOT NULL, taken INTEGER);
       CREATE TABLE IF NOT EXISTS task_input (task_id INTEGER PRIMARY KEY, typed INTEGER NOT NULL, sent INTEGER NOT NULL);`);
   }
 
@@ -459,11 +459,12 @@ export class LocalStore {
   }
   /** The tasks the judge completed, by ID. Whether they are still completed, only their own store knows. */
   static finishedTasks(database: string): Map<number, FinishedTask> {
-    return LocalStore.judged(database, db => {
+    try { return LocalStore.judged(database, db => {
+      const saved = db.prepare("SELECT 1 FROM sqlite_master WHERE name='judge_done'").get(); // Created by the first newer writer.
       const verdicts = db.prepare('SELECT v.*,a.sent FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
-      const rows = db.prepare(`SELECT a.run,a.task_id,a.done,v.reason,v.model,v.thinking,v.at,r.file,d.prs,d.checked,
+      const rows = db.prepare(`SELECT a.run,a.task_id,a.done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
         coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<a.done),0) AS earlier
-        FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run JOIN task_runs r ON r.id=a.run LEFT JOIN judge_done d ON d.run=a.run
+        FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run JOIN task_runs r ON r.id=a.run ${saved ? 'LEFT JOIN judge_done d ON d.run=a.run' : ''}
         WHERE a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id)`).all();
       return new Map(rows.map(row => {
         const all = verdicts.all(row.task_id, row.earlier, row.at), asked = all.filter(verdict => verdict.model !== null);
@@ -473,7 +474,8 @@ export class LocalStore {
           sent: all.flatMap(verdict => verdict.sent === null ? [] : [{ at: Number(verdict.sent), reason: String(verdict.reason) }]),
           session: LocalStore.freeSession(db, Number(row.task_id), String(row.file)).state }];
       }));
-    }, 'judge_done') ?? new Map();
+    }, 'verdict_acts') ?? new Map(); }
+    catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
   }
   /** Notes whether the user has checked a task the judge completed; false when it was not completed by this run. */
   static checkFinished(database: string, task: number, run: string, checked: boolean): boolean {
@@ -491,38 +493,38 @@ export class LocalStore {
     const other = live.find(row => row.open === 1 && row.task_id !== task), session = String(saved);
     return other ? { state: 'busy', session, other: Number(other.task_id) } : { state: live.length ? 'open' : existsSync(file) ? 'closed' : 'gone', session };
   }
-  /** Leaves the user's text on a task the judge completed for its session, which takes it once it has the task again. `again` completes the
-   * task once more for the judge if that session cannot be opened, and drops the text. */
-  static requestChanges(database: string, task: number, run: string, text: string): { state: FinishedTask['session']; session?: string; other?: number; again(): void } | undefined {
-    const store = LocalStore.open(database);
+  /** Where the user's changes to a task go that this run of the judge completed. */
+  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string } | undefined {
+    return LocalStore.judged(database, db => {
+      const file = db.prepare('SELECT r.file FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.task_id=? AND a.done IS NOT NULL').get(run, task)?.file;
+      return file === undefined ? undefined : { ...LocalStore.freeSession(db, task, String(file)), file: String(file) };
+    }, 'verdict_acts');
+  }
+  /** Leaves the user's text on a reopened task for its session, which takes it once it has the task again. `started`: that start of the task. */
+  static requestChanges(database: string, task: number, file: string, text: string, started: string) {
+    const store = LocalStore.open(database, true)!, at = Date.now();
     try {
-      const file = store?.db.prepare('SELECT r.file FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.task_id=? AND a.done IS NOT NULL').get(run, task)?.file;
-      if (!store || file === undefined) return;
-      const found = LocalStore.freeSession(store.db, task, String(file));
-      if (found.state === 'open' || found.state === 'closed') store.write(() => {
-        const at = Date.now();
-        store.db.prepare('INSERT OR REPLACE INTO requested_changes VALUES(?,?,?,?,NULL)').run(task, String(file), text, at);
+      store.write(() => {
+        store.db.prepare('INSERT OR REPLACE INTO requested_changes VALUES(?,?,?,?,NULL)').run(task, file, text, started);
         // A message of the user, so the judge may send the agent back as often as before.
         store.db.prepare('INSERT INTO task_input VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET sent=excluded.sent').run(task, at, at);
       });
-      return { ...found, again: () => {
-        const store = LocalStore.open(database);
-        try {
-          store?.write(() => {
-            store.db.prepare('DELETE FROM requested_changes WHERE task_id=? AND taken IS NULL').run(task);
-            store.db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run);
-          });
-        } finally { store?.close(); }
-      } };
-    } finally { store?.close(); }
+    } finally { store.close(); }
+  }
+  /** Texts left and not taken, of tasks still in progress since they were reopened for them. */
+  private static waitingChanges(database: string): { task: number; file: string; text: string }[] {
+    const rows = LocalStore.judged(database, db => db.prepare('SELECT * FROM requested_changes WHERE taken IS NULL ORDER BY started').all(), 'requested_changes');
+    if (!rows?.length) return [];
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try {
+      const open = notes.prepare(`SELECT 1 FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL AND ${LAST_START}=?`);
+      return rows.filter(row => open.get(row.task_id!, row.started!)).map(row => ({ task: Number(row.task_id), file: String(row.file), text: String(row.text) }));
+    } finally { notes.close(); }
   }
   /** Text the user left for this session, with the task it is about. */
   static requestedChanges(database: string, file: string): { task: number; text: string } | undefined {
-    const row = LocalStore.judged(database, db => db.prepare('SELECT task_id,text FROM requested_changes WHERE file=? AND taken IS NULL ORDER BY at').get(file), 'requested_changes');
-    if (!row) return;
-    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
-    try { return notes.prepare("SELECT 1 FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL").get(row.task_id!) && { task: Number(row.task_id), text: String(row.text) }; }
-    finally { notes.close(); }
+    const found = LocalStore.waitingChanges(database).find(row => row.file === file);
+    return found && { task: found.task, text: found.text };
   }
   /** Marks that text as taken, once; `undo` when it could not be told. */
   static takeChanges(database: string, task: number, file: string, undo = false): boolean {
@@ -531,10 +533,8 @@ export class LocalStore {
       return !!store?.write(() => !!store.db.prepare('UPDATE requested_changes SET taken=? WHERE task_id=? AND file=? AND (taken IS NULL)=?').run(undo ? null : Date.now(), task, file, Number(!undo)).changes);
     } finally { store?.close(); }
   }
-  /** Whether text left for the session of this task was not taken yet. */
-  static changesWait(database: string, task: number): boolean {
-    return !!LocalStore.judged(database, db => db.prepare('SELECT 1 FROM requested_changes WHERE task_id=? AND taken IS NULL').get(task), 'requested_changes');
-  }
+  /** Whether text left for the session of this task still waits. */
+  static changesWait(database: string, task: number): boolean { return LocalStore.waitingChanges(database).some(row => row.task === task); }
   /** The user typed, or sent, something in a session with this task selected. */
   static recordInput(database: string, task: number, at: number, sent: boolean) {
     // On every key: only the first since an agent stopped, in any session, needs a write.

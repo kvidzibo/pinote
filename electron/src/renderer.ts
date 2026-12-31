@@ -7915,6 +7915,8 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (event.detail > 1 || (event.target as HTMLElement).closest('button, a') || selection && !selection.isCollapsed && heading.contains(selection.anchorNode)) return;
     data.toggle!();
   });
+  // The dot shows also without the status: hidden by the layout, or below the title of an open row.
+  if (finished?.checked === false && (layout.hidden.includes('archive-state') || data.expanded && layout.below.includes('archive-state'))) heading.prepend(item('archive-state')!);
   // The details repeat all of it in full.
   const below = data.expanded ? [] : shown(layout.below);
   // A tag or field may be cut off before the match, so only a mark in the title or summary counts as shown.
@@ -7937,7 +7939,7 @@ function webLink(url: string, text: string, title = url): HTMLElement {
 }
 const checksText = { passed: 'checks passed', failed: 'checks failed', pending: 'checks not finished', none: 'no checks' };
 /** What the judge did for a task it completed. */
-function judgeCard(task: Task, done: FinishedByAgent, show: (id: number) => unknown): HTMLElement {
+function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown): HTMLElement {
   const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
   card.setAttribute('aria-label', 'Judge'); badge.setAttribute('aria-hidden', 'true');
   text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text);
@@ -7946,7 +7948,7 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number) => unkn
     const value = el('dd'); for (const parts of lines) { const row = el('div'); row.append(...parts); value.append(row); }
     facts.append(el('dt', name), value);
   };
-  const tasks = (list: FinishedByAgent['next']) => list.map(({ id, title }) => { const open = textButton(compactTitle(title), () => show(id)); open.className = 'task-link'; open.title = `Open task #${id}`; return [open]; });
+  const tasks = (list: FinishedByAgent['next']) => list.map(({ id, title, state }) => { const open = textButton(compactTitle(title), () => show(id, state)); open.className = 'task-link'; open.title = `Open task #${id}`; return [open]; });
   const { prs } = done;
   fact('Merged', prs.length ? prs.map(({ url, merge, checks }) => [...linkedText(url), ...merge ? [' as ', webLink(url.replace(/\/pulls?\/\d+$/, '/commit/' + merge), merge.slice(0, 7), 'Open the merged commit')] : [], ...checks ? [' · ' + checksText[checks]] : []])
     : [[fieldItems(task.agent_notes.Worktrees).length ? 'No PR. The work in its worktree is on the main branch.' : 'No PR.']]);
@@ -8177,7 +8179,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
   const say = (text?: string, action?: HTMLButtonElement) => { strip.hidden = !text; strip.replaceChildren(...text ? [el('span', text), ...action ? [action] : []] : []); };
   const quoted = (task: Task) => { const title = compactTitle(task.text), most = innerWidth < 420 ? 28 : 60; return `“${title.length > most ? title.slice(0, most - 2).trimEnd() + '…' : title}”`; };
   const focusOn = (id: number, selector: string) => { const node = list.querySelector<HTMLElement>(`[data-task="${id}"] ${selector}`); (node ?? modal.panel).focus({ preventScroll: true }); node?.scrollIntoView({ block: 'nearest' }); };
-  const focusNext = () => { const id = list.querySelector<HTMLElement>('.archive-row:has(.archive-unchecked)')?.dataset.task; if (id) focusOn(Number(id), '[data-item="details"]'); else modal.panel.focus({ preventScroll: true }); };
+  const focusNext = () => { const next = Array.from(list.querySelectorAll<HTMLElement>('[data-task]'), row => Number(row.dataset.task)).find(id => snapshot?.finishedTasks?.[id]?.checked === false); if (next !== undefined) focusOn(next, '[data-item="details"]'); else modal.panel.focus({ preventScroll: true }); };
   const finishedFilter = button({ src: customIconUrl('gavel') }, 'Finished by agent', () => { onlyFinished = !onlyFinished; say(); limit = page; list.scrollTop = 0; draw(); });
   /** Whether the user has checked it. The lists read it again later. */
   const check = async (task: Task, checked: boolean) => {
@@ -8187,9 +8189,11 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (active) { const rest = (active.unchecked ?? []).filter(id => id !== task.id); active.unchecked = checked ? rest : [...rest, task.id]; }
     drawUnchecked(); return true;
   };
-  const showTask = async (id: number) => {
-    if (active?.notes.some(note => note.id === id)) { modal.close(); if (await showList()) { showSaved(id); renderTasks(); rowNodes.get(id)?.querySelector<HTMLElement>('.task-title')?.focus({ preventScroll: true }); } }
-    else await auxiliary('archive', id);
+  const showTask = async (id: number, state?: string) => {
+    const kept = active?.notes.find(note => note.id === id);
+    if (kept && inLater(kept)) return auxiliary('later', id);
+    if (kept) { modal.close(); if (await showList()) { showSaved(id); renderTasks(); rowNodes.get(id)?.querySelector<HTMLElement>('.task-title')?.focus({ preventScroll: true }); } }
+    else await auxiliary(state === 'scheduled' ? 'scheduled' : 'archive', id);
   };
   const closeReply = () => { const id = reply!.id; reply = undefined; draw(); focusOn(id, '[data-act="changes"]'); };
   const finishedCard = (task: Task, done: FinishedByAgent) => {

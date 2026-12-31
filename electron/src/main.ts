@@ -1066,7 +1066,9 @@ async function boot() {
       if (!note) return refused('This task changed elsewhere. Refresh before trying again.');
       // Only a new session uses these, in place of one that is gone.
       const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
-      const { command, launchModel, launchThinking, piLaunch } = actionOptions({ ...action, mode: 'kitty' }, launchSelection(id, note.created_at, note.tag, saved), saved);
+      // Its command may be limited to other tags, or start something that takes no text.
+      const own = action.handoff && /(?:^|\/)pi$/.test(action.command[0]) && actionForTag(action, note.tag);
+      const { command, launchModel, launchThinking, piLaunch } = actionOptions({ ...(own ? action : KITTY_ACTION), mode: 'kitty' }, launchSelection(id, note.created_at, note.tag, saved), saved);
       const response = await callBackend('request_changes', { ...request, command, ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }), ...(piLaunch && { piLaunch }),
         ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) }) as Result<Operations['request_changes']['result']>;
       if (!response.ok) { log(`Changes to task ${id} not sent: backend error ${response.error.code}`); return response; }

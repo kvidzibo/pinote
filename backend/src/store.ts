@@ -792,13 +792,16 @@ export class Store {
       return revision;
     });
   }
-  /** Has a completed task in progress again. */
-  reopen(id:Id,revision:string):void {
-    this.transaction(()=>{
+  /** Has a completed task in progress again once `open` has a session for it. Nothing is saved if that fails, unless `keep` tells it may have one. */
+  async reopen(id:Id,revision:string,open:(note:Note)=>Promise<void>|void,keep:(error:unknown)=>boolean):Promise<void> {
+    this.connection.exec('BEGIN EXCLUSIVE');
+    try {
       const r=this.row('SELECT state,updated_at FROM notes WHERE id=?',id);
-      if(r?.state!=='done'||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its details before requesting changes.');
+      if(r?.state!=='done'||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
       this.changeState(id,'restore','done','active'); this.changeState(id,'start','active','in_progress');
-    });
+      await open(this.get(id));
+    } catch(e) { this.connection.exec(keep(e)?'COMMIT':'ROLLBACK'); throw e; }
+    this.connection.exec('COMMIT');
   }
   /** Those of these tasks that are completed, with when they were. */
   completed_at(ids:number[]):Map<number,number> {

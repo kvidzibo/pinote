@@ -219,33 +219,24 @@ async function startChained(store: Store, p: Record<string, any>) {
 }
 
 /** Reopens a task the judge completed, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
- * Without a session the task is completed again, as if nothing had happened. */
+ * Without a session nothing changes. */
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
-  const id = BigInt(p.id), [note, folder] = store.get_with_folder(id);
-  if (note.updated_at !== p.revision || note.state !== 'done') conflict();
-  const session = LocalStore.finishedTasks(database).get(p.id), prompt = changesMessage(p.id, p.message.replace(/\r\n?/g, '\n'));
-  if (session?.run !== p.run) conflict();
+  const id = BigInt(p.id), [, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
+  const { state, session, file } = found, prompt = changesMessage(p.id, p.message.replace(/\r\n?/g, '\n'));
+  if (state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
   let directory = '';
-  if (session!.session === 'closed' || session!.session === 'gone') {
+  if (state !== 'open') {
     if (!folder) throw new NoteError('Its tag has no folder.');
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
-    if (session!.session === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
   }
-  const found = LocalStore.requestChanges(database, p.id, p.run, p.message) ?? conflict();
-  if (found.state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
-  try {
-    store.reopen(id, p.revision);
-    if (found.state === 'open') return { changed: true, id: p.id, session: 'open' };
-    const { command, launchModel, launchThinking, piLaunch, tabTitle } = p, started = store.get(id);
-    if (!directory) throw new NoteError('Its Pi session was just closed.');
-    if (found.state === 'closed') await launchTask(started, directory, { command: ['pi', '--session', found.session!], tabTitle, resume: found.session }, true);
-    else await launchTask(started, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
-    return { changed: true, id: p.id, session: found.state, ...(found.state === 'closed' && { resumed: found.session }) };
-  } catch (error) {
-    if (!(error instanceof NoteError)) throw error;
-    store.transition(id, 'done', { expected_states: new Set(['in_progress']) }); found.again();
-    throw error;
-  }
+  if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
+  await store.reopen(id, p.revision, async note => {
+    if (state !== 'gone') LocalStore.requestChanges(database, p.id, file, p.message, store.last_start(id));
+    const { command, launchModel, launchThinking, piLaunch, tabTitle } = p;
+    if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
+    if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
+  }, error => error instanceof BridgeError && error.code === 'unknown');
+  return { changed: true, id: p.id, session: state, ...(state === 'closed' && { resumed: session }) };
 }
 
 async function launchTask(note: Note, directory: string, p: Record<string, any>, handoff: boolean) {
