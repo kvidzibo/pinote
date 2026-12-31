@@ -182,9 +182,9 @@ function validToolbar(value: unknown): boolean {
 }
 function validNextAction(value: unknown): value is NextAction {
   if (!record(value)) return false;
-  const { id, icon, name, ...options } = value;
+  const { id, icon, name, startInKitty, ...options } = value;
   return typeof id === 'string' && /^next:[0-9a-f]{12}$/.test(id) && typeof icon === 'string' && validActionIcon(icon) &&
-    (name === undefined || str(name, CUSTOM_ACTION_LIMITS.name) && !!(name as string).trim()) && validTaskLaunch(options);
+    (name === undefined || str(name, CUSTOM_ACTION_LIMITS.name) && !!(name as string).trim()) && (!Object.hasOwn(value, 'startInKitty') || startInKitty === true) && validTaskLaunch(options);
 }
 function validLaunchSelection(value: Record<string, unknown>) {
   return (!Object.hasOwn(value, 'launchModel') || validLaunchModel(value.launchModel)) &&

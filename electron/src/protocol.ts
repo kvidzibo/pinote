@@ -403,7 +403,7 @@ export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'launchJudge', 'filter'];
 export type NextActionId = `next:${string}`;
 /** A launch preset. Like task overrides, an omitted field inherits, null explicitly skips it. */
-export type NextAction = TaskLaunch & { id: NextActionId; name?: string; icon: string };
+export type NextAction = TaskLaunch & { id: NextActionId; name?: string; icon: string; /** Adding a task with it also starts the task. */ startInKitty?: true };
 export type ToolbarId = ToolbarItemId | NextActionId;
 export const isNextAction = (id: string): id is NextActionId => id.startsWith('next:');
 /** `corner` holds the items in the editor's corner, which come first in `order`. `starts` and `adds` hold the items shown only while Enter starts the new task, or only while it just adds it. */
