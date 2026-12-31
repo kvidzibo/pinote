@@ -164,7 +164,8 @@ const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WH
 const OPEN_VERDICT = `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
   FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
-  WHERE v.outdated=0 AND a.done IS NULL AND NOT ${PASSED}`;
+  WHERE v.outdated=0 AND a.done IS NULL AND NOT ${PASSED}
+  AND NOT EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.started>r.finished)`; // Also one a crash cut off: nobody judged what it left.
 
 // A contended writer cannot revoke an earlier settlement in SQLite yet.
 // This launch-specific fence contains only lifecycle metadata, never text.
@@ -450,7 +451,8 @@ export class LocalStore {
   static recordInput(database: string, task: number, at: number, sent: boolean) {
     // On every key: only the first since an agent stopped, in any session, needs a write.
     if (!sent && LocalStore.judged(database, db => db.prepare(`SELECT 1 FROM task_input WHERE task_id=? AND max(typed,sent)>=
-      coalesce((SELECT MAX(finished) FROM task_runs WHERE task_id=task_input.task_id),0)`).get(task), 'task_input')) return;
+      coalesce((SELECT MAX(finished) FROM task_runs WHERE task_id=task_input.task_id),0)
+      AND NOT EXISTS (SELECT 1 FROM task_runs WHERE task_id=task_input.task_id AND finished IS NULL)`).get(task), 'task_input')) return;
     const store = LocalStore.open(database, true)!;
     try {
       store.write(() => store.db.prepare(`INSERT INTO task_input VALUES(?,?,?)
@@ -490,10 +492,10 @@ export class LocalStore {
     try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=1 WHERE run=?').run(run)); } finally { store?.close(); }
   }
 
-  /** The latest verdict of every judged task. */
+  /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */
   static verdicts(database: string): Record<string, TaskVerdict> {
     try {
-      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
+      return Object.fromEntries(LocalStore.judged(database, db => db.prepare(`SELECT v.*,${PASSED}${db.prepare("SELECT 1 FROM sqlite_master WHERE name='verdict_acts'").get() ? ' OR EXISTS (SELECT 1 FROM verdict_acts a WHERE a.run=v.run AND a.done IS NOT NULL)' : ''} AS passed FROM task_verdicts v JOIN task_runs r ON r.id=v.run ORDER BY v.at`).all().map(row => [String(row.task_id),
         { verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), model: row.model === null ? null : String(row.model), thinking: row.thinking === null ? null : String(row.thinking),
           usd: row.usd === null ? null : Number(row.usd), at: Number(row.at), outdated: !!row.outdated || !!row.passed }])) ?? []);
     } catch { return {}; /* An unavailable or older local store must not block the task list. */ }

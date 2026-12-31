@@ -573,6 +573,7 @@ test('a task judged finished is Done once its work is on the main branch, and na
   assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [next, beside].map(task => ({ id: Number(task), created_at: store.get(task).created_at })) });
   assert.equal(store.get(id).state, 'done'); assert.deepEqual(store.ready_after(next), [], 'Not one beside it');
   store.transition(id, 'restore'); store.transition(id, 'start'); assert.deepEqual(await complete('run' + runs), no, 'Once');
+  assert.equal(LocalStore.verdicts(paths.database)[String(id)].outdated, true);
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {

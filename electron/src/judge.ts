@@ -111,6 +111,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       else { pauses.set(run, now() + NOTIFY_MS); notify(); }
       return;
     }
+    // Not much later than the user expects it, even if the session can be reached again by now.
+    if (now() - (blocked.get(run) ?? now()) > TAKE_MS) return unreachable(item, 'it was out of reach for too long');
     if (item.sends >= SENDS) return change(item, 'needs_user', `Sent back ${SENDS} times already: ${reason}`, `sent back ${SENDS} times without a message from the user`);
     if (alerted(task)) return hold(run, task, 'the alert session works on it');
     const { state, session } = LocalStore.sessionState(database, task, item.file);

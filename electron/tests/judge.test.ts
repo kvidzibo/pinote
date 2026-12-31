@@ -123,6 +123,9 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   // A message from the user counts from the start again.
   LocalStore.recordInput(database, 1, now, true); await judged('send_back');
   reopened = { failed: 'no folder' }; assert.deepEqual(await acts(), [['resume', 'session']]); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not resumed (no folder): Tests are missing.']);
-  await judged('send_back'); open(2); assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'send_back'); pass(300_001); assert.deepEqual(await acts(), []); assert.match(verdict()[1], /cannot be reached .*open without the task/); open(undefined);
+  await judged('send_back'); open(2); assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'send_back'); pass(300_001); open(undefined); assert.deepEqual(await acts(), []); assert.match(verdict()[1], /cannot be reached .*for too long/);
+  // A later turn cut off by a crash leaves work nobody judged.
+  await judged('finished', [pr('passing', now + 2000)]); linked = [pr('merged')]; LocalStore.recordRun(database, { id: 'cut', task: 1, file, started: now, finished: null, usd: null });
+  const local = new DatabaseSync(database + '.local.db'); local.exec("UPDATE task_runs SET pid=999999999 WHERE id='cut'"); local.close(); assert.deepEqual(await acts(), []);
   await judged('send_back'); rmSync(file); assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session is gone: Tests are missing.']);
 });
