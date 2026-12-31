@@ -2,6 +2,7 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { LAST_START } from './extension/local-store.ts';
 
 // Shared with the backend. Resolve symlinks before '..', including on first use
 // when the final directories or notes.db itself may not exist yet.
@@ -97,11 +98,11 @@ export function notesVersion(path?: string) {
         AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
         { id: number; updated_at: string; agent_notes: string }[];
     },
-    /** Started tasks no Manager handles. One being edited waits for the end of that edit. */
+    /** Started tasks no Manager handles, and whether one is being edited. */
     ownTasks() {
       if (!db || !supported()) return [];
-      return db.prepare(`SELECT id,created_at,updated_at,text,agent_notes FROM notes WHERE state='in_progress' AND agent_status IS NULL
-        AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=notes.id)`).all().map(row => ({
+      return db.prepare(`SELECT id,created_at,updated_at,tag,text,agent_notes,${LAST_START} AS started,EXISTS (SELECT 1 FROM pending_edits WHERE note_id=notes.id) AS editing
+        FROM notes WHERE state='in_progress' AND agent_status IS NULL`).all().map(row => ({ editing: !!row.editing, started: String(row.started), tag: row.tag as string | null,
         id: Number(row.id), created_at: String(row.created_at), updated_at: String(row.updated_at), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]> }));
     },
     /** Started tasks whose agent can act on a watcher alert. */

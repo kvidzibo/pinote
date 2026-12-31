@@ -49,6 +49,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     },
     wake: (id: number, ids: string[]) => automation.wake(id, ids),
     alertQueue: automation.queue,
+    refreshSessions: () => automation.changed(),
     sendToSession: (id: number, ids: string[], auto: boolean) => automation.sendToSession(id, ids, auto),
     linkedPRs: (id: number, fields: Record<string, string | string[]>) => automation.linkedPRs({ id, agent_notes: fields }),
     recheckPRs: (id: number) => automation.recheckPRs(id),

@@ -1,4 +1,4 @@
-"""Launch a Manager worker inside Kitty's event loop, without activating its OS window."""
+"""Launch a tab nobody asked for just now inside Kitty's event loop, without activating its OS window."""
 from kittens.tui.handler import result_handler
 from kitty.fast_data_types import current_focused_os_window_id
 
