@@ -16,7 +16,7 @@ import { ReminderModel } from './model.ts';
 import { completeJudged, judgeTask, type DoneRequest, type JudgeRequest } from './judge-task.ts';
 import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
-import { changesMessage } from '../../pi/extension/judge.ts';
+import { changesMessage } from '../../pi/extension/changes-message.ts';
 import { validStartCommand } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty, start_alerts_in_kitty, focus_pid_in_kitty } from './kitty.ts';
 export const PROTOCOL = 1, MAX_ID = 9007199254740991;

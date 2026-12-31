@@ -20,7 +20,8 @@ import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost 
 import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
-import { changesMessage, JUDGE, sentBack } from './extension/judge.ts';
+import { changesMessage } from './extension/changes-message.ts';
+import { JUDGE, sentBack } from './extension/judge.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
