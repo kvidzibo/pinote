@@ -265,7 +265,7 @@ test('Resume reuses an idle pane of a tab named after the task', async () => {
     return tools.calls().filter((args: string[]) => args[3] !== 'ls').map((args: string[]) => args.slice(3, args.includes('launch') ? args.indexOf(`--cwd=${root}`) : undefined));
   };
   const focus = ['focus-window', '--match=id:42'], inPane = (type: string) => ['launch', `--type=${type}`, '--match=window_id:7', '--next-to=id:7'];
-  const replaced = [inPane('window'), ['close-window', '--match=id:7'], focus], fresh = [['launch', '--type=tab', `--tab-title=${title}`], focus];
+  const replaced = [inPane('window'), ['send-text', '--match=id:7', '\\x04'], focus], fresh = [['launch', '--type=tab', `--tab-title=${title}`], focus];
   try {
     assert.deepEqual(await run(shell()), replaced);
     assert.deepEqual(await run(shell(), { title: `🤖 ${title}` }), replaced);

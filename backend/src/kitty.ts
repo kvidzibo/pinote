@@ -299,9 +299,10 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
     }
     const optional = (...args: string[]) => remote(kitty, target!, ...args).catch(error => { if (!(error instanceof NoteError)) throw error; });
     if (pane?.untouched) {
-      // Look again: a command may have been started there meanwhile. Then the pane stays beside Pi.
+      // End the shell with Ctrl+D rather than close its pane: it stays, beside Pi, if a command is typed there.
+      // Look again first, for one started meanwhile.
       const output = await optional('ls'), now = output ? idle_pane(output, title) : undefined;
-      if (now?.id === pane.id && now.untouched) await optional('close-window', `--match=id:${pane.id}`);
+      if (now?.id === pane.id && now.untouched) await optional('send-text', `--match=id:${pane.id}`, '\\x04');
     }
     await optional('focus-window', `--match=id:${window}`);
     return;
