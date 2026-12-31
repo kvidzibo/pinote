@@ -781,11 +781,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     `#1706`, before its tag. It is off by default and movable like the rest.
     On rows too narrow for it, the number is hidden. On an in-progress task,
     clicking the number runs **Go to Kitty tab**.
-  - **Slash command** shows the command name after the title when the last
-    line starts with a command such as `/review src/main.ts`. Hover for the
-    full line. Narrow windows show only the icon. Uncheck it to hide the
-    badge, including in multi-select. This does not affect
-    which commands run.
+  - **Slash command** shows the command after the title when the last line
+    starts with one, such as `/review src/main.ts`. Under the preview, choose
+    **Name + arguments** (default), **Name only**, **Icon only** or **Hidden**,
+    also for multi-select. Hover for the full line. Long arguments are cut
+    short, and go before any action when a row is full. Windows up to 420 px
+    wide show only the icon. This does not affect which commands run.
   - Uncheck **Body character count** under the preview, or in **Row items** on
     the toolbar, to hide the **+N** after the title. It keeps its place in the row.
   - Uncheck **Your turn** under the preview, or in **Row items** on the toolbar, to hide

@@ -1357,13 +1357,19 @@ try {
     await page.getByRole('dialog',{name:'Reset all states',exact:true}).getByRole('button',{name:'Reset all states',exact:true}).click();
     await orderNote.waitFor({state:'detached'});
     await save(); assert.deepEqual(await load(),defaults);
-    // A trailing command has a compact name and keeps its arguments in the tooltip.
+    // A trailing command shows its arguments, unless the settings keep only its name or icon.
     const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});
     const commandRow = page.locator(`[data-id="${commandTask.id}"]`), chip = commandRow.locator('.command-chip');
     await chip.waitFor();
-    assert.equal(await chip.textContent(),'review');
+    assert.equal(await chip.textContent(),'review src/main.ts');
     assert.equal(await chip.getAttribute('title'),'/review src/main.ts');
-    await openSettings(); await tab('Not started').click(); await remove('Slash command');
+    await openSettings(); await tab('Not started').click();
+    const commandParts = settings.getByRole('combobox',{name:'Slash command in row',exact:true}), sampleChip = settings.locator('.layout-preview:not([inert]) .command-chip');
+    assert.equal(await commandParts.inputValue(),'arguments');
+    await commandParts.selectOption('icon'); assert.equal(await sampleChip.textContent(),''); assert.equal(await sampleChip.getAttribute('aria-label'),'/review src/main.ts');
+    await commandParts.selectOption('name'); assert.equal(await sampleChip.textContent(),'review');
+    await save(); assert.equal((await load()).active.slashCommand,'name'); assert.equal(await chip.textContent(),'review');
+    await openSettings(); await tab('Not started').click(); await commandParts.selectOption('hidden');
     assert.equal(await settings.locator('.layout-preview .command-chip').count(),0);
     await save(); await page.reload(); await commandRow.waitFor();
     assert.equal(await chip.count(),0);
@@ -1418,7 +1424,7 @@ try {
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
     const count = settings.getByRole('button',{name:'Reorder Body character count in row'});
-    assert.equal(await count.textContent(),'+7');
+    assert.equal(await count.textContent(),'+19');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
     await remove('Open task'); await remove('Pin to top'); await remove('Actions');
