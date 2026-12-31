@@ -296,6 +296,7 @@ try {
     await holds.click(); await page.locator('.alert-choice',{hasText:'Send to alert session'}).waitFor(); await shot('alert-held-menu');
     await page.locator('.alert-choice',{hasText:'Send to alert session'}).click(); await holds.waitFor({state:'detached'}); assert.equal(jobs().length,2,'Chosen alone, it goes out');
     for (const id of pulls) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','done',String(id)],{env});
+    await until(async()=>await page.locator('.watcher-alert').and(page.getByRole('button',{name:/^PR #7\d/})).count()===0,'done tasks have no alert');
     await writeFile(settingsFile,settings); openTask(process.pid);
     await plug.waitFor({state:'detached'});
   }
