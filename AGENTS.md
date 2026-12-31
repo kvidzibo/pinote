@@ -1,6 +1,9 @@
 # Target
 - Electron is the default target. Make changes only for Electron unless the user explicitly specifies otherwise; do not update other clients by default.
 
+# Versions
+- Never bump `electron/package.json` or its lock file: the build derives the version from Git. Bump `backend` and `pi` as usual.
+
 # UI
 - Prefer icons over text for action buttons; provide tooltips and accessible names.
 - Keep UI icon assets in the repository and include them in the application package.
