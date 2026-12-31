@@ -31,7 +31,7 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -545,7 +545,7 @@ export type UIState = LaunchSelection & {
   creationTag?: string | string[] | null;
   /** The tasks added for several tags are linked in a chain. */
   creationLinked?: boolean;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */

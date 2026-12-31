@@ -72,7 +72,7 @@ function context(meta: Record<string, unknown> | undefined) {
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
-const supported = new Map<string, boolean>();
+const supported = new Map<string, { managedFooter: boolean; canFail: boolean }>();
 async function executable(command: string): Promise<string | null> {
   if (!isAbsolute(command)) return null;
   try {
@@ -89,25 +89,25 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
   // The same wrapper can point to a rebuilt CLI. Check its creation commands
   // before writing rather than retrying a possibly successful creation.
   let addJson: boolean | undefined;
-  let managedFooter = identity === null ? undefined : supported.get(identity);
-  if (forCreation || managedFooter === undefined) {
+  let features = identity === null ? undefined : supported.get(identity);
+  if (forCreation || !features) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
     const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
-    managedFooter = supports(58);
-    if (identity !== null) supported.set(identity, managedFooter);
+    features = { managedFooter: supports(58), canFail: supports(118) };
+    if (identity !== null) supported.set(identity, features);
     if (forCreation) addJson = supports(52);
   }
   return {
-    addJson, managedFooter,
+    addJson, ...features,
     run: async (args: string[]) => (await exec(command, ['--no-notify', ...args], options)).stdout,
   };
 }
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
 }
-type NoteReader = Pick<Awaited<ReturnType<typeof prepareNote>>, 'managedFooter' | 'run'>;
+type NoteReader = Pick<Awaited<ReturnType<typeof prepareNote>>, 'managedFooter' | 'canFail' | 'run'>;
 /** Reads tasks for views. A refresh that only shows new watcher results or settings may reuse the last
  * reads while the task database's files are unchanged: it reaches every open session at once. */
 function viewReads(files: readonly string[]) {
@@ -122,7 +122,7 @@ function viewReads(files: readonly string[]) {
     catch { return true; }
     finally { notes.close(); }
   };
-  let saved: { version: string; managedFooter: boolean; outputs: Map<string, string> } | undefined;
+  let saved: { version: string; managedFooter: boolean; canFail: boolean; outputs: Map<string, string> } | undefined;
   return async (signal: AbortSignal, reuse: boolean): Promise<NoteReader> => {
     // Taken before reading: a change during a read is read again.
     const current = version();
@@ -131,10 +131,10 @@ function viewReads(files: readonly string[]) {
       saved = undefined;
       const cli = await prepareNote(signal);
       run = cli.run;
-      saved = { version: current, managedFooter: cli.managedFooter, outputs: new Map() };
+      saved = { version: current, managedFooter: cli.managedFooter, canFail: cli.canFail, outputs: new Map() };
     }
-    const { managedFooter, outputs } = saved;
-    return { managedFooter, run: async (args) => {
+    const { managedFooter, canFail, outputs } = saved;
+    return { managedFooter, canFail, run: async (args) => {
       const key = JSON.stringify(args);
       const output = outputs.get(key) ?? await run(args);
       outputs.set(key, output);
@@ -184,6 +184,8 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
     : JSON.parse(await cli.run(['list', '--json']));
   const task = await selected(state, signal, true, cli.run);
   const managedFooter = !!task?.agent_status && task.agent_status !== 'assigned' && cli.managedFooter;
+  // A removal counts as failed only while the task is in progress.
+  const canFail = !!task && !task.agent_status && task.state === 'in_progress' && cli.canFail;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null };
   if (!task?.agent_status || state.dispatchedId !== task.id) { delete state.dispatchedId; delete state.worker; }
@@ -195,7 +197,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   const fieldNotifications = task && !awaitingWork(task) ? automation?.notices(task, receipts, groupReceipts) ?? [] : [];
   const watcherFailures = automation?.failures() ?? [];
   const revision = createHash('sha256').update(JSON.stringify({ state, tasks, task, raw: config.raw, fieldStatuses, fieldNotifications, watcherFailures })).digest('hex');
-  return { state, tasks, task, managedFooter, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
+  return { state, tasks, task, managedFooter, canFail, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
 }
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 function scopedActions(meta: Record<string, unknown> | undefined): boolean {
@@ -204,7 +206,7 @@ function scopedActions(meta: Record<string, unknown> | undefined): boolean {
 function actionRevision(data: Snapshot, control: Control): string {
   const { id, revision: _revision, ...semantics } = control;
   let dependency: unknown = null;
-  if (id === 'done' || id === 'force-done' || id === 'accept-done') dependency = data.task && { id: data.task.id, updated_at: data.task.updated_at };
+  if (id === 'done' || id === 'fail' || id === 'force-done' || id === 'accept-done') dependency = data.task && { id: data.task.id, updated_at: data.task.updated_at };
   else if (id.startsWith('select:')) dependency = data.tasks.find((task) => task.id === Number(id.slice(7)));
   else if (!['preview', 'continue', 'clear', 'search', 'add'].includes(id) && !id.startsWith('screen:') && !id.startsWith('field:')) {
     dependency = { raw: data.config.raw, ...(['add-field', 'remove-field', 'label', 'format', 'width', 'link', 'add-preset', 'instructions'].includes(id) ? { fields: fields(data.config.config, data.task?.agent_notes) } : {}) };
@@ -329,6 +331,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     action('preview', 'Preview full task', { description: 'Display only; never sent to the model' });
     if (canFinish) action(managedAction, managedAction === 'accept-done' ? 'Accept & mark Done' : 'Force complete');
     if (!task.agent_status) action('done', 'Complete task', { icon: icons.check, ...(features.footerNativeActions ? { description: 'Complete the selected task' } : {}) });
+    if (data.canFail) action('fail', 'Mark as failed', { icon: icons.cross, description: 'Move the selected task to the archive as failed' });
   }
   action('screen:tasks', 'Tasks', { icon: icons.note });
   action('screen:settings', 'Settings', { description: 'Prompts, agent interface, Kitty tabs and footer fields; affects every Pi session using this configuration' });
@@ -788,6 +791,9 @@ return {
     next.selectedId = null;
   } else if (action === 'done') {
     await note(['agent', 'done', String(before.task!.id), '--expected-updated-at', before.task!.updated_at], signal);
+    next.selectedId = null;
+  } else if (action === 'fail') {
+    await note(['agent', 'rm', String(before.task!.id), '--expected-updated-at', before.task!.updated_at], signal);
     next.selectedId = null;
   } else if (action === 'agentInterface') {
     signal.throwIfAborted();

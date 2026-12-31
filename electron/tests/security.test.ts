@@ -162,6 +162,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const creationFields of [null, [], { Model: 1 }, { Model: 'x'.repeat(1025) }]) assert.ok(!validState({ ...initialState(), creationFields }));
   for (const composerStartAsMarkdown of [false, true]) assert.ok(validState({ ...initialState(), composerStartAsMarkdown }));
   for (const composerAtTop of [false, true]) assert.ok(validState({ ...initialState(), composerAtTop }));
+  for (const tasksAboveList of [false, true]) assert.ok(validState({ ...initialState(), tasksAboveList }));
   for (const slashOnLastLine of [false, true]) assert.ok(validState({ ...initialState(), slashOnLastLine }));
   for (const autosave of [false, true]) assert.ok(validState({ ...initialState(), autosave }));
   for (const enterStarts of [false, true]) assert.ok(validState({ ...initialState(), enterStarts }));
@@ -855,6 +856,6 @@ test('The checklist accepts a completed chain task with a long description', () 
 
 test('Archive snapshots check who worked on tasks and for how long', () => {
   const accepts = (extra: object) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, ...extra } });
-  assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [] }));
-  for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { workerTasks: [0] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
+  assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [], failed: [1] }));
+  for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { workerTasks: [0] }, { failed: ['1'] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
 });

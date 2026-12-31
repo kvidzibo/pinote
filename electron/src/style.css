@@ -386,13 +386,13 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
   .action-setting:has(+ .toolbar-settings-list) > :nth-child(4) { display: none; }
 }
 /* The preview stays in sight above the scrolled list where both have room. */
-@media (width >= 400px) and (height > 900px) {
+@media (width >= 400px) and (height > 985px) {
   /* Mask rows passing the preview, including in the pane's top padding. */
   .toolbar-modes { position: sticky; top: -5px; z-index: 1; background: #232832; box-shadow: 0 0 0 10px #232832; }
   #settings-pane-editor { scroll-padding-top: 210px; }
 }
 /* Each mode's name is above its preview here, and the toolbars may need scrollbars. */
-@media (400px <= width < 456px) and (height > 900px) { #settings-pane-editor { scroll-padding-top: 270px; } }
+@media (400px <= width < 456px) and (height > 985px) { #settings-pane-editor { scroll-padding-top: 270px; } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-row.progress { background: #30333a; }
 .task-row.progress .checkbox { background: #594624; }
@@ -474,6 +474,11 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .composer-hint { display: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); max-width: calc(100% - 114px); max-height: 1lh; flex-wrap: wrap; justify-content: flex-end; overflow: hidden; white-space: pre; color: #8f9bb0; font-size: 11px; pointer-events: none; }
 .composer-hint > span:first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 381px) { #draft-host:has(.cm-focused .cm-placeholder) .composer-hint { display: flex; } }
+.composer-added { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 5px; color: #a6e3a1; font-size: 11px; pointer-events: none; }
+.composer-added:empty { display: none; }
+.composer-added::before { content: ''; width: 12px; height: 12px; background: currentColor; mask: url(icons/task-complete-symbolic.svg) center / contain no-repeat; }
+#draft-host:has(.draft-options) .composer-added { top: calc(50% + 10px); }
+#draft-host:has(.composer-added:not(:empty)) .composer-hint { display: none; }
 #toolbar, .toolbar-preview { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .toolbar-space { flex: 1 1 0; min-width: 0; }
 /* Whole buttons only, in the free space: with no room for one the strip is gone, down to the toolbar gap before it. */
@@ -617,6 +622,20 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .window-fields { display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .panel .window-fields label { flex-direction: row; align-items: center; gap: 5px; }
 .window-fields span { color: #b6bfce; }
+/* A page covers the list without losing its scroll position, and ends beside the new-task editor, which stays usable. */
+#composer { anchor-name: --composer; }
+body:has(.overlay.page:not(.docked, .file-page)) #checklist { visibility: hidden; }
+@media (min-height: 361px) {
+  .overlay.page { position-anchor: --composer; bottom: calc(anchor(top) + 5px); }
+  .composer-top .overlay.page, .composer-top ~ #popups .overlay.page { top: calc(anchor(bottom) + 5px); bottom: 0; padding-top: 0; }
+  .composer-top ~ #popups .overlay.file-page { padding-top: 7px; }
+  /* Its tips and suggestions may cover the page, but not a dialog or menu. */
+  #app.paged:not(:has(~ #popups .overlay:not(.page))) #composer:is(:hover, :focus-within) { position: relative; z-index: 11; }
+}
+/* A window too short for both shows the page alone. */
+@media (max-height: 360px) { body:has(.overlay.page:not(.docked)) #composer { visibility: hidden; } }
+/* In a collapsed window the page takes the place of the list. */
+#app.paged:not(.composer-top) #composer { margin-top: auto; }
 /* A menu beside the control that opened it: placeMenu sets where, and how much room there is. */
 .overlay.beside { background: #10151c4d; }
 .beside > .panel { --width: min(420px, 100vw - 14px); position: absolute; top: var(--edge); left: clamp(7px, var(--left), 100vw - var(--width) - 7px); width: var(--width); max-height: min(var(--room), 460px); }
@@ -908,9 +927,10 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .completed { pointer-events: none; animation: completion .4s ease forwards; background: #31513b !important; }
 @keyframes completion { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; color: #a7f3b4; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
 @media (prefers-reduced-motion: reduce) { .completed { animation: none; } }
-/* A task just completed or archived stays a few seconds with Undo, then leaves. */
+/* A task just completed, failed or deleted stays a few seconds with Undo, then leaves. */
 .task-row.undoable { background: #31513b; color: #a7f3b4; }
 .task-row.undoable.removed { background: #333e50; color: #c9d4e6; }
+.task-row.undoable.failed { background: #45272e; color: #ffe0e3; }
 .task-row.undoable::after { display: none; }
 /* The task completed before a chain's waiting step stays until that step starts. */
 .finished .task-title { color: #b6bfce; cursor: default; }
@@ -924,7 +944,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 /* The default task actions stay on one line at 280px. */
 @media (max-width: 310px) { .task-actions button { min-width: 18px; } .task-actions .group-start { margin-left: 7px; } .task-actions .group-start::before { left: -4px; } }
 @media (max-width: 310px) { .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
-@media (max-height: 400px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
+@media (max-height: 485px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }
 
 .cm-editor { background: #1c212a; border: 1px solid #4b5563; border-radius: 4px; min-width: 0; }
@@ -972,8 +992,6 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .field-chips li { max-width: 100%; background: #2b3a52; border-radius: 10px; padding: 1px 8px; overflow-wrap: anywhere; }
 .preview .field-chips a { text-decoration: none; }
 
-/* Agent review replaces the checklist without losing its scroll position or draft. */
-body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .overlay.review-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
 .review-page > .panel { height: 100%; gap: 0; padding: 0; overflow: hidden; border-color: #4b5563; background: #283141; box-shadow: none; }
 .review-page header { flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; background: #1e2531; border-bottom: 1px solid #445166; color: #b2bfd3; }
@@ -1007,6 +1025,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .task-total > span strong { color: #f3f5f8; }
 .task-total:is(:hover,:focus-within) > span { border-color: #89b4fa; }
 .cost-breakdown { display: none; position: fixed; position-anchor: --task-cost; z-index: 2; --width: min(376px, 100vw - 12px); width: var(--width); top: anchor(bottom); bottom: 6px; left: clamp(6px, anchor(center) - var(--width) / 2, 100vw - var(--width) - 6px); pointer-events: none; font-size: 13px; font-weight: normal; }
+@media (min-height: 361px) { #app:not(.composer-top) .overlay.page:not(.docked) .cost-breakdown, #app:not(.composer-top) ~ #popups .cost-breakdown { bottom: calc(anchor(--composer top) + 6px); } }
 .task-total:is(:hover,:focus-within):not(.dismissed) .cost-breakdown { display: block; }
 .cost-breakdown > div { pointer-events: auto; overflow: auto; margin-top: 10px; max-height: calc(100% - 10px); padding: 15px 18px; background: #1c2631; border: 1px solid #617894; border-radius: 8px; box-shadow: 0 5px 14px #10151c99; }
 .cost-breakdown::before { content: ''; position: fixed; position-anchor: --task-cost; top: anchor(bottom); left: anchor(left); width: anchor-size(width); height: 11px; pointer-events: auto; }
@@ -1323,8 +1342,6 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 .panel .backup-keep input { width: 5em; padding: 4px; }
 .backup-keep:has(:disabled) { opacity: .5; }
 .backup-list { overflow: auto; white-space: pre-wrap; user-select: text; }
-/* Archive and Later cover the task list. */
-body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .overlay.aux-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
 .aux-page > .panel { height: 100%; border-color: #4b5563; box-shadow: none; }
 .aux-page h2 { margin-right: auto; font-size: 14px; }
@@ -1511,3 +1528,15 @@ body:has(.aux-page) :is(#checklist, #composer) { visibility: hidden; }
 .review-content:not(:has(aside:not(:empty))) > .review-report { min-height: 100%; }
 .review-page > .panel > .warning { flex-shrink: 0; margin: 0; padding: 7px 18px; border-bottom: 1px solid #445166; } .review-page > .panel > .warning:empty { display: none; }
 @media (max-width: 575px) { .review-page > .panel > .warning { padding-inline: 12px; } }
+
+/* A task above the list: the list and the new-task editor keep the rest of the window. A notice stays at the top edge, over the task's own space. */
+#dock { display: contents; }
+.overlay.docked { inset: 0 0 auto; height: var(--dock); z-index: 5; box-shadow: 0 6px 18px #0008; }
+.overlay.docked > .panel { border-bottom-color: #718096; }
+#app.docked .review-reply textarea { max-height: calc(var(--dock) * .2); }
+#app.docked { padding-top: calc(var(--dock) + 7px); }
+#app.docked > #notice { position: absolute; top: 5px; left: 5px; right: 5px; }
+#app.docked > .limit-strip { display: none; }
+/* The started tasks keep the height they had (`--started`) and take what the others leave. `--rest` is up to 2px more than those need. */
+#app.docked #checklist.mixed .pinned { max-height: max(50%, var(--started), 100% - var(--rest, 100%) + 2px); }
+.task-row[aria-current] { border-color: #89b4fa; background-color: #2f3d55; }

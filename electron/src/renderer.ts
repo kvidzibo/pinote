@@ -31,13 +31,15 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
-  state.draft = composerEditor.value; fitWindow(); saveSoon();
+  state.draft = composerEditor.value; if (!untouchedDraft(state.draft)) composerAdded.replaceChildren(); fitWindow(); saveSoon();
 }, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(newTaskTags()));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
 $('draft-host').addEventListener('load', () => fitWindow(), true);
 const composerHint = el('span', undefined, 'composer-hint'); composerHint.setAttribute('aria-hidden', 'true'); $('draft-host').append(composerHint);
+// Says what Enter did while a page covers the list the task went to, until something is typed.
+const composerAdded = el('span', undefined, 'composer-added'); composerAdded.setAttribute('role', 'status'); $('draft-host').append(composerAdded);
 const composerLock = el('div', undefined, 'composer-lock'); composerLock.hidden = true; $('draft-host').before(composerLock);
 // Says what the filter hides; the tag filter never hides tasks in progress.
 const filterBar = el('div', undefined, 'filter-bar'), filterText = el('span'); filterBar.hidden = true;
@@ -110,8 +112,8 @@ function placeComposer(): void {
   const top = state.composerAtTop === true, app = $('app');
   if (app.classList.contains('composer-top') === top) return;
   app.classList.toggle('composer-top', top);
-  if (top) { checklist.before($('composer')); checklist.prepend(filterBar, alertBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned, alertBar); }
-  restoreScroll();
+  if (top) { bulkBar.before($('composer')); checklist.prepend(filterBar, alertBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned, alertBar); }
+  restoreScroll(); placeDock();
 }
 function applyWindowSettings({ pinPlace, limitStrip, limitContent }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); usage.showStrip(limitStrip, limitContent); }
 function restoreScroll(): void {
@@ -141,12 +143,12 @@ function endStart(id: number): void {
 }
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
-  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', more: 'more',
+  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', failed: 'task-failed', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'task-view', unread: 'task-view-unread', reveal: 'view-reveal', menu: 'open-menu', settings: 'settings',
   close: 'window-close', warning: 'notice-warning', information: 'notice-information', schedule: 'preferences-system-notifications', find: 'edit-find',
-  archived_done: 'archive-done', archived_deleted: 'archive-deleted', show_details: 'archive-more', hide_details: 'archive-less', summary: 'archive-summary',
+  archived_done: 'archive-done', archived_failed: 'archive-failed', archived_deleted: 'archive-deleted', show_details: 'archive-more', hide_details: 'archive-less', summary: 'archive-summary',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
@@ -157,7 +159,7 @@ function track<T>(promise: Promise<T>): Promise<T> {
 }
 /** Tells the pinned and in-progress groups how much height the rest of the list needs. */
 function shareHeight(): void {
-  if (!kept.childElementCount) return;
+  if (!kept.childElementCount && !docked()) return;
   const [keptRows, others, progress] = [kept, ordinary, pinned].map(list => {
     const first = list.firstElementChild as HTMLElement | null, last = list.lastElementChild as HTMLElement | null;
     return first && last ? last.offsetTop + last.offsetHeight - first.offsetTop + 5 : 0;
@@ -170,16 +172,18 @@ function fitWindow(): void {
   shareHeight();
   const shownNotice = notice.hidden ? 0 : notice.offsetHeight + 5;
   // Collapsed: the composer and toolbar inside the window's padding and border; a dialog gets the height it had before.
-  const laterOpen = layers.some(l => l.kind === 'later' || l.kind === 'schedule');
-  if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, laterOpen ? 320 : layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
+  const laterOpen = layers.some(l => l.kind === 'later' || l.kind === 'schedule'), paged = pageOpen();
+  // A page needs its room beside the composer.
+  const beside = paged ? $('composer').offsetHeight + 5 : 0;
+  if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, laterOpen || paged ? 320 + beside : layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
   // A row waiting with Undo keeps its place after its task has left the list.
   const waiting = [...new Set([...undoable.keys(), ...finishedRows.keys()])].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden ? 0 : 36) + (kept.childElementCount ? 5 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
-  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560
-    : laterOpen ? 320 : undefined;
+  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden ? 0 : 36) + (kept.childElementCount ? 5 : 0) + $('composer').offsetHeight + (bulkBar.hidden ? 0 : bulkBar.offsetHeight + 5) + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560 + beside
+    : laterOpen || paged ? 320 + beside : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
 type NoticeKind = 'warning' | 'information';
@@ -645,6 +649,7 @@ async function addTask(start: boolean): Promise<void> {
     if (launch) for (const id of ids) launchCopies.set(id, launch);
     // From what was sent: the list may not hold the tasks yet when a refresh was already under way.
     if (!tags.every(tag => found({ text, tag }))) closeFind(false);
+    if (pageOpen() && untouchedDraft(composerEditor.value)) composerAdded.textContent = ids.length > 1 ? `Added ${ids.length} tasks` : `Added #${ids[0]}`;
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
     scrollToId = current.at(-1);
@@ -664,7 +669,7 @@ async function addTask(start: boolean): Promise<void> {
     for (const id of current) if (!added.some(task => task.id === id)) endStart(id);
     adding--; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
-    if (!layers.length && !closing && ![toolbar, draftOptions].some(bar => bar.contains(document.activeElement))) composerEditor.view.focus();
+    if (composing() && !closing && ![toolbar, draftOptions, ...layers.map(page => page.panel)].some(part => part.contains(document.activeElement))) composerEditor.view.focus();
   }
   // In turn, so the first can open the Kitty window the others join.
   for (const task of added) {
@@ -688,8 +693,99 @@ let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOve
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
-type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string };
+type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string; focused?: HTMLElement; settled?: () => Promise<void> };
 const layers: Layer[] = [];
+/** The task page opened from the list, not from another page. While `height` is set it sits above the list, which stays usable; otherwise it covers the list. */
+let dock: { page: Layer; id: number; edit: () => void; stay: () => void; size: HTMLButtonElement; height?: number; full?: boolean; replaced?: boolean; next?: (height?: number) => void } | undefined;
+/** The free space above the first row a task needs, the gap below it, and the share of the window it may take, so the list has room to grow. */
+const DOCK_LEAST = 360, DOCK_GAP = 8, DOCK_MOST = .6;
+const docked = () => dock?.height !== undefined;
+const inDock = (item: Layer) => docked() && item.overlay === dock!.page.overlay;
+/** Whether something other than a task above the list is open. */
+const covered = () => layers.some(item => !inDock(item));
+/** The kinds that cover the list but not the new-task editor, which stays usable. Other layers are dialogs and menus: they are answered first. */
+const PAGES = ['review', 'edit', 'file', 'settings', 'archive', 'later', 'usage', 'commands'];
+const isPage = (item: Layer) => PAGES.includes(item.kind ?? '');
+const pageOpen = () => layers.some(item => isPage(item) && !inDock(item));
+/** Whether the new-task editor can be used: no dialog or menu is open. */
+const composing = () => { const top = layers.at(-1); return !top || isPage(top); };
+/** After a layer opens or closes: only the top page takes part, beside the new-task editor. */
+function stackPages(): void {
+  for (const [index, { overlay }] of layers.entries()) overlay.inert = layers.slice(index + 1).some(above => isPage(above) && above.overlay !== overlay);
+  $('app').classList.toggle('paged', pageOpen());
+  if (!pageOpen()) composerAdded.replaceChildren();
+}
+/** Closes `item`, waiting for a save that keeps it open. False when it stays: the save failed, or it asks about unsaved changes. */
+async function closeLayer(item: Layer): Promise<boolean> {
+  item.close();
+  if (layers.at(-1) === item) await item.settled?.();
+  return !layers.includes(item);
+}
+/** Closes what is open above `page`, or everything. False when something stays. */
+async function uncover(page?: Layer): Promise<boolean> {
+  for (const item of layers.slice(page ? layers.indexOf(page) + 1 : 0).reverse())
+    if (item.overlay !== page?.overlay && layers.includes(item) && !await closeLayer(item)) return false;
+  return true;
+}
+/** Returns to the list, below a task that is above it. */
+const showList = () => uncover(docked() ? dock!.page : undefined);
+async function showPage(page: Layer): Promise<void> { if (await uncover(page) && layers.at(-1) === page) page.panel.focus(); }
+const backLabel = () => layers.length > 1 ? 'Back' : 'Back to tasks';
+/** Whether the user is in the new-task editor, or in the list below `page`, which then must not take or return the focus. */
+const awayFrom = (page: Layer) => inDock(page) ? document.activeElement !== document.body && !page.panel.contains(document.activeElement) : isPage(page) && $('composer').contains(document.activeElement);
+/** Puts the open task above the list, or over the list when it is chosen or needed. `height` keeps the place of the task it replaces. */
+function placeDock(height?: number): void {
+  const app = $('app');
+  // Measured as if no task was open.
+  app.classList.remove('docked');
+  if (!dock) { rowsBelow.clear(); return; }
+  const { page: { overlay, panel }, size } = dock, wasDocked = docked();
+  let room = height !== undefined;
+  if (!room && state.tasksAboveList && !state.composerAtTop && !collapsed) {
+    const tops = Array.from(checklist.querySelectorAll('.task-row, .chain-line, .empty'), row => row.getBoundingClientRect()).filter(box => box.height).map(box => box.top);
+    // The filter bar moves down with the list, and a notice takes its height from the task.
+    const free = Math.min(innerHeight, ...tops) - (filterBar.offsetHeight ? filterBar.offsetHeight + 4 : 0);
+    room = Math.round(free) >= DOCK_LEAST + (notice.hidden ? 0 : notice.offsetHeight + 6);
+    document.documentElement.style.setProperty('--started', `${Math.ceil(pinned.getBoundingClientRect().height)}px`);
+    if (room) height = Math.min(Math.floor(free), Math.max(DOCK_LEAST, Math.round(innerHeight * DOCK_MOST))) - DOCK_GAP;
+  }
+  // Once over the list it stays there until the button brings it back.
+  if (!room || dock.full) { height = undefined; dock.full = true; }
+  dock.height = height;
+  overlay.classList.toggle('docked', docked()); app.classList.toggle('docked', docked());
+  if (docked()) { document.documentElement.style.setProperty('--dock', `${height}px`); shareHeight(); holdRows(true); }
+  else if (wasDocked && layers.at(-1)!.overlay === overlay && !panel.contains(document.activeElement) && !$('composer').contains(document.activeElement)) panel.focus();
+  const label = docked() ? 'Cover the list' : 'Show above the list';
+  size.hidden = !room; size.title = label; size.setAttribute('aria-label', label); size.querySelector('img')!.src = `icons/lucide-${docked() ? 'maximize' : 'minimize'}-2.svg`;
+  stackPages(); renderSelected();
+}
+window.addEventListener('resize', () => placeDock());
+// Below an open task the rows stay in place: they keep their distance to the editor when the list gets shorter or higher, and tasks added elsewhere wait out of sight.
+const rowsBelow = new Map<HTMLElement, { end: number; range: number }>();
+function holdRows(always = false): void {
+  if (!docked()) return;
+  for (const list of [ordinary, pinned]) {
+    const range = list.scrollHeight - list.clientHeight, held = rowsBelow.get(list);
+    if (held && (always || held.range !== range)) list.scrollTop = range - held.end;
+    rowsBelow.set(list, { end: range - list.scrollTop, range });
+  }
+}
+/** Call before the rows change; the result puts the one under the pointer, or else the first in sight, back where it was. */
+function keepRows(): () => void {
+  if (!docked()) return () => {};
+  const places = [ordinary, pinned].map(list => {
+    const view = list.getBoundingClientRect();
+    return Array.from(list.querySelectorAll<HTMLElement>('.task-row'), row => ({ id: Number(row.dataset.id), at: row.getBoundingClientRect(), hovered: row.matches(':hover') })).filter(({ at }) => at.bottom > view.top && at.top < view.bottom).sort((a, b) => Number(b.hovered) - Number(a.hovered));
+  });
+  return () => {
+    [ordinary, pinned].forEach((list, index) => {
+      const place = places[index].find(({ id }) => rowNodes.get(id)?.parentElement === list);
+      if (place) list.scrollTop += rowNodes.get(place.id)!.getBoundingClientRect().top - place.at.top;
+    });
+    rowsBelow.clear(); holdRows();
+  };
+}
+for (const list of [ordinary, pinned]) { list.addEventListener('scroll', () => holdRows()); new ResizeObserver(() => holdRows()).observe(list); }
 /** Menus that open beside the control or row they belong to, unless another layer is open. */
 const MENUS = ['tags', 'templates', 'launch', 'launch-picker', 'schedule', 'alert'];
 /** Keeps a menu above or below `opener`, where there is more room. With less than 200px it stays in the middle. */
@@ -710,11 +806,17 @@ function menuPlacer(overlay: HTMLElement, opener: HTMLElement): () => void {
 }
 function placeMenus(): void { for (const item of layers) item.place?.(); }
 window.addEventListener('resize', placeMenus);
+const tabStops = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')).filter(node => node.checkVisibility({ visibilityProperty: true }) && !node.closest('[inert]'));
+$('composer').addEventListener('keydown', e => {
+  const page = layers.at(-1); if (e.key !== 'Tab' || e.defaultPrevented || !page || !isPage(page) || inDock(page)) return;
+  const stops = tabStops($('composer')), end = stops.at(e.shiftKey ? 0 : -1); if (document.activeElement !== end) return;
+  e.preventDefault(); (tabStops(page.panel).at(e.shiftKey ? -1 : 0) ?? page.panel).focus();
+});
 function layer(title: string, kind = '', taskId?: number): Layer {
   manager.close(); closeTaskActions();
   const prior = document.activeElement as HTMLElement | null;
   const overlay = el('div', undefined, 'overlay');
-  const panel = el('section', undefined, 'panel'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', title); panel.tabIndex = -1;
+  const panel = el('section', undefined, 'panel'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', title); panel.tabIndex = -1;
   const header = el('header'); header.append(el('h2', title));
   const item: Layer = { overlay, panel, kind, taskId, close: () => {
     const index = layers.indexOf(item); if (index < 0) return;
@@ -722,26 +824,37 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     layers.splice(index, 1); overlay.remove();
     // A poll or the confirmed action may have replaced the control that opened a child dialog.
     const parent = layers.at(-1);
-    if (prior?.isConnected) prior.focus();
-    // A hidden opener takes no focus, but the action may already have moved it on.
-    const lost = prior !== document.body && document.activeElement === document.body;
-    if (!prior?.isConnected || lost) { if (parent) parent.panel.focus(); else composer.focus(); }
+    const stay = awayFrom(item); stackPages();
+    if (item === dock?.page) { const { next, replaced, height } = dock; dock = undefined; if (!replaced) placeDock(); if (next) queueMicrotask(() => next(height)); }
+    // A question before a replaced task closes was answered with Cancel.
+    else if (dock?.next) queueMicrotask(() => { if (dock && layers.every(l => l.overlay === dock!.page.overlay)) { dock.replaced = dock.next = undefined; dock.stay(); } });
+    if (!stay) {
+      if (prior?.isConnected) prior.focus();
+      // A hidden opener takes no focus, but the action may already have moved it on.
+      const lost = prior !== document.body && document.activeElement === document.body;
+      if (!prior?.isConnected || lost) { if (parent) parent.panel.focus(); else composer.focus(); }
+    }
     renderSelected();
     if (collapsed || kind === 'review' || kind === 'settings' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
     if (kind === 'usage') usage.sync();
   } };
-  header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
+  header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); (kind === 'review' && !layers.length ? $('dock') : popupRoot).append(overlay); layers.push(item);
+  if (isPage(item)) overlay.classList.add('page'); else panel.setAttribute('aria-modal', 'true');
+  stackPages();
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
   panel.addEventListener('keydown', e => {
-    if (e.key !== 'Tab' || e.defaultPrevented) return;
-    const focusable = Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')).filter(node => node.getClientRects().length);
-    const first = focusable[0], last = focusable[focusable.length - 1];
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last?.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    if (e.key !== 'Tab' || e.defaultPrevented || inDock(item)) return;
+    const stops = tabStops(panel), at = document.activeElement;
+    // The new-task editor follows a page, unless the window is too short for both.
+    const editor = isPage(item) ? tabStops($('composer')) : [], next = editor.length ? editor : stops;
+    if (e.shiftKey && (at === stops[0] || at === panel)) { e.preventDefault(); next.at(-1)?.focus(); }
+    else if (!e.shiftKey && at === stops.at(-1)) { e.preventDefault(); next[0]?.focus(); }
   });
   // Without a control, such as from the new-task editor, there is nothing to open beside.
-  const opener = layers.length === 1 && MENUS.includes(kind) ? prior?.closest<HTMLElement>('.task-row, .chain-line') ?? prior?.closest('button') : undefined;
+  const below = layers.slice(0, -1);
+  const opener = below.every(isPage) && !below.some(page => page.panel.contains(prior)) && MENUS.includes(kind) ? prior?.closest<HTMLElement>('.task-row, .chain-line') ?? prior?.closest('button') : undefined;
   if (opener?.getClientRects().length) { item.place = menuPlacer(overlay, opener); item.place(); }
+  panel.addEventListener('focusin', e => { item.focused = e.target as HTMLElement; });
   panel.focus(); renderSelected(); if (collapsed) fitWindow(); return item;
 }
 const openLink = (url: string) => { void api.openLink(url).catch(e => report(message(e))); };
@@ -750,12 +863,15 @@ const openFile = (hash: string, name: string) => {
   void api.readAttachment(hash).then(text => {
     if (closing || layers.at(-1)?.kind === 'file') return; // A second click while the first was loading.
     const file = layer(name, 'file'), body = el('div', undefined, 'preview file-content');
-    body.tabIndex = 0; fillFile(body, text, openLink);
+    file.overlay.classList.add('file-page'); body.tabIndex = 0; fillFile(body, text, openLink);
     file.panel.append(body); body.focus(); fitWindow();
   }).catch(e => report(ipcMessage(e)));
 };
 function renderSelected(): void {
-  for (const [id, row] of rowNodes) row.classList.toggle('selected', taskActions?.task.id === id || layers.some(l => l.taskId === id));
+  for (const [id, row] of rowNodes) {
+    row.classList.toggle('selected', taskActions?.task.id === id || layers.some(l => l.taskId === id && !inDock(l)));
+    if (docked() && dock!.id === id) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current');
+  }
 }
 function field(label: string, value = ''): { wrapper: HTMLLabelElement; input: HTMLInputElement } {
   const wrapper = el('label', label), input = el('input'); input.value = value; wrapper.append(input); return { wrapper, input };
@@ -916,6 +1032,8 @@ templateControl.className = 'template-control'; templateControl.setAttribute('ar
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
 // Set while Settings → Editor is open: its toolbar preview copies the pickers.
 let refreshToolbarPreview: (() => void) | undefined;
+/** Settings → Pi has the same switch as the cat. */
+let refreshEnterSwitch: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'slash-command', 'personal prompts',
     'Choosing a command leaves Model and Thinking unchanged.'),
@@ -953,7 +1071,7 @@ function toggleEnterStarts(returnToDefault = false): void {
   if (!canToggleStarts()) return;
   if (!returnToDefault || !state.pinnedPreset) state.enterStarts = !state.enterStarts;
   delete state.pinnedPreset; saveSoon(); renderToolbar();
-  if (!layers.length) composer.focus();
+  refreshEnterSwitch?.(); if (composing()) composer.focus();
 }
 const addStartControl = button(addStartIcon, 'Enter adds and starts in Kitty', () => toggleEnterStarts(true));
 const launchDrop = button(null, 'Launch options · Default and presets', () => launchMenu());
@@ -1005,9 +1123,9 @@ const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
 const usage = usageDashboard({ request: api.usage, button,
   selector: segmented('Usage provider', 'usage-provider', [['Claude', 'Claude'], ['Codex', 'Codex']] as const), resized: fitWindow, enabled: () => stateLoaded && !closing,
   page: () => {
-    const open = layers.find(l => l.kind === 'usage'); if (open) { open.panel.focus(); return null; }
+    const open = layers.find(l => l.kind === 'usage'); if (open) { void showPage(open); return null; }
     const modal = layer('Usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
-    header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
+    header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!);
     fitWindow();
     return { panel: modal.panel, isOpen: () => layers.includes(modal) };
   },
@@ -1020,7 +1138,10 @@ const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter')
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
 { const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); pinned.after(alertBar); }
 async function toggleChecklist(): Promise<void> {
-  const next = !collapsed; if (next) closeFind(false);
+  if (!collapsed && !await uncover()) return;
+  const next = !collapsed;
+  if (next && !bulkBar.hidden) selectionMode(false);
+  if (next) closeFind(false);
   // Set before main answers: a fit sent meanwhile must already use the new state's height.
   const resized = api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next; await resized;
   if (!next) restoreScroll();
@@ -1032,7 +1153,7 @@ const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('
 const resumeAllControl = button({ src: 'icons/lucide-unplug.svg' }, 'Resume closed Pi sessions in Kitty', () => resumeAll()); resumeAllControl.className = 'resume-all'; resumeAllControl.hidden = true;
 const rowItemsIcon = { src: 'icons/row-items-symbolic.svg' };
 const rowItemsControl = button(rowItemsIcon, 'Row items', () => rowItemsBar ? closeRowItems() : openRowItems()); rowItemsControl.setAttribute('aria-expanded', 'false');
-rowItemsControl.addEventListener('contextmenu', e => { e.preventDefault(); if (readonly || closing) return; const last = lastRowItem(); if (last) void toggleRowItem(last); else void openRowItems(); });
+rowItemsControl.addEventListener('contextmenu', async e => { e.preventDefault(); if (readonly || closing || !await showList()) return; const last = lastRowItem(); if (last) void toggleRowItem(last); else void openRowItems(); });
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
 const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
@@ -1068,7 +1189,8 @@ findInput.addEventListener('keydown', event => {
   event.preventDefault(); checklist.querySelector<HTMLElement>('.task-title[tabindex="0"], .task-row.finished [data-row-element="actions"]')?.focus();
 });
 async function openFind(): Promise<void> {
-  if (closing || !bulkBar.hidden) return;
+  if (closing || !await showList()) return;
+  if (!bulkBar.hidden) selectionMode(false);
   if (collapsed) await toggleChecklist();
   if (!finding) { finding = true; placeToolbar(); renderToolbar(); }
   findInput.focus(); findInput.select();
@@ -1096,7 +1218,7 @@ function pinPreset(id: NextActionId): void {
   if (state.pinnedPreset === id) delete state.pinnedPreset;
   else {
     if (startBlocked()) { report(`Cannot pin: ${startBlocked()}.`); return; }
-    state.pinnedPreset = id; state.enterStarts = true; nextAction = undefined;
+    state.pinnedPreset = id; state.enterStarts = true; nextAction = undefined; refreshEnterSwitch?.();
   }
   saveSoon(); renderToolbar();
 }
@@ -1364,8 +1486,9 @@ async function openMenu(event: MouseEvent): Promise<void> {
   if (closing) return;
   switch (action) {
     case 'select':
+      if (!bulkBar.hidden && !covered() || !await showList()) return;
       if (collapsed) await toggleChecklist();
-      selectionMode(true); break;
+      if (bulkBar.hidden) selectionMode(true); break;
     case 'find': await openFind(); break;
     case 'filter': tagsMenu('filter'); break;
     case 'collapse': await toggleChecklist(); break;
@@ -1407,8 +1530,13 @@ const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: stri
   ['kitty', 'Pi', piIcon, configurePi], ['watchers', 'Watchers', 'reveal', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
 ];
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
-function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
-  const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
+async function openSettings(section?: SettingsTab, item?: string, create = false): Promise<void> {
+  const tab = section ?? state.settingsTab ?? 'tags', existing = layers.find(l => l.kind === 'settings');
+  if (existing) {
+    // A menu of the new-task editor asks for one item: Settings opens there again, unless a change stays unsaved.
+    if (!section) { void showPage(existing); return; }
+    if (!await uncover(existing) || !await closeLayer(existing)) return;
+  }
   // Settings copies the saved rows, and can change the actions Row items lists.
   if (rowItemsSaving) { void rowItemSave.catch(() => undefined).then(() => openSettings(tab, item, create)); return; }
   closeRowItems(false);
@@ -1439,6 +1567,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     } finally { drainingSettings = false; }
   };
   settingsForClose = { drain, unsaved };
+  page.settled = () => new Promise(resolve => { settled.push(resolve); next(); });
   const panels = settingsTabs.map(([id]) => {
     const panel = el('div', undefined, 'settings-pane'); panel.id = `settings-pane-${id}`; panel.hidden = true;
     panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', `settings-tab-${id}`); return panel;
@@ -1545,7 +1674,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
           // Edits made while saving are saved next, once the tab has settled; leaving waits for every save.
           if (autosave() && timer === undefined && edits !== tried) waiting.add(chosen);
           queueMicrotask(next);
-          if (layers[layers.length - 1] === page && !page.panel.contains(document.activeElement))
+          if (layers[layers.length - 1] === page && !page.panel.contains(document.activeElement) && !awayFrom(page))
             (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
           if (!saving.size) delete page.panel.dataset.saving;
         },
@@ -1708,7 +1837,7 @@ function configureComposer(modal: Pane): void {
   draw();
   // A changed start is ready to type into once the page closes.
   let saving = false, applied = false;
-  modal.close = () => { refreshToolbarPreview = undefined; if (applied && !closing && !layers.length) composerEditor.view.focus(); };
+  modal.close = () => { refreshToolbarPreview = undefined; if (applied && !closing && !covered()) composerEditor.view.focus(); };
   const save = button('save', 'Save new task editor settings', async () => {
     if (readonly || stopped() || saving || !stateLoaded) return;
     // With Autosave the controls stay enabled: a change made meanwhile is saved next.
@@ -2026,6 +2155,8 @@ function configurePi(modal: Pane): void {
     footer.raw = to; if (!written) return;
     bar = mergeBar(footer.footer, { ...footer.footer, bar }, written); footer.footer = structuredClone(written); drawBar(); update();
   };
+  refreshEnterSwitch = () => { enter.checked = !!state.enterStarts; update(); };
+  modal.close = () => { refreshEnterSwitch = undefined; };
   const save = button('save', 'Save Pi settings', async () => {
     if (saving || readonly || stopped() || !stateLoaded || problems().length) return;
     saving = true; failure = ''; update();
@@ -2110,9 +2241,11 @@ function configureWindow(modal: Pane): void {
   const content = (): LimitContent => ({ show: partInputs.filter(input => input.checked).map(input => input.value as LimitPart), models: Number(modelCount.input.value), minutes: Number(minutes.input.value) });
   const contentValid = () => amounts.every(input => input.checkValidity());
   for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
-  const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch();
-  for (const input of [...sorting.inputs, byTag]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch(), above = settingSwitch();
+  for (const input of [...sorting.inputs, byTag, above]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const orderChanged = () => sorting.chosen() !== (state.taskSort ?? 'oldest') || byTag.checked !== (state.groupByTag === true);
+  const aboveChanged = () => above.checked !== (state.tasksAboveList === true), listChanged = () => orderChanged() || aboveChanged();
+  const fillList = () => { above.checked = state.tasksAboveList === true; fillOrder(); };
   const fillOrder = () => { for (const input of sorting.inputs) input.checked = input.value === (state.taskSort ?? 'oldest'); byTag.checked = state.groupByTag === true; };
   // The order is part of the saved state, so it needs no loaded or valid window settings.
   const saveOrder = async () => {
@@ -2122,6 +2255,11 @@ function configureWindow(modal: Pane): void {
     try { await persist(); } catch (error) { [state.taskSort, state.groupByTag] = previous; throw error; }
     // The new order shows at once, from its first task.
     settleTasks(); for (const list of [kept, ordinary, pinned]) list.scrollTop = 0;
+  };
+  const saveAbove = async () => {
+    const previous = state.tasksAboveList; state.tasksAboveList = above.checked || undefined;
+    try { await persist(); } catch (error) { state.tasksAboveList = previous; throw error; }
+    placeDock();
   };
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
@@ -2134,6 +2272,7 @@ function configureWindow(modal: Pane): void {
       settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
+      settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
       settingRow('Usage limit', strips.box, stripHint),
       settingRow('Usage limit shows', partBox, amountBox, 'Short-window pace, active agents and models count these last minutes, also on the Usage page. Models, then agents, are left out where they do not fit.')),
     settingSection('At startup', position.row, size.row),
@@ -2144,14 +2283,14 @@ function configureWindow(modal: Pane): void {
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
     for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs, ...amounts]) input.disabled = off;
-    for (const input of [...sorting.inputs, byTag]) input.disabled = readonly || saving && !autosave();
+    for (const input of [...sorting.inputs, byTag, above]) input.disabled = readonly || saving && !autosave();
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.'
       : !contentValid() ? `Not saved: the usage limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.` : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
-    save.disabled = readonly || saving || !orderChanged() && (off || !!problem);
+    save.disabled = readonly || saving || !listChanged() && (off || !!problem);
     modal.busy(saving);
-    modal.dirty(orderChanged() || windowChanged());
+    modal.dirty(listChanged() || windowChanged());
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
@@ -2168,6 +2307,7 @@ function configureWindow(modal: Pane): void {
     saving = true; failure = ''; update(); const quiet = autosave();
     try {
       if (orderChanged()) await saveOrder();
+      if (aboveChanged()) await saveAbove();
       // Window settings may have finished loading during the order save.
       if (!settings) { await load(); return; }
       if (!windowChanged() || !position.valid() || !size.valid() || !contentValid()) return;
@@ -2181,8 +2321,8 @@ function configureWindow(modal: Pane): void {
     finally { saving = false; update(); }
   }, true);
   for (const input of [...position.inputs, ...size.inputs, ...amounts]) input.addEventListener('input', () => { update(); modal.edited(); });
-  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillOrder(); fill(); } }));
-  fillOrder(); void load();
+  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillList(); fill(); } }));
+  fillList(); void load();
 }
 // Phone settings take effect without a separate Save step.
 function configurePhone(modal: Pane): void {
@@ -2720,7 +2860,7 @@ const bulkButtons = {
   edit: button('edit', 'Edit selected tasks', bulkEdit),
   later: button(laterIcon, 'Move selected tasks to Later', moveSelectedToLater),
   done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
-  archive: button('remove', 'Archive selected tasks', () => transitionSelected('rm')),
+  archive: button('trash', 'Delete selected tasks; started ones are marked as failed', () => transitionSelected('rm')),
   // A disconnected phone must not block shutdown: do not track the delivery promise.
   phone: button({ src: customIconUrl('smartphone') }, 'Send to Phone', () => { void sendToPhone(); }),
 };
@@ -2731,9 +2871,9 @@ function bulkNodes(settings: BulkActions, linking = false): HTMLElement[] {
 function transitionSelected(action: 'done' | 'rm'): void {
   if (!active || readonly || !selectedTasks.size) return;
   const tasks = active.notes.filter(task => selectedTasks.has(task.id));
-  const verb = action === 'done' ? 'Complete' : 'Archive';
+  const verb = action === 'done' ? 'Complete' : 'Delete';
   const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
-  const status = el('p', 'They move to the archive, where you can duplicate them.');
+  const status = el('p', `${action === 'rm' ? 'Started ones are marked as failed. All' : 'They'} move to the archive, where you can duplicate them.`);
   modal.panel.append(status);
   modal.close = () => { if (!modal.panel.inert) close(); };
   dialogButtons(modal.panel, close, verb, async () => {
@@ -2747,7 +2887,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
         }
       }
     } finally { close(); selectionMode(false); await refresh(); }
-  }, action === 'rm', action === 'rm' ? 'remove' : 'done');
+  }, action === 'rm');
 }
 async function moveSelectedToLater(): Promise<void> {
   if (!active || readonly || !selectedTasks.size || bulkBusy) return;
@@ -2910,7 +3050,7 @@ function selectionMode(on: boolean, id?: number, linking = false): void {
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
-  bulkBar.hidden = !on; $('composer').hidden = on;
+  bulkBar.hidden = !on;
   if (on) { manager.close(); closeRowItems(false); }
   manager.sync(); usage.sync();
   rowKeys.clear(); renderTasks();
@@ -3246,17 +3386,32 @@ function editTask(task: Task, trigger: string, afterClose?: () => void): void {
   if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
   openReview(task, trigger, { edit: true, afterClose });
 }
-function openReview(initial: Task, trigger: string, options: { edit?: boolean; afterClose?: () => void } = {}): void {
+function openReview(initial: Task, trigger: string, options: { edit?: boolean; afterClose?: () => void; height?: number } = {}): void {
   const id = initial.id;
   closeTaskActions(false);
+  let { height } = options;
+  // Usage and Command history can list a task whose page is open below them.
+  const shown = covered() && layers.find(l => l.kind === 'review' && l.taskId === id); if (shown) { void showPage(shown); return; }
+  if (dock && docked() && !covered()) {
+    if (dock.id === id) { if (options.edit) dock.edit(); else dock.page.panel.querySelector<HTMLElement>('.cm-content, .review-report')?.focus({ preventScroll: true }); return; }
+    const old = dock; height = old.height; old.replaced = true; old.page.close();
+    // Without Autosave it first asks about unsaved changes: this task opens once they are discarded.
+    if (dock === old) {
+      if (covered()) old.next = height => { const task = active?.notes.find(t => t.id === id); if (task) openReview(task, trigger, { ...options, height }); else placeDock(); };
+      else old.replaced = false;
+      return;
+    }
+  }
   const wasUnread = unread(initial);
   // Editing from the row hides the agent fields, so their update stays unread.
   if (wasUnread && !options.edit) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
   const page = layer('Task ' + id, 'review', id);
   page.overlay.classList.add('review-page');
+  const size = button({ src: 'icons/lucide-maximize-2.svg' }, 'Cover the list', () => { dock!.full = docked(); placeDock(); }); size.hidden = true;
+  if (layers.length === 1) { dock = { page, id, size, edit: () => { direct = true; if (editor) editor.view.focus(); else void track(Promise.resolve(startEditing())); }, stay: () => { leaving = false; } }; placeDock(height); }
   const header = page.panel.querySelector('header')!, title = el('h2');
   const move = moveControl.cloneNode(true) as HTMLElement;
-  const back = button('back', layers.length > 1 ? 'Back' : 'Back to tasks', () => page.close());
+  const back = button('back', backLabel(), () => page.close());
   const current = () => active?.notes.find(t => t.id === id);
   const tools = el('div', undefined, 'review-tools');
   let editing: Layer | undefined, draftText: (() => string) | undefined, session = new AbortController(), direct = !!options.edit, leaving = false, edited = false, place = 0, focusField = false;
@@ -3271,7 +3426,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   };
   const editText = button('edit', 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
   const copyNote = button('copy', 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
-  tools.append(copyNote, editText);
+  tools.append(copyNote, editText, size);
   const tagSlot = el('span', undefined, 'tag-slot');
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
   page.panel.addEventListener('keydown', e => { leaving = false; if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); void track(Promise.resolve(startEditing())); } }, true);
@@ -3319,7 +3474,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
         page.overlay.classList.remove('editing'); rendered = '';
         editText.querySelector('img')!.src = iconUrl('edit'); name(copyNote, 'Copy note');
         if (direct || leaving) { page.close(); return; }
-        page.update?.(); reportBody.focus({ preventScroll: true }); showLine(place);
+        const stay = awayFrom(page);
+        page.update?.(); if (!stay) reportBody.focus({ preventScroll: true }); showLine(place);
       } };
       layers.push(item); editing = item; page.overlay.classList.add('editing');
       editText.querySelector('img')!.src = iconUrl('preview'); name(editText, 'Stop editing (Esc)'); name(copyNote, 'Copy draft');
@@ -3351,10 +3507,11 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   page.close = () => {
     if (!page.panel.isConnected) return;
     if (editing) { leaving = true; editing.close(); return; }
+    const stay = awayFrom(page);
     seen.disconnect();
     close();
     if (edited && state.edits[id] && !closedEdits.has(id) && !readonly) report('Editor closed with unsaved local changes. Use Menu → Recover edit drafts.');
-    if (layers.length) return;
+    if (layers.length || stay) return;
     const row = rowNodes.get(id);
     // The row may have been redrawn, without the control that opened the page.
     if (!row?.contains(document.activeElement)) (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
@@ -3387,6 +3544,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     if (key !== rendered) {
       rendered = key; painted = '';
+      const stay = awayFrom(page);
       const scrolled = [content, reportBody, sidebar].map(node => [node, node.scrollTop] as const);
       title.textContent = title.title = compactTitle(task.text);
       const untagged = button('tag', 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
@@ -3402,7 +3560,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       drawControls(task);
       fitTitle();
       for (const [node, top] of scrolled) node.scrollTop = top;
-      if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
+      if (!stay && layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
     }
     put(tagSlot.querySelector('button')!, { disabled: actionBlocked(task, 'tag') });
     const launch = bar.querySelector<HTMLButtonElement>('.bar-launch'); if (launch) showOwnLaunch(launch, taskLaunch(task));
@@ -3836,6 +3994,7 @@ function drawTasks(): void {
     list.splice(list.indexOf(last) + 1, 0, line); lines.add(chain.id);
   }
   for (const [id, { node }] of chainLines) if (!lines.has(id)) { node.remove(); chainLines.delete(id); }
+  const settleRows = keepRows();
   reconcile(kept, keptRows); reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
@@ -3853,9 +4012,10 @@ function drawTasks(): void {
   }
   renderSelected(); fitWindow(); fitTaskRows(); placeMenus();
   if (restoreActionFocus !== undefined) (rowNodes.get(restoreActionFocus)?.querySelector<HTMLElement>('.task-title') ?? composer).focus({ preventScroll: true });
+  settleRows();
   if (scrollToId !== undefined) {
     const row = rowNodes.get(scrollToId);
-    if (row && wanted.has(scrollToId)) { row.scrollIntoView({ block: 'nearest' }); scrollToId = undefined; }
+    if (row && wanted.has(scrollToId)) { row.scrollIntoView({ block: 'nearest' }); holdRows(); scrollToId = undefined; }
   }
 }
 /** An exiting row plays `style` and goes. */
@@ -3876,7 +4036,8 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   if (!kept) { row.dataset.id = String(task.id); rowNodes.set(task.id, row); ordinary.append(row); }
   if (taskActions?.task.id === task.id) closeTaskActions();
   exiting.add(task.id);
-  const done = action !== 'rm', content = doneContent(task, done ? 'done' : 'remove');
+  const [icon, label, style] = action !== 'rm' ? ['done', 'Completed', ''] as const : isProgress(task) ? ['failed', 'Failed', ' failed'] as const : ['trash', 'Deleted', ' removed'] as const;
+  const content = doneContent(task, icon);
   const leave = () => {
     undoable.delete(task.id); syncPins();
     const finished = finishedRows.get(task.id);
@@ -3893,7 +4054,7 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
     if (!await restoreArchived(task, revision, action)) leave();
   }), 'Undo');
   content.append(undo);
-  row.className = `task-row undoable${done ? '' : ' removed'}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
+  row.className = `task-row undoable${style}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', label); row.replaceChildren(content);
   if (!kept) row.scrollIntoView({ block: 'nearest' });
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
@@ -4080,7 +4241,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
-  archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
+  archive: { icon: 'trash', label: 'Delete' }, edit: { icon: 'edit', label: 'Edit text…' },
   schedule: { icon: 'schedule', label: 'Later or reminder…' }, pin: { icon: { src: customIconUrl('pin') }, label: 'Pin to top' }, tag: { icon: 'tag', label: 'Change tag…' },
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Open task' },
 };
@@ -4091,6 +4252,7 @@ const actionStateLabels: Record<TaskActionState, string> = { active: 'Not starte
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
   if (id === 'delegate' && shown === 'assigned') return { icon: bot, label: 'Unassign' };
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
+  if (id === 'archive' && shown === 'in_progress') return { icon: 'failed', label: 'Mark as failed' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
@@ -4294,7 +4456,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     : id === 'task-id' ? { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' } : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
     : id === 'run-state' ? { icon: turnIcon, label: 'Your turn' } : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, shown);
-  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
+  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'archive' ? 'Delete / Mark as failed' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
   const name = (id: TaskRowElementId, text = title(id)) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(choice(id).icon); image.alt = '';
@@ -4464,7 +4626,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     if (focus) rows[states.indexOf(from)]?.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true }); else tab?.focus({ preventScroll: true });
   }
   function fitRows(): void {
-    const next = page.clientWidth <= 500 || innerHeight <= 680;
+    const next = page.clientWidth <= 500 || innerHeight <= 765; // The new-task editor takes part of the height.
     if (!page.clientWidth || next === compact) return;
     // The focus stays on the row item that is drawn again.
     const at = page.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
@@ -4537,7 +4699,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   function drawBulk(focus?: BulkActionId): void {
     previewBulk();
-    const label = (id: BulkActionId) => bulkButtons[id].title.replace(' selected tasks', '');
+    const label = (id: BulkActionId) => bulkButtons[id].title.replace(' selected tasks', '').replace(/;.*/, '');
     orderedList(bulkList, bulk.order, label, id => {
       const name = el('span', undefined, 'action-name');
       name.append(bulkButtons[id].firstElementChild!.cloneNode(), el('span', label(id))); return name;
@@ -4551,7 +4713,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   // Pi's settings turn summaries on and off while this page stays open.
   let summariesOff = false;
   function fitSample(): void {
-    const sample = archiveBox.querySelector<HTMLElement>('.archive-sample'), sticky = archived && !!sample && !matchMedia('(max-height: 400px)').matches && sample.offsetHeight < panel.clientHeight / 2.5;
+    const sample = archiveBox.querySelector<HTMLElement>('.archive-sample'), sticky = archived && !!sample && !matchMedia('(max-height: 485px)').matches && sample.offsetHeight < panel.clientHeight / 2.5;
     sample?.classList.toggle('sticky', sticky); panel.style.scrollPaddingTop = sticky ? `${sample!.offsetHeight}px` : '';
   }
   /** The Archive's rows: a sample, then the items of the title line and those below it, each list with its own order. */
@@ -5515,7 +5677,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   const undoButton = button('undo', 'Undo text edit (Ctrl+Z)', () => { undo(editor.view); editor.view.focus(); check(); });
   const retryButton = button('save', 'Retry saving changes (Ctrl+S)', () => retry());
   // Disabled once saved: the text keeps the keyboard focus.
-  const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement)) editor.view.focus(); }));
+  const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement) && !awayFrom(modal)) editor.view.focus(); }));
   actions.append(retryButton, saveButton, undoButton, launchButton,
     button('export', 'Export draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
   modal.panel.addEventListener('keydown', event => {
@@ -6133,7 +6295,7 @@ function manageTags(modal: Pane, selected?: string): void {
           if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
           saveSoon(); selected = undefined; await refresh();
         }
-      }), { danger: true, ...(open ? { option: `Also move its ${open === 1 ? 'open task' : count(open).replace(' ', ' open ')} to the archive` } : {}) });
+      }), { danger: true, ...(open ? { option: `Also move its ${open === 1 ? 'open task' : count(open).replace(' ', ' open ')} to the archive as deleted, or as failed if started` } : {}) });
     }), 'Delete…'));
     editor.append(danger);
   };
@@ -6661,6 +6823,9 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
 /** The same editor commits to the live toolbar or to Settings' unsaved layout. */
 function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings; picks: ModelPick[]; saved: (layout: ToolbarSettings, id?: NextActionId) => void }): void {
   if (closing || readonly) return;
+  // Settings holds a copy of the presets: it saves and closes first.
+  const open = settings ? undefined : layers.find(l => l.kind === 'settings');
+  if (open) { void uncover(layers[layers.indexOf(open) - 1]).then(left => { const preset = original && presetById(original.id); if (left && (preset || !original)) editPreset(preset || undefined); }); return; }
   const layout = settings?.layout ?? normalizeToolbar(state.toolbar);
   if (!original && (layout.next?.length ?? 0) >= MAX_NEXT_ACTIONS) return;
   const id = original?.id ?? `next:${Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('')}`;
@@ -7623,11 +7788,12 @@ const workerTimeLabel = (time: number) => 'Assigned agent, from start to report:
 const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
-type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; failed?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
-  const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
-  const done = task.state === 'done', status = `${done ? 'Completed' : 'Deleted'}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
+  const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, failed = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
+  const [icon, outcome] = task.state === 'done' ? ['archived_done', 'Completed'] as const : failed ? ['archived_failed', 'Failed'] as const : ['archived_deleted', 'Deleted'] as const;
+  const status = `${outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
     if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
     if (isLayoutField(id)) {
@@ -7637,7 +7803,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const node = el('span', undefined, 'archive-field'); node.title = `${field.name}: ${fieldText(task.agent_notes[field.name])}`; node.append(chips);
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
-    if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(done ? 'archived_done' : 'archived_deleted'); image.alt = image.title = status; return image; }
+    if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(icon); image.alt = image.title = status; return image; }
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = taskHover(task.text); return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
@@ -7739,10 +7905,10 @@ function commandUses(tags: (string | null)[]) {
 let historyCommand: string | undefined;
 /** When each slash command ran, on which tag, how long it took and what it cost. */
 function commandHistory(): void {
-  const open = layers.find(l => l.kind === 'commands'); if (open) { open.panel.focus(); return; }
+  const open = layers.find(l => l.kind === 'commands'); if (open) { void showPage(open); return; }
   const modal = layer('Command history', 'commands'); modal.overlay.classList.add('aux-page');
   const header = modal.panel.querySelector('header')!;
-  header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
+  header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!);
   const bar = el('div', undefined, 'aux-tools'), list = el('div', undefined, 'aux-list scroll');
   let history: CommandHistory | null = null, prompts: string[] = [], tag: string | null | undefined, loading = false, stale = true, failed = false, signature = '';
   const runsOf = (command?: string) => history?.runs.filter(run => run.command === command) ?? [];
@@ -7845,18 +8011,23 @@ function commandHistory(): void {
   fitWindow(); void track(update());
 }
 /** `show` is a task to open and scroll to. */
-function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void {
+async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): Promise<void> {
   dismissLaterNotice?.();
   const kind = view === 'archive' ? 'archive' : 'later';
   const existing = layers.find(l => l.kind === kind);
   if (existing) {
-    existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
-    (existing.panel.querySelector<HTMLElement>('input[type="search"]') ?? existing.panel).focus(); return;
+    if (!await uncover(existing)) return;
+    // Command history asks for one task: the page opens there again.
+    if (show !== undefined) await closeLayer(existing);
+    else {
+      existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
+      (existing.panel.querySelector<HTMLElement>('input[type="search"]') ?? existing.panel).focus(); return;
+    }
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
   modal.overlay.classList.add('aux-page');
   const header = modal.panel.querySelector('header')!;
-  header.replaceChildren(button('back', 'Back to tasks', () => modal.close()), header.querySelector('h2')!);
+  header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!);
   let snapshot: Snapshot | null = null, days = 0, loading = false, stale = true, failed = false, signature = '';
   // Drawing every row of a long archive takes most of a second. Later and Scheduled stay short.
   const page = view === 'archive' ? 100 : Infinity;
@@ -7912,7 +8083,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -7934,7 +8105,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void
         const at = sort === 'created' ? task.created_at : task.archived_at, day = at ? archiveDay(new Date(at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), failed: snapshot?.failed?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -8114,9 +8285,22 @@ document.addEventListener('keydown', e => {
 }, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
-  if (!nativeMenuOpen && !layers.length && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); void openFind(); return; }
+  if (!nativeMenuOpen && !covered() && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (bulkBar.hidden) void openFind(); return; }
   // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
-  if (!nativeMenuOpen && !layers.length && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
+  // F6 goes round the page, what is in use below a task above the list, and the editor.
+  if (!nativeMenuOpen && layers.length && composing() && e.key === 'F6' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault(); const at = document.activeElement, { panel, focused } = layers.at(-1)!, below = !covered();
+    const places: [HTMLElement, () => HTMLElement | null][] = [
+      [panel, () => panel.querySelector<HTMLElement>('.review-report .cm-content, .review-report:not(:has(.cm-content))') ?? (focused?.isConnected && focused.getClientRects().length ? focused : panel)],
+      ...(below ? [[checklist, () => (rowNodes.get(dock!.id) ?? checklist).querySelector<HTMLElement>('.task-title[tabindex], input:enabled')] as [HTMLElement, () => HTMLElement | null]] : []),
+      ...(below && !bulkBar.hidden ? [[bulkBar, () => bulkBar.querySelector<HTMLElement>('button:enabled, input:enabled')] as [HTMLElement, () => HTMLElement | null]] : []),
+      [$('composer'), () => composerEditor.view.contentDOM]];
+    const now = places.findIndex(([part]) => part.contains(at)), from = now < 0 ? places.length - 1 : now, step = e.shiftKey ? places.length - 1 : 1;
+    // A search or filter may leave no row to go to.
+    for (let turn = 1; turn < places.length; turn++) { const next = places[(from + turn * step) % places.length][1](); if (next) { next.focus({ preventScroll: true }); break; } }
+    return;
+  }
+  if (!nativeMenuOpen && !covered() && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
   if (!nativeMenuOpen && layers.at(-1)?.kind === 'archive' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
     e.preventDefault(); const search = layers.at(-1)!.panel.querySelector<HTMLInputElement>('input[type="search"]'); search?.focus(); search?.select(); return;
@@ -8124,6 +8308,8 @@ document.addEventListener('keydown', e => {
   if (nativeMenuOpen || e.isComposing || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
   if (manager.close(true)) return;
+  // What was opened last from the list closes before the task above it.
+  if (docked() && !covered()) { if (taskActions) { closeTaskActions(); return; } if (rowItemsBar) { closeRowItems(); return; } }
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (optionsTip.checkVisibility({ visibilityProperty: true })) { draftOptions.classList.add('dismissed'); return; }
   if (taskActions) { closeTaskActions(); return; }
@@ -8213,7 +8399,7 @@ async function toggleRowItem(id: RowItem): Promise<void> {
   } finally { rowItemsSaving--; }
 }
 async function openRowItems(): Promise<void> {
-  if (rowItemsBar || closing) return;
+  if (closing || !await showList() || rowItemsBar) return;
   if (collapsed) await toggleChecklist();
   const bar = el('div'), name = el('div', undefined, 'row-items-name'), text = el('span'), items = el('div', undefined, 'row-items');
   bar.id = 'row-items'; rowItemsBar = bar;

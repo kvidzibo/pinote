@@ -1120,12 +1120,12 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Pin to top','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Pin to top','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Delete'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
     const actionName=row.locator('.task-action-name');
     assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');
-    await bar.getByRole('button',{name:'Remove to archive',exact:true}).hover();
-    assert.equal(await actionName.textContent(),'Remove to archive','Hover names an action at once');
+    await bar.getByRole('button',{name:'Delete',exact:true}).hover();
+    assert.equal(await actionName.textContent(),'Delete','Hover names an action at once');
     await page.screenshot({path:join(root,'inline-actions-archive.png')}); await page.mouse.move(-20,-20);
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
@@ -1139,7 +1139,7 @@ try {
     await page.keyboard.press('Escape'); await focusReturns(title);
     assert.deepEqual(await row.boundingBox(),rowBox);
     await page.keyboard.press('Shift+F10');
-    await page.keyboard.press('End'); await focusReturns(bar.getByRole('button',{name:'Remove to archive',exact:true}));
+    await page.keyboard.press('End'); await focusReturns(bar.getByRole('button',{name:'Delete',exact:true}));
     await page.keyboard.press('ArrowRight'); await focusReturns(bar.getByRole('button',{name:'Edit text…',exact:true}));
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Home');
     for(let i=0;i<9;i++) await page.keyboard.press('ArrowRight');
@@ -1292,7 +1292,7 @@ try {
     };
     const bar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${first}:`)});
     const resize = async width => {
-      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,660),width);
+      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,751),width);
       await page.waitForFunction(width=>innerWidth===width,width);
       // Chromium exposes the new viewport before dispatching its resize/reflow callbacks.
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -1344,7 +1344,7 @@ try {
     assert.equal(reached.assigned.row.includes('done'),false,'Assigned cannot show Complete');
     // A taller window shows the row of every state, and one of them chooses its state.
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(720,860));
-    if (await page.waitForFunction(()=>innerHeight>680,undefined,{timeout:2000}).catch(()=>false)) {
+    if (await page.waitForFunction(()=>innerHeight>765,undefined,{timeout:2000}).catch(()=>false)) {
       await page.waitForFunction(()=>document.querySelectorAll('#settings-pane-actions .state-rows .layout-preview').length===4);
       await page.screenshot({path:join(root,'task-actions-all-states.png')});
       assert.ok(await settings.locator('.state-rows').evaluate(n=>n.scrollWidth<=n.clientWidth && n.scrollHeight<=n.clientHeight),'Ordinary rows fit without scrolling');
@@ -1422,7 +1422,7 @@ try {
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
     await remove('Open task'); await remove('Pin to top'); await remove('Actions');
-    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Open task','Pin to top']) await add(label);
+    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Delete','Edit text…','Later or reminder…','Change tag…','Open task','Pin to top']) await add(label);
     await add('Actions');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
@@ -1521,7 +1521,7 @@ try {
     assert.ok(hidden.length>0);
     await checkRowDecoration(row);
     await action('actions').click();
-    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',delegate:'Assign to agent',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Open task'};
+    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',delegate:'Assign to agent',done:'Complete',archive:'Delete',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Open task'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
     // The same reflow runs when a live tag count changes the available width.
@@ -1701,7 +1701,7 @@ try {
     await page.screenshot({path:join(root,'composer-settings.png')});
     const handles = settings.locator('.toolbar-settings-list .action-drag');
     const style = settings.getByLabel('New-task tag style',{exact:true});
-    for (const [width,height,pinned] of [[399,480,false],[400,901,true],[520,400,false]]) {
+    for (const [width,height,pinned] of [[399,480,false],[400,986,true],[520,400,false]]) {
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,...size}),{width,height});
       await page.waitForFunction(size=>innerWidth===size.width&&innerHeight===size.height,{width,height});
       assert.equal(await style.evaluate(node=>{
@@ -2622,7 +2622,7 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   // An archived task keeps its row with Undo, which restores it.
-  await selectTaskAction(page, added.id, 'Remove to archive');
+  await selectTaskAction(page, added.id, 'Delete');
   const undo = page.getByRole('button',{name:`Undo: restore task ${added.id}`,exact:true});
   await undo.waitFor();
   assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===added.id).state,'removed');
@@ -2704,6 +2704,13 @@ try {
   await page.keyboard.press('Control+z');
   await page.locator(`[data-id="${added.id}"].progress:not(.undoable)`).waitFor();
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).state,'in_progress');
+  // Removing a started task records it as failed, in red until it leaves.
+  await selectTaskAction(page, added.id, 'Mark as failed');
+  await page.locator(`[data-id="${added.id}"].undoable.failed[aria-label="Failed"]`).waitFor();
+  assert.ok(call('snapshot',{view:'archive'}).failed.includes(added.id));
+  await page.screenshot({path:join(root,'failed-row.png')});
+  await page.getByRole('button',{name:`Undo: restore task ${added.id}`,exact:true}).click();
+  await page.locator(`[data-id="${added.id}"].progress:not(.undoable)`).waitFor();
   // No date affects only the Electron list, including pinned tasks and Find.
   const park = async () => {
     await selectTaskAction(page, added.id, 'Later or reminder…');
@@ -2985,7 +2992,7 @@ try {
     const swept = call('add',{text:'Swept with its tag',tag:'sweep'});
     await list.getByRole('button',{name:'sweep',exact:true}).click();
     await manage.getByRole('button',{name:'Delete saved tag…',exact:true}).click();
-    const sweep = confirm.getByRole('checkbox',{name:'Also move its open task to the archive',exact:true});
+    const sweep = confirm.getByRole('checkbox',{name:'Also move its open task to the archive as deleted, or as failed if started',exact:true});
     assert.equal(await sweep.isChecked(),false,'Archiving the tasks is opt-in');
     await sweep.check();
     await page.screenshot({path:join(root,'delete-tag-archive.png')});
@@ -3291,9 +3298,9 @@ try {
     const collapsedHeight=await reopened.evaluate(()=>innerHeight), later=reopened.getByRole('dialog',{name:'Later',exact:true});
     for(const leave of [()=>later.getByRole('button',{name:'Back to tasks',exact:true}).click(),()=>reopened.keyboard.press('Escape')]) {
       await selectNativeMenu(() => reopened.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
-      await reopened.waitForFunction(()=>innerHeight===320);
+      await reopened.waitForFunction(()=>innerHeight===325+document.querySelector('#composer').offsetHeight);
       const box=await later.boundingBox();
-      assert.deepEqual([box.width,box.height],await reopened.evaluate(()=>[document.querySelector('.overlay').clientWidth,innerHeight]),'Later fills the window');
+      assert.deepEqual([box.width,box.height],[await reopened.evaluate(()=>document.querySelector('.overlay').clientWidth),(await reopened.locator('#composer').boundingBox()).y-5],'Later fills the window above the editor');
       await reopened.screenshot({path:join(root,'later-collapsed.png')});
       await leave(); await later.waitFor({state:'detached'});
       await reopened.waitForFunction(height=>innerHeight===height,collapsedHeight);
@@ -3469,7 +3476,7 @@ try {
   const readonlyActions=reopened.getByRole('button',{name:`Actions for task ${added.id}`,exact:true});
   await readonlyActions.click();
   const readonlyBar=reopened.getByRole('toolbar');
-  for(const name of ['Start in Kitty…','Duplicate task','Reset progress','Complete','Remove to archive','Change tag…','Later or reminder…']) {
+  for(const name of ['Start in Kitty…','Duplicate task','Reset progress','Complete','Mark as failed','Change tag…','Later or reminder…']) {
     assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isDisabled(),true,`${name} must be disabled during recovery`);
   }
   for(const name of ['Copy note','Export to Markdown…','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);

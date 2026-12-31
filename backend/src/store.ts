@@ -795,6 +795,10 @@ export class Store {
     if(!sessions.includes(session)) this.run('UPDATE notes SET pi_sessions=? WHERE id=?',JSON.stringify([...sessions,session]).replaceAll(',',', '),id);
   }
   archived_notes():Note[] { return this.query("WITH archived_events AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('done','rm','import') AND state IN ('done','removed') GROUP BY note_id) SELECT notes.*,COALESCE(events.occurred_at,notes.updated_at) AS archived_at FROM notes LEFT JOIN archived_events ON archived_events.note_id=notes.id LEFT JOIN events ON events.id=archived_events.event_id WHERE notes.state IN ('done','removed') ORDER BY archived_at DESC,notes.id DESC").map(noteFromRow); }
+  /** Removed tasks that were in progress when they were removed. The others were deleted before any work started. */
+  failed_ids():Id[] {
+    return this.query("WITH removals AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action='rm' GROUP BY note_id) SELECT notes.id FROM notes JOIN removals ON removals.note_id=notes.id JOIN events ON events.id=removals.event_id WHERE notes.state='removed' AND events.previous_state='in_progress' ORDER BY notes.id").map(r=>r.id);
+  }
   notes(options:{all_states?:boolean}={}):Note[] {
     return this.query("WITH latest_reminder_event AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('schedule','remind','done','rm') GROUP BY note_id), latest_agent_event AS (SELECT note_id,MAX(id) AS agent_event_id FROM events WHERE action='agent' AND editor=0 GROUP BY note_id) SELECT notes.*, COALESCE(agent_events.agent_event_id,0) AS agent_event_id, events.occurred_at AS reminder_event_at, CASE WHEN events.action='remind' THEN events.previous_remind_at END AS reminder_due_at FROM notes LEFT JOIN latest_agent_event AS agent_events ON agent_events.note_id=notes.id LEFT JOIN latest_reminder_event ON latest_reminder_event.note_id=notes.id LEFT JOIN events ON events.id=latest_reminder_event.event_id"+(options.all_states?'':" WHERE notes.state IN ('active','in_progress')")+' ORDER BY notes.id').map(noteFromRow);
   }
