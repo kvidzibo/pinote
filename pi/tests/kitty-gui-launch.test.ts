@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';

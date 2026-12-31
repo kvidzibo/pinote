@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';

@@ -38,6 +38,12 @@ let stopped = false;
 const signalAll = signal => { for (const child of running) try { process.kill(-child.pid, signal); } catch { /* Already gone. */ } };
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stopped = true; process.exitCode = 1; signalAll(signal); });
 
+/** The processes of a suite: what a hung one waits on. */
+const processesOf = root => {
+  const rows = spawnSync('ps', ['-eo', 'pid=,ppid=,stat=,etime=,args='], { encoding: 'utf8' }).stdout.split('\n').map(row => row.trim().split(/\s+/)), own = new Set([String(root)]);
+  for (let size = 0; size < own.size;) { size = own.size; for (const [pid, parent] of rows) if (own.has(parent)) own.add(pid); }
+  return rows.filter(([pid]) => own.has(pid)).map(row => row.join(' ')).join('\n');
+};
 const run = ([screen, ...suite], index) => new Promise(done => {
   const started = performance.now(), name = `${suite.join(' ')} at ${screen}`;
   // Displays far apart: xvfb-run gives up when several servers starting at once race for the same numbers.
@@ -51,7 +57,7 @@ const run = ([screen, ...suite], index) => new Promise(done => {
   // SIGKILL: Playwright handles SIGTERM by closing gracefully, which is what may hang.
   const limit = setTimeout(() => {
     hung = true;
-    output += `\nStill running after ${LIMIT_MS / 60_000} minutes; processes:\n${spawnSync('ps', ['-eo', 'pid,ppid,pgid,user,stat,etime,args'], { encoding: 'utf8' }).stdout}`;
+    output += `\nStill running after ${LIMIT_MS / 60_000} minutes:\n${processesOf(child.pid)}\n`;
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Already gone. */ }
     child.stdout.destroy(); child.stderr.destroy();
   }, LIMIT_MS);
@@ -62,7 +68,7 @@ const run = ([screen, ...suite], index) => new Promise(done => {
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     // Passing suites print only their own messages; the session services' chatter is on stderr.
     process.stdout.write(failure ? `FAILED ${name} (${seconds} s, ${failure})\n${output}\n` : `ok ${name} (${seconds} s)\n${stdout}`);
-    if (logs) await writeFile(join(logs, `${[basename(suite[0], '.mjs'), ...suite.slice(1)].join('').replace(/[^\w=-]/g, '_')}.log`), output);
+    if (logs) await writeFile(join(logs, `${[basename(suite[0], '.mjs'), ...suite.slice(1)].join('').replace(/[^\w=-]/g, '_')}.log`), output).catch(error => console.error(`Cannot write the log of ${name}: ${error.message}`));
     done(!failure);
   };
   child.on('error', error => finish(String(error)));

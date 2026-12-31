@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import './diagnostics.mjs';
 import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
 
 // Playwright looks for an element again after 20, 50, 100 and 100 ms, then only every 500 ms, unless the call may take
 // less than 2.5 s in all: then every 100 ms. Waiting in such short calls, up to the same limit, ends sooner.
@@ -26,21 +27,23 @@ function waitInSteps(locator) {
 
 export async function launchApp({ args = ['--class=pinote-electron'], ...options }) {
   const app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: ['-r', resolve('tests/hold.cjs'), ...args, resolve('dist/main.cjs')], chromiumSandbox: true, timeout: 20000, ...options });
-  await app.context().addInitScript(() => {
-    const { setInterval, setTimeout, clearTimeout } = window, undo = new Map();
-    // The list looks for changes made elsewhere once a second; most checks make such a change and wait for it.
-    window.setInterval = (run, ms, ...rest) => setInterval(run, ms === 1000 ? 200 : ms, ...rest);
-    // For `skipUndo`.
-    window.setTimeout = (run, ms, ...rest) => {
-      const id = setTimeout((...values) => { undo.delete(id); run(...values); }, ms, ...rest);
-      if (ms === 5000) undo.set(id, run);
-      return id;
-    };
-    window.clearTimeout = id => { undo.delete(id); clearTimeout(id); };
-    window.__skipUndo = () => { for (const [id, run] of undo) { window.clearTimeout(id); run(); } };
-  });
-  await app.evaluate(() => globalThis.__open());
-  waitInSteps((await app.firstWindow()).locator('body'));
+  try {
+    await app.context().addInitScript(() => {
+      const { setInterval, setTimeout, clearTimeout } = window, undo = new Map();
+      // The list looks for changes made elsewhere once a second; most checks make such a change and wait for it.
+      window.setInterval = (run, ms, ...rest) => setInterval(run, ms === 1000 ? 200 : ms, ...rest);
+      // For `skipUndo`.
+      window.setTimeout = (run, ms, ...rest) => {
+        const id = setTimeout((...values) => { undo.delete(id); run(...values); }, ms, ...rest);
+        if (ms === 5000) undo.set(id, run);
+        return id;
+      };
+      window.clearTimeout = id => { undo.delete(id); clearTimeout(id); };
+      window.__skipUndo = () => { for (const [id, run] of undo) { window.clearTimeout(id); run(); } };
+    });
+    await app.evaluate(() => globalThis.__open());
+    waitInSteps((await app.firstWindow()).locator('body'));
+  } catch (error) { await closeApp(app); throw error; }
   return app;
 }
 

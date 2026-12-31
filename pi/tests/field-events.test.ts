@@ -505,7 +505,9 @@ test('a database locked by another process delays checks only by a moment', { ti
   // The second read of history ends once the test holds the lock, so the scheduler meets it before it starts the check.
   await writeFile(command, `#!/bin/sh\nout=$('${real}' "$@") || exit\necho "$2" >> '${log}'\nif [ "$(grep -c field-events '${log}')" = 2 ]; then while [ ! -e '${locked}' ]; do sleep 0.02; done; fi\nprintf '%s\\n' "$out"\n`, { mode: 0o700 });
   await writeFile(handler, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(ran)}, '');\nconsole.log('{}');\n`, { mode: 0o700 });
-  const until = async (check: () => Promise<boolean>) => { while (!await check()) await new Promise((done) => setTimeout(done, 20)); };
+  const until = async (check: () => Promise<boolean>, text: string) => {
+    for (const end = Date.now() + 8000; !await check();) { assert.ok(Date.now() < end, text); await new Promise((done) => setTimeout(done, 20)); }
+  };
   const store = new Store(join(dir, 'pinote/notes.db')), id = store.add('Locked');
   store.update_agent(id, { Build: '1' }, [], { expected_updated_at: store.get(id).updated_at }); store.close();
   const writer = new DatabaseSync(join(dir, 'pinote/notes.db')), failures: string[] = [];
@@ -514,9 +516,9 @@ test('a database locked by another process delays checks only by a moment', { ti
     log: (failure) => { failures.push(JSON.stringify(failure)); writer.exec('ROLLBACK'); } });
   try {
     automation.start();
-    await until(async () => (await readFile(log, 'utf8').catch(() => '')) === 'field-events\nfield-events\n');
+    await until(async () => (await readFile(log, 'utf8').catch(() => '')) === 'field-events\nfield-events\n', 'history is read twice before the check');
     writer.exec('BEGIN EXCLUSIVE'); await writeFile(locked, '');
-    await until(() => readFile(ran).then(() => true, () => false));
+    await until(() => readFile(ran).then(() => true, () => false), 'the check runs once the database is free');
     assert.equal(failures.length, 1); assert.match(failures[0], /"step".*errcode=5/);
   } finally {
     await automation.close(); writer.close();
