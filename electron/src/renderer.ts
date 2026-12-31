@@ -52,6 +52,8 @@ let agentFilter = 'all', assignNext = false;
 let nextAction: NextActionId | undefined;
 /** Judge or the cat set to Next only. Like the next action, one add uses them up and a restart forgets them. */
 let judgeNext = false, startNext = false;
+/** How often each was set to Next only: tells a choice made again during an add from the one that add uses up. */
+const nextPicks = { preset: 0, judge: 0, start: 0 };
 type Step = 'off' | 'next' | 'on';
 /** What a click on Judge, the cat or a preset changes it to. */
 const afterStep = { off: 'next', next: 'on', on: 'off' } as const;
@@ -618,7 +620,7 @@ async function addTask(): Promise<void> {
   // A paste still being stored belongs to this task.
   const restored = restoredDrafts, told = toldLostImage;
   // The launch choices are the ones shown when Enter was pressed. A click during the wait is for the task after it.
-  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', used = usedNextAction(), own = nextOptions();
+  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', chosen = chosenPreset(), picks = { ...nextPicks };
   await composerEditor.imagesSettled();
   // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
   if (restored !== restoredDrafts) return;
@@ -632,6 +634,8 @@ async function addTask(): Promise<void> {
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
   const text = composerEditor.value, picked = creationTags(), tags = newTaskTags(), assign = assignNext;
+  // An assigned task pauses the preset.
+  const used = assign ? undefined : chosen, own = nextOptions(used, judge);
   const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
@@ -639,13 +643,13 @@ async function addTask(): Promise<void> {
     const awaiting = [...launchCopies.values(), ...pendingAdds.flatMap(add => add.failed ? [] : add.launches), ...launches];
     // Bound the serialized size before we have task IDs or creation times.
     for (const [i, options] of awaiting.entries()) reserved[-Number.MAX_SAFE_INTEGER + i] = { created: '2000-01-01T00:00:00.000000+00:00', options };
-    if (Object.keys(reserved).length > TASK_LAUNCH_LIMIT) { report(`Not added: at most ${TASK_LAUNCH_LIMIT} tasks can have their own launch options. Turn off ${used ? nextActionName(used) : 'Judge'} to add it.`); return; }
+    if (Object.keys(reserved).length > TASK_LAUNCH_LIMIT) { report(`Not added: at most ${TASK_LAUNCH_LIMIT} tasks can have their own launch options. Turn off ${[used && Object.keys(presetOptions(used)).length ? nextActionName(used) : '', judge ? 'Judge' : ''].filter(Boolean).join(' and ')} to add it.`); return; }
     if (!launchFits({ ...state, taskLaunch: reserved })) return;
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
   const pending: typeof pendingAdds[number] = { text, assign, action, judge, starts, launches };
   adding++; pendingAdds.push(pending); assignNext = false;
-  if (judge) judgeNext = false; if (starts) startNext = false; if (nextAction === action) nextAction = undefined;
+  if (nextPicks.judge === picks.judge) judgeNext = false; if (nextPicks.start === picks.start) startNext = false; if (nextPicks.preset === picks.preset) nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
@@ -1087,7 +1091,7 @@ const startBlocked = () => {
 const canToggleStarts = () => !readonly && !adding && !closing && !startBlocked();
 function setStarts(step: Step): void {
   if (!canToggleStarts()) return;
-  startNext = step === 'next';
+  startNext = step === 'next'; if (startNext) nextPicks.start++;
   if (step !== 'next' && !!state.enterStarts !== (step === 'on')) { state.enterStarts = step === 'on'; saveSoon(); refreshEnterSwitch?.(); }
   renderToolbar();
 }
@@ -1236,7 +1240,7 @@ const presetById = (id?: NextActionId) => id && state.toolbar?.next?.find(action
 function cyclePreset(id: NextActionId): void {
   if (readonly || assignNext || closing) return;
   const step = afterStep[presetStep(id)];
-  if (step === 'next') nextAction = id;
+  if (step === 'next') { nextAction = id; nextPicks.preset++; }
   else {
     if (step === 'on') { nextAction = undefined; state.pinnedPreset = id; } else delete state.pinnedPreset;
     saveSoon();
@@ -1325,14 +1329,11 @@ function nextLaunch(): { options?: TaskLaunch; differs: (key: LaunchKey) => bool
   const tags = all.filter(tag => tag !== null).filter(tag => Object.keys(tagLaunch(state, tag)).some(key => !(key in preset)));
   return { options: used || judgeStep() === 'next' || tags.length ? { ...tagDefaults(all), ...preset } : undefined, differs: key => !(key in preset) && !!tagDefault(all, key).differs, tags };
 }
-function usedNextAction(): NextAction | undefined {
-  if (assignNext) return;
-  return presetById(nextAction) ?? presetById(state.pinnedPreset);
-}
+const chosenPreset = () => presetById(nextAction) || presetById(state.pinnedPreset) || undefined;
+const usedNextAction = (): NextAction | undefined => assignNext ? undefined : chosenPreset();
 /** What the next task saves as its own launch options: the preset's, and Judge when it is on for that task only. */
-function nextOptions(): TaskLaunch {
-  const used = usedNextAction();
-  return { ...used && presetOptions(used), ...judgeStep() === 'next' && { launchJudge: true } };
+function nextOptions(used = usedNextAction(), judge = judgeStep() === 'next'): TaskLaunch {
+  return { ...used && presetOptions(used), ...judge && { launchJudge: true } };
 }
 /** The corner's buttons, or copies for a preview, which also names the launch values that are not set. */
 function cornerNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLElement[] {
@@ -6689,7 +6690,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       if (readonly || closing) return;
       const step = afterStep[judgeStep()];
       if (step === 'on') { if (!launchFits({ ...state, launchJudge: true })) return; state.launchJudge = true; } else delete state.launchJudge;
-      judgeNext = step === 'next';
+      judgeNext = step === 'next'; if (judgeNext) nextPicks.judge++;
       renderTasks(); renderToolbar(); saveSoon(); return;
     }
     if (isSwitch) {

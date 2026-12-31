@@ -113,17 +113,25 @@ try {
   await are({}); await enter('Only added'); assert.equal(await launches(),2);
 
   // Choices made while a pasted picture is still being stored are for the task after it.
-  await app.evaluate(({ipcMain})=>{
-    const backend = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend');
-    ipcMain.handle('backend',async(event,op,params)=>{ if (op==='image_add') { await new Promise(resolve=>{globalThis.__store=resolve;}); ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend); } return backend(event,op,params); });
-  });
-  await page.locator('#draft').fill('Pasted '); await page.evaluate(async()=>{
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 8; const blob = await new Promise(resolve=>canvas.toBlob(resolve)), data = new DataTransfer(); data.items.add(new File([blob],'a.png',{type:'image/png'}));
-    document.querySelector('#draft').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
-  });
-  await until(()=>app.evaluate(()=>!!globalThis.__store),'The picture is being stored'); await page.locator('#draft').press('Enter'); await cat().click(); await opus().click(); await app.evaluate(()=>globalThis.__store());
-  await until(()=>tasks().some(task=>task.text.startsWith('Pasted')),'The task with the picture is added'); await until(async()=>!await cat().isDisabled(),'The add is finished');
+  const paste = async (text, during) => {
+    await app.evaluate(({ipcMain})=>{
+      const backend = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend');
+      ipcMain.handle('backend',async(event,op,params)=>{ if (op==='image_add') { await new Promise(resolve=>{globalThis.__store=resolve;}); ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend); } return backend(event,op,params); });
+    });
+    await page.locator('#draft').fill(`${text} `); await page.evaluate(async()=>{
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 8; const blob = await new Promise(resolve=>canvas.toBlob(resolve)), data = new DataTransfer(); data.items.add(new File([blob],'a.png',{type:'image/png'}));
+      document.querySelector('#draft').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+    });
+    await until(()=>app.evaluate(()=>!!globalThis.__store),'The picture is being stored'); await page.locator('#draft').press('Enter'); await during(); await app.evaluate(()=>{ globalThis.__store(); delete globalThis.__store; });
+    await until(()=>tasks().some(task=>task.text.startsWith(text)),'The task with the picture is added'); await until(async()=>!await cat().isDisabled(),'The add is finished');
+  };
+  await paste('Pasted',async()=>{ await cat().click(); await opus().click(); });
   assert.equal(await launches(),2); assert.equal(await own(tasks().find(task=>task.text.startsWith('Pasted'))),undefined); await are({cat:'next',opus:'next'}); await opus().dblclick(); await cat().dblclick(); await are({});
+  // Set to Next only again during that wait, they are kept for the task after it. Assigning meanwhile pauses the preset.
+  await judge().click(); await opus().click();
+  await paste('Assigned',async()=>{ for (const button of [judge,judge,judge,astra,opus]) await button().click(); await tool('#assign-agent').click(); });
+  const assigned = tasks().find(task=>task.text.startsWith('Assigned')); await until(async()=>!!await own(assigned),'The options are saved with the task');
+  assert.deepEqual(await own(assigned),{launchJudge:true}); await are({judge:'next',opus:'next'}); await opus().dblclick(); await judge().dblclick(); await are({});
 
   // A failed add gives back every choice made for it, a restart none of them.
   await app.evaluate(({ipcMain})=>{
