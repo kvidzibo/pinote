@@ -487,12 +487,12 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const store = new Store(paths.database); t.after(() => store.close());
   // Its text names files that say what to do, one of them changed by its pull request, and some that do not exist.
   mkdirSync(join(root, 'folder', 'docs'), { recursive: true }); writeFileSync(join(root, 'folder', 'docs', 'plan.md'), 'Step 1'); writeFileSync(join(root, 'folder', 'README.md'), 'Readme'); writeFileSync(join(root, 'folder', 'spec.md'), 'Not named');
-  writeFileSync(join(root, 'folder', 'wide.md'), '文'.repeat(40_000)); writeFileSync(join(root, 'folder', 'long.md'), 'x'.repeat(40_001)); for (const name of ['env.md', 'notes.md']) writeFileSync(join(root, 'folder', name), 'Not named');
+  writeFileSync(join(root, 'folder', 'docs/文.md'), '文'.repeat(40_000)); writeFileSync(join(root, 'folder', 'long.md'), 'x'.repeat(40_001)); for (const name of ['env.md', 'notes.md']) writeFileSync(join(root, 'folder', name), 'Not named');
   writeFileSync(join(root, 'folder', 'docs', "team's notes.md"), 'Spaces');
   // Links to what the task does not name are left out, also one to Markdown elsewhere.
   writeFileSync(join(root, 'secret'), 'Secret'); writeFileSync(join(root, 'private.md'), 'Private'); symlinkSync(join(root, 'secret'), join(root, 'folder', 'secret.md')); symlinkSync(join(root, 'private.md'), join(root, 'folder', 'link.md')); symlinkSync(root, join(root, 'folder', '..links'));
   writeFileSync(join(root, 'spec.md'), 'Attached'); store.create_tag('work', { folder: join(root, 'folder') });
-  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/other.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **wide.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
+  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/other.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **docs/文.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
   const file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
   store.transition(BigInt(id), 'start');
   // The repository tries to run a program whenever Git looks at it.
@@ -526,7 +526,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
   const input = JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!);
   assert.deepEqual(input.work.pull_requests, [{ url, state: 'open', checks: 'passed', title: 'Fix it', description: 'Because', diff }]);
-  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'wide.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
+  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'docs/文.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);

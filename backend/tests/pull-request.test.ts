@@ -66,6 +66,7 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     // Nor if it contradicts itself about the checks: some it does not tell, those of another commit, or a failure without one.
     if (host === 'Forgejo') for (const [rows, change] of [[null, { total_count: 1 }], [[{ status: 'success' }], { sha: other }], [[{ status: 'success' }], { total_count: 0 }], [null, { state: 'failure' }]] as const) {
       open(); checks = rows as object[] | null; wrong = change; await assert.rejects(merge(), { message: 'Forgejo gave an unexpected answer.' }); assert.deepEqual(asked(), []); wrong = {}; }
+    if (host === 'Forgejo') { open(); wrong = { state: 'failure' }; assert.deepEqual(await merge(), { waits: 'not all of its checks have passed', stale: true }); assert.deepEqual(asked(), []); wrong = {}; }
     open();
     // The last word of each reviewer counts.
     const review = (state: string, submitted_at: string, more = {}) => ({ user: { id: 1 }, state, submitted_at, ...more }), changes = host === 'GitHub' ? 'CHANGES_REQUESTED' : 'REQUEST_CHANGES';

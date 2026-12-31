@@ -124,8 +124,8 @@ export async function readPull(url: string): Promise<PullRequest | undefined> {
   return unchanged(before, now) ? { state, head, title, description, draft, ...(diff !== undefined && { diff }) } : undefined;
 }
 
-/** One page of a commit's statuses on Forgejo, or nothing if it contradicts itself. An empty one has neither a count nor a state. */
-const statuses = (head: string) => (page: unknown): unknown => !record(page) ? undefined : page.statuses?.length ? page.sha === head && page.total_count >= page.statuses.length && page.statuses :
+/** One page of a commit's statuses on Forgejo and what they come to, or nothing if it contradicts itself. An empty one has neither a count nor a state. */
+const statuses = (head: string) => (page: unknown): unknown => !record(page) ? undefined : page.statuses?.length ? page.sha === head && page.total_count >= page.statuses.length && [...page.statuses, { status: page.state }] :
   page.total_count === 0 && !page.state ? [] : undefined;
 /** What speaks for or against a merge right now, in one round trip: the last one before it, as the hosts make a merge depend only on the commit and their own rules. */
 async function standing(repo: Repository, head: string) {

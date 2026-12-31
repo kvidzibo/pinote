@@ -80,7 +80,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** What speaks against merging an approved pull request now, also while that is under way. */
   const against = (note: JudgeTask, next: LinkedPR, since: number): string | undefined => {
     const green = finishedPRs([next], since);
-    return !mayMerge(note) ? 'Pinote may not merge' : typeof green === 'string' ? `it waits for ${green}` : alerted(note.id) ? 'the alert session works on it' : undefined;
+    return !mayMerge(note) ? 'Pinote may not merge' : typeof green === 'string' ? `it waits for ${green}` : green[0].state === 'closed' ? `${next.url} is closed` : alerted(note.id) ? 'the alert session works on it' : undefined;
   };
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
