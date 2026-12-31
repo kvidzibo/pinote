@@ -213,4 +213,7 @@ test('a reported fix that did not help holds nothing back, though its task has a
   assert.deepEqual(f.waits(), { 2: '1', 3: '1' });
   f.sql('UPDATE fw_alert_conflicts SET fixed=fixed-60000 WHERE fixed IS NOT NULL'); await f.check();
   assert.deepEqual(await f.route(), ['repo#3']); assert.deepEqual(f.waits(), { 3: '3' });
+  // What waits only for a merge outlives the session.
+  f.work('fixed'); f.set('repo#3', 'passing'); await f.check(); f.closeSession(); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 3: '3' }); f.set('repo#3', 'merged'); await f.check();
+  assert.deepEqual(await f.route(), ['repo#4']);
 });

@@ -5496,7 +5496,10 @@ async function saveAlertSession(change: AlertSession, picks?: ModelPick[]): Prom
 /** Sends the alerts as they were shown, not what a task has by then. */
 async function sendAlerts(alerts: WatcherAlert[], all = false): Promise<void> {
   if (!alertModel()) return alertSetup(alerts, all);
-  for (const { taskId, ids } of alerts) try { await api.sendAlerts(taskId, ids, all); } catch (error) { throw new Error(ipcMessage(error)); }
+  for (const { taskId, ids, returned } of alerts) try {
+    // Each may take a while. One that the user took back meanwhile stays back.
+    if (!all || watcherAlerts.get(taskId)?.returned === returned) await api.sendAlerts(taskId, ids, all);
+  } catch (error) { throw new Error(ipcMessage(error)); }
   await refreshAfterWrite();
 }
 const openAlertSession = async () => { try { await api.openAlertSession(); } catch (error) { throw new Error(ipcMessage(error)); } await refreshAfterWrite(); };

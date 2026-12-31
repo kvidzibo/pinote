@@ -700,7 +700,7 @@ export class FieldAutomation {
         else if (pr!.state === 'passing') reason = 'it has no conflict';
         else if (manual && !entry.asked) reason = 'send all is off';
       } else if (had && ['unsolved', 'closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
-      else if (entry.fixed && current?.id === id && this.savedStatuses(task).some(({ field, checkedAt }) => ['PRs', 'PR'].includes(field) && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
+      else if (entry.fixed && this.openNotices(task, (open) => open === id).length && this.savedStatuses(task).some(({ field, checkedAt }) => ['PRs', 'PR'].includes(field) && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
       // Otherwise it is sent again by itself, and keeps its place.
       else if (manual && current && current.id !== id && !(had && ACTIVE.includes(had))) reason = 'its new conflict waits for the user';
       if (!reason) continue;
@@ -771,7 +771,7 @@ export class FieldAutomation {
       if (!pr || job && ACTIVE.includes(job.state)) continue;
       const by = this.ahead(pr, tasks).find(({ known }) => known?.overlap !== false);
       if (by) { this.hold(pr, by, entry.asked); continue; }
-      if (this.ownAgentBusy(entry.taskId)) continue; // It may be fixing the conflict already.
+      if (this.ownAgentBusy(entry.taskId)) continue; // It may be fixing the conflict already. Others go first, as in the session's queue.
       due.push({ taskId: entry.taskId, ids: [entry.id], mode: entry.asked ? 'all' : 'auto' });
     }
     return due;
