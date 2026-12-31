@@ -12,11 +12,11 @@ const head = 'a'.repeat(40), other = 'c'.repeat(40), commit = 'b'.repeat(40);
 
 test('pull requests are read and merged on both hosts, only at the judged commit and with nothing against it', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-pulls-')), bin = join(root, 'bin'), secret = join(root, 'pinote', 'forgejo-merge-token'), env = { ...process.env };
-  /** What both hosts have. A merge is answered with `answer`, or works, and a diff with status `unread`, if there is one. */
-  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[], diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [];
+  /** What both hosts have. A merge is answered with `answer`, or works, and a diff with status `unread`, if there is one. Their clock is not this computer's. */
+  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[], diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [], date: string | undefined = new Date('2026-01-01T00:01:00Z').toUTCString();
   const server = createServer(async (request, response) => {
     let text = ''; for await (const part of request) text += part;
-    const { pathname, searchParams } = new URL(request.url!, 'http://x'), github = pathname.startsWith('/github/'), say = (status: number, body: string) => { response.statusCode = status; response.end(body); };
+    const { pathname, searchParams } = new URL(request.url!, 'http://x'), github = pathname.startsWith('/github/'), say = (status: number, body: string) => { response.statusCode = status; if (date) response.setHeader('Date', date); else response.sendDate = false; response.end(body); };
     requests.push({ method: request.method!, path: pathname, token: request.headers.authorization, ...(text && { sent: JSON.parse(text) }) });
     if (pathname.endsWith('/merge')) return answer ? say(answer.status, JSON.stringify({ message: answer.message })) : say(200, github ? JSON.stringify({ merged: true, sha: commit }) : '');
     const page = Number(searchParams.get('page')) - 1;
@@ -34,7 +34,7 @@ test('pull requests are read and merged on both hosts, only at the judged commit
 const args = process.argv.slice(2), all = name => args.flatMap((arg, i) => arg === name ? [args[i + 1]] : []), fields = all('--raw-field').map(field => field.split('='));
 if (args[0] !== 'api' || all('--hostname')[0] !== 'github.com') throw new Error('unexpected');
 fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { accept: (all('--header')[0] ?? 'Accept: */*').slice(8) }, body: fields.length ? JSON.stringify(Object.fromEntries(fields)) : undefined }).then(async answer => {
-  process.stdout.write('HTTP/2.0 ' + answer.status + ' ' + answer.statusText + '\\nX-Header: 1\\r\\n\\r\\n' + await answer.text()); if (!answer.ok) process.exitCode = 1;
+  process.stdout.write('HTTP/2.0 ' + answer.status + ' ' + answer.statusText + '\\n' + (answer.headers.has('date') ? 'Date: ' + answer.headers.get('date') + '\\r\\n' : '') + 'X-Header: 1\\r\\n\\r\\n' + await answer.text()); if (!answer.ok) process.exitCode = 1;
 });`, { mode: 0o700 });
   Object.assign(process.env, { PATH: bin, PI_CODING_AGENT_DIR: root, XDG_CONFIG_HOME: root, READ_TOKEN: 'reader' });
   for (const [host, url, api, sent] of [['GitHub', 'https://github.com/a/b/pull/7', '/github/repos/a/b/pulls/7', { merge_method: 'merge', sha: head }], ['Forgejo', `${instance}/a/b/pulls/7`, '/api/v1/repos/a/b/pulls/7', { Do: 'merge', head_commit_id: head }]] as const) await t.test(host, async () => {
@@ -58,7 +58,8 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     await not({ head: { ...pull!.head, sha: other } }, { waits: 'it has another commit than the judge read', stale: true });
     await not({ draft: true }, { refused: 'it is a draft' }); await not({ base: { ...pull!.base, ref: 'next' } }, { refused: 'it goes into next instead of main' });
     for (const repo of [{ id: 2 }, {}, null]) await not({ head: { sha: head, repo } }, { refused: 'it comes from a fork' });
-    await not({ mergeable: false, mergeable_state: 'dirty' }, { waits: `${host} does not allow it (${host === 'GitHub' ? 'dirty' : 'not mergeable'})` });
+    await not({ mergeable: false, mergeable_state: 'dirty' }, { waits: `${host} does not allow it (${host === 'GitHub' ? 'dirty' : 'not mergeable'})`, stale: true });
+    if (host === 'GitHub') for (const [mergeable_state, stale] of [['unstable', { stale: true }], ['blocked', {}]] as const) await not({ mergeable_state }, { waits: `GitHub does not allow it (${mergeable_state})`, ...stale }); // Red checks, or its rules.
     open(); diff = 'diff --git a/y b/y\n'; assert.deepEqual(await merge(), { waits: 'its diff is not the one the judge read' }, 'Such as with another target since'); assert.deepEqual(asked(), []);
     if (host === 'Forgejo') for (const status of ['pending', 'failure', 'warning']) { open(); checks.push({ status }); assert.deepEqual(await merge(), { waits: 'not all of its checks have passed', stale: true }); assert.deepEqual(asked(), []); }
     open(); assert.deepEqual(await merge(false), { waits: 'the task or its agent went on' }); assert.deepEqual(asked(), []);
@@ -69,7 +70,8 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     const comments = Array.from({ length: 120 }, () => review('COMMENTED', '2026-01-01T00:00:00Z')); reviews = [...comments, review(changes, '2026-01-02T00:00:00Z')]; assert.deepEqual(await merge(), { refused: 'a review requests changes' });
     reviews = Array.from({ length: 14 }, () => comments).flat(); await assert.rejects(merge(), { message: 'This pull request has more reviews or checks than Pinote reads.' }); assert.deepEqual(asked(), []);
     // A change in the same second as the one before would not show.
-    open(); pull.updated_at = new Date().toISOString(); assert.equal(await readPull(url), undefined); assert.deepEqual(await merge(), { waits: 'it changes just now', stale: true });
+    open(); pull.updated_at = '2026-01-01T00:00:58Z'; assert.equal(await readPull(url), undefined); assert.deepEqual(await merge(), { waits: 'it changes just now', stale: true });
+    const known = date; date = undefined; await assert.rejects(readPull(url), { message: `${host} gave an unexpected answer.` }, 'It cannot be told'); date = known;
     // Its own rules have the last word.
     open(); answer = { status: 405, message: 'At least 1 approving\nreview is required.' }; assert.deepEqual(await merge(), { refused: `${host} says: At least 1 approving review is required.` });
     answer = { status: 409, message: 'Head branch was modified.' }; assert.deepEqual(await merge(), { waits: `${host} says: Head branch was modified.` });

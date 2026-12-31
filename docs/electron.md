@@ -1229,8 +1229,9 @@ The model has no tools and changes nothing itself. It receives what a [summary m
 receives, plus:
 
 - the title, description and whole diff of each open PR,
-- the Markdown files attached to the task, and those up to 40,000 characters that its text names by path,
-  such as `docs/plan.md` in the tag's folder, unless a PR changes them or they are links that lead out of it,
+- the Markdown files attached to the task, and those that its text names by path, such as `docs/plan.md` in the
+  tag's folder, unless a PR changes them or they are links that lead out of it. Of a named file with more than
+  40,000 characters it only learns that it is too long,
 - the state of the task's PRs and worktrees.
 
 When it decides:

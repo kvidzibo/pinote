@@ -148,7 +148,7 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
   return found.filter((item): item is Work['worktrees'][number] => item.merged !== undefined);
 }
 
-/** What the judge reads at most of pull requests and specs, in characters. The rest of a request is short. */
+/** What the judge reads at most of pull requests and specs, and of one file the task only names, in characters. The rest of a request is short. */
 const MAX_READ = 400_000, MAX_NAMED = 40_000;
 /** Markdown files that say what was asked for: those attached to the task, and those its text names by path, unless a pull request changes them.
  * A link in the folder must not lead to anything else. */
@@ -160,13 +160,15 @@ function specs(store: Store, { text }: Note, folder: string | null, diffs: strin
   }
   // Where a diff names its files. A line of a file never starts like this.
   const changed = new Set(diffs.flatMap(diff => diff.split('\n').filter(line => /^(?:diff --git|rename to|copy to) /.test(line))));
-  const named = new Set(Array.from(text.replace(links, '').matchAll(/(?<![^\s`"'(<\[])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/-])/gi), match => match[1]));
+  const named = new Set(Array.from(text.replace(links, '').matchAll(/(?<![^\s`"'(<\[*])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/~-]|\.\w)/gi), match => match[1]));
   return [...found, ...Array.from(named).flatMap(name => {
     const path = isAbsolute(expandHome(name)) ? expandHome(name) : folder && resolve(folder, name), inner = path && folder && relative(folder, path);
     if (!path || [`diff --git a/${inner} b/${inner}`, `rename to ${inner}`, `copy to ${inner}`].some(line => changed.has(line))) return [];
     try {
       const real = realpathSync(path), file = statSync(real), outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
-      return (!folder || outside(folder, path) || !outside(realpathSync(folder), real)) && /\.md$/i.test(real) && file.isFile() && file.size <= MAX_NAMED ? [{ name, text: readFileSync(real, 'utf8') }] : [];
+      if (folder && !outside(folder, path) && outside(realpathSync(folder), real) || !/\.md$/i.test(real) || !file.isFile()) return [];
+      const text = file.size <= 4 * MAX_NAMED ? readFileSync(real, 'utf8') : undefined; // At most four bytes each.
+      return [{ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) }];
     } catch { return []; } // The agent may have had to do without it, too.
   })];
 }
@@ -193,7 +195,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     }
     const diffs = pulls.flatMap(({ now }) => now?.diff ?? []), found = read((store, note, folder) => ({ note, specs: specs(store, note, folder, diffs) }));
     if (!found) return { changed: false };
-    size += found.specs.reduce((sum, { text }) => sum + text.length, 0);
+    size += found.specs.reduce((sum, { text }) => sum + (text?.length ?? 0), 0);
     if (size > MAX_READ) {
       const reason = `The judge reads at most ${MAX_READ.toLocaleString('en')} characters of pull requests and Markdown files, and these have more. Check them yourself.`;
       return save({ verdict: 'needs_user', reason, model: null, thinking: null, usd: null });
