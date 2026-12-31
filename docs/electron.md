@@ -854,6 +854,23 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   daylight-saving times are rejected; choose another time or use `pinote schedule`
   with an explicit offset. See [scheduled reminders](usage.md#scheduled-reminders).
 
+### Icons
+
+- In **Settings → Editor → Input corner and toolbar** and in every part of **Settings → Actions**, click the
+  icon beside an item to choose another: a shipped one, or your own SVG or PNG file of up to 256 KiB.
+  **Default icon**, first in the list, brings the shipped one back.
+- An item with more than one icon shows the others after its name, such as **Reset progress** after
+  **Start** or **Expand** after **Collapse**. Hover over an icon to see what it is for.
+- An icon applies to every task state, and wherever that item is shown. The toolbar, row, selection
+  toolbar and Archive each keep their own.
+- Status badges, the judge's marks and the slash command take only the shape of an icon and keep
+  their colours, so a file for them needs a transparent background.
+- The icon of a preset or [custom action](#custom-actions) belongs to it: the icon of a custom action,
+  or of **Start in Kitty…**, opens its editor. Field icons are chosen in **Fields**.
+- Items without a button around their icon do not show that icon anywhere else, such as **Usage**, which draws a gauge.
+- **Restore default layout…** and **Restore default actions…** for the Archive, Multi-select or all states also
+  restore their icons.
+
 ### Custom actions
 
 A custom action runs your own command for a task. It appears in the task row
