@@ -529,6 +529,7 @@ async function boot() {
   });
   window.on('move', () => {
     if (fitSizes.length) return;
+    refused = undefined; // Another place may have room for it.
     void saveGeometry();
   });
   window.on('close', event => {
