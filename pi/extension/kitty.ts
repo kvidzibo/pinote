@@ -201,6 +201,8 @@ export class KittyPane {
   markAlerts(queued?: number, taskId?: number): Promise<void> {
     return this.set(queued === undefined ? ALERTS_VAR : `${ALERTS_VAR}=${queued}${taskId === undefined ? '' : `:${taskId}`}`);
   }
+  /** Resolves once updates already requested are done. */
+  settled(): Promise<void> { return this.marks; }
   /** Set these user variables, in order. A failed update is retried on later calls, at most three times per value,
    * so a stale marker cannot split another pane indefinitely. One KittyPane always sets the same variables. */
   private set(vars: string): Promise<void> {

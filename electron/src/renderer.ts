@@ -2033,7 +2033,7 @@ function configurePi(modal: Pane): void {
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
     settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
-    settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens.'),
+    settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens, which reuses an idle tab of this name.'),
     settingRow('Send all alerts', alertAuto, alertHint),
     settingRow('Alert prompt', alertPrompt, 'Sent with every alert, to the alert session or the task’s own agent. Leave empty for the default.'),
     ruleRow,

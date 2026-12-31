@@ -643,7 +643,7 @@ export default function pinote(pi: ExtensionAPI): void {
     ui?.detach();
     // Invalidate synchronously: pending actions, such as a Kitty pane check, must not act during cleanup.
     const stopped = session?.stop(event.reason);
-    if (event.reason === 'quit') await alerts.release();
+    await alerts.release(event.reason === 'quit');
     await ui?.release(); await stopped;
   });
   pi.on('agent_start', (_event, ctx) => {

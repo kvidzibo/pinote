@@ -26,8 +26,11 @@ export function alertSession(pi: ExtensionAPI) {
   /** Kitty's tab bar shows the queue and the task in work. */
   const show = () => {
     if (!member.joined || !timer) return;
-    try { void kitty.markAlerts(owner?.automation?.queue.jobs().filter(job => job.state === 'queued').length ?? 0, task); }
-    catch { /* The store is busy: the next poll shows it. */ }
+    try {
+      // The queue also knows when the task of an open question ended.
+      const jobs = owner?.automation?.queue.jobs();
+      if (jobs) void kitty.markAlerts(jobs.filter(job => job.state === 'queued').length, jobs.find(job => job.state === 'working' || job.state === 'needs_you')?.taskId);
+    } catch { /* The store is busy: the next poll shows it. */ }
   };
   const flush = (): boolean => {
     const automation = owner?.automation;
@@ -142,8 +145,8 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
       poll();
     },
     stop() { clearInterval(timer); timer = undefined; owner = undefined; },
-    /** On exit, or the tab would stay marked. */
-    async release() { if (member.joined) await kitty.markAlerts(); },
+    /** After stop(). On quit the tab is no longer marked. Otherwise a late update must not undo one of this file's next copy. */
+    async release(quit: boolean) { await (quit && member.joined ? kitty.markAlerts() : kitty.settled()); },
     /** An answer, or the alert itself, started a turn. */
     begin() {
       sending = false;
