@@ -7965,7 +7965,6 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
   text.rows = 3; text.maxLength = 65536; text.placeholder = 'What should change?'; text.setAttribute('aria-label', 'Requested changes');
   const kept = state.replies?.[task.id]; if (kept?.about === CHANGES) text.value = kept.text;
   hint.id = `changes-hint-${task.id}`; text.setAttribute('aria-describedby', hint.id); failed.setAttribute('role', 'alert'); failed.hidden = true;
-  const next = done.next.filter(({ state }) => state === 'in_progress');
   const submitChanges = async () => {
     if (send.disabled) return;
     let failure = ''; failed.hidden = true; text.readOnly = cancel.disabled = true; setBusy([task.id], true);
@@ -7982,20 +7981,22 @@ function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations
   };
   const cancel = labelled(button('close', 'Cancel', close), 'Cancel'), send = labelled(button({ src: customIconUrl('send') }, 'Send changes (Ctrl+Enter)', () => whileBusy(send, submitChanges)), 'Send changes');
   send.classList.add('primary');
-  const sync = (session = done.session) => {
+  const sync = () => {
+    const { session } = done, next = done.next.filter(({ state }) => state === 'in_progress');
     hint.textContent = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
       : session === 'busy' ? 'Its Pi session works on another task now. Send this once that session is free or closed.'
       : `Reopens the task and ${{ open: 'sends this to its Pi session', closed: 'sends this to its Pi session, resumed in Kitty', gone: 'starts a new Pi session with this, as its own is gone' }[session]}. Merged code stays: the fix is new work.${next.length === 1 ? ` “${compactTitle(next[0].title)}” keeps going.` : next.length ? ` The ${next.length} tasks started next keep going.` : ''}`;
     send.disabled = readonly || session === 'busy' || !text.value.trim() || Array.from(text.value).length > 32768;
   };
-  text.addEventListener('input', () => { if (text.value) { (state.replies ??= {})[task.id] = { action: 'changes', text: text.value, about: CHANGES }; saveSoon(); } else forget(); sync(session); });
+  text.addEventListener('input', () => { if (text.value) { (state.replies ??= {})[task.id] = { action: 'changes', text: text.value, about: CHANGES }; saveSoon(); } else forget(); sync(); });
   text.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault(); void whileBusy(send, submitChanges);
   });
-  let session = done.session;
   actions.append(cancel, send); box.append(text, hint, failed, actions); sync();
-  return { id: task.id, box, text, update: (now: FinishedByAgent['session']) => { session = now; sync(now); } };
+  return { id: task.id, box, text, 
+    // It stays open while the archive is read again.
+    update: (nowTask: Task, now: FinishedByAgent) => { task = nowTask; done = now; sync(); } };
 }
 function archiveDay(at: Date): string {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000);
@@ -8198,7 +8199,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
   const closeReply = () => { const id = reply!.id; reply = undefined; draw(); focusOn(id, '[data-act="changes"]'); };
   const finishedCard = (task: Task, done: FinishedByAgent) => {
     const card = judgeCard(task, done, showTask);
-    if (reply?.id === task.id) { reply.update(done.session); card.append(reply.box); }
+    if (reply?.id === task.id) { reply.update(task, done); card.append(reply.box); }
     else {
       const actions = el('div', undefined, 'judge-actions'), act = (icon: IconSource, label: string, text: string, name: string, run: () => unknown) => {
         const control: HTMLButtonElement = labelled(button(icon, label, () => whileBusy(control, run), readonly || busyTasks.has(task.id)), text); control.dataset.act = name; actions.append(control); return control;

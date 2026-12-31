@@ -33,7 +33,7 @@ export type ChainFinished = { id: number; text: string; tag: string | null; upda
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
 export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed, with the tasks its agent created and those of the next chain step started since. */
-export type FinishedByAgent = Required<Omit<FinishedTask, 'at'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
+export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };

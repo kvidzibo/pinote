@@ -214,10 +214,11 @@ export class PinoteSession {
       })();
     }, 75);
   }
-  /** Selects an open task in a conversation without one, whatever its menu shows. */
+  /** Selects a started task in a conversation without one, whatever its menu shows. */
   async select(id: number): Promise<void> {
-    const current = this.current(), task = await this.tool('get_task', { task_id: id }) as { updated_at?: unknown } | null;
-    if (!current() || !this.saved || this.view?.state.selectedId != null || typeof task?.updated_at !== 'string') return;
+    const current = this.current(), task = await this.tool('get_task', { task_id: id }) as { updated_at?: unknown; state?: unknown } | null;
+    // One set back meanwhile must not start again.
+    if (!current() || !this.saved || this.view?.state.selectedId != null || task?.state !== 'in_progress' || typeof task?.updated_at !== 'string') return;
     const { screen: _screen, field: _field, search: _search, ...state } = this.saved.state;
     this.saved = { ...this.saved, state: { ...state, launch: { task_id: id, updated_at: task.updated_at } } };
     try {

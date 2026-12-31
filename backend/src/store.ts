@@ -808,14 +808,15 @@ export class Store {
     return new Map(this.query(`SELECT n.id,(SELECT MAX(occurred_at) FROM events WHERE note_id=n.id AND action='done') AS at FROM notes n
       WHERE n.state='done' AND n.id IN (SELECT value FROM json_each(?))`,JSON.stringify(ids)).map(r=>[Number(r.id),Date.parse(r.at)]));
   }
-  /** What followed from a task completed at this time: tasks its agent created before, and those of the next chain step started since. */
-  outcome(id:Id,at:number):{followUps:OutcomeTask[];next:OutcomeTask[]} {
+  /** What followed from a task completed at this time: tasks its agent created before, while it worked on this one or named it, and those of the next chain step started since. */
+  outcome(id:Id,at:number,runs:[number,number][]):{followUps:OutcomeTask[];next:OutcomeTask[]} {
     const done=new Date(at).toISOString(), title=titleSQL('n.text');
     const list=(rows:Row[]):OutcomeTask[]=>rows.map(r=>({id:Number(r.id),title:shortTitle(r.title),state:r.state}));
     return {
-      followUps:list(this.query(`SELECT n.id,${title} AS title,n.state FROM notes n JOIN notes t ON t.id=?
+      followUps:list(this.query(`SELECT n.id,${title} AS title,n.state,n.created_at,n.related_task_id FROM notes n JOIN notes t ON t.id=?
         WHERE n.id<>t.id AND n.creator_session IN (SELECT value FROM json_each(t.pi_sessions)) AND coalesce(n.related_task_id,t.id)=t.id
-        AND julianday(n.created_at)<=julianday(?) AND n.created_at>=(SELECT MIN(occurred_at) FROM events WHERE note_id=t.id AND action='start') ORDER BY n.id`,id,done)),
+        AND julianday(n.created_at)<=julianday(?) AND n.created_at>=(SELECT MIN(occurred_at) FROM events WHERE note_id=t.id AND action='start') ORDER BY n.id`,id,done)
+        .filter(r=>r.related_task_id!==null||runs.some(([from,to])=>Date.parse(r.created_at)>=from&&Date.parse(r.created_at)<=to))),
       next:list(this.query(`SELECT n.id,${title} AS title,n.state FROM chain_tasks c JOIN notes n ON n.id=c.note_id JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.note_id=?
         WHERE c.step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=d.chain_id AND step>d.step)
         AND EXISTS (SELECT 1 FROM events WHERE note_id=n.id AND action='start' AND julianday(occurred_at)>=julianday(?)) ORDER BY n.id`,id,done)),

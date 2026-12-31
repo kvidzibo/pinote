@@ -591,7 +591,9 @@ test('a task the judge completed waits for a check, and changes reopen it only w
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
     LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
-  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one'); verdict('two', 'finished', now + 1);
+  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one');
+  assert.ok(LocalStore.takeSentBack(paths.database, number, file)); verdict('two', 'finished', now + 1);
+  store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
   assert.equal((await call('judge_done', { id: number, revision: store.get(id).updated_at, run: 'two', merged: [url], prs })).changed, true);
   const archive = async () => (await call('snapshot', { view: 'archive' })).finishedTasks?.[number], unchecked = async () => (await call('snapshot', { view: 'active' })).unchecked;

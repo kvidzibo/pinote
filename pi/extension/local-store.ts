@@ -140,9 +140,9 @@ export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
- * for a task completed before they were saved. `session`: `open` without a task, `busy` with another one, `gone` with its file. */
+ * for a task completed before they were saved. `session`: `open` without a task, `busy` with another one, `gone` with its file. `sent`: what its session took. `runs`: when its agent worked, from start to end. */
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
-  checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; session: 'open' | 'busy' | 'closed' | 'gone' };
+  checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** How long a session may need to open and take the reason it was sent back for. */
 export const TAKE_MS = 5 * 60_000;
 /** When a task was started last. A verdict from before that is about other work. */
@@ -468,8 +468,8 @@ export class LocalStore {
   /** The tasks the judge completed, by ID. Whether they are still completed, only their own store knows. */
   static finishedTasks(database: string): Map<number, FinishedTask> {
     try { return LocalStore.judged(database, db => {
-      const saved = LocalStore.savedChecks(db);
-      const verdicts = db.prepare('SELECT v.*,a.sent FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
+      const saved = LocalStore.savedChecks(db), runs = db.prepare('SELECT started,finished FROM task_runs WHERE task_id=? AND finished<=?');
+      const verdicts = db.prepare('SELECT v.*,a.taken FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
       const rows = db.prepare(`SELECT a.run,a.task_id,a.done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
         coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<a.done),0) AS earlier
         FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run JOIN task_runs r ON r.id=a.run ${saved ? 'LEFT JOIN judge_done d ON d.run=a.run' : ''}
@@ -479,8 +479,8 @@ export class LocalStore {
         return [Number(row.task_id), { run: String(row.run), at: Number(row.done), reason: String(row.reason), model: row.model === null ? null : String(row.model),
           thinking: row.thinking === null ? null : String(row.thinking), usd: asked.some(verdict => verdict.usd === null) ? null : asked.reduce((sum, verdict) => sum + Number(verdict.usd), 0),
           verdicts: all.length, checked: row.checked !== null, ...(row.prs !== null && { prs: JSON.parse(String(row.prs)) as MergedPR[] }),
-          sent: all.flatMap(verdict => verdict.sent === null ? [] : [{ at: Number(verdict.sent), reason: String(verdict.reason) }]),
-          session: LocalStore.freeSession(db, Number(row.task_id), String(row.file)).state }];
+          sent: all.flatMap(verdict => verdict.taken === null ? [] : [{ at: Number(verdict.taken), reason: String(verdict.reason) }]),
+          runs: runs.all(row.task_id, row.done).map(run => [Number(run.started), Number(run.finished)] as [number, number]), session: LocalStore.freeSession(db, Number(row.task_id), String(row.file)).state }];
       }));
     }, 'verdict_acts') ?? new Map(); }
     catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
