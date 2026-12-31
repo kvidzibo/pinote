@@ -213,6 +213,15 @@ a time in one checkout: both builds replace `backend/dist`.
   `--no-sandbox`, disable security sysctls, or modify a user's machine
   configuration as a test workaround.
 
+### Version
+
+`electron/build.mjs` derives the desktop's version from Git: `0.2435.0+573a2df0`
+is the build of commit `573a2df0`, which has 2435 commits in its history, so every
+merge increases it. `-dirty` marks uncommitted changes. Without Git it is `0.0.0`,
+and a shallow clone counts only the commits it has. The build prints it, and the
+performance log records it. The `0.0.0` in `electron/package.json` is a
+placeholder: never bump it.
+
 ### Performance log
 
 Electron records timings by default in
@@ -260,7 +269,7 @@ From the repository root:
 ```sh
 node electron/perf-report.mjs --since 2h
 node electron/perf-report.mjs --since 2026-12-30T09:00 --until 2026-12-30T10:00 /path/to/perf.log
-node electron/perf-report.mjs --compare 0.191.0 0.192.0 /path/to/perf.log
+node electron/perf-report.mjs --compare 0.2430.0+7b4eba6c 0.2435.0+573a2df0 /path/to/perf.log
 ```
 
 The report defaults to the most recently written profile's log, includes
