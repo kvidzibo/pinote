@@ -13,8 +13,9 @@ export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: st
 /** How the session's last turn on a task ended. 'unreported': it was closed or reloaded before that. */
 export type AlertAttempt = { at: string; outcome: AlertOutcome | 'unreported'; note?: string; transcript?: string };
 /** A pull request with a conflict that was sent to an agent, until it is merged or given up. `waits`: it is held instead,
- * until the pull request with that URL is merged. `asked`: the user sent it with 'send all', rather than the setting. */
-export type AlertConflict = { taskId: number; url: string; id: string; waits?: string; asked: boolean };
+ * until the pull request with that URL is merged. `asked`: the user sent it with 'send all', rather than the setting.
+ * `fixed`: when the session reported a fix, once the task has a later job that says nothing about it. */
+export type AlertConflict = { taskId: number; url: string; id: string; waits?: string; asked: boolean; fixed?: number };
 export type AlertModel = { model?: string; thinking?: string };
 export const ACTIVE: readonly AlertState[] = ['queued', 'working', 'needs_you'];
 /** What 'send all' sends by itself for one task within a day: a fix that fails again must not repeat without end. */
@@ -29,7 +30,7 @@ export class AlertQueue {
     CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,url));
+    CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, fixed INTEGER, PRIMARY KEY(task_id,url));
     CREATE TABLE IF NOT EXISTS fw_alert_held_sends (task_id INTEGER NOT NULL, url TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(task_id,url));
     CREATE TABLE IF NOT EXISTS fw_alert_attempts (task_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT, note TEXT, file TEXT);
     CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
@@ -70,10 +71,10 @@ export class AlertQueue {
   /** In the order they were first sent or held. */
   conflicts(): AlertConflict[] {
     return (this.db.prepare('SELECT * FROM fw_alert_conflicts ORDER BY rowid').all() as Row[]).map(row => ({ taskId: Number(row.task_id), url: String(row.url), id: String(row.id),
-      ...(row.waits ? { waits: String(row.waits) } : {}), asked: !!row.asked }));
+      ...(row.waits ? { waits: String(row.waits) } : {}), asked: !!row.asked, ...(row.fixed ? { fixed: Number(row.fixed) } : {}) }));
   }
-  keep({ taskId, url, id, waits, asked }: AlertConflict): void {
-    this.db.prepare('INSERT INTO fw_alert_conflicts VALUES (?,?,?,?,?) ON CONFLICT(task_id,url) DO UPDATE SET id=excluded.id,waits=excluded.waits,asked=excluded.asked').run(taskId, url, id, waits ?? null, Number(asked));
+  keep({ taskId, url, id, waits, asked, fixed }: AlertConflict): void {
+    this.db.prepare('INSERT INTO fw_alert_conflicts VALUES (?,?,?,?,?,?) ON CONFLICT(task_id,url) DO UPDATE SET id=excluded.id,waits=excluded.waits,asked=excluded.asked,fixed=excluded.fixed').run(taskId, url, id, waits ?? null, Number(asked), fixed ?? null);
   }
   forget({ taskId, url }: Pick<AlertConflict, 'taskId' | 'url'>): void { this.db.prepare('DELETE FROM fw_alert_conflicts WHERE task_id=? AND url=?').run(taskId, url); }
   /** How the session's last turn on this task ended. */
@@ -94,11 +95,11 @@ export class AlertQueue {
       for (const { task_id: id } of this.db.prepare(`SELECT DISTINCT task_id FROM ${table}`).all() as { task_id: number }[])
         if (!started.has(id)) this.db.prepare(`DELETE FROM ${table} WHERE task_id=?`).run(id);
   }
-  /** Whether 'send all' may send this task once more today; if so, it counts. `held`: these PRs only, which waited for a merge.
+  /** Whether 'send all' may send this task once more today; if so, it counts. `held`: only this PR, which waited for a merge.
    * Several of one task go out one by one, so each may do so once a day beyond the limit. */
-  allowAuto(taskId: number, held?: readonly string[]): boolean {
+  allowAuto(taskId: number, held?: string): boolean {
     for (const table of ['fw_alert_sends', 'fw_alert_held_sends']) this.db.prepare(`DELETE FROM ${table} WHERE at<?`).run(Date.now() - DAY);
-    const add = this.db.prepare('INSERT OR IGNORE INTO fw_alert_held_sends VALUES (?,?,?)'), first = !!held?.length && held.map((url) => add.run(taskId, url, Date.now()).changes).every(Boolean);
+    const first = !!held && this.db.prepare('INSERT OR IGNORE INTO fw_alert_held_sends VALUES (?,?,?)').run(taskId, held, Date.now()).changes > 0;
     if (!first && Number(this.db.prepare('SELECT COUNT(*) AS n FROM fw_alert_sends WHERE task_id=?').get(taskId)!.n) >= AUTO_ATTEMPTS) return false;
     this.db.prepare('INSERT INTO fw_alert_sends VALUES (?,?)').run(taskId, Date.now());
     return true;

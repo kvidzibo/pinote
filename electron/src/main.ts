@@ -690,9 +690,11 @@ async function boot() {
   /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
   const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false) => {
     const auto = mode === 'auto';
+    const job = () => watching?.alertQueue.job(id)?.changed, before = job();
     if (mode) await watching?.compareConflicts(ids); // Git may take a while: a click on another alert need not wait for it.
     await alertTurn(async host => {
       if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
+      if (mode && job() !== before) return log(`Watcher alerts of task ${id} not sent: the task's place in the alert queue changed meanwhile`);
       const { model, thinking } = durableState.alertSession ?? {};
       if (!model) throw new Error('Choose a model for the alert session first.');
       const queue = host.alertQueue;

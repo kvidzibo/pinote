@@ -71,17 +71,18 @@ console.log(JSON.stringify({state:'multiple',items:value.split('\\n').map(url=>(
     task = await note('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
     await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: prs.map(url) })); ids.push(task.id);
   }
+  const sql = (text: string) => { const db = new DatabaseSync(path); db.exec(text); db.close(); };
   const register = () => automation.queue.register(true, undefined, false);
   return { url, ids, open, main, fix, merge, set, heads, targets, git, log,
     get automation() { return automation; },
     restart: async () => { await automation.close(); automation = await opened(); register(); },
     check: async () => {
       await writeFile(states, JSON.stringify(items)); await automation.tick();
-      const db = new DatabaseSync(path); db.exec("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)"); db.close();
+      sql("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)");
       for (let index = 0; index < tasks.length + 2; index++) await automation.tick();
       register();
     },
-    closeSession: () => { const db = new DatabaseSync(path); db.exec('UPDATE fw_alert_session SET pid=2147483647'); db.close(); },
+    sql, closeSession: () => sql('UPDATE fw_alert_session SET pid=2147483647'),
     /** As the desktop does every few seconds. Returns the PRs that went out. */
     route: async (auto = true) => {
       const before = new Set(automation.queue.conflicts().filter(({ waits }) => !waits).map(entry => entry.id));
@@ -191,7 +192,7 @@ test('a task’s newer conflict does not overtake an older one, and closing the 
   for (const pr of ['repo#1', 'repo#2', 'repo#3', 'repo#4']) f.set(pr, 'passing');
   for (const pr of ['repo#1', 'repo#2', 'repo#3', 'repo#4']) { f.set(pr, 'conflict'); await f.check(); }
   assert.deepEqual(await f.route(), ['repo#1', 'repo#2']);
-  f.work('fixed'); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 1: '2', 3: '2' });
+  f.work('fixed'); f.set('repo#1', 'passing'); await f.check(); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 1: '2', 3: '2' });
   // Failed checks can hide the conflict for a while: the PR keeps its place.
   f.set('repo#4', 'failed'); await f.check(); await f.route(); f.set('repo#4', 'conflict'); await f.check();
   assert.ok(f.automation.nextForSession()); f.closeSession();
@@ -200,4 +201,16 @@ test('a task’s newer conflict does not overtake an older one, and closing the 
   // A choice made while Git compares stands.
   const { ids } = f.automation.alerts().find(({ taskId }) => taskId === f.ids[2])!; f.automation.wake(f.ids[2], ids);
   assert.equal(f.automation.sendToSession(f.ids[2], ids, 'all'), undefined);
+});
+
+test('a reported fix that did not help holds nothing back, though its task has another job since', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1', 'repo#2'], ['repo#3'], ['repo#4']]);
+  for (const pr of ['repo#1', 'repo#3', 'repo#4']) { f.open(pr, { version: pr }); f.set(pr, 'passing'); }
+  f.open('repo#2', { first: 'two' }); f.set('repo#2', 'passing'); f.main('repo', { version: '2' });
+  for (const pr of ['repo#1', 'repo#3', 'repo#4']) { f.set(pr, 'conflict'); await f.check(); }
+  assert.deepEqual(await f.route(), ['repo#1']); f.work('fixed');
+  f.set('repo#2', 'failed'); await f.check(); assert.deepEqual(await f.route(), []); assert.equal(f.work('fixed'), 1);
+  assert.deepEqual(f.waits(), { 2: '1', 3: '1' });
+  f.sql('UPDATE fw_alert_conflicts SET fixed=fixed-60000 WHERE fixed IS NOT NULL'); await f.check();
+  assert.deepEqual(await f.route(), ['repo#3']); assert.deepEqual(f.waits(), { 3: '3' });
 });
