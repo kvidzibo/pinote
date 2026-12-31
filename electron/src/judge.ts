@@ -1,5 +1,6 @@
 // Judges every stop of an agent once, as soon as the checks of its linked pull requests have finished, and acts on the verdict.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
+import { judgeable } from './protocol.ts';
 import { judgedContent, LocalStore, TAKE_MS, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
 export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; tag: string | null; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
@@ -28,9 +29,6 @@ export type JudgeRunner = {
   log(line: string): void;
   now?(): number;
 };
-
-/** Tasks that ask for an answer say so on a line of their own or in front of the title. */
-export const readOnlyTask = (text: string) => /^[ \t>#*_-]*READ[ -]ONLY\b/m.test(text);
 
 const bad = ({ checks }: JudgedPR) => checks === 'failed' || checks === 'conflict';
 /** The pull requests to judge, or what is still missing. Results from before the stop may be about an older commit. */
@@ -62,7 +60,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   // The same for open verdicts: when to try again, what was logged last, and since when its session cannot be reached.
   const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>();
-  const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && !readOnlyTask(task.text);
+  const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && judgeable(task);
   const hold = (run: string, task: number, why: string) => { if (holds.get(run) !== why) log(`Verdict on task ${task} not acted on: ${why}`); holds.set(run, why); };
   let busy = false, limit: { model: string; until: number } | undefined;
   /** A verdict no longer counts once an open pull request it judged has another commit. */
