@@ -3248,7 +3248,7 @@ try {
   const close=async()=>{const done=app.waitForEvent('close');await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());await done;app=undefined;};
   // Instead of a sleep: the renderer has the new size and main reports the requested bounds.
   const setBounds=async b=>{
-    // The app takes a resize within 150 ms of its own for its own, and fits the window to its content again: let it settle first.
+    // The app ignores a resize while it places its new window, and one within 150 ms of its own that a window manager could have made: let it settle first.
     for(let i=0,same=0,last='';same<30;i++) {
       const now=JSON.stringify(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds()));
       same=now===last?same+1:0; last=now;
@@ -3420,6 +3420,16 @@ try {
       assert.equal(fitted.x,40);
       assert.equal(fitted.y,Math.min(top,area.y+area.height-fitted.height),'Fitted windows keep the fixed top while they fit on screen');
       assert.ok(fitted.height<Math.min(800,area.height),'The content fit still applies');
+      // Resizes while a fit settles: one the window manager could have made keeps the fit, any other is the user's and stays.
+      const fitThenResize=async size=>{
+        await app.evaluate(({BrowserWindow},[width,height])=>{const win=BrowserWindow.getAllWindows()[0];win.once('resize',()=>setImmediate(()=>win.setSize(width,height)));},size);
+        await reopened.evaluate(height=>window.pinote.fit(height),fitted.height+60);
+        await reopened.waitForTimeout(350);
+        await reopened.evaluate(height=>window.pinote.fit(height),fitted.height);
+        const {width,height}=await bounds(); return [width,height];
+      };
+      assert.deepEqual(await fitThenResize([fitted.width,fitted.height+30]),[fitted.width,fitted.height],'An adjusted fit does not count as a resize by the user');
+      assert.deepEqual(await fitThenResize([600,450]),[600,450],'A resize just after a fit is kept');
       await open();
       await group('Starting position').getByRole('radio',{name:'Remember last',exact:true}).check();
       await save(); await setAutosave(reopened,true);
