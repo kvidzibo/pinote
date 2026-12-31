@@ -2,6 +2,7 @@ import { Type } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { AlertOutcome } from '../alert-queue.ts';
 import { parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT } from '../footer-config.ts';
+import { KittyPane } from './kitty.ts';
 import { clean } from './protocol.ts';
 import type { PinoteSession } from './session.ts';
 
@@ -18,9 +19,16 @@ export function alertSession(pi: ExtensionAPI) {
   if (process.env.PINOTE_ALERT_SESSION === '1') member.launched = true;
   let timer: ReturnType<typeof setInterval> | undefined;
   delete process.env.PINOTE_ALERT_SESSION;
+  const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let owner: PinoteSession | undefined, task: number | undefined, sending = false, told: { outcome: AlertOutcome; message: string } | undefined, toolReady = false;
   // Kept until it is saved, while the store is busy or disconnected: a lost result would hold up the queue.
   let result: { task: number; outcome: AlertOutcome; note?: string } | undefined, answered = false;
+  /** Kitty's tab bar shows the queue and the task in work. */
+  const show = () => {
+    if (!member.joined || !timer) return;
+    try { void kitty.markAlerts(owner?.automation?.queue.jobs().filter(job => job.state === 'queued').length ?? 0, task); }
+    catch { /* The store is busy: the next poll shows it. */ }
+  };
   const flush = (): boolean => {
     const automation = owner?.automation;
     if (!result && !answered) return true;
@@ -80,7 +88,7 @@ export function alertSession(pi: ExtensionAPI) {
       if (state !== 'in_progress') { automation.queue.drop(taken); sending = false; return; } // Ended meanwhile.
       // The user, or the task's own agent, began a turn meanwhile: the alert waits for its end.
       if (!ctx.isIdle() || automation.ownAgentBusy(taken)) { automation.queue.move(taken, ['working'], 'queued'); sending = false; return; }
-      task = taken; told = undefined;
+      task = taken; told = undefined; show();
       pi.sendMessage({ customType: ALERT, display: true, content: `Pinote handed you a field watcher alert for task #${job.taskId}. You handle alerts of many tasks, one at a time: work on this one only. The task below takes the place of the latest Pinote context message. ${prompt}
 
 Work in the task's worktree, or in its folder when it has none, and read AGENTS.md there first. The task's own agent may have uncommitted changes there: do not commit, discard or stash them. If they are in the way, ask. As the last step call ${TOOL}.
@@ -121,12 +129,12 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
           }
           if (!now) {
             if (member.launched) ctx.ui.notify('Another Pinote alert session is already open. Close this tab.', 'warning');
-            clearInterval(timer); timer = undefined; member.launched = member.joined = false; return;
+            clearInterval(timer); timer = undefined; member.launched = member.joined = false; void kitty.markAlerts(); return;
           }
           joined = member.joined = true; member.launched = false; registerTool();
           ctx.ui.notify('Pinote alert session: works off watcher alerts one at a time.', 'info');
         }
-        void next(ctx);
+        show(); void next(ctx);
       };
       // An ordinary Pi asks nothing more of the queue.
       if (!member.launched && !member.joined) return;
@@ -134,6 +142,8 @@ ${JSON.stringify({ taskId: job.taskId, observation: clean(job.messages.join('\n'
       poll();
     },
     stop() { clearInterval(timer); timer = undefined; owner = undefined; },
+    /** On exit, or the tab would stay marked. */
+    async release() { if (member.joined) await kitty.markAlerts(); },
     /** An answer, or the alert itself, started a turn. */
     begin() {
       sending = false;

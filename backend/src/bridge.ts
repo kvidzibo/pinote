@@ -95,7 +95,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
-  if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
   if (op === 'save_chain' && Object.hasOwn(p, 'chain')) allowed = [...allowed, 'chain'];
   if ((op === 'save_chain' || op === 'remove_chain') && Object.hasOwn(p, 'chain') && Object.hasOwn(p, 'expected')) allowed = [...allowed, 'expected'];

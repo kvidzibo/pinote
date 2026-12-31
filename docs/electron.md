@@ -90,7 +90,7 @@ Upgrading from older versions:
 
 ### Alert session
 
-One separate Pi session, in a Kitty tab named **Pinote alerts**, can fix watcher
+One separate Pi session, in a Kitty tab named **Pinote alerts** by default, can fix watcher
 alerts of any task in progress, on its own and usually cheaper model. It needs
 pi-note 0.144.0+ in Pi.
 
@@ -100,7 +100,9 @@ pi-note 0.144.0+ in Pi.
   sends new ones too, without asking.
 - **Follow it:** alerts queue and are handled one at a time. The icon shows blue for
   in work, a clock for queued, solid amber for a question and red for not fixed. The
-  line above the task editor sums this up, and opens the Kitty tab.
+  line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab
+  bar can show the queue too, from the
+  [`pinote_alerts` variable](../pi/README.md#kitty) (pi-note 0.151.0+).
 - **Answer it** in Kitty. The queue waits for your answer.
 - **Take an alert back:** choose the task's own agent, or take it out of the queue.
   Stop the session in Kitty first if it is working on that alert.
@@ -1439,6 +1441,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
+| Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. With an external backend, requires Pinote 0.122.0+. |
 | Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. Tasks with [Judge](#judge) on are left to their own agent. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |

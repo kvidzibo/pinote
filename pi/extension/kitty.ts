@@ -10,6 +10,8 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 const TASK_VAR = 'pinote_task';
 /** Kitty user variable with the selected task's most urgent PR state, for a tab bar to show while idle. Unset without a PR. */
 const PR_VAR = 'pinote_pr';
+/** Kitty user variable of the alert session's pane: `queued` or `queued:task`, for a tab bar to pin and label its tab. */
+const ALERTS_VAR = 'pinote_alerts';
 const WORKER_TAB_VAR = 'pinote_worker_tab';
 export type PRStatus = 'failing' | 'pending' | 'passing' | 'merged' | 'unknown' | 'closed';
 type Exec = ExtensionAPI['exec'];
@@ -77,7 +79,7 @@ export async function paneCloser(exec: Exec): Promise<(() => void) | undefined> 
 export class KittyPane {
   private exec: Exec;
   private markedTab?: number | 'pending';
-  /** The last requested task; the task and PR state this pane holds, and the values Kitty last acknowledged (undefined: unknown). */
+  /** The last requested task; the variables this pane should hold, and those Kitty last acknowledged (undefined: unknown). */
   private task?: number | null;
   private wanted?: string;
   private marked?: string;
@@ -190,13 +192,20 @@ export class KittyPane {
       return Number(task);
     } catch { return; }
   }
-  /** Record this pane's selected task (or none) and its PR state, in order. A failed update is retried on later calls,
-   * at most three times per value, so a stale marker cannot split another pane indefinitely. */
+  /** Record this pane's selected task (or none) and its PR state. */
   mark(taskId: number | null, pr?: PRStatus): Promise<void> {
+    if (pane()) this.task = taskId;
+    return this.set([taskId === null ? TASK_VAR : `${TASK_VAR}=${taskId}`, taskId !== null && pr ? `${PR_VAR}=${pr}` : PR_VAR].join(' '));
+  }
+  /** Mark this pane as the alert session, with its queue length and the task in work; without arguments, as an ordinary one. */
+  markAlerts(queued?: number, taskId?: number): Promise<void> {
+    return this.set(queued === undefined ? ALERTS_VAR : `${ALERTS_VAR}=${queued}${taskId === undefined ? '' : `:${taskId}`}`);
+  }
+  /** Set these user variables, in order. A failed update is retried on later calls, at most three times per value,
+   * so a stale marker cannot split another pane indefinitely. One KittyPane always sets the same variables. */
+  private set(vars: string): Promise<void> {
     const target = pane();
     if (!target) return this.marks;
-    this.task = taskId;
-    const vars = [taskId === null ? TASK_VAR : `${TASK_VAR}=${taskId}`, taskId !== null && pr ? `${PR_VAR}=${pr}` : PR_VAR].join(' ');
     if (vars !== this.wanted) { this.wanted = vars; this.failures = 0; }
     // Compare inside the queue, after earlier writes settle.
     this.marks = this.marks.then(async () => {

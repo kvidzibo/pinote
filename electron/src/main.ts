@@ -676,9 +676,10 @@ async function boot() {
     alertWork = work.catch(() => {}); return work;
   };
   const startAlertSession = async (host: NonNullable<typeof watching>, session?: string) => {
-    const { model, thinking } = durableState.alertSession ?? {};
-    const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }) });
-    log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}: ${started.ok ? 'ok' : started.error.code}`);
+    const { model, thinking, tabTitle } = durableState.alertSession ?? {};
+    const named = tabTitle && supportsBackend(identity.version, 122);
+    const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }), ...(named && { tabTitle }) });
+    log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}${tabTitle ? named ? ', own tab name' : ', default tab name: the backend is too old' : ''}: ${started.ok ? 'ok' : started.error.code}`);
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
