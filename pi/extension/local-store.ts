@@ -141,9 +141,9 @@ export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict
 export const TAKE_MS = 5 * 60_000;
 /** When a task was started last. A verdict from before that is about other work. */
 export const LAST_START = "coalesce((SELECT MAX(occurred_at) FROM events WHERE note_id=notes.id AND action='start'),'')";
-/** Names what a verdict is about: the task as it was started, its text and fields. */
-export const judgedContent = ({ started, text, agent_notes }: { started: string; text: string; agent_notes: unknown }) =>
-  createHash('sha256').update(JSON.stringify([started, text, agent_notes])).digest('hex');
+/** Names what a verdict is about: the task as it was started, its tag, which decides the folder, text and fields. */
+export const judgedContent = ({ started, tag, text, agent_notes }: { started: string; tag: string | null; text: string; agent_notes: unknown }) =>
+  createHash('sha256').update(JSON.stringify([started, tag, text, agent_notes])).digest('hex');
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
 // A follow-up invalidates the previous total until the new turn settles.
@@ -433,8 +433,8 @@ export class LocalStore {
     // The desktop may be closed, so nobody else notices that the task was edited or ended.
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
-      const row = notes.prepare(`SELECT text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
-      if (!row || judgedContent({ started: String(row.started), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== waiting.content) return;
+      const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
+      if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== waiting.content) return;
     } finally { notes.close(); }
     const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.

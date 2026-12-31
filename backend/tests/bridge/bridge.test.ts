@@ -541,7 +541,7 @@ test('a task judged finished is Done once its work is on the main branch, and na
   const finished = (outcome: 'finished' | 'send_back' = 'finished') => {
     const run = 'run' + ++runs, at = Date.now() + runs;
     LocalStore.recordRun(paths.database, { id: run, task: Number(id), file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, Number(id), run);
-    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: outcome, reason: 'x', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), text: store.get(id).text, agent_notes: store.get(id).agent_notes }));
+    LocalStore.recordVerdict(paths.database, Number(id), run, { verdict: outcome, reason: 'x', model: null, thinking: null, usd: null, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: store.get(id).text, agent_notes: store.get(id).agent_notes }));
     return run;
   };
   const complete = async (run: string, merged: string[] = [], revision = store.get(id).updated_at) => (await respond(request('judge_done', { id: Number(id), revision, run, merged }), paths)).result;

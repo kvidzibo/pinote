@@ -31,7 +31,7 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(database, '', { mode: 0o600 });
-  const task = (id: number, text = 'Fix'): JudgeTask => ({ id, started: '', created_at: 'then', updated_at: 'now', text, agent_notes: {} }), tasks = [task(1), task(2), task(3, 'Why?\nREAD ONLY')];
+  const task = (id: number, text = 'Fix'): JudgeTask => ({ id, started: '', tag: null, created_at: 'then', updated_at: 'now', text, agent_notes: {} }), tasks = [task(1), task(2), task(3, 'Why?\nREAD ONLY')];
   for (const { id } of [...tasks, task(4)]) {
     LocalStore.recordRun(database, { id: 'run' + id, task: id, file: 'x', started: 1, finished: 2, usd: null });
     LocalStore.recordStop(database, id, 'run' + id);
@@ -61,13 +61,13 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
 test('every verdict is acted on once, up to the limit, and never after the user typed or it is outdated', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-judge-')), database = join(root, 'notes.db'), notes = new DatabaseSync(database);
   t.after(() => { notes.close(); rmSync(root, { recursive: true, force: true }); });
-  notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,text,agent_notes,state,agent_status); INSERT INTO notes VALUES(1,'Fix','{}','in_progress',NULL)");
-  const task: JudgeTask = { id: 1, started: '', created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
+  notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,tag,text,agent_notes,state,agent_status); INSERT INTO notes VALUES(1,NULL,'Fix','{}','in_progress',NULL)");
+  const task: JudgeTask = { id: 1, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
   let tasks = [task], linked: LinkedPR[] = [], done: DoneResult = { changed: true, id: 1 }, reopened = {}, alerted = false, on = true, answer: JudgeResult['verdict'], stop = 0;
   let now = Date.now();
   t.mock.timers.enable({ apis: ['Date'], now });
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [];
-  const { tick, withdraw } = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck() {}, log: line => lines.push(line), now: () => now,
+  const { tick, withdraw } = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck: () => { did.push('recheck'); }, log: line => lines.push(line), now: () => now,
     judge: async ({ id, run, content }) => ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: linked[0]?.state === 'passing' ? { [url]: head } : {} }, content), verdict: answer }),
     complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); },
     resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
@@ -98,6 +98,8 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   assert.deepEqual(await acts(), ['notify']); assert.equal(take(), `${url} has merge conflicts.`);
   await judged('finished', [pr('passing', now + 2000)]); linked = [pr('merged', now, { head: 'b'.repeat(40) })]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated');
   await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');
+  await judged('finished'); tasks = [{ ...task, tag: 'other' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Another folder');
+  await judged('finished', [pr('closed', now + 2000)]); assert.deepEqual(await acts(), []); pass(600_000 + 5000); assert.deepEqual(await acts(), ['recheck'], 'It may be opened and merged again');
   await judged('finished'); tasks = [{ ...task, text: 'Fix more' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Edited');
   await judged('finished'); LocalStore.recordInput(database, 1, now, false); assert.deepEqual(await acts(), []); assert.deepEqual(await acts(), []); assert.match(lines.at(-1)!, /user typed/);
 

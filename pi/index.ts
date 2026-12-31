@@ -279,7 +279,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (task !== undefined) writeLocal(() => LocalStore.recordInput(database(), task, at, sent));
   };
   /** A command such as /quit says nothing to the agent. One that does counts once it is sent. */
-  const saysSomething = (text: string) => !!text.trim() && !text.trimStart().startsWith('/');
+  const saysSomething = (text: string) => !!text.trim() && !/^\s*\/[^\s/]*(?:\s|$)/.test(text); // Not a path.
   const noteTyping = (ctx: ExtensionContext, text: string) => { if (saysSomething(text)) recordInput(ctx, false); };
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {

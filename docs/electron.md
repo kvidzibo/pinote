@@ -1206,7 +1206,7 @@ What Pinote does by itself:
 
 - **Your input comes first.** If you typed or sent something in the task's session after the agent
   stopped, Pinote does nothing until the agent stops again. Pi commands such as `/quit` don't count. An
-  outdated verdict, or one on a task you edited or started again since, does nothing either.
+  outdated verdict, or one on a task you edited, retagged or started again since, does nothing either.
 - **Without PRs**, a finished task is Done only if Git confirms that each worktree saved on it is clean
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
 - **Chains:** after the judge completes a step, the next one starts if its own **Judge** is on. A step you

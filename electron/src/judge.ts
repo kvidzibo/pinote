@@ -2,7 +2,7 @@
 import type { DoneRequest, DoneResult, JudgedPR, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import { judgedContent, LocalStore, TAKE_MS, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
-export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
+export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; tag: string | null; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
 export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number };
 export type JudgeRunner = {
   database: string;
@@ -54,7 +54,7 @@ export function finishedPRs(linked: LinkedPR[], stopped: number): JudgedPR[] | s
 
 const problems = (prs: JudgedPR[]) => prs.filter(bad).map(({ url, checks }) => checks === 'failed' ? `Checks failed on ${url}.` : `${url} has merge conflicts.`).join(' ');
 
-const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000;
+const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000;
 /** How often an agent is sent back without a message from the user. */
 const SENDS = 3;
 export function judgeRunner({ database, settings, tasks, prs, recheck, judge, complete, start, resume, notify, alerted, log, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void } {
@@ -84,6 +84,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       // The alert session leaves this task to its own agent, so a problem since the verdict sends that one back.
       const found = finishedPRs(linked.filter(({ state }) => state !== 'closed'), item.at);
       if (typeof found !== 'string' && found.some(bad)) change(item, 'send_back', problems(found), 'its pull requests have a problem');
+      // No other check of a closed one is planned, but it may be opened and merged again.
+      if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < now() - CLOSED_MS)) recheck(note.id);
       return;
     }
     const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url) }, note);

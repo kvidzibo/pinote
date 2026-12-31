@@ -26,7 +26,7 @@ export type DoneResult = { changed: boolean; id: number; problem?: string; next?
 /** Git for a repository an agent chose: nothing its configuration names is run. */
 async function gitIn(path: string) {
   const settings: [string, string][] = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null']];
-  const git = async (...args: string[]) => (await promisify(execFile)('git', ['-C', path, '--no-optional-locks', ...args], { timeout: 5000, killSignal: 'SIGKILL', signal: cancellationSignal,
+  const git = async (...args: string[]) => (await promisify(execFile)('git', ['-C', path, '--no-optional-locks', ...args], { timeout: 5000, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(settings.length),
       ...Object.fromEntries(settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])) } })).stdout.trim();
   const filters = await git('config', '--null', '--name-only', '--get-regexp', '^filter\\.').catch(error => { if (error.code === 1) return ''; throw error; }); // 1: none.
@@ -101,7 +101,7 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
   const { database } = paths;
   const read = new Store(database, { timeout: 1, readOnly: true });
   let note, folder: string | null, content: string;
-  try { [note, folder] = read.get_with_folder(BigInt(id)); content = judgedContent({ started: read.last_start(note.id), text: note.text, agent_notes: note.agent_notes }); }
+  try { [note, folder] = read.get_with_folder(BigInt(id)); content = judgedContent({ started: read.last_start(note.id), tag: note.tag, text: note.text, agent_notes: note.agent_notes }); }
   finally { read.close(); }
   if (note.updated_at !== revision) return { changed: false, id }; // The rest is about this revision.
   const links = reviewLinks(note.agent_notes);
