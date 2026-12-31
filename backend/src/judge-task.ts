@@ -1,50 +1,128 @@
 // Judge one stop of an ordinary task's agent and save the verdict.
 import { execFile } from 'node:child_process';
-import { statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
 import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
+import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension } from './ask-model.ts';
 import { judge, type Work } from './judge.ts';
-import { cancellationSignal } from './runtime.ts';
-import { NoteError, Store } from './store.ts';
+import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
+import { NoteError, Store, type Id } from './store.ts';
 
 /** A linked pull request, with checks only while it is open. They can be pending only beside one with a problem. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none' | 'failed' | 'conflict' | 'pending'; head?: string }
-export interface JudgeRequest { id: number; revision: string; run: string; model: string; launchThinking?: string; prs: JudgedPR[] }
+/** `content` names the task text and fields that are judged. */
+export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; prs: JudgedPR[] }
 /** Nothing is saved when the task changed or its agent went on meanwhile, or with a `failure`, whose text is safe to log. */
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; model?: string | null; thinking?: string | null; usd?: number | null; failure?: string; retryAt?: number };
+
+/** `merged`: every pull request linked to the task, none if it has none. */
+export interface DoneRequest { id: number; revision: string; run: string; merged: string[] }
+/** `problem`: why the user has to look first. `next`: tasks of its chain that can start now. */
+export type DoneResult = { changed: boolean; id: number; problem?: string; next?: { id: number; created_at: string }[] };
 
 /** Git for a repository an agent chose: nothing its configuration names is run. */
 async function gitIn(path: string) {
   const settings: [string, string][] = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null']];
-  const git = async (...args: string[]) => (await promisify(execFile)('git', ['-C', path, '--no-optional-locks', ...args], { timeout: 5000, killSignal: 'SIGKILL', signal: cancellationSignal,
-    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(settings.length),
+  const git = async (...args: string[]) => (await promisify(execFile)('git', ['-C', path, '--no-optional-locks', ...args], { timeout: 5000, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(settings.length),
       ...Object.fromEntries(settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])) } })).stdout.trim();
   const filters = await git('config', '--null', '--name-only', '--get-regexp', '^filter\\.').catch(error => { if (error.code === 1) return ''; throw error; }); // 1: none.
   const names = new Set(filters.split('\0').filter(Boolean).map(key => key.slice(0, key.lastIndexOf('.'))));
   for (const name of names) settings.push([`${name}.clean`, ''], [`${name}.process`, ''], [`${name}.required`, 'false']);
   return git;
 }
+type Git = Awaited<ReturnType<typeof gitIn>>;
+/** Whether a commit is in the default branch, or in one of `heads`; undefined without a default branch. */
+async function inDefault(git: Git, commit: string, heads: string[] = []): Promise<boolean | undefined> {
+  const inside = async (targets: string[]) => {
+    for (const target of targets) if (await git('merge-base', '--is-ancestor', commit, target).then(() => true, () => false)) return true;
+    return false;
+  };
+  if (await inside(heads)) return true; // A squash merge leaves the commits outside the default branch.
+  // The branches a remote names as its default, and local ones of that name. Otherwise main or master, wherever they are.
+  const refs = (await git('for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes', 'refs/heads')).split('\n').map(line => line.split(' '));
+  const name = (ref: string) => ref.replace(/^refs\/(?:heads|remotes\/[^/]+)\//, ''), defaults = refs.flatMap(([ref, target]) => name(ref) === 'HEAD' && target ? [target] : []);
+  const names = defaults.length ? defaults.map(name) : ['main', 'master'];
+  const targets = refs.map(([ref]) => ref).filter(ref => ref.startsWith('refs/heads/') || !defaults.length ? names.includes(name(ref)) : defaults.includes(ref));
+  return targets.length ? await inside(targets) : undefined;
+}
+/** Whether nothing is uncommitted, also in submodules. Each is asked by itself: Git would run what its configuration names. */
+async function clean(git: Git, path: string): Promise<boolean> {
+  if (await git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty')) return false;
+  for (const entry of (await git('ls-files', '--stage', '-z')).split('\0')) {
+    const inner = entry.startsWith('160000 ') && join(path, entry.slice(entry.indexOf('\t') + 1));
+    if (inner && existsSync(join(inner, '.git')) && !await clean(await gitIn(inner), inner)) return false;
+  }
+  return true;
+}
 /** Whether all of a worktree's work is in the default branch or a merged pull request; undefined if it is gone or not a repository. */
 async function merged(path: string, heads: string[]): Promise<boolean | undefined> {
   try {
     if (!statSync(path).isDirectory()) return;
     const git = await gitIn(path);
-    if (await git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty')) return false;
-    const inside = async (targets: string[]) => {
-      for (const target of targets) if (await git('merge-base', '--is-ancestor', 'HEAD', target).then(() => true, () => false)) return true;
-      return false;
-    };
-    if (await inside(heads)) return true; // A squash merge leaves the commits outside the default branch.
-    // The branches a remote names as its default, and local ones of that name. Otherwise main or master, wherever they are.
-    const refs = (await git('for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes', 'refs/heads')).split('\n').map(line => line.split(' '));
-    const name = (ref: string) => ref.replace(/^refs\/(?:heads|remotes\/[^/]+)\//, ''), defaults = refs.flatMap(([ref, target]) => name(ref) === 'HEAD' && target ? [target] : []);
-    const names = defaults.length ? defaults.map(name) : ['main', 'master'];
-    const targets = refs.map(([ref]) => ref).filter(ref => ref.startsWith('refs/heads/') || !defaults.length ? names.includes(name(ref)) : defaults.includes(ref));
-    return targets.length ? await inside(targets) : undefined;
+    return await clean(git, path) && await inDefault(git, 'HEAD', heads);
   } catch { cancellationSignal.throwIfAborted(); return; }
+}
+/** Whether the commit that the repository of the task's folder lists for a worktree is in its default branch, also with the worktree's
+ * folder gone. One removed after its merge is listed nowhere: nothing speaks against it. Undefined if Git cannot tell. */
+async function listedWork(folder: string | null, path: string): Promise<boolean | undefined> {
+  try {
+    if (!folder) return true;
+    const git = await gitIn(folder);
+    if (!await git('rev-parse', '--git-dir').catch(error => { if (/not a git repository/.test(error.stderr)) return ''; throw error; })) return true;
+    const entry = (await git('worktree', 'list', '--porcelain', '-z')).split('\0\0').map(item => item.split('\0')).find(([line]) => line.startsWith('worktree ') && resolvePath(line.slice(9)) === resolvePath(path));
+    const commit = entry?.find(line => line.startsWith('HEAD '))?.slice(5);
+    return commit ? await inDefault(git, commit) : true;
+  } catch { cancellationSignal.throwIfAborted(); return; }
+}
+async function isRoot(path: string): Promise<boolean> {
+  try { return resolvePath(await (await gitIn(path))('rev-parse', '--show-toplevel')) === resolvePath(path); }
+  catch { cancellationSignal.throwIfAborted(); return false; }
+}
+/** Whether a folder holds files of which the repository around it knows none, such as in an ignored folder. */
+async function unknownFiles(path: string): Promise<boolean> {
+  try { return readdirSync(path).length > 0 && !await (await gitIn(path))('ls-files', '--', '.'); }
+  catch { cancellationSignal.throwIfAborted(); return true; }
+}
+/** Why a task without pull requests may not be complete, by the worktrees saved on it. */
+async function openWork(value: FieldValue | undefined, folder: string | null): Promise<string | undefined> {
+  for (const line of fieldItems(value, true)) {
+    const path = expandHome(line.replace(/^-\s+/, '').trim());
+    if (!isAbsolute(path)) return `The worktree ${path} cannot be checked.`;
+    let gone = false;
+    try { gone = !lstatSync(path, { throwIfNoEntry: false }); } catch { /* Not readable, so not known to be gone. */ }
+    let done = gone ? await listedWork(folder, path) : await merged(path, []);
+    // In a folder created anew, Git finds the repository around it instead.
+    if (!gone && done && !await isRoot(path)) done = await unknownFiles(path) ? undefined : await listedWork(folder, path);
+    if (done === undefined) return `The worktree ${path} cannot be checked.`;
+    if (!done) return gone ? `The worktree ${path} is gone, but its commits are not on the main branch.` : `The worktree ${path} has changes that are not on the main branch.`;
+  }
+}
+/** Marks a task Done that the judge found finished, unless its agent went on or the user typed something meanwhile. */
+export async function completeJudged(paths: Paths, { id, revision, run, merged: prs }: DoneRequest): Promise<DoneResult> {
+  const { database } = paths;
+  const read = new Store(database, { timeout: 1, readOnly: true });
+  let note, folder: string | null, content: string;
+  try { [note, folder] = read.get_with_folder(BigInt(id)); content = judgedContent({ started: read.last_start(note.id), tag: note.tag, text: note.text, agent_notes: note.agent_notes }); }
+  finally { read.close(); }
+  if (note.updated_at !== revision) return { changed: false, id }; // The rest is about this revision.
+  const links = reviewLinks(note.agent_notes);
+  if (!links) return { changed: false, id, problem: 'A pull request saved on the task cannot be checked.' };
+  if (!links.every(url => prs.includes(url))) return { changed: false, id };
+  const problem = links.length ? undefined : await openWork(note.agent_notes.Worktrees, folder);
+  if (problem) return { changed: false, id, problem };
+  return withDisplayLock(paths, false, () => {
+    const store = new Store(database, { timeout: 0.1 });
+    try {
+      const changed = LocalStore.finish(database, id, run, content, () =>
+        store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision }) !== null);
+      if (!changed) return { changed: false, id };
+      return { changed: true, id, next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
+    } finally { store.close(); }
+  });
 }
 async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promise<Work['worktrees']> {
   const paths = fieldItems(value, true).map(line => line.replace(/^-\s+/, '')).filter(isAbsolute).slice(0, 20);
@@ -53,7 +131,7 @@ async function worktrees(value: FieldValue | undefined, prs: JudgedPR[]): Promis
   return found.filter((item): item is Work['worktrees'][number] => item.merged !== undefined);
 }
 
-export async function judgeTask(database: string, { id, revision, run, model, launchThinking, prs }: JudgeRequest): Promise<JudgeResult> {
+export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, prs }: JudgeRequest): Promise<JudgeResult> {
   if (!LocalStore.stops(database, [id]).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = () => {
@@ -64,7 +142,7 @@ export async function judgeTask(database: string, { id, revision, run, model, la
   const note = read();
   if (!note) return { changed: false };
   const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
-  const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read() && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
+  const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read() && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   const problems = prs.flatMap(({ url, checks }) => checks === 'failed' ? [`Checks failed on ${url}.`] : checks === 'conflict' ? [`${url} has merge conflicts.`] : []);
   if (problems.length) return save({ verdict: 'send_back', reason: problems.join(' ').slice(0, 1000), model: null, thinking: null, usd: null });
   if (prs.some(({ checks }) => checks === 'pending')) return { changed: false };

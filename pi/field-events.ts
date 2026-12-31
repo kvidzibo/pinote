@@ -245,7 +245,8 @@ export class FieldAutomation {
   private noteCommand: string;
   private publishReview?: PublishReview;
   private reviewsDirty = false;
-  private changed: () => void;
+  /** Has every Pi session read its task again. */
+  readonly changed: () => void;
   private log: (failure: WatcherFailureLog | SchedulerFailureLog) => void;
   readonly path: string;
   /** Touched by the scheduler's host whenever saved results change; lease renewals do not count. */

@@ -24,15 +24,16 @@ export class Backend {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(readonly executable: string, private env: NodeJS.ProcessEnv = process.env, private args: string[] = [], private timed?: (timing: CallTiming) => void) {}
   idle() { return this.tail; }
-  /** A function supplies the parameters once the calls queued before this one have finished.
+  /** A function supplies the parameters once the calls queued before this one have finished, or none to drop the call.
    * `priorWaitMs` accounts for time the caller spent in a separate queue. */
   call(operation: Operation, params: unknown, priorWaitMs = 0): Promise<Result<unknown>> {
     const invalid: Result<unknown> = { protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } };
     if (typeof params !== 'function' && !validParams(operation, params)) return Promise.resolve(invalid);
     const queued = performance.now();
-    const run = this.tail.then(() => {
+    const run = this.tail.then((): Result<unknown> | Promise<Result<unknown>> => {
       const queueMs = priorWaitMs + performance.now() - queued;
       const current = typeof params === 'function' ? params() : params;
+      if (current === undefined) return { protocol: PROTOCOL, ok: false, error: { code: 'conflict', message: 'This is no longer wanted.' } };
       return current === params || validParams(operation, current) ? this.run(operation, current, queueMs) : invalid;
     });
     this.tail = run.catch(() => {});
@@ -68,7 +69,7 @@ export class Backend {
       const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'duplicate_open' || operation === 'focus_kitty' || operation === 'alert_session' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
         operation === 'add' && (params as { assign?: boolean }).assign ||
         operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
-      const timer = setTimeout(() => stop(TIMED_OUT), operation === 'judge' ? 100000 : operation === 'summarize' || operation === 'claude_usage' || operation === 'codex_usage' ? 75000 : kitty ? 30000 : 10000);
+      const timer = setTimeout(() => stop(TIMED_OUT), operation === 'judge' ? 100000 : operation === 'judge_done' ? 30000 : operation === 'summarize' || operation === 'claude_usage' || operation === 'codex_usage' ? 75000 : kitty ? 30000 : 10000);
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });
       child.on('exit', () => { if (stopping) closePipes(); });
       child.stdin.on('error', () => {});

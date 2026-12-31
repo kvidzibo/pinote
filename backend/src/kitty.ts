@@ -238,7 +238,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
 export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean,
-  { live, startCommand, ownStartCommand, resume }: { live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
+  { live, startCommand, ownStartCommand, resume, background }: { live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string; background?: true } = {}, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -253,7 +253,8 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
   const run = custom_command([...profile, program, ...command.slice(1)], handoff, cli?.dispatch ? cli.launch_id : undefined);
-  await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager', reuse: !!resume });
+  await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager', background,
+    reuse: !!resume && !background }); // A background launch leaves the panes of the user's tabs alone.
 }
 
 type Pane = { id: number; untouched: boolean };
@@ -275,7 +276,7 @@ function idle_pane(output: string, title: string): Pane | undefined {
 }
 
 async function launchInKitty(kitty: string, folder: string, title: string, run: string[],
-  { launch = '', firstTab, worker, reuse }: { launch?: string; firstTab?: boolean; worker?: boolean; reuse?: boolean }) {
+  { launch = '', firstTab, worker, background = worker, reuse }: { launch?: string; firstTab?: boolean; worker?: boolean; background?: boolean; reuse?: boolean }) {
   if (worker) title = `🤖 ${title}`; // Keep the launch mark outside the formatted title's length limit.
   const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
@@ -285,7 +286,7 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   for await (const [found, output] of reachable(kitty)) { target = found; if (reuse) pane = idle_pane(output, title); break; }
   if (target) {
     // Decide focus inside Kitty: a separate ls probe would race switches to another app.
-    const action = worker ? ['kitten', join(import.meta.dirname, 'worker_tab.py')] : ['launch'];
+    const action = background ? ['kitten', join(import.meta.dirname, 'worker_tab.py')] : ['launch'];
     // Cover a used shell, which may hold output and suspended jobs. An untouched one is replaced, so the tab closes with Pi.
     const place = pane ? [`--type=${pane.untouched ? 'window' : 'overlay-main'}`, `--match=window_id:${pane.id}`, `--next-to=id:${pane.id}`]
       : ['--type=tab', ...(firstTab ? ['--location=first'] : []), `--tab-title=${title}`];
@@ -293,8 +294,8 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
     try { window = await remote(kitty, target, ...action, ...place,
       `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
     catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
-    if (worker) {
-      if (!/^[1-9]\d*$/.test(window)) throw new UncertainLaunch('Kitty did not confirm the worker pane.');
+    if (background) {
+      if (!/^[1-9]\d*$/.test(window)) throw new UncertainLaunch('Kitty did not confirm the new pane.');
       return;
     }
     const optional = (...args: string[]) => remote(kitty, target!, ...args).catch(error => { if (!(error instanceof NoteError)) throw error; });
@@ -314,7 +315,7 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
     if (!directory) throw new NoteError('Start in Kitty on macOS needs TMPDIR to be a private directory owned by you.');
     socket = join(directory, 'mykitty-');
   }
-  const child = spawn(kitty, ['--session=none', ...(worker ? ['--start-as=minimized'] : []), `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
+  const child = spawn(kitty, ['--session=none', ...(background ? ['--start-as=minimized'] : []), `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
   let failed: NodeJS.ErrnoException | undefined; child.on('error', error => { failed = error; }); child.unref();
   target = `unix:${socket}${child.pid}`;
   const deadline = performance.now() + 5000; let last = '';

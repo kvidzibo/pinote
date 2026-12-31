@@ -257,11 +257,11 @@ test('Resume reuses an idle pane of a tab named after the task', async () => {
   const id = add('Resume me', { tag: 'work' }), resume = 'a1234567-89ab-4cde-8fab-0123456789ab', title = '[work] Resume me';
   const shell = (extra = {}) => ({ id: 7, pid: 70, cmdline: ['/bin/bash'], at_prompt: true, last_reported_cmdline: '', foreground_processes: [{ pid: 70 }], ...extra });
   // The remote commands after the listing, up to the folder.
-  const run = async (window: object, tab = {}, resumed = true) => {
+  const run = async (window: object, tab = {}, resumed = true, background = false) => {
     rmSync(tools.log, { force: true });
     process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ title: 'other', windows: [shell({ id: 6 })] }, { title, windows: [window], ...tab }] }]);
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: store(s => s.get(id)).updated_at,
-      directory: root, command: ['pi'], handoff: true, ...(resumed && { resume }) } }, paths)).ok, true);
+      directory: root, command: ['pi'], handoff: true, ...(resumed && { resume }), ...(background && { background }) } }, paths)).ok, true);
     return tools.calls().filter((args: string[]) => args[3] !== 'ls').map((args: string[]) => args.slice(3, args.includes('launch') ? args.indexOf(`--cwd=${root}`) : undefined));
   };
   const focus = ['focus-window', '--match=id:42'], inPane = (type: string) => ['launch', `--type=${type}`, '--match=window_id:7', '--next-to=id:7'];
@@ -278,6 +278,7 @@ test('Resume reuses an idle pane of a tab named after the task', async () => {
     assert.deepEqual(await run(shell(), { groups: [{ windows: [7, 8] }] }), fresh, 'Covered by another pane');
     assert.deepEqual(await run(shell(), { title: 'renamed' }), fresh);
     assert.deepEqual(await run(shell(), {}, false), fresh, 'Only Resume');
+    assert.deepEqual((await run(shell(), {}, true, true)).map(args => [args[0], args[2]]), [['kitten', '--type=tab']], 'A background Resume opens a new tab');
   } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_LS_AFTER; delete process.env.TEST_KITTY_PREFIX; }
 });
 test('launch arguments fill placeholders independently without changing fields or prompts', async () => {
@@ -426,7 +427,7 @@ function dispatchStandaloneAndManaged() {
     assert.equal(result.status, 0, result.stdout + result.stderr);
   }
 }
-test('only manager dispatches keep the active Kitty tab and pane focused', () => {
+test('only manager dispatches and background launches keep the active Kitty tab and pane focused', async () => {
   const tools = fakeTools();
   process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   dispatchStandaloneAndManaged();
@@ -441,6 +442,9 @@ test('only manager dispatches keep the active Kitty tab and pane focused', () =>
   assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
   assert.deepEqual(calls[4].slice(4, 6), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab']);
   assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));
+  const task = store(s => s.add_note('# Next step', { tag: 'Project' }));
+  assert.ok((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(task.id), revision: task.updated_at, directory: root, command: ['pi'], handoff: true, background: true } }, paths)).ok);
+  assert.deepEqual(tools.calls().slice(5).map(args => args[3]), ['ls', 'kitten']); assert.ok(tools.calls()[6].includes('--tab-title=[Project] Next step'));
 });
 test('the worker kitten uses --keep-focus only when Kitty already has OS focus', t => {
   // Run the bundled handler's two paths without a display or a live Kitty.

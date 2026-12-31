@@ -3,7 +3,7 @@ import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { ClaudeUsage, Usage } from '../../backend/src/usage.ts';
-import type { JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
+import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -78,12 +78,12 @@ export type Operations = {
   template_uses: { params: { tag: string; texts: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
   // `ownStartCommand` marks a start command set on the task itself: it runs whatever Pi's Start priority is.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: StartCommand; ownStartCommand?: true; resume?: string; /** Leaves the focus where it is. */ background?: true }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
   save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
   // Starts one ready task of these in its tag's folder; unchanged when none is left. Only the main process sends it.
-  chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
+  chain_start: { params: LaunchOptions & { background?: true; ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: StartCommand; piLaunch?: boolean; tabTitle?: string; tags?: string[];
     /** Tasks with launch options of their own or, for `tag`, of that tag: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
     own?: (LaunchOptions & { id: number; created: string; tag?: string | null; startCommand?: StartCommand; ownStartCommand?: true; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
@@ -99,6 +99,7 @@ export type Operations = {
   stats: { params: Record<string, never>; result: BackendStats };
   // Asks a model for up to a minute, so the main process runs it beside the task queue.
   judge: { params: JudgeRequest; result: JudgeResult };
+  judge_done: { params: DoneRequest; result: DoneResult };
   summarize: { params: { id: number; model: string; launchThinking?: LaunchOptions['launchThinking'] }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
@@ -583,7 +584,7 @@ export const summaryModel = (state: UIState): string | undefined => state.taskSu
 /** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
 export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge' | 'judge_done'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
