@@ -684,12 +684,14 @@ export class FieldAutomation {
   }
   /** Also when unknown: the next poll asks again, rather than start beside a busy agent. */
   ownAgentBusy(taskId: number): boolean { return LocalStore.workingTasks(this.notes.database, [taskId])?.has(taskId) ?? true; }
-  /** How the alert session's turn on this task ended. */
-  sessionResult(taskId: number, outcome: AlertOutcome, note?: string): void {
+  /** How the alert session's turn on this task ended. `began`: false when it could not start, which is no attempt. */
+  sessionResult(taskId: number, outcome: AlertOutcome, note?: string, began = true): void {
     this.reconcile();
     // All or nothing: the session repeats a result that could not be saved.
     this.queue.transaction(() => {
-      if (!this.queue.mine() || !this.queue.move(taskId, ['working', 'needs_you'], outcome, note) || outcome !== 'fixed') return;
+      if (!this.queue.mine() || !this.queue.move(taskId, ['working', 'needs_you'], outcome, note)) return;
+      if (began) this.queue.attempted(taskId, outcome, note);
+      if (outcome !== 'fixed') return;
       // Only PR alerts clear by themselves once the PR recovers.
       const pr = new Set((this.db.prepare('SELECT id FROM fw_pr_notices WHERE task_id=?').all(taskId) as { id: string }[]).map(({ id }) => id));
       for (const id of this.queue.job(taskId)!.ids) if (!pr.has(id))

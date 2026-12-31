@@ -102,7 +102,7 @@ pi-note 0.144.0+ in Pi.
   in work, a clock for queued, solid amber for a question and red for not fixed. The
   line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab
   bar can show the queue too, from the
-  [`pinote_alerts` variable](../pi/README.md#kitty) (pi-note 0.151.0+).
+  [`pinote_alerts` variable](../pi/README.md#kitty) (pi-note 0.152.0+).
 - **Answer it** in Kitty. The queue waits for your answer.
 - **Take an alert back:** choose the task's own agent, or take it out of the queue.
   Stop the session in Kitty first if it is working on that alert.
@@ -113,6 +113,8 @@ pi-note 0.144.0+ in Pi.
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and
   fields. Its cost is not added to the tasks' [agent cost](#agent-time-cost-and-summary).
+- It handles each alert without the conversation about earlier ones. If it worked on
+  the same task before, it is told how that ended (pi-note 0.151.0+).
 
 ## Controls
 
@@ -793,6 +795,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - **Preset icon**, off by default, shows a task's
     [launch preset](#launch-options-for-one-task) beside **Start in Kitty…** or, once
     started, **Complete**. **Assigned** and **Marked** rows never show it.
+  - **Judge icon**, off by default, shows a gavel in the row and on the task page of tasks
+    that [will be judged](#judge). **Assigned** and **Marked** tasks never show it.
   - Uncheck **Agent origin** under the preview, or in **Row items** on the
     toolbar, to hide the robot,
     including during multi-select. You can still click the task title
@@ -1195,6 +1199,8 @@ hover, and so does a line on the task page.
 
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
+To see which tasks will be judged, turn on **Judge icon** in **Settings → Actions**. A gavel then marks them in the
+list and on the task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict.
 The model receives what a [summary model](#agent-time-cost-and-summary) receives, and the state of the
 task's PRs and worktrees.
