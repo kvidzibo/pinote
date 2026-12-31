@@ -80,7 +80,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
     const { task, run } = item, { url } = next, head = item.commits[url], repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? 0);
-    if (next.begunAt < since) { recheck(task); return hold(run, task, `${url} is checked once more before its merge`); }
+    if (next.begunAt < since) { recheck(task); return hold(run, task, `it waits for another check of ${url}`); }
     if (next.state !== 'passing') return hold(run, task, `its merge waits for ${missing(next, since)}`);
     if (alerted(task)) return hold(run, task, 'the alert session works on it');
     const result = await merge({ id: task, revision: note.updated_at, run, url, head }, note);
