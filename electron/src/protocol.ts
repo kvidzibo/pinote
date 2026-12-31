@@ -259,7 +259,7 @@ export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] a
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 /** Shows a row icon only while its action is active, or only while it is not. */
 export type TaskRowCondition = 'active' | 'inactive';
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; judgeIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -276,7 +276,7 @@ export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GRO
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'pin', 'actions'];
 /** Pin to top marks pinned rows only, until the user chooses otherwise. */
 const defaultConditions = (): TaskActionPreferences['when'] => ({ pin: 'active' });
-/** The states whose start or Complete button can show what the task launches with. */
+/** The states whose rows can show what the task launches with, and whether it will be judged. */
 export const LAUNCH_ICON_STATES: readonly TaskActionState[] = ['active', 'in_progress'];
 /** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
@@ -315,8 +315,9 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     // Conditions of actions the Assigned tab cannot show stay as they were.
     const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
     const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
+    const icons = LAUNCH_ICON_STATES.includes(from) && LAUNCH_ICON_STATES.includes(state) ? source : target;
     const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }), ...(source.hideBodyCount && { hideBodyCount: true }), ...(target.hideRunState && { hideRunState: true }),
-      ...((LAUNCH_ICON_STATES.includes(from) && LAUNCH_ICON_STATES.includes(state) ? source : target).launchIcon && { launchIcon: true }) };
+      ...(icons.launchIcon && { launchIcon: true }), ...(icons.judgeIcon && { judgeIcon: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
         row: copyAssigned(source.row, target.row), ...appearance, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
@@ -375,7 +376,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     const when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
     return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
-      ...(preferences.hideBodyCount && { hideBodyCount: true }), ...(preferences.hideRunState && { hideRunState: true }), ...(preferences.launchIcon && { launchIcon: true }),
+      ...(preferences.hideBodyCount && { hideBodyCount: true }), ...(preferences.hideRunState && { hideRunState: true }), ...(preferences.launchIcon && { launchIcon: true }), ...(preferences.judgeIcon && { judgeIcon: true }),
       ...(Object.keys(styles).length && { styles }) };
   };
   // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
@@ -522,6 +523,14 @@ type TagLaunch = Pick<TaskLaunch, 'launchModel' | 'launchThinking'>;
 export const TAG_LAUNCH_KEYS = ['launchModel', 'launchThinking'] as const satisfies (keyof TagLaunch)[];
 export const tagLaunch = (saved: Pick<UIState, 'tagLaunch'>, tag: string | null | undefined): TagLaunch =>
   tag && saved.tagLaunch && Object.hasOwn(saved.tagLaunch, tag) ? saved.tagLaunch[tag] : {};
+/** What turns Judge on for a task: its own choice, or else Default. A tag cannot set it, and without a judge model it is off. */
+export function judgeSource({ judgeModel, launchJudge, taskLaunch }: Pick<UIState, 'judgeModel' | 'launchJudge' | 'taskLaunch'>, task: Pick<Task, 'id' | 'created_at'>): 'own' | 'default' | undefined {
+  if (!judgeModel) return;
+  const own = taskLaunch?.[task.id], choice = own?.created === task.created_at ? own.options.launchJudge : undefined;
+  return choice === undefined ? launchJudge && 'default' : choice ? 'own' : undefined;
+}
+/** Tasks assigned to an agent are never judged, nor those that ask for an answer on a line of their own or in front of the title. */
+export const judgeable = ({ text, agent_status }: { text: string; agent_status?: Task['agent_status'] }) => !agent_status && !/^[ \t>#*_-]*READ[ -]ONLY\b/m.test(text);
 export const TASK_LAUNCH_LIMIT = 5000;
 /** Tags one add can take, as in the backend. */
 export const MAX_ADD_TAGS = 32;

@@ -828,7 +828,9 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .verdict.finished { --verdict-icon: url(icons/lucide-circle-check-big.svg); color: #a0efda; }
 .verdict.send_back { --verdict-icon: url(icons/lucide-undo-2.svg); color: #ffd399; }
 .verdict.needs_user { --verdict-icon: url(icons/lucide-message-circle-question-mark.svg); color: #8adafa; }
+.verdict.planned { --verdict-icon: url(icons/lucide-gavel.svg); color: #c0c9da; }
 .verdict.outdated { opacity: .45; }
+.judge-slot { display: flex; } .judge-slot:empty { display: none; } .judge-slot .verdict { margin: 0; }
 .verdict-line { display: flex; align-items: flex-start; gap: 6px; color: #b2bfd3; }
 .verdict-line .verdict { margin: 2px 0 0; }
 .verdict-line strong { color: #f3f5f8; }
