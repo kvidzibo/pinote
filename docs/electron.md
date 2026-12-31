@@ -1228,8 +1228,8 @@ To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#config
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 To see which tasks will be judged, turn on **Judge icon** in **Settings → Actions**. A gavel then marks them in the
 list and on the task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
-Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict
-without diffs, which cost extra by their length.
+Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
+$0.40 with long diffs.
 
 The model has no tools and changes nothing itself. It receives what a [summary model](#agent-time-cost-and-summary)
 receives, plus:

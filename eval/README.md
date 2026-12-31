@@ -163,8 +163,9 @@ Run it when `backend/src/judge.ts` or the chosen model changes.
 
 ## Results
 
-165 past stops, one run each, 2026-12-30, before the judge read diffs and Markdown files. Higher is
-better, except for wrong `finished`, time and cost. **Opus 5.6 at low is the recommended judge.**
+165 past stops, one run each, 2026-12-30, before the judge read diffs and Markdown
+files. Higher is better, except for wrong `finished`, time and cost. **Opus 5.6 at
+low is the recommended judge.**
 
 | Model | Thinking | Right | Finished recognized | Wrong `finished` (clear mistakes) | Median time | Cost per call |
 |---|---|---:|---:|---:|---:|---:|
@@ -182,6 +183,13 @@ The other wrong `finished` are defensible. A few cases more or less are noise:
 Opus and Sonnet are too close to tell apart, and Terra is clearly behind because
 it sends finished work back. More thinking helped none of them. An Opus agent
 set the right verdicts before the runs, which can favor Opus.
+
+With the diffs and Markdown files as they were at each stop, and the prompt for
+them, Opus 5.6 at low stayed as good on 2026-12-31: 154 (93%) right, 100/110
+finished recognized, no wrong `finished`, 2.6 s. A call cost $0.05 on average:
+$0.02 without diffs or files, up to $0.39 with them. The stops were not chosen for
+mistakes in diffs, so this does not show how well the judge notices them. It does
+not replace a review: two pull requests it found finished got small fixes later.
 
 ## Run
 
