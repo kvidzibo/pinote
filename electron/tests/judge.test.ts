@@ -112,6 +112,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
 
   // The second of three: the open session is asked until it takes the reason.
   await judged('send_back'); alerted = true; assert.deepEqual(await acts(), [], 'The alert session is at it'); alerted = false;
+  assert.deepEqual(await acts(), ['notify']); alerted = true; withdraw(); assert.equal(take(), undefined, 'The alert session got it meanwhile'); alerted = false; pass(30_000);
   assert.deepEqual(await acts(), ['notify']); assert.equal(take('/other'), undefined); pass(30_000); assert.deepEqual(await acts(), ['notify']);
   assert.equal(take(), 'Tests are missing.'); assert.equal(take(), undefined, 'Once');
   // The third: closed, so it is resumed. That one never takes the reason.

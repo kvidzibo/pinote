@@ -692,12 +692,13 @@ async function boot() {
     let result: ReturnType<typeof host.sendToSession>;
     try { result = host.sendToSession(id, ids, auto); } catch (error) { if (closed) queue.notStarted(); throw error; }
     log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
+    judge.withdraw(); // Its own agent must not take up the judge's reason beside it.
     if (!closed) return;
     if (result === 'queued') await startAlertSession(host); else queue.notStarted();
   });
   const judgeSettings: JudgeRunner['settings'] = () => {
     const { judgeModel: model, judgeThinking: launchThinking } = durableState;
-    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 119)) return;
+    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 121)) return;
     // A tag cannot set Judge.
     return { model: model ?? '', launchThinking, on: task => !!model && !!launchSelection(task.id, task.created_at, undefined, durableState).launchJudge };
   };

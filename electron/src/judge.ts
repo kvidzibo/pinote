@@ -144,14 +144,15 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       else await finish(item, note, prs(note));
     }
   };
-  /** Takes back a reason no session has taken yet, after Judge was switched off or a pull request got another commit. Also while a model is asked. */
+  /** Takes back a reason no session has taken yet, after Judge was switched off, the alert session got the task or a pull request got another commit. Also while a model is asked. */
   const withdraw = () => {
     try {
       const open = new Map(tasks().map(task => [task.id, task])), own = settings();
       if (!own) return; // Not known while Pinote starts or closes.
       outdate(open);
       for (const { task, run, sent } of LocalStore.openVerdicts(database, [...open.keys()])) {
-        if (sent !== null && !own.on(open.get(task)!) && LocalStore.sendBack(database, run, true)) log(`Task ${task} no longer sent back: Judge is off`);
+        const why = sent === null ? undefined : !own.on(open.get(task)!) ? 'Judge is off' : alerted(task) ? 'the alert session works on it' : undefined;
+        if (why && LocalStore.sendBack(database, run, true)) log(`Task ${task} no longer sent back: ${why}`);
       }
     } catch { /* Busy: the next tick does it. */ }
   };
