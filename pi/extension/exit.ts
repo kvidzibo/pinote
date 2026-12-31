@@ -21,7 +21,8 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
     confirm = async (reason) => {
       if (!alive || pending) return false;
       const leave = reason === 'new' ? 'Start new session without completing' : 'Exit without completing';
-      const complete = reason === 'new' ? 'Complete task and start new session' : 'Complete task and exit';
+      const then = reason === 'new' ? 'and start new session' : 'and exit';
+      const complete = `Complete task ${then}`, fail = `Mark as failed ${then}`;
       pending = true;
       const generation = epoch, session = getSession();
       const operation = controller = new AbortController();
@@ -40,25 +41,26 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
         if (!view) throw new Error('unavailable');
         if (view.state.selectedId == null) return true;
         const branch = ctx.sessionManager.getLeafId();
-        const done = view.controls.find((c) => c.id === 'done' && c.kind === 'action');
+        const [done, failed] = ['done', 'fail'].map((id) => view.controls.find((c) => c.id === id && c.kind === 'action'));
         const title = truncateToWidth(clean((view.body ?? view.title).split('\n', 1)[0]), 70);
-        const choice = await ctx.ui.select(`Pinote · ${title}`, done ? ['Cancel', leave, complete] : ['Cancel', leave], {
+        const choice = await ctx.ui.select(`Pinote · ${title}`, ['Cancel', leave, ...(done ? [complete] : []), ...(failed ? [fail] : [])], {
           signal: AbortSignal.any([operation.signal, session.signal]),
         });
         if (!current()) return false;
         if (choice === leave) return true;
-        if (choice !== complete) return false;
+        if (choice !== complete && choice !== fail) return false;
+        const control = choice === complete ? done : failed;
         const latest = session.view;
-        if (!ctx.isIdle() || ctx.sessionManager.getLeafId() !== branch || !done ||
+        if (!ctx.isIdle() || ctx.sessionManager.getLeafId() !== branch || !control ||
             !latest || latest.state.selectedId !== view.state.selectedId || latest.revision !== view.revision ||
-            !latest.controls.some((c) => c.id === done.id && c.kind === done.kind && c.revision === done.revision)) {
+            !latest.controls.some((c) => c.id === control.id && c.kind === control.kind && c.revision === control.revision)) {
           throw new Error('changed');
         }
         // Approval belongs to this exact displayed view, never to a refreshed revision.
-        await session.action(view, done, undefined, () => current() && ctx.isIdle() && ctx.sessionManager.getLeafId() === branch);
+        await session.action(view, control, undefined, () => current() && ctx.isIdle() && ctx.sessionManager.getLeafId() === branch);
         if (!current()) return false;
         if (session.view && session.view.state.selectedId == null) {
-          // An exit after completion may also close the Kitty pane; recheck after that check.
+          // An exit after completing or failing the task may also close the Kitty pane; recheck after that check.
           const arm = reason === 'exit' ? await prepareCompletedExit() : undefined;
           if (!current() || !ctx.isIdle()) return false;
           arm?.();
@@ -66,7 +68,7 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
         }
         ctx.ui.notify('Pinote: Pi stayed in this session because the selection was not cleared. Refresh /pinote before retrying.', 'warning');
       } catch {
-        if (alive && generation === epoch) ctx.ui.notify('Pinote: Pi stayed in this session. Completion was not confirmed and may have committed; refresh /pinote before retrying. /quit exits without completing.', 'warning');
+        if (alive && generation === epoch) ctx.ui.notify('Pinote: Pi stayed in this session. The change to the task was not confirmed and may have committed; refresh /pinote before retrying. /quit exits without completing.', 'warning');
       } finally { pending = false; }
       return false;
     };

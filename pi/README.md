@@ -54,8 +54,8 @@ at the top. All search terms must match the title, description, tag or numeric I
 
 In the menu, creation and shared settings other than
 **Agent interface** need a review and a separate Cancel-first confirmation.
-Completion asks explicitly.
-Footer double-clicks act **without confirmation**. Failed or uncertain writes offer
+Completing or failing a task asks explicitly.
+Footer double-clicks and the task title's list act **without confirmation**. Failed or uncertain writes offer
 refresh/verification, **never automatic replay**: a failed write may already have
 committed, so read fresh state before retrying.
 
@@ -66,8 +66,10 @@ Regular mode shows status only. In fullscreen the footer is clickable:
 - **Pinned note** opens Pinote. Local Kitty sessions use the custom icon when
   the [Pinote Icons font](#field-icons) is installed and visible to `fc-list`.
   Other terminals and older fonts show **📌** instead.
-- **Task title:** single-click previews the task and any agent report.
-  Double-click completes an ordinary task immediately (requires idle Pi).
+- **Task title:** on an ordinary task, single-click opens a list above it:
+  complete the task, **Mark as failed**, or **Preview full task** with any agent report.
+  Click an entry, or use the arrow keys and **Enter**; **Esc** or a click elsewhere closes it.
+  Double-click completes the task immediately. On a managed task, single-click previews it.
 - **Managed task** (pi-note 0.94.0+, backend 0.58.0+): a network icon
   appears before the title. Without the custom font, Kitty draws 🖧 across
   two cells. Hover for the status.
@@ -238,10 +240,13 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
   Kitty…** then selects its task if the session has none or another. Unsaved Pi sessions
   cannot guarantee selection persistence.
 - With a selected task and an empty editor, **Ctrl+D** (or your exit key) offers
-  Cancel, Exit without completing, or Complete task and exit. **`/new`** offers
-  the same choices for a new session; not completing keeps the selection.
+  Cancel, Exit without completing, Complete task and exit, or Mark as failed and exit.
+  **`/new`** offers the same choices for a new session; not completing keeps the selection.
   `/quit` exits without completing.
-- Completion requires idle Pi and a current revision; a failure keeps the session open.
+- **Mark as failed** moves the selected task to the archive as failed. It runs no completion
+  handlers, such as worktree cleanup, and a linked task leaves its chain without starting the
+  next step. It needs backend 0.118.0+ and a task in progress.
+- Completing or failing a task requires idle Pi and a current revision; if that goes wrong, the session stays open.
 - Selecting a task appends the Pi session ID to its persistent `pi-sessions`
   array. Reads, previews, reload, restored and carried selections do not. IDs are
   metadata only, not agent context. Selecting a task never enables live sharing.
@@ -362,11 +367,11 @@ wins still only warns.
 ### After completing a task
 
 `onTaskComplete` in `pi-note.json` (Electron: **Kitty… → When a task is completed
-in Pi**) applies after you complete an ordinary task from the menu or footer:
+in Pi**) applies after you complete an ordinary task, or mark it as failed, from the menu or footer:
 
 - `close-pi` (default): exit Pi. A **Start in Kitty…** tab closes with it.
 - `close-pane`: exit Pi, then close its Kitty pane, ending the shell Pi ran in.
-  **Complete task and exit** closes the pane too. Both need local Kitty remote
+  **Complete task and exit** and **Mark as failed and exit** close the pane too. Both need local Kitty remote
   control to identify the pane; otherwise only Pi exits.
 - `keep-open`: keep the conversation and editor.
 

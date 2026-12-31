@@ -276,6 +276,11 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     view = (await act(view, doubleAction!)).view;
     assert.equal(view.state.selectedId, null, 'Footer double-click completion clears selection');
     assert.equal(view.footer?.[0].openApp, true);
+    view = (await act(view, 'add', 'Failing task')).view;
+    const failing = view.state.selectedId;
+    view = (await act(view, 'fail')).view;
+    assert.equal(view.state.selectedId, null, 'Failing clears the selection');
+    assert.ok(!view.controls.some((control) => control.id === 'fail' || control.id === `select:${failing}`), 'and the task leaves the list');
     native = false;
     // Negotiated controls only invalidate dependencies of the requested action.
     scoped = true;
