@@ -5,9 +5,8 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 
@@ -64,8 +63,7 @@ exec "$REAL_NOTE" "$@"
 `, {mode:0o700});
 let app, passed = false; const errors = [];
 try {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')],
-    env:{...env,REAL_NOTE:env.PINOTE_NOTE_COMMAND,PINOTE_NOTE_COMMAND:watcherNote}, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env:{...env,REAL_NOTE:env.PINOTE_NOTE_COMMAND,PINOTE_NOTE_COMMAND:watcherNote} });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft-host').waitFor();

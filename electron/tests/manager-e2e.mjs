@@ -2,10 +2,9 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -80,7 +79,7 @@ const until = async (check, description) => {
 };
 let app, page, passed = false; const errors = [];
 try {
-  app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [resolve('dist/main.cjs')], env, chromiumSandbox: true, timeout: 20000 });
+  app = await launchApp({ args: [], env });
   page = await app.firstWindow();
   // Playwright otherwise emulates focus, overriding Electron's actual window lifecycle.
   const cdp = await page.context().newCDPSession(page);

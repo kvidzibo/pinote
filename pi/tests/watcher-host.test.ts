@@ -495,7 +495,7 @@ test('a watcher result alone starts no CLI process, while task changes and due r
   await cli('edit', String(task.id), 'Edited task');
   assert.match(await view(), /Edited task/);
   // The reminder comes due without a database change.
-  const due = Date.now() + 10_000;
+  const due = Date.now() + 6_000;
   const db = new DatabaseSync(database);
   db.prepare("UPDATE notes SET state='scheduled',remind_at=? WHERE id=?").run(new Date(due).toISOString().replace('Z', '000+00:00'), later.id);
   db.close();

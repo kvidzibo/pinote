@@ -345,9 +345,9 @@ async function boot() {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
   }
-  // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
+  // Icon files nothing saved uses were picked for a change that was never saved, or replaced since.
   if (!readonly) {
-    const directory = join(dataDir, 'action-icons'), used = new Set([...state.customActions ?? [], ...state.toolbar?.next ?? []].map(action => action.icon));
+    const directory = join(dataDir, 'action-icons'), used = new Set([...state.customActions ?? [], ...state.toolbar?.next ?? []].map(action => action.icon).concat(Object.values(state.icons ?? {})));
     for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
   }
   try {
@@ -1030,7 +1030,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1115,7 +1115,7 @@ async function boot() {
     },
     'choose-action-icon': async () => {
       if (readonly || closing) return null;
-      const result = await dialog.showOpenDialog(window!, { title: 'Choose an action icon', properties: ['openFile'], filters: [{ name: 'SVG or PNG image', extensions: ['svg', 'png'] }] });
+      const result = await dialog.showOpenDialog(window!, { title: 'Choose an icon', properties: ['openFile'], filters: [{ name: 'SVG or PNG image', extensions: ['svg', 'png'] }] });
       const path = result.canceled ? undefined : result.filePaths[0];
       if (!path) return null;
       const problem = 'Choose an SVG or PNG image of at most 256 KiB.';

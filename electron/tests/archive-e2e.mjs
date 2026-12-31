@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { saveFailure } from './diagnostics.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
@@ -60,7 +59,7 @@ const at = Date.now()-60_000; run('icons',icons,at-61_000,at); run('login',login
 await writeFile(join(root,'login.jsonl'),JSON.stringify({type:'message',timestamp:new Date(at-1000).toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  const app = await launchApp({ env });
   const page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   return { app, page };
 };
@@ -206,11 +205,8 @@ try {
   const idle = await spawns();
   assert.ok(idle >= 2 && idle <= 6,`Two views refresh once or twice in 12 idle seconds, not every second: ${idle} starts`);
   // Right after a recheck, only noticing the change itself can show it this soon.
-  const soon = async (change, shown, text) => {
-    const before = await spawns(); await until(async()=>await spawns() >= before + 2,'An unchanged database is still read again');
-    await new Promise(r=>setTimeout(r,1500)); change();
-    await shown.waitFor({state:'attached',timeout:4000}).catch(()=>assert.fail(text));
-  };
+  await until(async()=>await spawns() >= idle + 2,'An unchanged database is still read again'); await new Promise(r=>setTimeout(r,1500));
+  const soon = async (change, shown, text) => { change(); await shown.waitFor({state:'attached',timeout:4000}).catch(()=>assert.fail(text)); };
   await soon(()=>call('add',{text:'Added elsewhere',tag:null}),page.getByText('Added elsewhere',{exact:true}).first(),'A task added elsewhere appears without waiting for the recheck');
   await soon(()=>run('oldLog',oldLog,at-83_000,at),row(oldLog).getByText('00:01:23'),'Agent time recorded elsewhere appears without waiting for the recheck');
 

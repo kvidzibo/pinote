@@ -5,10 +5,9 @@ import { chmod, mkdtemp, mkdir, readdir, readFile, stat, unlink, utimes, writeFi
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave } from './autosave.mjs';
@@ -44,7 +43,7 @@ try {
   wm = spawn('i3',['-a','-c',config],{env,stdio:'ignore'});
   for (let i=0;i<100;i++) { if (spawnSync('i3-msg',['-s',socket,'-t','get_tree'],{env,stdio:'ignore'}).status===0) break; await new Promise(r=>setTimeout(r,30)); }
   env.I3SOCK = socket;
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('.task-row').first().waitFor();

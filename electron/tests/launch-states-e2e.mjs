@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
+import { launchApp } from './launch.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { initialState } from '../src/protocol.ts';
 
@@ -41,7 +40,7 @@ const tasks = () => call('snapshot',{view:'active'}).notes;
 
 let app, page, passed = false; const errors = [];
 const launch = async () => {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   page = await app.firstWindow(); page.on('pageerror',error=>errors.push(String(error)));
   await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').nth(1).waitFor();
 };
@@ -126,12 +125,13 @@ try {
     await until(()=>tasks().some(task=>task.text.startsWith(text)),'The task with the picture is added'); await until(async()=>!await cat().isDisabled(),'The add is finished');
   };
   await paste('Pasted',async()=>{ await cat().click(); await opus().click(); });
-  assert.equal(await launches(),2); assert.equal(await own(tasks().find(task=>task.text.startsWith('Pasted'))),undefined); await are({cat:'next',opus:'next'}); await opus().dblclick(); await cat().dblclick(); await are({});
+  assert.equal(await launches(),2); await are({cat:'next',opus:'next'}); await opus().dblclick(); await cat().dblclick(); await are({});
   // Set to Next only again during that wait, they are kept for the task after it. Assigning meanwhile pauses the preset.
   await judge().click(); await opus().click();
   await paste('Assigned',async()=>{ for (const button of [judge,judge,judge,astra,opus]) await button().click(); await tool('#assign-agent').click(); });
   const assigned = tasks().find(task=>task.text.startsWith('Assigned')); await until(async()=>!!await own(assigned),'The options are saved with the task');
-  assert.deepEqual(await own(assigned),{launchJudge:true}); await are({judge:'next',opus:'next'}); await opus().dblclick(); await judge().dblclick(); await are({});
+  // Options saved for the first task would be saved by now too.
+  assert.deepEqual(await own(assigned),{launchJudge:true}); assert.equal(await own(tasks().find(task=>task.text.startsWith('Pasted'))),undefined); await are({judge:'next',opus:'next'}); await opus().dblclick(); await judge().dblclick(); await are({});
 
   // A failed add gives back every choice made for it, a restart none of them.
   await app.evaluate(({ipcMain})=>{

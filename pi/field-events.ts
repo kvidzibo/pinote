@@ -795,7 +795,9 @@ export class FieldAutomation {
       let delay = 1000;
       this.work = this.step().catch((error) => {
         if (this.lifetime.signal.aborted) return; // Closing cancels the tick in flight; that is not a failed check.
-        delay = 30_000; this.log({ operation: 'step', error: describeFailure(error) });
+        // Another process writing holds the database only for a moment; other failures tend to last.
+        if ((error as { errcode?: number }).errcode !== 5) delay = 30_000;
+        this.log({ operation: 'step', error: describeFailure(error) });
       }).finally(() => {
         this.work = undefined;
         if (!this.lifetime.signal.aborted) { this.timer = setTimeout(schedule, delay); this.timer.unref(); }
