@@ -687,14 +687,15 @@ async function boot() {
     log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}${tabTitle ? named ? ', own tab name' : ', default tab name: the backend is too old' : ''}: ${started.ok ? 'ok' : started.error.code}`);
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
+  /** Differs once the user or the session did something about a task's alerts. */
+  const placeInQueue = (id: number) => watching?.alertQueue.job(id)?.changed;
   /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
-  const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false) => {
+  const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false, before = placeInQueue(id)) => {
     const auto = mode === 'auto';
-    const job = () => watching?.alertQueue.job(id)?.changed, before = job();
     if (mode) await watching?.compareConflicts(ids); // Git may take a while: a click on another alert need not wait for it.
     await alertTurn(async host => {
       if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
-      if (mode && job() !== before) return log(`Watcher alerts of task ${id} not sent: the task's place in the alert queue changed meanwhile`);
+      if (mode && placeInQueue(id) !== before) return log(`Watcher alerts of task ${id} not sent: the task's place in the alert queue changed meanwhile`);
       const { model, thinking } = durableState.alertSession ?? {};
       if (!model) throw new Error('Choose a model for the alert session first.');
       const queue = host.alertQueue;
@@ -1243,9 +1244,11 @@ async function boot() {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
       await releaseAlerts(id, alerts);
     },
-    'send-alerts': async (_event, id: unknown, alerts: unknown, all: unknown) => {
-      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
-      await sendAlerts(id, alerts, all === true ? 'all' : undefined);
+    'send-alerts': async (_event, alerts: unknown, all: unknown) => {
+      if (closing || !Array.isArray(alerts) || alerts.length > 4096 || !alerts.every((alert): alert is { taskId: number; ids: string[] } => Number.isSafeInteger(alert?.taskId) && alert.taskId > 0 && validAlerts(alert.ids))) throw new Error('Invalid watcher alerts');
+      // Comparing takes a while: what the user decides about a later one meanwhile stands.
+      const chosen = alerts.map(alert => ({ ...alert, before: placeInQueue(alert.taskId) }));
+      for (const { taskId, ids, before } of chosen) await sendAlerts(taskId, ids, all === true ? 'all' : undefined, false, before);
     },
     'unqueue-alert': (_event, id: unknown) => {
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !watching) throw new Error('Invalid watcher alerts');

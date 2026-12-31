@@ -31,7 +31,6 @@ export class AlertQueue {
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, fixed INTEGER, PRIMARY KEY(task_id,url));
-    CREATE TABLE IF NOT EXISTS fw_alert_held_sends (task_id INTEGER NOT NULL, url TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(task_id,url));
     CREATE TABLE IF NOT EXISTS fw_alert_attempts (task_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT, note TEXT, file TEXT);
     CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
     INSERT OR IGNORE INTO fw_alert_session(id) VALUES (1);`;
@@ -95,12 +94,10 @@ export class AlertQueue {
       for (const { task_id: id } of this.db.prepare(`SELECT DISTINCT task_id FROM ${table}`).all() as { task_id: number }[])
         if (!started.has(id)) this.db.prepare(`DELETE FROM ${table} WHERE task_id=?`).run(id);
   }
-  /** Whether 'send all' may send this task once more today; if so, it counts. `held`: only this PR, which waited for a merge.
-   * Several of one task go out one by one, so each may do so once a day beyond the limit. */
-  allowAuto(taskId: number, held?: string): boolean {
-    for (const table of ['fw_alert_sends', 'fw_alert_held_sends']) this.db.prepare(`DELETE FROM ${table} WHERE at<?`).run(Date.now() - DAY);
-    const first = !!held && this.db.prepare('INSERT OR IGNORE INTO fw_alert_held_sends VALUES (?,?,?)').run(taskId, held, Date.now()).changes > 0;
-    if (!first && Number(this.db.prepare('SELECT COUNT(*) AS n FROM fw_alert_sends WHERE task_id=?').get(taskId)!.n) >= AUTO_ATTEMPTS) return false;
+  /** Whether 'send all' may send this task once more today; if so, it counts. */
+  allowAuto(taskId: number): boolean {
+    this.db.prepare('DELETE FROM fw_alert_sends WHERE at<?').run(Date.now() - DAY);
+    if (Number(this.db.prepare('SELECT COUNT(*) AS n FROM fw_alert_sends WHERE task_id=?').get(taskId)!.n) >= AUTO_ATTEMPTS) return false;
     this.db.prepare('INSERT INTO fw_alert_sends VALUES (?,?)').run(taskId, Date.now());
     return true;
   }

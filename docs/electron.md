@@ -115,8 +115,7 @@ pi-note 0.144.0+ in Pi.
 - **Close the tab** to stop it: its unfinished alerts, and conflicts held behind them,
   wait for you. Only a new alert opens the session again, or a merge that a held
   conflict waited for once the fix was done. **Send all alerts** sends each alert once,
-  and at most 3 per task a day. A PR that waited for a merge may still go once after
-  that.
+  and at most 3 times a day per task.
 - The queue runs on while Pinote is closed, but fixes are checked, and new alerts
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and

@@ -177,30 +177,38 @@ test('overlapping conflicts of one task go one by one, oldest first, until the t
   for (const pr of own) f.set(pr, 'conflict');
   await f.check();
   assert.deepEqual(await f.route(), ['repo#6']); f.work('fixed'); f.set('repo#6', 'merged'); await f.check();
-  for (const pr of own.slice(0, 4)) {
-    assert.deepEqual(await f.route(), [pr], 'More than three a day'); assert.equal(f.automation.queue.job(f.ids[0])!.state, 'queued');
-    if (pr !== 'repo#4') { f.work('fixed'); f.set(pr, 'merged'); await f.check(); }
+  for (const pr of own.slice(0, 3)) {
+    assert.deepEqual(await f.route(), [pr]); assert.equal(f.automation.queue.job(f.ids[0])!.state, 'queued');
+    if (pr !== 'repo#3') { f.work('fixed'); f.set(pr, 'merged'); await f.check(); }
   }
   assert.equal(f.automation.takeOut(f.ids[0]), true);
   assert.deepEqual(await f.route(), [], 'Its held PR stays too'); assert.equal(f.automation.alerts()[0].returned, 'removed');
 });
 
-test('a task’s newer conflict does not overtake an older one, and closing the session stops what waits', { timeout: 120_000 }, async t => {
-  const f = await fixture(t, [['repo#1', 'repo#3'], ['repo#2'], ['repo#4']]);
-  f.open('repo#1', { first: 'one' }); for (const pr of ['repo#2', 'repo#3', 'repo#4']) f.open(pr, { version: pr });
-  f.main('repo', { version: '2', first: 'main' });
-  for (const pr of ['repo#1', 'repo#2', 'repo#3', 'repo#4']) f.set(pr, 'passing');
-  for (const pr of ['repo#1', 'repo#2', 'repo#3', 'repo#4']) { f.set(pr, 'conflict'); await f.check(); }
-  assert.deepEqual(await f.route(), ['repo#1', 'repo#2']);
-  f.work('fixed'); f.set('repo#1', 'passing'); await f.check(); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 1: '2', 3: '2' });
+test('closing the session stops what waits behind its work, and an own choice stands', { timeout: 120_000 }, async t => {
+  const prs = ['repo#1', 'repo#2', 'repo#3'], f = await fixture(t, prs.map(pr => [pr]));
+  for (const pr of prs) { f.open(pr, { version: pr }); f.set(pr, 'passing'); }
+  f.main('repo', { version: '2' });
+  for (const pr of prs) { f.set(pr, 'conflict'); await f.check(); }
+  assert.deepEqual(await f.route(), ['repo#1']); assert.deepEqual(f.waits(), { 2: '1', 3: '1' });
   // Failed checks can hide the conflict for a while: the PR keeps its place.
-  f.set('repo#4', 'failed'); await f.check(); await f.route(); f.set('repo#4', 'conflict'); await f.check();
+  f.set('repo#3', 'failed'); await f.check(); await f.route(); assert.deepEqual(f.waits(), { 2: '1' });
+  f.set('repo#3', 'conflict'); await f.check(); f.automation.alerts();
   assert.ok(f.automation.nextForSession()); f.closeSession();
-  assert.deepEqual(await f.route(), []); assert.deepEqual(f.automation.alerts().map(({ taskId, returned }) => [f.ids.indexOf(taskId) + 1, returned]), [[2, 'closed'], [1, 'closed'], [3, 'closed']]);
+  assert.deepEqual(await f.route(), []); assert.deepEqual(f.automation.alerts().map(({ taskId, returned }) => [f.ids.indexOf(taskId) + 1, returned]), [[1, 'closed'], [2, 'closed'], [3, 'closed']]);
   assert.deepEqual(await f.route(), [], 'No new session by itself');
   // A choice made while Git compares stands.
   const { ids } = f.automation.alerts().find(({ taskId }) => taskId === f.ids[2])!; f.automation.wake(f.ids[2], ids);
   assert.equal(f.automation.sendToSession(f.ids[2], ids, 'all'), undefined);
+});
+
+test('a PR that conflicts again waits for a later one that it now overlaps with', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1'], ['repo#2']]);
+  f.open('repo#1', { first: 'one' }); f.open('repo#2', { second: 'two' }); f.main('repo', { first: 'main', second: 'main' }); await f.check();
+  assert.deepEqual(await f.route(), ['repo#1', 'repo#2']); f.work('fixed'); f.work('fixed'); f.fix('repo#2');
+  f.open('repo#1', { second: 'one' }); f.main('repo', { second: 'again' }); await f.check();
+  assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 1: '2' });
+  f.set('repo#2', 'merged'); await f.check(); assert.deepEqual(await f.route(), ['repo#1']);
 });
 
 test('a reported fix that did not help holds nothing back, though its task has another job since', { timeout: 120_000 }, async t => {

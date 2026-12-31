@@ -776,7 +776,7 @@ export type PinoteApi = BackendApi & {
   wakeAgent(id: number, alerts: string[]): Promise<void>;
   /** Hands the alerts to the alert session, which opens in Kitty when it is closed. */
   /** `all`: not chosen for this alert alone, so a conflict that overlaps with one sent before waits for its merge. */
-  sendAlerts(id: number, alerts: string[], all?: boolean): Promise<void>;
+  sendAlerts(alerts: { taskId: number; ids: string[] }[], all?: boolean): Promise<void>;
   unqueueAlert(id: number): Promise<void>;
   /** Brings the alert session to the front, or reopens it. */
   openAlertSession(): Promise<void>;
