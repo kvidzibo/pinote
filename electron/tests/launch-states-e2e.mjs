@@ -30,7 +30,7 @@ await mkdir(folder,{recursive:true}); await writeFile(join(folder,'window.json')
 const strong = 'next:0000000000a1', other = 'next:0000000000b2', initial = initialState(), layout = initial.toolbar;
 layout.corner = layout.corner.filter(id => id !== 'launchJudge'); layout.compact.push('launchJudge',strong,other);
 layout.order = [...layout.corner,'tag','launchJudge','addStart',strong,other,...layout.order.filter(id => ![...layout.corner,'tag','launchJudge','addStart'].includes(id))];
-layout.next = [{id:strong,name:'Astra M',icon:'letter-a-triple-plus-column',launchModel:'example/astra',launchThinking:'max'},{id:other,name:'Opus Max',icon:'letter-o-triple-plus-column',launchModel:'example/opus'}];
+layout.next = [{id:strong,name:'Astra M',icon:'letter-a-triple-plus-column',launchModel:'example/astra',launchThinking:'max'},{id:other,name:'Opus Max',icon:'letter-o-triple-plus-column',launchModel:'example/opus',launchJudge:null}];
 await writeFile(stateFile,JSON.stringify({...initial,kittyStartCommand:{prompt:'Implement the task'},launchModel:'example/base',launchThinking:'high',enterStarts:true,pinnedPreset:strong,creationTag:'webshop'}),{mode:0o600});
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
@@ -96,12 +96,17 @@ try {
   await cat().click({button:'right'}); const options = dialog('Launch options'); await options.waitFor();
   assert.deepEqual(await options.locator('.launch-value').allTextContents(),['Off · Astra M starts','Prompt: Implement the task','example/base','high','Next only · no judge model']);
   assert.deepEqual(await options.locator('.preset-state').allTextContents(),['On','Off']); assert.match(await options.locator('.preset-info small').first().textContent(),/ · starts$/); await shot('launch-options');
+  const row = options.locator('.launch-row').first(); await row.click(); assert.equal(await row.locator('.launch-value').textContent(),'Next only'); assert.match(await row.getAttribute('aria-label'),/: Next task only · Click to keep on/); await row.click(); await row.click();
   await options.locator('.preset-row button').nth(2).click(); assert.deepEqual(await options.locator('.preset-state').allTextContents(),['On','Next only']);
   await shot('launch-options-next'); await page.keyboard.press('Escape'); await options.waitFor({state:'detached'});
-  // For one add the other preset and Judge come first. That preset follows the cat, so Enter only adds.
+  // For one add, here with two tags, the other preset and Judge come first. That preset follows the cat, so Enter only adds.
   assert.equal(await starts(),false);
-  const once = await enter('Judged once'); await until(async()=>!!await own(once),'The options are saved with the task');
-  assert.deepEqual(await own(once),{launchModel:'example/opus',launchJudge:true}); assert.equal(await launches(),0); await are({astra:'on'},'Next only ends with the add');
+  await tool('.creation-tag').click(); await dialog('New-task tag').getByRole('checkbox',{name:'mobile',exact:true}).check(); await page.keyboard.press('Escape'); await dialog('New-task tag').waitFor({state:'detached'});
+  await enter('Judged once'); const once = tasks().filter(task=>task.text==='Judged once'); assert.equal(once.length,2);
+  for (const task of once) { await until(async()=>!!await own(task),'The options are saved with the task'); assert.deepEqual(await own(task),{launchModel:'example/opus',launchJudge:true},'Judge for the next task beats the preset'); }
+  assert.equal(await launches(),0); await are({astra:'on'},'Next only ends with the add'); await tool('.creation-tag').click({button:'right'});
+  await judge().dblclick(); await opus().click(); const unjudged = await enter('Not judged'); await until(async()=>!!await own(unjudged),'The options are saved with the task');
+  assert.deepEqual(await own(unjudged),{launchModel:'example/opus',launchJudge:null},'The preset beats Judge on'); await judge().click(); await are({astra:'on'});
   const started = await enter('Started by its preset'); await until(async()=>await launches()===1,'The preset starts the task with the cat off');
   assert.deepEqual(await own(started),{launchModel:'example/astra',launchThinking:'max'},'Start in Kitty is not saved on the task');
   await astra().click(); await cat().click(); await are({cat:'next'}); await enter('Started once'); await until(async()=>await launches()===2,'The cat starts one task');
@@ -122,6 +127,10 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
   for (const [mode, step] of [['adds','off'],['starts','on']]) assert.equal(await page.locator(`.composer-preview.${mode} #add-start`).getAttribute('data-step'),step);
   await page.locator('.toolbar-modes').scrollIntoViewIfNeeded(); await shot('settings-preview');
+  // Editing the preset in Settings changes what Enter does at once.
+  await cat().click(); assert.equal(await starts(),true);
+  await page.getByRole('button',{name:'Edit Astra M',exact:true}).click(); await dialog('Edit preset').getByRole('button',{name:/^Start in Kitty:/}).click(); await dialog('Edit preset').getByRole('button',{name:'Save preset'}).click();
+  await until(async()=>!await starts() && !(await saved()).toolbar.next[0].startInKitty,'Enter only adds once the preset is saved'); assert.match(await cat().getAttribute('title'),/: Off · /);
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Launch states e2e passed; screenshots in ${root}` : 'Launch states e2e passed'); passed = true;
 } catch (error) {

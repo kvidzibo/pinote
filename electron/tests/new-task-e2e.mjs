@@ -115,7 +115,7 @@ try {
   const says = async (icon, words) => { assert.deepEqual([await scopeIcons(), await scope.textContent()], [['lucide-corner-down-left',icon],'']); assert.match(await summary.getAttribute('aria-label'), words); };
   await says('list-add-symbolic', /^Launch options · Add only · Enter only adds · /); await shot('corner-adds');
   await assign.click(); await says('lucide-bot', /^Launch options · Agent · Enter adds and assigns to agent · /); await shot('corner-assigns');
-  await assign.click(); await cat.click(); await says('kitty', /^Launch options · Default · Enter adds and starts in Kitty · /); await shot('corner-starts');
+  await assign.click(); await cat.dblclick(); await says('kitty', /^Launch options · Default · Enter adds and starts in Kitty · /); await shot('corner-starts');
 
   // Added and started with the pointer inside, a task shows with the started ones at once; other rows keep their places.
   await page.mouse.move(300,20); await page.evaluate(() => document.documentElement.dispatchEvent(new PointerEvent('pointerenter')));

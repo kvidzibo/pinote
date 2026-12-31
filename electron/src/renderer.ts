@@ -32,7 +32,7 @@ const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklis
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; if (!untouchedDraft(state.draft)) composerAdded.replaceChildren(); fitWindow(); saveSoon();
-}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file), () => commandUses(newTaskTags()));
+}, () => { void track(addTask()); }, slashOnLastLine, file => storeImage(file), () => commandUses(newTaskTags()));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
@@ -613,15 +613,16 @@ function rememberCommands(before: string, after: string): void {
 }
 /** The last lost image the user has been told about. */
 let toldLostImage = 0;
-/** Adds the draft as a task, one per picked tag; `start` then runs Start in Kitty on each. */
-async function addTask(start: boolean): Promise<void> {
+/** Adds the draft as a task, one per picked tag; then runs Start in Kitty on each while Enter starts tasks. */
+async function addTask(): Promise<void> {
   // A paste still being stored belongs to this task.
-  const restored = restoredDrafts, told = toldLostImage;
+  const restored = restoredDrafts, told = toldLostImage, wanted = enterStarts();
   await composerEditor.imagesSettled();
   // An earlier text that failed meanwhile is now above this one: its notice shows, and neither is sent unseen.
   if (restored !== restoredDrafts) return;
-  // The tags or assignment can change during that wait.
-  if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
+  // The tags, assignment and launch choices can change during that wait: the ones shown now count.
+  if (wanted && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
+  const start = enterStarts();
   if (blankDraft(composerEditor.value) || readonly || closing) return;
   // Pressed again after this notice, Enter adds the text alone.
   const lost = composerEditor.lostImage;
@@ -705,7 +706,7 @@ let adding = 0;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
 let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOverflow: () => void } | undefined;
-$('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
+$('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask()); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
 type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string; focused?: HTMLElement; settled?: () => Promise<void> };
@@ -1435,7 +1436,6 @@ function drawToolbar(): void {
   if (used && nextAction) details.push('Then: ' + (pin ? nextActionName(pin) : 'Default'));
   for (const summary of summaryButtons) summary.setAttribute('aria-label', details.join(' · '));
   optionsTip.textContent = details.join('\n');
-  for (const item of layers) if (item.kind === 'launch') item.update?.();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
@@ -1451,6 +1451,7 @@ function drawToolbar(): void {
   pressStep(addStartControl, step);
   addStartControl.title = (blocked ? `Enter only adds · To start in Kitty: ${blocked}` :
     `Enter adds and starts in Kitty: ${name}${step === 'off' && used?.startInKitty ? `, but ${nextActionName(used)} starts tasks` : ''} · ${click}`) + ' · Right-click for launch options';
+  for (const item of layers) if (item.kind === 'launch') item.update?.();
   $('composer').classList.toggle('enter-starts', enterStarts());
   // Items may be shown for one Enter mode only, and launch values only while set.
   if (placedItems !== undefined && placedItems !== itemsKey()) placeToolbar(false); else renderNextActions();
@@ -1870,7 +1871,7 @@ function configureComposer(modal: Pane): void {
     try {
       await persist({ picks });
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); placeToolbar(); renderTasks(); applied = true; mark();
+      placeComposer(); placeToolbar(); renderToolbar(); renderTasks(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine, state.pinnedPreset] = previous; throw error; }
     finally {
       saving = false; save.disabled = readonly; disable(readonly); modal.busy(false);
@@ -6683,8 +6684,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     if (isSwitch && !own) {
       if (readonly || closing) return;
       const step = afterStep[judgeStep()]; judgeNext = step === 'next';
-      if (step === 'next' || !changeLaunch(undefined, { launchJudge: step === 'on' || null })) renderToolbar();
-      return;
+      if (step === 'on') state.launchJudge = true; else delete state.launchJudge;
+      renderTasks(); renderToolbar(); saveSoon(); return;
     }
     if (isSwitch) {
       choose(own, currentLaunch(own)[key] && !own?.differs(key) ? null : true);
