@@ -1213,7 +1213,8 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 .section-tabs button[aria-selected="true"] img { opacity: 1; }
 .section-tabs ~ .settings-section { border-top: 0; padding-top: 4px; scroll-margin-top: 43px; }
 .section-tabs ~ .settings-section > .settings-heading { display: none; }
-@media (max-width: 759px) {
+/* The Pi tabs need about 610px in a wide font; the sidebar and a scrollbar leave less in windows under 800px. */
+@media (max-width: 799px) {
   .section-tabs { gap: 0; }
   .section-tabs button.labelled { flex: 1; padding-inline: 6px; }
   .section-tabs button[aria-selected="true"] { flex: 0 0 auto; }
