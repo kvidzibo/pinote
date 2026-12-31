@@ -80,7 +80,11 @@ try {
   // A setting that saves while the user types does not take the focus.
   await openers.Settings(); await page.locator('#settings-tab-kitty').click(); const box1 = page.locator('#settings-pane-kitty textarea:enabled').first(); await box1.fill('Changed prompt'); await draft.click();
   await page.keyboard.type('Typing on',{delay:120}); await page.waitForTimeout(500); assert.ok(await focusIn('#draft')); assert.equal(await draft.innerText(),'# Typing on');
-  // Collapse and Find return to the tasks first.
+  // The cat and its switch in Settings stay the same.
+  const enter = page.locator('#settings-pane-kitty').getByLabel('Enter adds and starts',{exact:true}), starts = await enter.isChecked(); await tool('Enter adds and starts in Kitty').click(); assert.equal(await enter.isChecked(),!starts);
+  await tool('Enter adds and starts in Kitty').click(); assert.equal(await enter.isChecked(),starts);
+  // Collapse and Find return to the tasks first, once Settings has saved.
+  await box1.fill('Changed again');
   await tool('Find tasks (Ctrl+F)').click(); await page.getByRole('textbox',{name:'Find in tasks',exact:true}).waitFor(); assert.equal(await pages.count(),0); await page.keyboard.press('Escape');
   await openers.Archive(); await tool('Collapse checklist').click(); await until(()=>page.evaluate(()=>innerHeight<200),'It collapses'); assert.equal(await pages.count(),0);
   // From a collapsed window a page gets room above the editor.
@@ -90,10 +94,10 @@ try {
   // Collapsing ends a selection, whose bar would take the editor's room.
   await page.locator(`[data-id="${ids[1]}"] .task-title`).click({modifiers:['Control']}); await tool('Collapse checklist').click(); await until(()=>page.evaluate(()=>innerHeight<200),'It collapses'); assert.equal(await page.locator('.bulk-bar').isVisible(),false); await tool('Expand checklist').click(); await page.locator('.task-row').first().waitFor();
   // While tasks are selected.
-  await draft.fill(''); await page.locator(`[data-id="${ids[1]}"] .task-title`).click({modifiers:['Control']}); await page.locator('.bulk-bar').waitFor();
-  assert.deepEqual(await box(composer),await box(composer)); await draft.click(); await page.keyboard.type('While selecting'); await page.keyboard.press('Enter'); await until(()=>find('While selecting'),'Added');
+  await draft.fill(''); const before = await box(composer); await page.locator(`[data-id="${ids[1]}"] .task-title`).click({modifiers:['Control']}); await page.locator('.bulk-bar').waitFor();
+  assert.deepEqual(await box(composer),before,'The editor keeps its place'); await draft.click(); await page.keyboard.type('While selecting'); await page.keyboard.press('Enter'); await until(()=>find('While selecting'),'Added');
   await page.locator(`[data-id="${find('While selecting').id}"] input`).waitFor(); assert.match(await page.locator('.bulk-bar').innerText(),/1 selected/); await shot('selecting');
-  await page.keyboard.press('Escape'); await page.locator('.bulk-bar').waitFor({state:'hidden'});
+  await tool('Find tasks (Ctrl+F)').click(); await page.locator('.bulk-bar').waitFor({state:'hidden'}); assert.ok(await focusIn('.find-field'),'Find ends the selection'); await page.keyboard.press('Escape');
 
   // A window too short for both shows the page alone.
   await resize(420,360); await openers.Archive(); await pages.waitFor(); await shot('short'); assert.equal(await composer.isVisible(),false); near((await box(pages)).height,360,'The whole window');

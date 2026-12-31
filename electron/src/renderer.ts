@@ -693,7 +693,7 @@ let taskActions: { task: Pick<Task, 'id' | 'text'>; source: HTMLElement; syncOve
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
-type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string; focused?: HTMLElement };
+type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: (unchanged?: boolean) => void; place?: () => void; taskId?: number; kind?: string; focused?: HTMLElement; settled?: () => Promise<void> };
 const layers: Layer[] = [];
 /** The task page opened from the list, not from another page. While `height` is set it sits above the list, which stays usable; otherwise it covers the list. */
 let dock: { page: Layer; id: number; edit: () => void; stay: () => void; size: HTMLButtonElement; height?: number; full?: boolean; replaced?: boolean; next?: (height?: number) => void } | undefined;
@@ -715,17 +715,21 @@ function stackPages(): void {
   $('app').classList.toggle('paged', pageOpen());
   if (!pageOpen()) composerAdded.replaceChildren();
 }
-/** Closes what is open above `page`, or everything. False when something stays, to save or to ask about unsaved changes. */
-function uncover(page?: Layer): boolean {
-  for (const item of layers.slice(page ? layers.indexOf(page) + 1 : 0).reverse()) {
-    if (item.overlay === page?.overlay || !layers.includes(item)) continue;
-    item.close(); if (layers.includes(item)) return false;
-  }
+/** Closes `item`, waiting for a save that keeps it open. False when it stays: the save failed, or it asks about unsaved changes. */
+async function closeLayer(item: Layer): Promise<boolean> {
+  item.close();
+  if (layers.at(-1) === item) await item.settled?.();
+  return !layers.includes(item);
+}
+/** Closes what is open above `page`, or everything. False when something stays. */
+async function uncover(page?: Layer): Promise<boolean> {
+  for (const item of layers.slice(page ? layers.indexOf(page) + 1 : 0).reverse())
+    if (item.overlay !== page?.overlay && layers.includes(item) && !await closeLayer(item)) return false;
   return true;
 }
 /** Returns to the list, below a task that is above it. */
 const showList = () => uncover(docked() ? dock!.page : undefined);
-const showPage = (page: Layer) => { if (uncover(page)) page.panel.focus(); };
+async function showPage(page: Layer): Promise<void> { if (await uncover(page) && layers.at(-1) === page) page.panel.focus(); }
 const backLabel = () => layers.length > 1 ? 'Back' : 'Back to tasks';
 /** Whether the user is in the new-task editor, or in the list below `page`, which then must not take or return the focus. */
 const awayFrom = (page: Layer) => inDock(page) ? document.activeElement !== document.body && !page.panel.contains(document.activeElement) : isPage(page) && $('composer').contains(document.activeElement);
@@ -1028,6 +1032,8 @@ templateControl.className = 'template-control'; templateControl.setAttribute('ar
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
 // Set while Settings → Editor is open: its toolbar preview copies the pickers.
 let refreshToolbarPreview: (() => void) | undefined;
+/** Settings → Pi has the same switch as the cat. */
+let refreshEnterSwitch: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'slash-command', 'personal prompts',
     'Choosing a command leaves Model and Thinking unchanged.'),
@@ -1065,7 +1071,7 @@ function toggleEnterStarts(returnToDefault = false): void {
   if (!canToggleStarts()) return;
   if (!returnToDefault || !state.pinnedPreset) state.enterStarts = !state.enterStarts;
   delete state.pinnedPreset; saveSoon(); renderToolbar();
-  if (composing()) composer.focus();
+  refreshEnterSwitch?.(); if (composing()) composer.focus();
 }
 const addStartControl = button(addStartIcon, 'Enter adds and starts in Kitty', () => toggleEnterStarts(true));
 const launchDrop = button(null, 'Launch options · Default and presets', () => launchMenu());
@@ -1117,7 +1123,7 @@ const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
 const usage = usageDashboard({ request: api.usage, button,
   selector: segmented('Usage provider', 'usage-provider', [['Claude', 'Claude'], ['Codex', 'Codex']] as const), resized: fitWindow, enabled: () => stateLoaded && !closing,
   page: () => {
-    const open = layers.find(l => l.kind === 'usage'); if (open) { showPage(open); return null; }
+    const open = layers.find(l => l.kind === 'usage'); if (open) { void showPage(open); return null; }
     const modal = layer('Usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
     header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!);
     fitWindow();
@@ -1132,8 +1138,8 @@ const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter')
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
 { const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); kept.before(filterBar); pinned.after(alertBar); }
 async function toggleChecklist(): Promise<void> {
+  if (!collapsed && !await uncover()) return;
   const next = !collapsed;
-  if (next && !uncover()) return;
   if (next && !bulkBar.hidden) selectionMode(false);
   if (next) closeFind(false);
   // Set before main answers: a fit sent meanwhile must already use the new state's height.
@@ -1147,7 +1153,7 @@ const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('
 const resumeAllControl = button({ src: 'icons/lucide-unplug.svg' }, 'Resume closed Pi sessions in Kitty', () => resumeAll()); resumeAllControl.className = 'resume-all'; resumeAllControl.hidden = true;
 const rowItemsIcon = { src: 'icons/row-items-symbolic.svg' };
 const rowItemsControl = button(rowItemsIcon, 'Row items', () => rowItemsBar ? closeRowItems() : openRowItems()); rowItemsControl.setAttribute('aria-expanded', 'false');
-rowItemsControl.addEventListener('contextmenu', e => { e.preventDefault(); if (readonly || closing) return; const last = lastRowItem(); if (last) void toggleRowItem(last); else void openRowItems(); });
+rowItemsControl.addEventListener('contextmenu', async e => { e.preventDefault(); if (readonly || closing || !await showList()) return; const last = lastRowItem(); if (last) void toggleRowItem(last); else void openRowItems(); });
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
 const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
@@ -1183,7 +1189,8 @@ findInput.addEventListener('keydown', event => {
   event.preventDefault(); checklist.querySelector<HTMLElement>('.task-title[tabindex="0"], .task-row.finished [data-row-element="actions"]')?.focus();
 });
 async function openFind(): Promise<void> {
-  if (closing || !bulkBar.hidden || !showList()) return;
+  if (closing || !await showList()) return;
+  if (!bulkBar.hidden) selectionMode(false);
   if (collapsed) await toggleChecklist();
   if (!finding) { finding = true; placeToolbar(); renderToolbar(); }
   findInput.focus(); findInput.select();
@@ -1211,7 +1218,7 @@ function pinPreset(id: NextActionId): void {
   if (state.pinnedPreset === id) delete state.pinnedPreset;
   else {
     if (startBlocked()) { report(`Cannot pin: ${startBlocked()}.`); return; }
-    state.pinnedPreset = id; state.enterStarts = true; nextAction = undefined;
+    state.pinnedPreset = id; state.enterStarts = true; nextAction = undefined; refreshEnterSwitch?.();
   }
   saveSoon(); renderToolbar();
 }
@@ -1479,7 +1486,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
   if (closing) return;
   switch (action) {
     case 'select':
-      if (!bulkBar.hidden && !covered() || !showList()) return;
+      if (!bulkBar.hidden && !covered() || !await showList()) return;
       if (collapsed) await toggleChecklist();
       if (bulkBar.hidden) selectionMode(true); break;
     case 'find': await openFind(); break;
@@ -1523,13 +1530,12 @@ const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: stri
   ['kitty', 'Pi', piIcon, configurePi], ['watchers', 'Watchers', 'reveal', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
 ];
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
-function openSettings(section?: SettingsTab, item?: string, create = false): void {
+async function openSettings(section?: SettingsTab, item?: string, create = false): Promise<void> {
   const tab = section ?? state.settingsTab ?? 'tags', existing = layers.find(l => l.kind === 'settings');
   if (existing) {
-    if (!uncover(existing)) return;
-    // A menu of the new-task editor asks for one item: Settings opens there again, unless it has to save or ask first.
-    if (section) existing.close();
-    if (layers.includes(existing)) { if (layers.at(-1) === existing) existing.panel.focus(); return; }
+    // A menu of the new-task editor asks for one item: Settings opens there again, unless a change stays unsaved.
+    if (!section) { void showPage(existing); return; }
+    if (!await uncover(existing) || !await closeLayer(existing)) return;
   }
   // Settings copies the saved rows, and can change the actions Row items lists.
   if (rowItemsSaving) { void rowItemSave.catch(() => undefined).then(() => openSettings(tab, item, create)); return; }
@@ -1561,6 +1567,7 @@ function openSettings(section?: SettingsTab, item?: string, create = false): voi
     } finally { drainingSettings = false; }
   };
   settingsForClose = { drain, unsaved };
+  page.settled = () => new Promise(resolve => { settled.push(resolve); next(); });
   const panels = settingsTabs.map(([id]) => {
     const panel = el('div', undefined, 'settings-pane'); panel.id = `settings-pane-${id}`; panel.hidden = true;
     panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', `settings-tab-${id}`); return panel;
@@ -2148,6 +2155,8 @@ function configurePi(modal: Pane): void {
     footer.raw = to; if (!written) return;
     bar = mergeBar(footer.footer, { ...footer.footer, bar }, written); footer.footer = structuredClone(written); drawBar(); update();
   };
+  refreshEnterSwitch = () => { enter.checked = !!state.enterStarts; update(); };
+  modal.close = () => { refreshEnterSwitch = undefined; };
   const save = button('save', 'Save Pi settings', async () => {
     if (saving || readonly || stopped() || !stateLoaded || problems().length) return;
     saving = true; failure = ''; update();
@@ -3382,7 +3391,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   closeTaskActions(false);
   let { height } = options;
   // Usage and Command history can list a task whose page is open below them.
-  const shown = covered() && layers.find(l => l.kind === 'review' && l.taskId === id); if (shown) { showPage(shown); return; }
+  const shown = covered() && layers.find(l => l.kind === 'review' && l.taskId === id); if (shown) { void showPage(shown); return; }
   if (dock && docked() && !covered()) {
     if (dock.id === id) { if (options.edit) dock.edit(); else dock.page.panel.querySelector<HTMLElement>('.cm-content, .review-report')?.focus({ preventScroll: true }); return; }
     const old = dock; height = old.height; old.replaced = true; old.page.close();
@@ -6812,6 +6821,9 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
 /** The same editor commits to the live toolbar or to Settings' unsaved layout. */
 function editPreset(original?: NextAction, settings?: { layout: ToolbarSettings; picks: ModelPick[]; saved: (layout: ToolbarSettings, id?: NextActionId) => void }): void {
   if (closing || readonly) return;
+  // Settings holds a copy of the presets: it saves and closes first.
+  const open = settings ? undefined : layers.find(l => l.kind === 'settings');
+  if (open) { void uncover(layers[layers.indexOf(open) - 1]).then(left => { const preset = original && presetById(original.id); if (left && (preset || !original)) editPreset(preset || undefined); }); return; }
   const layout = settings?.layout ?? normalizeToolbar(state.toolbar);
   if (!original && (layout.next?.length ?? 0) >= MAX_NEXT_ACTIONS) return;
   const id = original?.id ?? `next:${Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('')}`;
@@ -7890,7 +7902,7 @@ function commandUses(tags: (string | null)[]) {
 let historyCommand: string | undefined;
 /** When each slash command ran, on which tag, how long it took and what it cost. */
 function commandHistory(): void {
-  const open = layers.find(l => l.kind === 'commands'); if (open) { showPage(open); return; }
+  const open = layers.find(l => l.kind === 'commands'); if (open) { void showPage(open); return; }
   const modal = layer('Command history', 'commands'); modal.overlay.classList.add('aux-page');
   const header = modal.panel.querySelector('header')!;
   header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!);
@@ -7996,14 +8008,18 @@ function commandHistory(): void {
   fitWindow(); void track(update());
 }
 /** `show` is a task to open and scroll to. */
-function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): void {
+async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): Promise<void> {
   dismissLaterNotice?.();
   const kind = view === 'archive' ? 'archive' : 'later';
   const existing = layers.find(l => l.kind === kind);
   if (existing) {
-    if (!uncover(existing)) return;
-    existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
-    (existing.panel.querySelector<HTMLElement>('input[type="search"]') ?? existing.panel).focus(); return;
+    if (!await uncover(existing)) return;
+    // Command history asks for one task: the page opens there again.
+    if (show !== undefined) await closeLayer(existing);
+    else {
+      existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
+      (existing.panel.querySelector<HTMLElement>('input[type="search"]') ?? existing.panel).focus(); return;
+    }
   }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
   modal.overlay.classList.add('aux-page');
@@ -8266,7 +8282,7 @@ document.addEventListener('keydown', e => {
 }, true);
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
-  if (!nativeMenuOpen && !covered() && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); void openFind(); return; }
+  if (!nativeMenuOpen && !covered() && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (bulkBar.hidden) void openFind(); return; }
   // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
   // F6 goes round the page, what is in use below a task above the list, and the editor.
   if (!nativeMenuOpen && layers.length && composing() && e.key === 'F6' && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -8380,7 +8396,7 @@ async function toggleRowItem(id: RowItem): Promise<void> {
   } finally { rowItemsSaving--; }
 }
 async function openRowItems(): Promise<void> {
-  if (rowItemsBar || closing || !showList()) return;
+  if (closing || !await showList() || rowItemsBar) return;
   if (collapsed) await toggleChecklist();
   const bar = el('div'), name = el('div', undefined, 'row-items-name'), text = el('span'), items = el('div', undefined, 'row-items');
   bar.id = 'row-items'; rowItemsBar = bar;
