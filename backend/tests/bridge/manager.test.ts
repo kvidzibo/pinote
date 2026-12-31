@@ -57,6 +57,7 @@ if (args[3] && args[3] === process.env.TEST_KITTY_FAIL) {
   process.stderr.write('Error: simulated failure\\n'); process.exit(1);
 }
 if (args[3] === 'launch') console.log('42');
+if (args[3] === 'ls') console.log('[]');
 `, { mode: 0o700 });
   writeFileSync(join(bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
 }

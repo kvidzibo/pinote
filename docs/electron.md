@@ -1214,6 +1214,12 @@ after completing it or switching tasks). This needs pi-note 0.116.2+. An agent t
 its own worker. Resume never sends a prompt and applies no launch pickers. A
 watcher alert starts a turn only when you choose the task's own agent for it.
 
+With backend 0.120.0+, Pi opens in the task's existing Kitty tab if one has nothing running, such as a
+tab Kitty restored after a restart. The tab must still have the name **Start in Kitty** would give it. A
+shell that has not run a command is replaced, so the tab closes with Pi; one that has stays underneath
+and returns when Pi exits. Detecting an idle shell needs Kitty's shell integration, which is on by
+default. Otherwise a new tab opens. Resuming the manager or the alert session works the same way.
+
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
 fork instead. Decline to avoid creating a separate conversation.
