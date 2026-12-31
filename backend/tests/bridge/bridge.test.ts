@@ -554,8 +554,12 @@ test('a task judged finished is Done once its work is on the main branch, and na
   assert.equal((await respond(request('judge_done', { id: Number(other), revision: store.get(other).updated_at, run: finished(), merged: [] }), paths)).result.changed, false, 'Another task');
   const passed = finished(); finished(); assert.deepEqual(await complete(passed), no, 'The agent went on');
   const typed = finished(); LocalStore.recordInput(paths.database, Number(id), Date.now() + 1000, false); assert.deepEqual(await complete(typed), no, 'The user typed');
-  assert.equal(store.get(id).state, 'in_progress');
-  runs += 2000; assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [next, beside].map(task => ({ id: Number(task), created_at: store.get(task).created_at })) });
+  assert.equal(store.get(id).state, 'in_progress'); runs += 2000;
+  // Work in a submodule does not show in the worktree's own status.
+  const inner = join(repo, 'inner'), nested = (...args: string[]) => execFileSync('git', ['-C', inner, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
+  mkdirSync(inner); nested('init', '-qb', 'main'); nested('commit', '-qm', 'x', '--allow-empty'); git('add', 'inner'); git('commit', '-m', 'inner');
+  writeFileSync(join(inner, 'b'), ''); assert.match((await complete(finished())).problem, /repo has changes/); rmSync(join(inner, 'b'));
+  assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [next, beside].map(task => ({ id: Number(task), created_at: store.get(task).created_at })) });
   assert.equal(store.get(id).state, 'done'); assert.deepEqual(store.ready_after(next), [], 'Not one beside it');
   store.transition(id, 'restore'); store.transition(id, 'start'); assert.deepEqual(await complete('run' + runs), no, 'Once');
 });

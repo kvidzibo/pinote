@@ -1194,7 +1194,8 @@ What Pinote does by itself:
   skips tasks with Judge on, so that no second agent works on the same PR.
 - Tabs that Pinote opens this way don't take the focus.
 
-Requires pi-note 0.149.0+ in the task's session and, with an external backend, Pinote 0.118.0+.
+Requires pi-note 0.149.0+ in the task's session and, with an external backend, Pinote 0.118.0+. With an
+older pi-note, verdicts are only shown.
 
 ### Resume in Kitty
 

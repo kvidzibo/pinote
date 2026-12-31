@@ -160,7 +160,7 @@ const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND 
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
   AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
-// Verdicts from before Pinote acted on them have no row in verdict_acts, and stay shown only.
+// Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
 const OPEN_VERDICT = `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
   FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
@@ -363,7 +363,12 @@ export class LocalStore {
   /** A run ended, and nothing it started can wake its agent. */
   static recordStop(database: string, task: number, run: string) {
     const store = LocalStore.open(database, true)!;
-    try { store.write(() => store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now()), true); }
+    try {
+      store.write(() => {
+        store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now());
+        store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+      }, true);
+    }
     finally { store.close(); }
   }
 
@@ -389,7 +394,7 @@ export class LocalStore {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits));
-        store.db.prepare('INSERT INTO verdict_acts(run,task_id,content) VALUES(?,?,?)').run(run, task, content);
+        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         return true;
       });
     } finally { store?.close(); }
@@ -436,14 +441,10 @@ export class LocalStore {
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
   }
-  /** Whether the judge may still complete the task, as it is now. */
-  static finishing(database: string, task: number, run: string, content: string): boolean {
-    return LocalStore.actOn(database, run, (_db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && row.content === content);
-  }
-  /** Notes that the judge completed the task. */
-  static finished(database: string, run: string) {
-    const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run)); } finally { store?.close(); }
+  /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. */
+  static finish(database: string, task: number, run: string, content: string, complete: () => boolean): boolean {
+    return LocalStore.actOn(database, run, (db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && row.content === content &&
+      complete() && !!db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes);
   }
   /** The user typed, or sent, something in a session with this task selected. */
   static recordInput(database: string, task: number, at: number, sent: boolean) {

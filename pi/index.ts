@@ -203,9 +203,9 @@ export default function pinote(pi: ExtensionAPI): void {
   /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
   let running = false, run: TaskWork | undefined;
   const writeLocal = (write: () => void, retries = 300) => {
-    // Keep trying for ten minutes: a run without its end would count as still working.
+    // Keep trying for ten minutes: a run without its end would count as still working. At first often, as the judge may act on what is missing.
     try { write(); }
-    catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), 2000).unref(); }
+    catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), retries > 290 ? 100 : 2000).unref(); }
   };
   // A late retry writes the current state, not the one that failed.
   const trackTurn = (ctx: ExtensionContext) => { if (ctx.mode === 'tui') writeLocal(() => LocalStore.recordTurn(database(), running)); };

@@ -814,9 +814,9 @@ async function boot() {
           uncertain = !response.ok && response.error.code === 'unknown';
           if (uncertain) state.warning = warning;
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
-          // Phone-initiated writes have no renderer awaiting their result. Live starts
+          // Writes by the phone or the judge have no renderer awaiting their result. Live starts
           // need the same recovery controls, but not an ordinary transfer report.
-          if (grant || op === 'phone_transfer') {
+          if (grant || allowed || op === 'phone_transfer') {
             const report = op === 'phone_transfer' && !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
             if ((report || state.warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', report, state.warning);
           }

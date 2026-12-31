@@ -1,7 +1,7 @@
 // Judge one stop of an ordinary task's agent and save the verdict.
 import { execFile } from 'node:child_process';
-import { lstatSync, statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { existsSync, lstatSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { judgedContent, LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
 import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
@@ -49,13 +49,21 @@ async function inDefault(git: Git, commit: string, heads: string[] = []): Promis
   const targets = refs.map(([ref]) => ref).filter(ref => ref.startsWith('refs/heads/') || !defaults.length ? names.includes(name(ref)) : defaults.includes(ref));
   return targets.length ? await inside(targets) : undefined;
 }
+/** Whether nothing is uncommitted, also in submodules. Each is asked by itself: Git would run what its configuration names. */
+async function clean(git: Git, path: string): Promise<boolean> {
+  if (await git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty')) return false;
+  for (const entry of (await git('ls-files', '--stage', '-z')).split('\0')) {
+    const inner = entry.startsWith('160000 ') && join(path, entry.slice(entry.indexOf('\t') + 1));
+    if (inner && existsSync(join(inner, '.git')) && !await clean(await gitIn(inner), inner)) return false;
+  }
+  return true;
+}
 /** Whether all of a worktree's work is in the default branch or a merged pull request; undefined if it is gone or not a repository. */
 async function merged(path: string, heads: string[]): Promise<boolean | undefined> {
   try {
     if (!statSync(path).isDirectory()) return;
     const git = await gitIn(path);
-    if (await git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty')) return false;
-    return await inDefault(git, 'HEAD', heads);
+    return await clean(git, path) && await inDefault(git, 'HEAD', heads);
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
 /** Whether the commit that the repository of the task's folder lists for a worktree is in its default branch, also with the worktree's
@@ -70,6 +78,10 @@ async function listedWork(folder: string | null, path: string): Promise<boolean 
     return commit ? await inDefault(git, commit) : true;
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
+async function isRoot(path: string): Promise<boolean> {
+  try { return resolvePath(await (await gitIn(path))('rev-parse', '--show-toplevel')) === resolvePath(path); }
+  catch { cancellationSignal.throwIfAborted(); return false; }
+}
 /** Why a task without pull requests may not be complete, by the worktrees saved on it. */
 async function openWork(value: FieldValue | undefined, folder: string | null): Promise<string | undefined> {
   for (const line of fieldItems(value, true)) {
@@ -78,8 +90,8 @@ async function openWork(value: FieldValue | undefined, folder: string | null): P
     let gone = false;
     try { gone = !lstatSync(path, { throwIfNoEntry: false }); } catch { /* Not readable, so not known to be gone. */ }
     let done = gone ? await listedWork(folder, path) : await merged(path, []);
-    // In a folder created anew, Git may find the repository around it instead.
-    if (!gone && done && await listedWork(folder, path) === false) done = false;
+    // In a folder created anew, Git finds the repository around it instead.
+    if (!gone && done && !await isRoot(path)) done = await listedWork(folder, path);
     if (done === undefined) return `The worktree ${path} cannot be checked.`;
     if (!done) return gone ? `The worktree ${path} is gone, but its commits are not on the main branch.` : `The worktree ${path} has changes that are not on the main branch.`;
   }
@@ -98,12 +110,11 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
   const problem = links.length ? undefined : await openWork(note.agent_notes.Worktrees, folder);
   if (problem) return { changed: false, id, problem };
   return withDisplayLock(paths, false, () => {
-    if (!LocalStore.finishing(database, id, run, content)) return { changed: false, id };
     const store = new Store(database, { timeout: 0.1 });
     try {
-      const done = store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision });
-      if (done === null) return { changed: false, id };
-      try { LocalStore.finished(database, run); } catch { /* The task is Done: only the note that the judge did it is lost. */ }
+      const changed = LocalStore.finish(database, id, run, content, () =>
+        store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision }) !== null);
+      if (!changed) return { changed: false, id };
       return { changed: true, id, next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };
     } finally { store.close(); }
   });
