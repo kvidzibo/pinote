@@ -722,6 +722,11 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   assert.deepEqual(settings.marked.row, ['unmark', 'task-tag', 'task-text']); assert.deepEqual(settings.in_progress.row, ['task-tag', 'task-text']);
 });
 
+test('chosen icons name a shipped icon or a copied file, in slots that are safe in CSS', () => {
+  const accepts = (icons: unknown) => validState({ ...initialState(), icons });
+  assert.ok(accepts({ 'action-force_done': 'rocket', 'toolbar-addStart': `${'a'.repeat(64)}.svg` }));
+  for (const icons of [{ 'action-start': 'no-such-icon' }, { 'action-start': '../x.svg' }, { 'action:start;x': 'rocket' }, { 'action-start': 1 }, [], null]) assert.ok(!accepts(icons), JSON.stringify(icons));
+});
 test('selection toolbars accept saved orders from before Move to Later and Link, but not missing or duplicate actions', () => {
   const accepts = (order: string[], hidden: string[] = []) => validState({ ...initialState(), bulkActions: { order, hidden } });
   const old = ['phone', 'edit', 'archive', 'done'];
