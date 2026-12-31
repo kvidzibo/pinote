@@ -244,7 +244,9 @@ try {
   const addStart = page.locator('#toolbar').getByRole('button',{name:'Enter adds and starts in Kitty',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
   assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
   const catIs = async (background,border,message) => assert.deepEqual(await addStart.evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }),[background,border],message);
-  await catIs('rgb(53, 76, 107)','rgb(137, 180, 250)','The button is blue while Enter only adds');
+  await catIs('rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)','The button is plain while Enter only adds');
+  // Off, the next task only, on: a mouse click each.
+  const turnOn = async button => { await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'mixed'); await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'true'); };
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'false','A right-click does not switch Enter');
   await launchModel.click();
@@ -356,7 +358,7 @@ try {
   await writeFile(kittyLog,'');
   await page.locator('#toolbar .creation-tag').click();
   await page.getByRole('dialog').getByRole('button',{name:/work/}).first().click();
-  await addStart.click();
+  await turnOn(addStart);
   await page.keyboard.press('Enter');
   await draft.fill('Straight from the editor');
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
@@ -395,8 +397,7 @@ try {
   const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   await draft.focus(); assert.deepEqual(await editorColours(),normal);
-  await addStart.click();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await turnOn(addStart);
   assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
   await catIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours the button');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
@@ -435,7 +436,7 @@ try {
   assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
   await draft.fill('');
   // Clicking the green button turns the mode off without submitting the draft.
-  await addStart.click();
+  await turnOn(addStart);
   await draft.fill('Keep this draft');
   const beforeClick = tasks().length;
   await addStart.click();
@@ -456,7 +457,7 @@ try {
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
   // The choice is also in Settings, so it stays while the button is hidden.
-  await addStart.click();
+  await turnOn(addStart);
   const showAddStart = async shown => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
     await page.getByLabel('When to show Enter adds and starts in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
@@ -513,8 +514,8 @@ try {
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   const max = page.locator('.draft-options .next-action'), hint = page.locator('.composer-hint');
   assert.equal(await max.count(),0,'Hidden while Enter only adds');
-  await addStart.click(); await max.click();
-  assert.equal(await max.getAttribute('aria-pressed'),'true');
+  await turnOn(addStart); await max.click();
+  assert.equal(await max.getAttribute('aria-pressed'),'mixed');
   assert.equal(await hint.textContent(),'Enter starts · Max · Shift+Enter newline');
   await shot('next-task-on');
   const nextSummary = page.locator('.draft-options .summary');
@@ -531,7 +532,7 @@ try {
   // Even in add-only mode the task keeps the override. No Kitty launch.
   await max.click(); await addStart.click();
   assert.match(await nextSummary.textContent(),/^Next only: Max/);
-  const plain = await enter('Added in blue'); await addStart.click();
+  const plain = await enter('Added in blue'); await turnOn(addStart);
   assert.equal(await launches(),1);
   assert.equal(await max.getAttribute('aria-pressed'),'false');
   await until(async()=>!!(await saved()).taskLaunch[plain.id],'Add-only override saved');
@@ -542,10 +543,10 @@ try {
   await models.getByRole('button',{name:'example/org/astra',exact:true}).click();
   await page.keyboard.press('Escape');
   await max.dblclick();
-  await until(async()=>(await saved()).pinnedPreset===nextId,'Double-click pins');
+  await until(async()=>(await saved()).pinnedPreset===nextId,'Two fast clicks turn it on');
   assert.equal((await saved()).modelHistory[0].model,'other/mini','A cancelled edit did not reorder the models');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
-  assert.match(await nextSummary.textContent(),/Pinned: Max/);
+  assert.match(await nextSummary.textContent(),/On: Max/);
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   assert.equal(await max.count(),0,'Assigning means Enter only adds');
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
@@ -562,11 +563,11 @@ try {
   const once = await enter('Command for one task');
   await until(async()=>await launches()===2,'One-shot launch');
   assert.deepEqual((await saved()).taskLaunch[once.id].options,{kittyStartCommand:'test'});
-  assert.match(await nextSummary.textContent(),/Pinned: Max/);
-  const pinned = await enter('Pin resumed');
-  await until(async()=>await launches()===3,'Pinned launch');
+  assert.match(await nextSummary.textContent(),/On: Max/);
+  const pinned = await enter('On resumed');
+  await until(async()=>await launches()===3,'Launch with the preset that is on');
   assert.deepEqual((await saved()).taskLaunch[pinned.id].options,(await saved()).taskLaunch[strong.id].options);
-  await addStart.click(); assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await max.click(); await until(async()=>!(await saved()).pinnedPreset,'A click turns the preset off'); assert.equal(await addStart.getAttribute('aria-pressed'),'true','The cat stays on');
   await check.click({button:'right'}); await card.getByRole('button',{name:'Remove Check',exact:true}).click();
   await page.getByRole('button',{name:'Remove preset',exact:true}).click();
   await until(async()=>(await saved()).toolbar.next.length===1,'Only the command preset is removed');
@@ -1129,7 +1130,7 @@ try {
     assert.ok(await draft.evaluate(node=>node===document.activeElement),'The draft comes next');
     await until(async()=>(await saved()).creationTag?.length===2,'The tags are saved');
     await reload(); await several.waitFor(); await shot('new-task-tags-picked');
-    if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();
+    if (await addStart.getAttribute('aria-pressed')==='false') await turnOn(addStart);
     await app.evaluate(({ipcMain})=>{
       const run = ipcMain._invokeHandlers.get('run-action');
       ipcMain.removeHandler('run-action');
@@ -1169,7 +1170,7 @@ try {
   }
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
-  if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();
+  if (await addStart.getAttribute('aria-pressed')==='false') await turnOn(addStart);
   // A failed add gives the action back with the text.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
@@ -1181,9 +1182,8 @@ try {
     });
   });
   await max.click(); await draft.fill('Fails once'); await page.keyboard.press('Enter');
-  await until(async()=>await draft.textContent()==='Fails once' && await max.getAttribute('aria-pressed')==='true','The action returns with the text');
-  await max.click(); await draft.fill('');
-  await max.click(); await holdAdd();
+  await until(async()=>await draft.textContent()==='Fails once' && await max.getAttribute('aria-pressed')==='mixed','The action returns with the text');
+  await draft.fill(''); await holdAdd();
   await draft.fill('Added while closing'); await page.keyboard.press('Enter');
   await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
   const exited = new Promise(resolve=>app.once('close',resolve));

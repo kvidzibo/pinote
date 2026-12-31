@@ -785,11 +785,12 @@ test('next-task actions are checked and survive a toolbar reset', () => {
   const layout = defaultToolbar(); addNextAction(layout, { ...action }, false, 'starts');
   assert.deepEqual([layout.order[4], layout.corner[4]], [action.id, action.id]);
   assert.ok(accepts(layout)); assert.deepEqual(normalizeToolbar(layout), layout);
+  assert.ok(accepts({ ...layout, next: [{ ...action, startInKitty: true }] }));
   for (const kittyStartCommand of ['go', null, { prompt: 'Do this' }]) assert.ok(accepts({ ...layout, next: [{ ...action, kittyStartCommand, launchThinking: null }] }));
   assert.ok(!accepts({ ...layout, next: [{ ...action, kittyStartCommand: '/invalid' }] }));
   for (const invalid of [
     { ...layout, next: undefined }, { ...layout, next: [action, action] }, { ...layout, order: defaultToolbar().order }, { ...layout, hidden: [...layout.hidden, action.id] },
-    { ...layout, adds: ['settings'] }, ...[{ icon: 'nope' }, { name: ' ' }, { launchModel: 'bad' }, { launchThinking: 'huge' }, { id: 'next:x' }, { extra: 1 }].map(change => ({ ...layout, next: [{ ...action, ...change }] })),
+    { ...layout, adds: ['settings'] }, ...[{ icon: 'nope' }, { name: ' ' }, { launchModel: 'bad' }, { launchThinking: 'huge' }, { startInKitty: false }, { id: 'next:x' }, { extra: 1 }].map(change => ({ ...layout, next: [{ ...action, ...change }] })),
   ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
   const moved = { ...layout, order: [...defaultToolbar().order, action.id], corner: [], hidden: [] };
   assert.deepEqual(resetToolbar(moved), layout);
