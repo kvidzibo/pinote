@@ -492,7 +492,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   // Links to what the task does not name are left out, also one to Markdown elsewhere.
   writeFileSync(join(root, 'secret'), 'Secret'); writeFileSync(join(root, 'private.md'), 'Private'); symlinkSync(join(root, 'secret'), join(root, 'folder', 'secret.md')); symlinkSync(join(root, 'private.md'), join(root, 'folder', 'link.md')); symlinkSync(root, join(root, 'folder', '..links'));
   writeFileSync(join(root, 'spec.md'), 'Attached'); store.create_tag('work', { folder: join(root, 'folder') });
-  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/other.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **docs/文.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
+  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/../../notes.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **docs/文.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
   const file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
   store.transition(BigInt(id), 'start');
   // The repository tries to run a program whenever Git looks at it.

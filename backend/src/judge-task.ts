@@ -164,8 +164,8 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
   // A name may have spaces if it is all that is in quotes. One before a closing quote only is the rest of something else.
   for (const [, , quoted, plain] of text.replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])([^\s"'`()[\]*]+?\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
     if (room < 0) return found;
-    const name = (plain ?? quoted).replace(/^(?:file:\/\/|@)/, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
-    if (!isAbsolute(path)) continue;
+    const name = (plain ?? quoted).replace(/^file:\/\//, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
+    if (name.includes('://') || !isAbsolute(path)) continue; // Not from the web.
     const real = realpathSync(path), file = statSync(real);
     // A link in the folder must not lead to anything else.
     if (seen.has(real) || !file.isFile() || !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) continue;
