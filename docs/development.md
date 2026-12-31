@@ -101,8 +101,7 @@ runs the same list, each suite once, on the screen named beside it. The
 smaller screen exercises window bounds and viewer fit. Keep a suite below about
 45 seconds and split longer ones, as `tests/e2e.mjs` is by `--part=`: `rows`,
 `settings`, `queue` (the agent queue), `tasks`, `editor`, `tags` and `recovery`
-(lifecycle and recovery). Without `--part` it runs all of them in one
-application. Locally, `npm run test:e2e` runs every suite on one screen:
+(lifecycle and recovery). Locally, `npm run test:e2e` runs every suite on one screen:
 `E2E_SCREEN` sets it (default `1280x900x24`) and `E2E_JOBS` the number of
 concurrent suites (default one per CPU, at most one per suite). Arguments after
 `--` run only `tests/e2e.mjs` with them.

@@ -18,11 +18,11 @@ const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
 const handoffOnly = process.argv.includes('--handoff-only');
-// Each part can run in an application of its own; without --part all run in one, in the order of the file.
+// Each part checks one area, in an application of its own.
 const PARTS = ['rows', 'settings', 'queue', 'tasks', 'editor', 'tags', 'recovery'];
 const part = process.argv.find(arg => arg.startsWith('--part='))?.slice('--part='.length);
-assert.ok(part === undefined || (PARTS.includes(part) && !handoffOnly), `Use --part=${PARTS.join('|')} without --handoff-only`);
-const runs = (...parts) => part === undefined || parts.includes(part);
+assert.ok(handoffOnly ? part === undefined : PARTS.includes(part), `Use --part=${PARTS.join('|')} or --handoff-only`);
+const runs = (...parts) => parts.includes(part);
 const root = await mkdtemp(join(tmpdir(), 'pinote-electron-e2e-'));
 const backend = process.env.PINOTE_BRIDGE_COMMAND || resolve('../backend/bin/pinote-electron-backend');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: backend, HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'), XDG_RUNTIME_DIR: join(root,'runtime'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
@@ -793,14 +793,6 @@ try {
     await row(review).waitFor({state:'detached'});
     assert.equal(task(review),undefined);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
-    // The unsharded run continues with other workflows on this same database.
-    if (!handoffOnly && !part) {
-      for (const id of [suggested,follow]) {
-        const note = task(id);
-        call('transition',{id,revision:note.updated_at,state:note.state,action:'rm'});
-      }
-      for (const id of [suggested,follow]) await row(id).waitFor({state:'detached'});
-    }
   };
   await page.locator('.task-row').first().waitFor();
   if (handoffOnly) {
@@ -846,7 +838,6 @@ try {
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   assert.deepEqual(await page.locator('.tag-choice').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Work: 101 tasks, 1 in progress','Empty filter: 0 tasks','No tag: 2 tasks']);
   await page.keyboard.press('Escape');
-  const cleanSoFar = () => { assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`); assert.deepEqual(pageErrors,[]); };
   if (runs('rows')) {
   // Waits for `count` observed idle refreshes (each one renders the rows, then rewrites the toolbar count),
   // so a check that polling keeps something spans real redraws, not an assumed sleep duration.
@@ -872,6 +863,7 @@ try {
         return size;
       }, {width,height});
       await page.waitForFunction(({width,height}) => innerWidth === width && innerHeight === height, target);
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))); // The toolbar fits itself a frame later.
     };
     await resize(580,620);
     await filter.click();
@@ -1632,8 +1624,7 @@ try {
   }
   }
   if (runs('settings')) {
-  // The Save buttons come first: Autosave stays off, as the rows checks leave it, until the Autosave checks below.
-  if (!runs('rows')) await setAutosave(page,false);
+  await setAutosave(page,false); // The Save buttons come first.
   // Composer preference: native settings, new-draft lifecycle, source styling and recovery.
   {
     const composer = page.getByRole('textbox',{name:'Add a task…',exact:true});
@@ -2850,7 +2841,7 @@ try {
   }
   const stateDir=join(env.XDG_DATA_HOME,'pinote/electron'), closedText='Private draft before failed close — still writable; app close flushes';
   if (runs('tags')) {
-  if (!runs('tasks')) { call('create_tag',{name:'Side project',folder:null}); call('add',{text:'Tagged Electron task',tag:null}); }
+  call('create_tag',{name:'Side project',folder:null}); call('add',{text:'Tagged Electron task',tag:null});
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
   {
@@ -3248,7 +3239,6 @@ try {
   assert.equal(saved.edits[String(added.id)],undefined);
   await writeFile(faultFile,'');
   call('tag',{id:added.id,revision:savedAtClose.updated_at,tag:null}); call('delete_tag',{name:'Created at app close'});
-  cleanSoFar();
   }
   if (runs('recovery')) {
   // Submit in the same event-loop turn as paste: no debounce may be required for safety.
@@ -3272,11 +3262,8 @@ try {
   };
   // The renderer has handled the scroll and main holds the state the next close saves.
   const scrollSaved=()=>untilInPage(reopened,async()=>(await window.pinote.loadState()).scroll?.ordinary===document.getElementById('ordinary').scrollTop,undefined,'The scroll position must reach the saved state');
-  if (!runs('tags')) {
-    // The tags part leaves the task like this, and Pinote closed.
-    const {revision}=call('edit',{id:added.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).updated_at,text:closedText});
-    call('transition',{id:added.id,revision,state:'active',action:'start'}); cleanSoFar(); await close();
-  }
+  const {revision}=call('edit',{id:added.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).updated_at,text:closedText});
+  call('transition',{id:added.id,revision,state:'active',action:'start'}); await close();
   let reopened=await reopen();
   // Restore working state together, not just text: the draft must retain its tag.
   {
@@ -3739,7 +3726,8 @@ try {
   } finally { await chmod(stateDir,0o700); }
   }
   }
-  if (app) cleanSoFar();
+  assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
+  assert.deepEqual(pageErrors,[]);
   console.log(`Electron UI validation artifacts: ${root}`);
   }
 } catch(error) { console.error(logs.join('\n')); await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }
