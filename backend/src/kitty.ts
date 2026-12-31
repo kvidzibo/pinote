@@ -263,7 +263,7 @@ function idle_pane(output: string, title: string): Pane | undefined {
   type Window = { id: number; pid: number; cmdline?: string[]; at_prompt?: boolean; last_reported_cmdline?: string; foreground_processes?: { pid?: number }[] };
   const listed = JSON.parse(output) as { tabs: { title?: string; windows: Window[]; groups?: { windows: number[] }[] }[] }[];
   for (const tab of listed.flatMap(os => os.tabs)) {
-    if (tab.title?.replace(/^🤖 /u, '') !== title) continue;
+    if (tab.title !== title && tab.title !== `🤖 ${title}`) continue;
     for (const { id, pid, cmdline, at_prompt, last_reported_cmdline, foreground_processes: running } of tab.windows) {
       // Another pane may cover this one.
       if (tab.groups?.some(({ windows }) => windows.includes(id) && windows.at(-1) !== id)) continue;
@@ -281,12 +281,8 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target: string | null = null, pane: Pane | undefined;
-  for await (const [found, output] of reachable(kitty)) {
-    target ??= found;
-    pane = reuse ? idle_pane(output, title) : undefined;
-    if (pane) target = found;
-    if (pane || !reuse) break;
-  }
+  // Only the Kitty a new tab would open in is searched for a pane to reuse.
+  for await (const [found, output] of reachable(kitty)) { target = found; if (reuse) pane = idle_pane(output, title); break; }
   if (target) {
     // Decide focus inside Kitty: a separate ls probe would race switches to another app.
     const action = worker ? ['kitten', join(import.meta.dirname, 'worker_tab.py')] : ['launch'];
@@ -302,7 +298,11 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
       return;
     }
     const optional = (...args: string[]) => remote(kitty, target!, ...args).catch(error => { if (!(error instanceof NoteError)) throw error; });
-    if (pane?.untouched) await optional('close-window', `--match=id:${pane.id}`);
+    if (pane?.untouched) {
+      // Look again: a command may have been started there meanwhile. Then the pane stays beside Pi.
+      const output = await optional('ls'), now = output ? idle_pane(output, title) : undefined;
+      if (now?.id === pane.id && now.untouched) await optional('close-window', `--match=id:${pane.id}`);
+    }
     await optional('focus-window', `--match=id:${window}`);
     return;
   }

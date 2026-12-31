@@ -117,7 +117,7 @@ test('the handshake reports the canonical database', async () => {
 });
 function fakeTools() {
   const bin = join(root, 'bin'); mkdirSync(bin); const log = join(root, 'kitty.log');
-  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls'))process.stdout.write(process.env.TEST_KITTY_LS||'[]');if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
+  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls'))process.stdout.write(process.env.TEST_KITTY_LS_AFTER&&fs.readFileSync(process.env.TEST_KITTY_LOG,'utf8').includes('"launch"')?process.env.TEST_KITTY_LS_AFTER:process.env.TEST_KITTY_LS||'[]');if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
   for (const name of ['pi', 'run']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
   process.env.PATH = bin + ':' + env.PATH; process.env.TEST_KITTY_LOG = log;
   return { bin, log, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
@@ -269,6 +269,8 @@ test('Resume reuses an idle pane of a tab named after the task', async () => {
   try {
     assert.deepEqual(await run(shell()), replaced);
     assert.deepEqual(await run(shell(), { title: `🤖 ${title}` }), replaced);
+    process.env.TEST_KITTY_LS_AFTER = JSON.stringify([{ tabs: [{ title, windows: [shell({ last_reported_cmdline: 'vim' })] }] }]);
+    assert.deepEqual(await run(shell()), [inPane('window'), focus], 'A shell used meanwhile stays open'); delete process.env.TEST_KITTY_LS_AFTER;
     assert.deepEqual(await run(shell({ at_prompt: false, cmdline: custom_command(['pi'], true) })), replaced, 'A failed Pi waiting for Enter');
     assert.deepEqual(await run(shell({ last_reported_cmdline: 'vim' })), [inPane('overlay-main'), focus], 'A used shell stays below');
     assert.deepEqual(await run(shell({ at_prompt: false, cmdline: ['vim'] })), fresh);
@@ -276,7 +278,7 @@ test('Resume reuses an idle pane of a tab named after the task', async () => {
     assert.deepEqual(await run(shell(), { groups: [{ windows: [7, 8] }] }), fresh, 'Covered by another pane');
     assert.deepEqual(await run(shell(), { title: 'renamed' }), fresh);
     assert.deepEqual(await run(shell(), {}, false), fresh, 'Only Resume');
-  } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_PREFIX; }
+  } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_LS_AFTER; delete process.env.TEST_KITTY_PREFIX; }
 });
 test('launch arguments fill placeholders independently without changing fields or prompts', async () => {
   const id = add('Launch');
