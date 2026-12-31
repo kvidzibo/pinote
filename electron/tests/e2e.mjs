@@ -5,9 +5,8 @@ import { chmod, mkdtemp, mkdir, readdir, readFile, rm, rmdir, writeFile } from '
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp, skipUndo } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave, settingsSaved } from './autosave.mjs';
@@ -19,8 +18,11 @@ const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
 const handoffOnly = process.argv.includes('--handoff-only');
+// Each part checks one area, in an application of its own.
+const PARTS = ['rows', 'settings', 'queue', 'tasks', 'editor', 'tags', 'recovery'];
 const part = process.argv.find(arg => arg.startsWith('--part='))?.slice('--part='.length);
-assert.ok(part === undefined || (['1', '2', '3'].includes(part) && !handoffOnly), 'Use --part=1, --part=2 or --part=3 without --handoff-only');
+assert.ok(handoffOnly ? part === undefined : PARTS.includes(part), `Use --part=${PARTS.join('|')} or --handoff-only`);
+const runs = (...parts) => parts.includes(part);
 const root = await mkdtemp(join(tmpdir(), 'pinote-electron-e2e-'));
 const backend = process.env.PINOTE_BRIDGE_COMMAND || resolve('../backend/bin/pinote-electron-backend');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: backend, HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'), XDG_RUNTIME_DIR: join(root,'runtime'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
@@ -31,8 +33,8 @@ env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 const reviewPR = 'https://github.com/example/pinote/pull/350';
 const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
-// Both the agent queue and layout checks use fixed widths and shared Pi settings.
-if (part !== '1') {
+// These parts use shared Pi settings.
+if (runs('rows','settings','queue','editor')) {
   // Local stand-ins for both providers, without credentials or network access.
   const fieldWatchers = [];
   await mkdir(env.PI_CODING_AGENT_DIR,{recursive:true});
@@ -48,13 +50,11 @@ console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merge
     fieldWatchers.push({path,enabled:true,fields:['PRs']});
   }
   await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers}));
-  // Content fits can otherwise restore the startup width during a layout check.
-  const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
-  await mkdir(dataDir,{recursive:true});
-  await writeFile(join(dataDir,'window.json'),JSON.stringify({width:420,height:360}));
 }
 // A saved filter and tag selector stay as they are; the layout and queue checks rely on this one.
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
+// Content fits can otherwise restore the startup width during a layout check.
+if (runs('rows','settings','queue','editor','tags')) await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:360}));
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
   // Saved by versions with a separate Light worker or automatic duplicate detection; must not make the state unreadable.
   lightModel:'example/light',clearedLaunch:{lightThinking:'low'},duplicateDetection:true,decisionModel:'example/decide'}));
@@ -210,7 +210,7 @@ try {
   wm = spawn('i3',['-a','-c',config],{env,stdio:'ignore'});
   for(let i=0;i<100;i++) { if(spawnSync('i3-msg',['-s',socket,'-t','get_tree'],{env,stdio:'ignore'}).status===0) break; await new Promise(r=>setTimeout(r,30)); }
   env.I3SOCK = socket;
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   app.process().stderr.on('data',b=>logs.push(b.toString()));
   const page = await app.firstWindow();
   page.on('pageerror',e=>pageErrors.push(String(e)));
@@ -542,142 +542,9 @@ try {
     assert.equal(await details.getByText('Patch verified on Linux.',{exact:false}).count(),0);
     assert.equal(await details.getByRole('button',{name:'Accept & mark Done'}).count(),0);
     await back.click();
-    await writeFile(join(root,'merged'),'');
-    await filter('complete');
-    await row(review).waitFor({timeout:30000});
-    await checkBadge(review,'Agent complete','eye','Review');
-    await checkManagerRow(review);
-    await checkManagerMenu(review,true);
-    await selectTaskAction(page,review,'Force complete');
-    assert.match(await prompt(review).innerText(),/without accepting the report/);
-    await page.keyboard.press('Escape');
-    await prompt(review).waitFor({state:'detached'});
-    assert.equal(task(review).agent_status,'complete');
-    await resize(420);
-    const expand = async () => {
-      await row(review).locator('.agent-status').waitFor();
-      if (!await details.isVisible()) await row(review).locator('.agent-status').click();
-      await details.filter({hasText:'Patch verified on Linux'}).waitFor();
-    };
-    await expand();
-    await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
-    const duration = await metrics.locator('.run-time.final').textContent();
-    assert.match(duration,/^\d+:\d\d:\d\d$/);
-    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'2','×2']);
-    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
-    assert.equal(await draft.isVisible(),false);
-    assert.equal(await row(review).isVisible(),false);
-    const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
-    const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
-    await pr.getByText('Merged').waitFor({timeout:15000});
-    assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
-    assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
-    const table = details.locator('.report-body > .table-scroll table');
-    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
-    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
-    const paragraphs = details.locator('.agent-review p');
-    assert.ok((await paragraphs.first().textContent()).includes('Patch verified on Linux. Results'));
-    assert.deepEqual(await details.locator('.report-body strong').allTextContents(),['Results','tests'],'The whole report is Markdown');
-    assert.equal(await paragraphs.nth(1).textContent(),'Ran tests | tee log | build | all passed','A row that does not fit its table keeps its text');
-    assert.equal((await details.locator('.report-body pre').first().textContent()).trim(),'A | B\n---|---\n1 | 2');
-    assert.deepEqual(await details.locator('.report-body li td').allTextContents(),['1','2']);
-    assert.match(await details.locator('.report-body li p').last().textContent(),/^\| 3 \| 4 \| extra cell \|$/,'An uneven row inside a list keeps its text');
-    assert.equal(await details.locator('.report-body blockquote p').textContent(),'5 | 6 | quoted cell');
-    const reportLinks = details.locator('.agent-review a');
-    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
-    for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
-      await details.getByRole('button',{name,exact:true}).click();
-      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
-    }
-    await back.focus();
-    await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
-    for (const width of [280,420,Math.min(1024,await page.evaluate(()=>screen.width))]) {
-      await resize(width);
-      assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
-      assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
-      const sidebar = await details.locator('aside').boundingBox(), report = await details.locator('.review-report').boundingBox();
-      assert.equal(sidebar.x > report.x,width>=720);
-      const shown = await accept.boundingBox();
-      assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
-      assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
-      const title = details.locator('header h2'), heading = await title.boundingBox();
-      assert.ok((await metrics.boundingBox()).y >= heading.y + heading.height,'Metrics below the title');
-      if (width >= 720) assert.ok(await title.evaluate(t => t.scrollWidth <= t.clientWidth),'Full title fits');
-      if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
-      await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
-      await chip.hover();
-      await tip.waitFor();
-      const card = await tip.locator(':scope > div').boundingBox(), trigger = await chip.boundingBox();
-      assert.ok(card.x >= 0 && card.x + card.width <= width && card.y >= trigger.y + trigger.height && card.y + card.height <= 360);
-      assert.ok(await tip.evaluate(n => n.firstChild.scrollWidth <= n.firstChild.clientWidth));
-      await page.screenshot({path:join(root,`task-cost-${width}.png`)});
-      await back.hover();
-      await tip.waitFor({state:'hidden'});
-    }
-    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
-    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
-    await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await table.waitFor({state:'detached'});
-    assert.ok((await paragraphs.first().textContent()).includes(reportTable+'\n'+afterTable));
-    await rm(gui);
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await table.waitFor();
-    // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
-    const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
-    const config = await readFile(settingsPath,'utf8');
-    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
-    await details.locator('aside li[data-color=muted]').first().waitFor();
-    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
-    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
-    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
-    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
-    await resize(420);
-    await back.click();
-    await row(review).locator('.task-title').click();
-    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
-    assert.equal(await metrics.locator('.run-time.final').textContent(),duration);
-    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
-    await writeFile(settingsPath,config);
-    assert.equal(await row(follow).count(),0);
-    await accept.click();
-    const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
-    await undo.waitFor();
-    assert.equal(call('snapshot',{view:'archive'}).notes.find(n => n.id === review).state,'done');
-    await undo.click();
-    await expand();
-    assert.equal(task(review).agent_status,'complete');
-    await details.getByRole('button',{name:'Request changes',exact:true}).click();
-    const changes = details.getByRole('textbox',{name:'Requested changes',exact:true}), sendChanges = details.getByRole('button',{name:'Send changes',exact:true});
-    assert.ok(await changes.evaluate(n=>n===document.activeElement));
-    assert.equal(await sendChanges.isDisabled(),true);
-    await changes.fill('Also verify macOS');
-    await details.getByRole('button',{name:'Cancel',exact:true}).click();
-    assert.equal(await changes.count(),0);
-    await details.getByRole('button',{name:'Accept & mark Done',exact:true}).waitFor();
-    await details.getByRole('button',{name:'Request changes',exact:true}).click();
-    assert.equal(await changes.inputValue(),'Also verify macOS');
-    await sendChanges.click();
-    await row(review).waitFor({state:'detached'});
-    await filter('assigned');
-    await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
-    await copy(review).waitFor();
-    assert.equal(task(review).agent_feedback,'Also verify macOS');
+    await writeFile(join(root,'merged'),''); // Read at the next check of the PRs, 10 seconds after the last one: meanwhile, another task.
     await filter('all');
-    await row(follow).locator('.agent-status').click();
-    await details.getByRole('button',{name:'Unassign',exact:true}).click();
-    await details.waitFor({state:'detached'});
-    await row(follow).locator('[data-row-element="edit"]').waitFor();
-    const manual = task(follow);
-    assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
-    assert.equal(await copy(follow).count(),0);
-    worker(review,'work');
-    await row(review).locator('.agent-status.working').waitFor();
-    await selectTaskAction(page,review,'Force complete');
-    await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
-    await row(review).waitFor({state:'detached'});
-    assert.equal(task(review),undefined);
-    assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
+    const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
     // A sidecar settlement alone (no task edit) must refresh the open page.
     const workerStore = new Store(database), workerInbox = LocalStore.open(database, true);
     const checkWorkerEstimate = async () => {
@@ -789,14 +656,141 @@ try {
       await row(id).waitFor({state:'detached'});
       await checkWorkerEstimate();
     } finally { workerInbox.close(); workerStore.close(); }
-    // The unsharded run continues with other workflows on this same database.
-    if (!handoffOnly && !part) {
-      for (const id of [suggested,follow]) {
-        const note = task(id);
-        call('transition',{id,revision:note.updated_at,state:note.state,action:'rm'});
-      }
-      for (const id of [suggested,follow]) await row(id).waitFor({state:'detached'});
+    await filter('complete');
+    await row(review).waitFor({timeout:30000});
+    await checkBadge(review,'Agent complete','eye','Review');
+    await checkManagerRow(review);
+    await checkManagerMenu(review,true);
+    await selectTaskAction(page,review,'Force complete');
+    assert.match(await prompt(review).innerText(),/without accepting the report/);
+    await page.keyboard.press('Escape');
+    await prompt(review).waitFor({state:'detached'});
+    assert.equal(task(review).agent_status,'complete');
+    await resize(420);
+    const expand = async () => {
+      await row(review).locator('.agent-status').waitFor();
+      if (!await details.isVisible()) await row(review).locator('.agent-status').click();
+      await details.filter({hasText:'Patch verified on Linux'}).waitFor();
+    };
+    await expand();
+    await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
+    const duration = await metrics.locator('.run-time.final').textContent();
+    assert.match(duration,/^\d+:\d\d:\d\d$/);
+    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'2','×2']);
+    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
+    assert.equal(await draft.isVisible(),false);
+    assert.equal(await row(review).isVisible(),false);
+    const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
+    await pr.getByText('Merged').waitFor({timeout:15000});
+    assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
+    assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
+    const table = details.locator('.report-body > .table-scroll table');
+    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
+    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
+    const paragraphs = details.locator('.agent-review p');
+    assert.ok((await paragraphs.first().textContent()).includes('Patch verified on Linux. Results'));
+    assert.deepEqual(await details.locator('.report-body strong').allTextContents(),['Results','tests'],'The whole report is Markdown');
+    assert.equal(await paragraphs.nth(1).textContent(),'Ran tests | tee log | build | all passed','A row that does not fit its table keeps its text');
+    assert.equal((await details.locator('.report-body pre').first().textContent()).trim(),'A | B\n---|---\n1 | 2');
+    assert.deepEqual(await details.locator('.report-body li td').allTextContents(),['1','2']);
+    assert.match(await details.locator('.report-body li p').last().textContent(),/^\| 3 \| 4 \| extra cell \|$/,'An uneven row inside a list keeps its text');
+    assert.equal(await details.locator('.report-body blockquote p').textContent(),'5 | 6 | quoted cell');
+    const reportLinks = details.locator('.agent-review a');
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
+    for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
+      await details.getByRole('button',{name,exact:true}).click();
+      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
     }
+    await back.focus();
+    await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
+    for (const width of [280,420,Math.min(1024,await page.evaluate(()=>screen.width))]) {
+      await resize(width);
+      assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
+      assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
+      const sidebar = await details.locator('aside').boundingBox(), report = await details.locator('.review-report').boundingBox();
+      assert.equal(sidebar.x > report.x,width>=720);
+      const shown = await accept.boundingBox();
+      assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
+      assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
+      const title = details.locator('header h2'), heading = await title.boundingBox();
+      assert.ok((await metrics.boundingBox()).y >= heading.y + heading.height,'Metrics below the title');
+      if (width >= 720) assert.ok(await title.evaluate(t => t.scrollWidth <= t.clientWidth),'Full title fits');
+      if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
+      await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
+      await chip.hover();
+      await tip.waitFor();
+      const card = await tip.locator(':scope > div').boundingBox(), trigger = await chip.boundingBox();
+      assert.ok(card.x >= 0 && card.x + card.width <= width && card.y >= trigger.y + trigger.height && card.y + card.height <= 360);
+      assert.ok(await tip.evaluate(n => n.firstChild.scrollWidth <= n.firstChild.clientWidth));
+      await page.screenshot({path:join(root,`task-cost-${width}.png`)});
+      await back.hover();
+      await tip.waitFor({state:'hidden'});
+    }
+    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
+    await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor({state:'detached'});
+    assert.ok((await paragraphs.first().textContent()).includes(reportTable+'\n'+afterTable));
+    await rm(gui);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor();
+    // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
+    const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
+    const config = await readFile(settingsPath,'utf8');
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
+    await details.locator('aside li[data-color=muted]').first().waitFor();
+    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
+    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
+    await resize(420);
+    await back.click();
+    await row(review).locator('.task-title').click();
+    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    assert.equal(await metrics.locator('.run-time.final').textContent(),duration);
+    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
+    await writeFile(settingsPath,config);
+    assert.equal(await row(follow).count(),0);
+    await accept.click();
+    const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
+    await undo.waitFor();
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n => n.id === review).state,'done');
+    await undo.click();
+    await expand();
+    assert.equal(task(review).agent_status,'complete');
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
+    const changes = details.getByRole('textbox',{name:'Requested changes',exact:true}), sendChanges = details.getByRole('button',{name:'Send changes',exact:true});
+    assert.ok(await changes.evaluate(n=>n===document.activeElement));
+    assert.equal(await sendChanges.isDisabled(),true);
+    await changes.fill('Also verify macOS');
+    await details.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal(await changes.count(),0);
+    await details.getByRole('button',{name:'Accept & mark Done',exact:true}).waitFor();
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
+    assert.equal(await changes.inputValue(),'Also verify macOS');
+    await sendChanges.click();
+    await row(review).waitFor({state:'detached'});
+    await filter('assigned');
+    await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
+    await copy(review).waitFor();
+    assert.equal(task(review).agent_feedback,'Also verify macOS');
+    await filter('all');
+    await row(follow).locator('.agent-status').click();
+    await details.getByRole('button',{name:'Unassign',exact:true}).click();
+    await details.waitFor({state:'detached'});
+    await row(follow).locator('[data-row-element="edit"]').waitFor();
+    const manual = task(follow);
+    assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
+    assert.equal(await copy(follow).count(),0);
+    worker(review,'work');
+    await row(review).locator('.agent-status.working').waitFor();
+    await selectTaskAction(page,review,'Force complete');
+    await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
+    await undo.waitFor(); await skipUndo(page);
+    await row(review).waitFor({state:'detached'});
+    assert.equal(task(review),undefined);
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
   };
   await page.locator('.task-row').first().waitFor();
   if (handoffOnly) {
@@ -842,8 +836,7 @@ try {
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   assert.deepEqual(await page.locator('.tag-choice').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Work: 101 tasks, 1 in progress','Empty filter: 0 tasks','No tag: 2 tasks']);
   await page.keyboard.press('Escape');
-  // Run layout and editor checks together in part 3, in parallel with the agent queue (part 2).
-  if (part === undefined || part === '3') {
+  if (runs('rows')) {
   // Waits for `count` observed idle refreshes (each one renders the rows, then rewrites the toolbar count),
   // so a check that polling keeps something spans real redraws, not an assumed sleep duration.
   const refreshes = async count => {
@@ -868,6 +861,7 @@ try {
         return size;
       }, {width,height});
       await page.waitForFunction(({width,height}) => innerWidth === width && innerHeight === height, target);
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))); // The toolbar fits itself a frame later.
     };
     await resize(580,620);
     await filter.click();
@@ -1583,7 +1577,8 @@ try {
     await page.keyboard.press('Tab'); assert.ok(await complete.evaluate(n=>n===document.activeElement)); assert.equal(await ring(),false);
     await complete.evaluate(n=>n.blur()); assert.equal(await ring(),true);
     await complete.hover(); assert.equal(await ring(),false);
-    await complete.click(); await completeRow.waitFor({state:'detached'});
+    await complete.click(); await completeRow.and(page.locator('.undoable')).waitFor();
+    await skipUndo(page); await completeRow.waitFor({state:'detached'});
     // A task completed elsewhere leaves with a checkmark, not the ring.
     const elsewhere=call('add',{text:'Complete elsewhere',tag:null}).id, revision=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===elsewhere).updated_at;
     call('transition',{id:elsewhere,revision:revision(),state:'active',action:'start'});
@@ -1631,6 +1626,9 @@ try {
     await page.screenshot({path:join(root,'preview.png')});
     await dismissPreview(preview);
   }
+  }
+  if (runs('settings')) {
+  await setAutosave(page,false); // The Save buttons come first.
   // Composer preference: native settings, new-draft lifecycle, source styling and recovery.
   {
     const composer = page.getByRole('textbox',{name:'Add a task…',exact:true});
@@ -2063,12 +2061,8 @@ try {
     assert.equal(await page.locator('#toolbar .compact').count(),1,'Only Template has no text by default');
   }
   }
-  if (part === undefined || part === '2') await checkAgentQueue();
-  if (part === '2') {
-    // Part 1 checks these invariants later, in its own processes.
-    assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
-    assert.deepEqual(pageErrors,[]);
-  } else {
+  if (runs('queue')) await checkAgentQueue();
+  if (runs('tasks','editor','tags','recovery')) {
   await page.getByRole('textbox',{name:'Add a task…',exact:true}).fill('Electron lifecycle ☘\nsecond line');
   await page.keyboard.press('Enter');
   await page.locator('.task-title').filter({hasText:/^Electron lifecycle ☘$/}).waitFor();
@@ -2076,7 +2070,7 @@ try {
   const added = call('snapshot',{view:'active'}).notes.find(n=>n.text.startsWith('Electron lifecycle'));
   // One integrated Markdown source regression: real textbox keys, undo, paste,
   // storage, compact title, reload and explicit draft copy.
-  if (part !== '3') {
+  if (runs('tasks')) {
     const checkBulletIndent = async textbox => {
       const source = '# Indentation\n- Parent\n- Child';
       await textbox.fill(source); await textbox.press('Control+End');
@@ -2363,8 +2357,8 @@ try {
   await page.keyboard.press('Control+Enter');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,'Edited from Electron ☘\nkeeps ID and history');
-  // Part 3. Autosave owns a revision chain across typing, tag changes and detached editors.
-  if (part !== '1') {
+  // Autosave owns a revision chain across typing, tag changes and detached editors.
+  if (runs('editor')) {
     const original='Edited from Electron ☘\nkeeps ID and history';
     const snapshot=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
     const editDialog=page.getByRole('dialog',{name:`Task ${added.id}`,exact:true});
@@ -2580,11 +2574,7 @@ try {
     await text.fill(original); await saved();
     await page.keyboard.press('Escape');
   }
-  if (part === '3') {
-    // Part 1 checks these invariants later, in its own processes.
-    assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
-    assert.deepEqual(pageErrors,[]);
-  } else {
+  if (runs('tasks')) {
   await selectTaskAction(page, added.id, 'Start');
   await page.waitForFunction(id => document.querySelector(`[data-id="${id}"]`)?.classList.contains('progress'), added.id);
   // Queue a refresh behind completion so clearing busy renders the old snapshot.
@@ -2831,7 +2821,7 @@ try {
     await row.locator('[data-row-element="start"]').focus(); await page.keyboard.press('Enter');
     await focused('.progress [data-row-element="done"]'); await page.keyboard.press('Enter');
     await focused('.undoable button');
-    await row.waitFor({state:'detached'});
+    await skipUndo(page); await row.waitFor({state:'detached'});
   }
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   {
@@ -2852,6 +2842,11 @@ try {
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
   }
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,null);
+  }
+  const stateDir=join(env.XDG_DATA_HOME,'pinote/electron'), closedText='Private draft before failed close — still writable; app close flushes';
+  if (runs('tags')) {
+  call('create_tag',{name:'Side project',folder:null}); call('add',{text:'Tagged Electron task',tag:null});
+  const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
   {
     const data = page.locator('#settings-pane-data'), stats = call('stats',{});
@@ -3212,7 +3207,6 @@ try {
   await selectTaskAction(page, added.id, 'Edit text…');
   const failedCloseEditor=page.locator('.cm-content[aria-label="Task text"]');
   await failedCloseEditor.fill('Private draft before failed close');
-  const stateDir=join(env.XDG_DATA_HOME,'pinote/electron');
   await chmod(stateDir,0o500);
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
   await page.getByText(/Could not finish closing:/).waitFor();
@@ -3225,7 +3219,7 @@ try {
   await chmod(stateDir,0o700);
   await page.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
   await page.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
-  await failedCloseEditor.fill('Private draft before failed close — still writable; app close flushes');
+  await failedCloseEditor.fill(closedText);
   await page.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Created at app close');
   await page.getByRole('button',{name:'Create tag “Created at app close”…',exact:true}).click();
@@ -3243,16 +3237,14 @@ try {
   assert.equal(saved.draft,'Unfinished draft preserved');
   const afterClose=call('snapshot',{view:'active'});
   const savedAtClose=afterClose.notes.find(n=>n.id===added.id);
-  assert.equal(savedAtClose.text,'Private draft before failed close — still writable; app close flushes','App close must drain a fresh edit before quitting');
+  assert.equal(savedAtClose.text,closedText,'App close must drain a fresh edit before quitting');
   assert.equal(savedAtClose.tag,'Created at app close','App close must retain the accepted tag assignment, not just create a registry tag');
   assert.equal(afterClose.tags.find(t=>t.name==='Created at app close').folder,root);
   assert.equal(saved.edits[String(added.id)],undefined);
-  await writeFile(faultFile,'');
-  call('tag',{id:added.id,revision:savedAtClose.updated_at,tag:null}); call('delete_tag',{name:'Created at app close'});
-  assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
-  assert.deepEqual(pageErrors,[]);
+  }
+  if (runs('recovery')) {
   // Submit in the same event-loop turn as paste: no debounce may be required for safety.
-  const reopen=async(collapsed=false)=>{app=await _electron.launch({executablePath:createRequire(import.meta.url)('electron'),args:[resolve('dist/main.cjs')],env,chromiumSandbox:true,timeout:20000});const p=await app.firstWindow();await p.locator(collapsed?'#draft':'.task-row').first().waitFor();await installNativeMenuProbe();return p;};
+  const reopen=async(collapsed=false)=>{app=await launchApp({args:[],env});const p=await app.firstWindow();await p.locator(collapsed?'#draft':'.task-row').first().waitFor();await installNativeMenuProbe();return p;};
   const close=async()=>{const done=app.waitForEvent('close');await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());await done;app=undefined;};
   // Instead of a sleep: the renderer has the new size and main reports the requested bounds.
   const setBounds=async b=>{
@@ -3272,6 +3264,8 @@ try {
   };
   // The renderer has handled the scroll and main holds the state the next close saves.
   const scrollSaved=()=>untilInPage(reopened,async()=>(await window.pinote.loadState()).scroll?.ordinary===document.getElementById('ordinary').scrollTop,undefined,'The scroll position must reach the saved state');
+  const {revision}=call('edit',{id:added.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).updated_at,text:closedText});
+  call('transition',{id:added.id,revision,state:'active',action:'start'}); await close();
   let reopened=await reopen();
   // Restore working state together, not just text: the draft must retain its tag.
   {
@@ -3335,6 +3329,7 @@ try {
     await reopened.waitForTimeout(350);
     assert.equal((await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds())).y,0);
     await reopened.getByRole('button',{name:'Expand checklist',exact:true}).click();
+    await reopened.locator('.task-row').first().waitFor(); // The first list returns to the saved scroll position.
     // Clearing the creation tag and selecting All must survive another restart too.
     await reopened.getByRole('button',{name:'New-task tag: Work',exact:true}).click({button:'right'});
     await reopened.getByRole('button',{name:/^Filter by tag:/}).click();
@@ -3438,18 +3433,19 @@ try {
     await close(); call('delete_tag',{name:'Restart-only tag'}); reopened=await reopen();
     assert.equal(await reopened.getByRole('button',{name:'New-task tag: No tag',exact:true}).count(),1);
   }
+  // Unchanged tasks are read again only after 8.5 seconds, or when the window takes focus and no read is under way.
+  const polls=async(count=8)=>{for(let i=0;i<count;i++) {await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));await reopened.waitForTimeout(250);}};
   // One busy poll recovers by itself. The next poll records its recovery after the busy reply was handled.
-  await writeFile(faultFile,'busy-snapshot-once');
+  await writeFile(faultFile,'busy-snapshot-once'); await polls(1);
   for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<750,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
   assert.equal(await reopened.getByText('busy: Injected brief contention').count(),0,'One busy poll must not leave a notice');
   // A lasting refresh error is shown once, and goes away with the next successful refresh.
   const refreshError=reopened.getByText('busy: Injected rapid failure',{exact:true});
-  const polls=async(count=8)=>{for(let i=0;i<count;i++) {await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));await reopened.waitForTimeout(250);}};
-  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await writeFile(faultFile,'snapshot'); await polls(2); await refreshError.waitFor();
   await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).click();
   await polls(); assert.equal(await reopened.locator('#notice').isHidden(),true,'A dismissed refresh error must not return');
   await writeFile(faultFile,''); await polls(4);
-  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await writeFile(faultFile,'snapshot'); await polls(2); await refreshError.waitFor();
   await writeFile(faultFile,''); await polls(1); await refreshError.waitFor({state:'hidden'});
   // Before the first load, adding keeps the text and says to try again.
   await close(); await writeFile(faultFile,'snapshot'); reopened=await reopen(true);
@@ -3465,7 +3461,7 @@ try {
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
   await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).waitFor();
-  await writeFile(faultFile,'snapshot');
+  await writeFile(faultFile,'snapshot'); await polls(2);
   await reopened.getByText('busy: Injected rapid failure',{exact:true}).waitFor();
   assert.equal(await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).count(),1);
   assert.equal(await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).count(),0);
@@ -3511,7 +3507,7 @@ try {
   const submitted=JSON.parse(await readFile(join(stateDir,'state.json'),'utf8'));
   assert.equal(submitted.edits[String(added.id)].text,'Rapid uncertain edit draft');
   assert.ok(!call('snapshot',{view:'active'}).notes.some(n=>n.text==='Rapid uncertain add draft'));
-  assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,'Private draft before failed close — still writable; app close flushes');
+  assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,closedText);
   await writeFile(faultFile,''); reopened=await reopen();
   // A renderer crash cannot wait forever for a reply from the dead renderer or replay its draft.
   const crashed=app.waitForEvent('close');
@@ -3733,6 +3729,8 @@ try {
   } finally { await chmod(stateDir,0o700); }
   }
   }
+  assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
+  assert.deepEqual(pageErrors,[]);
   console.log(`Electron UI validation artifacts: ${root}`);
   }
 } catch(error) { console.error(logs.join('\n')); await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }
