@@ -253,28 +253,58 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
   const run = custom_command([...profile, program, ...command.slice(1)], handoff, cli?.dispatch ? cli.launch_id : undefined);
-  await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager' });
+  await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager', reuse: !!resume });
+}
+
+type Pane = { id: number; untouched: boolean };
+// A pane with nothing running in a tab of this name: a shell waiting for a command, such as in a tab Kitty restored
+// after a restart, or a failed command held open by the wrapper above. A worker's tab keeps its launch mark.
+function idle_pane(output: string, title: string): Pane | undefined {
+  type Window = { id: number; pid: number; cmdline?: string[]; at_prompt?: boolean; last_reported_cmdline?: string; foreground_processes?: { pid?: number }[] };
+  const listed = JSON.parse(output) as { tabs: { title?: string; windows: Window[]; groups?: { windows: number[] }[] }[] }[];
+  for (const tab of listed.flatMap(os => os.tabs)) {
+    if (tab.title !== title && tab.title !== `🤖 ${title}`) continue;
+    for (const { id, pid, cmdline, at_prompt, last_reported_cmdline, foreground_processes: running } of tab.windows) {
+      // Another pane may cover this one.
+      if (tab.groups?.some(({ windows }) => windows.includes(id) && windows.at(-1) !== id)) continue;
+      const held = !!cmdline?.[2]?.endsWith(HOLD_FAILED);
+      if ((held || at_prompt) && running?.length === 1 && running[0].pid === pid) return { id, untouched: held || last_reported_cmdline === '' };
+    }
+  }
+  return undefined;
 }
 
 async function launchInKitty(kitty: string, folder: string, title: string, run: string[],
-  { launch = '', firstTab, worker }: { launch?: string; firstTab?: boolean; worker?: boolean }) {
+  { launch = '', firstTab, worker, reuse }: { launch?: string; firstTab?: boolean; worker?: boolean; reuse?: boolean }) {
   if (worker) title = `🤖 ${title}`; // Keep the launch mark outside the formatted title's length limit.
   const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
-  let target = await address(kitty);
+  let target: string | null = null, pane: Pane | undefined;
+  // Only the Kitty a new tab would open in is searched for a pane to reuse.
+  for await (const [found, output] of reachable(kitty)) { target = found; if (reuse) pane = idle_pane(output, title); break; }
   if (target) {
     // Decide focus inside Kitty: a separate ls probe would race switches to another app.
     const action = worker ? ['kitten', join(import.meta.dirname, 'worker_tab.py')] : ['launch'];
+    // Cover a used shell, which may hold output and suspended jobs. An untouched one is replaced, so the tab closes with Pi.
+    const place = pane ? [`--type=${pane.untouched ? 'window' : 'overlay-main'}`, `--match=window_id:${pane.id}`, `--next-to=id:${pane.id}`]
+      : ['--type=tab', ...(firstTab ? ['--location=first'] : []), `--tab-title=${title}`];
     let window: string;
-    try { window = await remote(kitty, target, ...action, '--type=tab', ...(firstTab ? ['--location=first'] : []),
-      `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
+    try { window = await remote(kitty, target, ...action, ...place,
+      `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
     catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
     if (worker) {
       if (!/^[1-9]\d*$/.test(window)) throw new UncertainLaunch('Kitty did not confirm the worker pane.');
       return;
     }
-    await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
+    const optional = (...args: string[]) => remote(kitty, target!, ...args).catch(error => { if (!(error instanceof NoteError)) throw error; });
+    if (pane?.untouched) {
+      // End the shell with Ctrl+D rather than close its pane: it stays, beside Pi, if a command is typed there.
+      // Look again first, for one started meanwhile.
+      const output = await optional('ls'), now = output ? idle_pane(output, title) : undefined;
+      if (now?.id === pane.id && now.untouched) await optional('send-text', `--match=id:${pane.id}`, '\\x04');
+    }
+    await optional('focus-window', `--match=id:${window}`);
     return;
   }
   checkCancelled();
@@ -364,7 +394,7 @@ export async function start_manager_in_kitty(token: string, session: string | nu
   // Kitty tabs. --session-id also works if Pi quit before saving a first turn.
   const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, `PATH=${path}`, ...plan.env,
     pi, ...(session === null ? [] : ['--session-id', session]), ...plan.args], false);
-  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run, { firstTab: true });
+  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run, { firstTab: true, reuse: session !== null });
 }
 
 /** Opens the one Pi session for watcher alerts. It takes them from Pinote's queue itself; the command names no task. */
@@ -375,7 +405,7 @@ export async function start_alerts_in_kitty(launch: LaunchOptions, session: stri
   const agentDir = checkedEnv('PI_CODING_AGENT_DIR');
   const run = custom_command(['/usr/bin/env', ...(agentDir ? [`PI_CODING_AGENT_DIR=${agentDir}`] : ['-u', 'PI_CODING_AGENT_DIR']), 'PINOTE_ALERT_SESSION=1', `XDG_DATA_HOME=${dirname(paths.data)}`, `XDG_STATE_HOME=${dirname(paths.state)}`, pi, ...(session ? ['--session', session] : []),
     ...(launch.launchModel ? ['--model', launch.launchModel] : []), ...(launch.launchThinking ? ['--thinking', launch.launchThinking] : [])], false);
-  await launchInKitty(kitty, expandHome('~'), 'Pinote alerts', run, {});
+  await launchInKitty(kitty, expandHome('~'), 'Pinote alerts', run, { reuse: !!session });
 }
 /** Brings the pane of this Pi process to the front. */
 export async function focus_pid_in_kitty(pid: number): Promise<boolean> {
