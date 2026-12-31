@@ -1231,7 +1231,8 @@ receives, plus:
 - the title, description and whole diff of each open PR,
 - the Markdown files attached to the task, and those that its text names by path, such as `docs/plan.md`, as they
   are in the tag's folder. A name with spaces has to stand alone in quotes or backticks. Links that lead out of the
-  folder are left out, and of a named file with more than 40,000 characters the model only learns that it is too long,
+  folder are left out, and of a named file with more than 40,000 characters the model only learns that it is too long.
+  The files are read when the judge decides; what happens to them later doesn't change the verdict,
 - the state of the task's PRs and worktrees.
 
 When it decides:
@@ -1273,7 +1274,7 @@ older pi-note, verdicts are only shown.
 
 **Settings → Pi → Agent tasks → Merge approved PRs** is off by default, so **Finished** only tells you that
 the task's PRs can be merged. With it on, Pinote merges them with a merge commit, one after the other in the
-order saved on the task, and stops at the first one it cannot merge. It merges a PR only if:
+order saved on the task, and stops at the first one it cannot merge, or that was closed since the verdict. It merges a PR only if:
 
 - its latest commit and its diff are the ones the judge read, and a check since the verdict found it green.
   After Pinote merged another PR into the same repository, it is checked once more first;

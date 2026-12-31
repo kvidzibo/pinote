@@ -13,7 +13,7 @@ const head = 'a'.repeat(40), other = 'c'.repeat(40), commit = 'b'.repeat(40);
 test('pull requests are read and merged on both hosts, only at the judged commit and with nothing against it', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pinote-pulls-')), bin = join(root, 'bin'), secret = join(root, 'pinote', 'forgejo-merge-token'), env = { ...process.env };
   /** What both hosts have. A merge is answered with `answer`, or works, and a diff with status `unread`, if there is one. Their clock is not this computer's. */
-  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[] | undefined, checked = head, diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [], date: string | undefined = new Date('2026-01-01T00:01:00Z').toUTCString();
+  let meanwhile: (() => void) | undefined, pull: Record<string, any>, reviews: object[], checks: object[] | null, wrong = {}, diff: string, unread: number | undefined, answer: { status: number; message?: string } | undefined, requests: { method: string; path: string; token?: string; sent?: object }[] = [], date: string | undefined = new Date('2026-01-01T00:01:00Z').toUTCString();
   const server = createServer(async (request, response) => {
     let text = ''; for await (const part of request) text += part;
     const { pathname, searchParams } = new URL(request.url!, 'http://x'), github = pathname.startsWith('/github/'), say = (status: number, body: string) => { response.statusCode = status; if (date) response.setHeader('Date', date); else response.sendDate = false; response.end(body); };
@@ -21,7 +21,7 @@ test('pull requests are read and merged on both hosts, only at the judged commit
     if (pathname.endsWith('/merge')) return answer ? say(answer.status, JSON.stringify({ message: answer.message })) : say(200, github ? JSON.stringify({ merged: true, sha: commit }) : '');
     const page = Number(searchParams.get('page')) - 1;
     if (pathname.endsWith('/reviews')) return say(200, JSON.stringify(reviews.slice(50 * page, 50 * page + 50)));
-    if (pathname.endsWith(`/commits/${head}/status`)) return say(200, JSON.stringify(page ? { statuses: null, total_count: 0 } : { sha: checked, statuses: checks, total_count: checks?.length ?? 1 }));
+    if (pathname.endsWith(`/commits/${head}/status`)) return say(200, JSON.stringify(page ? { state: '', sha: '', statuses: null, total_count: 0 } : { state: checks?.length ? 'success' : '', sha: head, statuses: checks, total_count: checks?.length ?? 0, ...wrong }));
     if (pathname.endsWith('.diff') || request.headers.accept?.includes('diff')) { meanwhile?.(); return unread ? say(unread, '{}') : say(200, diff); }
     say(200, JSON.stringify(pull));
   }).listen(0, '127.0.0.1');
@@ -63,8 +63,10 @@ fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { 
     open(); diff = 'diff --git a/y b/y\n'; assert.deepEqual(await merge(), { waits: 'its diff is not the one the judge read' }, 'Such as with another target since'); assert.deepEqual(asked(), []);
     if (host === 'Forgejo') for (const status of ['pending', 'failure', 'warning']) { open(); checks!.push({ status }); assert.deepEqual(await merge(), { waits: 'not all of its checks have passed', stale: true }); assert.deepEqual(asked(), []); }
     open(); assert.deepEqual(await merge(false), { waits: 'the task or its agent went on' }); assert.deepEqual(asked(), []);
-    if (host === 'Forgejo') { open(); checks = undefined; await assert.rejects(merge(), { message: 'Forgejo gave an unexpected answer.' }, 'It has one, but does not tell which');
-      open(); checked = other; await assert.rejects(merge(), { message: 'Forgejo gave an unexpected answer.' }, 'Those of another commit'); checked = head; assert.deepEqual(asked(), []); }
+    // Nor if it contradicts itself about the checks: some it does not tell, those of another commit, or a failure without one.
+    if (host === 'Forgejo') for (const [rows, change] of [[null, { total_count: 1 }], [[{ status: 'success' }], { sha: other }], [[{ status: 'success' }], { total_count: 0 }], [null, { state: 'failure' }]] as const) {
+      open(); checks = rows as object[] | null; wrong = change; await assert.rejects(merge(), { message: 'Forgejo gave an unexpected answer.' }); assert.deepEqual(asked(), []); wrong = {}; }
+    open();
     // The last word of each reviewer counts.
     const review = (state: string, submitted_at: string, more = {}) => ({ user: { id: 1 }, state, submitted_at, ...more }), changes = host === 'GitHub' ? 'CHANGES_REQUESTED' : 'REQUEST_CHANGES';
     reviews = [review(changes, '2026-01-02T00:00:00Z'), review('APPROVED', '2026-01-01T00:00:00Z'), review('COMMENTED', '2026-01-03T00:00:00Z')]; assert.deepEqual(await merge(), { refused: 'a review requests changes' }); assert.deepEqual(asked(), []);

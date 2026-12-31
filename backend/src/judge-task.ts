@@ -161,8 +161,8 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
     if (file?.mime === MARKDOWN) add({ name: name.replace(/\\(.)/g, '$1'), text: Buffer.from(file.bytes).toString() });
   }
   const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
-  // A name may have spaces if it is all that is in quotes.
-  for (const [, quoted, plain] of text.replace(links, '').matchAll(/(?<!\w)["'`“<]([^"'`”>\n]+\.md)["'`”>]|(?<![^\s"'`“(<\[*])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/~-]|\.\w)/gi)) try {
+  // A name may have spaces if it is all that is in quotes. One before a closing quote only is the rest of something else.
+  for (const [, , quoted, plain] of text.replace(links, '').replace(/[“”<>]/g, '"').matchAll(/(?<!\w)(["'`])((?:(?!\1).)+\.md)\1(?!\w)|(?<![^\s"'`(\[*])(?:file:\/\/)?((?:~?\/)?[\w.@-]+(?:\/[\w.@-]+)*\.md)(?![\w/~"`-]|'(?!\w)|\.\w)/gi)) try {
     if (room < 0) return found;
     const name = plain ?? quoted.replace(/^file:\/\//, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
     if (!isAbsolute(path)) continue;

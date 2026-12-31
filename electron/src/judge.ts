@@ -104,7 +104,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   };
   const finish = async (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]) => {
     if (linked.some(({ state }) => state !== 'merged')) {
-      const next = linked.find(({ state }) => state !== 'merged' && state !== 'closed'), since = settings()?.mergesSince;
+      // One closed since it was approved is not left out: those after it may need it.
+      const next = linked.find(({ url, state }) => state !== 'merged' && (state !== 'closed' || item.diffs[url])), since = settings()?.mergesSince;
       // No other check of a closed one is planned, but it may be opened and merged again.
       if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < now() - CLOSED_MS)) recheck(note.id);
       // What was approved before Pinote was allowed to merge is left to the user.
