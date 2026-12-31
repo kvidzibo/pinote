@@ -1211,6 +1211,8 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 .section-tabs button[aria-selected="true"] img { opacity: 1; }
 .section-tabs ~ .settings-section { border-top: 0; padding-top: 4px; scroll-margin-top: 43px; }
 .section-tabs ~ .settings-section > .settings-heading { display: none; }
+/* The names just fit here, less a scrollbar and with a wide font. */
+@media (760px <= width < 800px) { .section-tabs button.labelled { padding-inline: 8px; } }
 @media (max-width: 759px) {
   .section-tabs { gap: 0; }
   .section-tabs button.labelled { flex: 1; padding-inline: 6px; }
