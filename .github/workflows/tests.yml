@@ -370,7 +370,7 @@ jobs:
       - name: Isolated desktop checks
         working-directory: electron
         env:
-          # Each display runs its share of the suites, more of them at once than there are CPUs: they mostly wait.
+          # Each display runs its share of the suites, more of them at once than there are CPUs: each also waits.
           E2E_SCREEN: ${{ matrix.screen }}
           E2E_SPLIT: 1
           E2E_JOBS: 5

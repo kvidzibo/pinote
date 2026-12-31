@@ -3235,8 +3235,6 @@ try {
   assert.equal(savedAtClose.tag,'Created at app close','App close must retain the accepted tag assignment, not just create a registry tag');
   assert.equal(afterClose.tags.find(t=>t.name==='Created at app close').folder,root);
   assert.equal(saved.edits[String(added.id)],undefined);
-  await writeFile(faultFile,'');
-  call('tag',{id:added.id,revision:savedAtClose.updated_at,tag:null}); call('delete_tag',{name:'Created at app close'});
   }
   if (runs('recovery')) {
   // Submit in the same event-loop turn as paste: no debounce may be required for safety.
