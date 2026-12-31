@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { judgeSessions, LocalStore, type JudgeStep, type JudgeTry, type LoggedTry } from '../../pi/extension/local-store.ts';
 import type { Store } from './store.ts';
 
-/** `outcome`: what became of the verdict. `prs`: what `merges` still waits for. `steps`: how many there are, to tell a changed try. */
+/** `outcome`: what became of the verdict. `merges`: its `prs` are still to be merged, by Pinote if it may, and `waits` only by the user. `steps`: how many there are, to tell a changed try. */
 export type JudgeEntry = Pick<JudgeTry, 'run' | 'task' | 'stopped' | 'started' | 'ended' | 'model' | 'usd' | 'verdict' | 'reason' | 'failure'> & { id: number; title: string; state: string; tag: string | null; steps: number;
-  outcome: 'done' | 'complete' | 'taken' | 'outdated' | 'sent' | 'merges' | null; prs: string[] };
+  outcome: 'done' | 'complete' | 'taken' | 'outdated' | 'sent' | 'merges' | 'waits' | null; prs: string[] };
 /** `interrupted`: from a run that a crash cut off, so it can be progress. */
 export type JudgeMessage = { from: string; text: string; interrupted?: true };
 /** What the judge got, as in its session. */
@@ -17,11 +17,11 @@ export type JudgeDetails = { id: number; steps: JudgeStep[]; model: string | nul
   prompt?: string; input?: JudgeInput; thought?: string; answer?: string; tokens?: { input: number; output: number } };
 
 const record = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
-function outcome({ verdict, outdated, commits, sent, taken, done, complete, steps }: LoggedTry, open: boolean): Pick<JudgeEntry, 'outcome' | 'prs'> {
+function outcome({ verdict, outdated, commits, sent, taken, done, complete, touched, steps }: LoggedTry, open: boolean): Pick<JudgeEntry, 'outcome' | 'prs'> {
   const merged = new Set(steps.flatMap(({ step, url }) => step === 'merged' && url ? [url] : [])), prs = commits.filter(url => !merged.has(url));
   // A session that took the reason works again, so that comes before outdated.
-  const found = done !== null ? 'done' : complete ? 'complete' : taken !== null ? 'taken' : outdated ? 'outdated' : !open ? null : sent !== null ? 'sent' : verdict === 'finished' && prs.length ? 'merges' : null;
-  return { outcome: found, prs: found === 'merges' ? prs : [] };
+  const found = done !== null ? 'done' : complete ? 'complete' : taken !== null ? 'taken' : outdated ? 'outdated' : !open ? null : sent !== null ? 'sent' : verdict === 'finished' && prs.length ? touched ? 'waits' : 'merges' : null;
+  return { outcome: found, prs: found === 'merges' || found === 'waits' ? prs : [] };
 }
 export function judgeLog(store: Store, database: string): JudgeEntry[] {
   const notes = new Map(store.query('SELECT id,text,state,tag FROM notes').map(row => [Number(row.id), row]));

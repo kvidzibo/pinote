@@ -64,7 +64,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   let merging: { note: JudgeTask; url: string; since: number; stop: AbortController } | undefined;
   const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && judgeable(task);
   // The judge log: what happened to each stop before it is judged, and the judgement going on. Nothing here may change what is judged or done.
-  const before = new Map<string, JudgeStep[]>(); let judging: JudgeNow | undefined; const merges = new Set<string>();
+  const before = new Map<string, JudgeStep[]>(); let judging: JudgeNow | undefined;
   type Step = Omit<JudgeStep, 'at'>;
   const logged = (save: () => void) => { try { save(); } catch (error) { log(`Judge log not saved: ${(error as Error).message}`); } changed(false); };
   /** Notes what happened after a stop was judged. */
@@ -121,8 +121,6 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     hold(run, task, `${url} cannot be merged yet: ${problem}`); pauses.set(run, now() + NOTIFY_MS); recheck(task);
   };
   const finish = async (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]) => {
-    // Whoever merged it: the log then no longer waits for that.
-    for (const { url, state } of linked) if (state === 'merged' && item.commits[url] && !merges.has(item.run + url)) { merges.add(item.run + url); record(item.run, { step: 'merged', url, why: 'seen' }); }
     if (linked.some(({ state }) => state !== 'merged')) {
       // One closed since it was approved is not left out: those after it may need it.
       const next = linked.find(({ url, state }) => state !== 'merged' && (state !== 'closed' || item.diffs[url])), since = settings()?.mergesSince;

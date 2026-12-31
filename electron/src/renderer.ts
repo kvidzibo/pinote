@@ -8332,9 +8332,13 @@ const span = (ms: number) => { const seconds = Math.max(0, Math.round(ms / 1000)
 const sentence = (text: string) => { const parts = linkedText(text), [first] = parts; return typeof first === 'string' ? [first.charAt(0).toUpperCase() + first.slice(1), ...parts.slice(1)] : parts; };
 const prNames = (urls: string[]) => urls.map(url => /\/pulls?\/(\d+)$/.exec(url)?.[1].replace(/^/, '#') ?? url).join(', ');
 /** What became of a verdict, or that there is none. */
-function judgeOutcome({ outcome, prs, verdict, failure, ended }: JudgeEntry): string {
+function judgeOutcome({ task, outcome, prs, verdict, failure, ended }: JudgeEntry): string {
   if (!verdict) return failure || ended !== null ? 'Not judged' : 'Cut off';
-  if (outcome === 'merges') return `${state.judgeMergesSince !== undefined && ended! >= state.judgeMergesSince ? 'Pinote merges' : 'Waits until you merge'} ${prNames(prs)}`;
+  if (outcome === 'merges' || outcome === 'waits') {
+    const note = active?.notes.find(({ id }) => id === task), left = prs.filter(url => prStates.get(task)?.[url] !== 'merged');
+    const own = outcome === 'merges' && state.judgeMergesSince !== undefined && ended! >= state.judgeMergesSince && note && judgeSource(state, note);
+    return left.length ? `${own ? 'Pinote merges' : 'Waits until you merge'} ${prNames(left)}` : '';
+  }
   return outcome ? { done: 'Marked Done', complete: 'Agent complete', taken: 'Agent went on', outdated: 'Outdated', sent: 'Sent back' }[outcome] : '';
 }
 /** Hears the main process while the judge log is open. */
@@ -8426,11 +8430,11 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'outdated': return [icon('information'), 'Verdict outdated', '', line(why)];
       case 'changed': return [mark(verdict!), `Pinote changed the verdict: ${verdictLabels[verdict!]}`, '', line(why)];
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
-      case 'merged': return [own('git-merge'), why ? [...linkedText(url ?? ''), ' was merged'] : ['Pinote merged ', ...linkedText(url ?? '')]];
+      case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
       case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
         return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said))]]])]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
-        const again = next && textButton(time(next.started), () => reveal('try:' + next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
+        const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
         const body = el('p'); if (again) body.append('Stopped and judged again at ', again);
         return [pi(), 'Agent went on', how === 'open' ? 'in its open Pi session' : how ? 'in its Pi session, resumed in Kitty' : 'in its Pi session', again ? [body] : []]; }
       case 'withdrawn': return [icon('undo'), 'Pinote took that back', '', line(why)];
@@ -8478,7 +8482,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     node.append(heading);
     const why = reason(row), outcome = live ? '' : judgeOutcome(entry!);
     // Open, its steps tell the rest.
-    if (open && ['merges', 'outdated'].includes(entry?.outcome ?? '')) node.append(el('p', outcome, 'judge-reason'));
+    if (open && outcome && ['merges', 'waits', 'outdated'].includes(entry?.outcome ?? '')) node.append(el('p', outcome, 'judge-reason'));
     if (why.length && !open) { const line = el('p', undefined, 'judge-reason'); line.classList.toggle('failed', !!live && live.state !== 'waiting'); if (outcome) line.append(el('strong', outcome), ' · '); line.append(...why); node.append(line); }
     if (open) node.append(timeline(row));
     return node;
@@ -8489,7 +8493,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
     const dayOf = (entry: JudgeEntry) => archiveDay(new Date(entry.ended ?? entry.started));
     for (const { entry } of past) days.set(dayOf(entry!), (days.get(dayOf(entry!)) ?? 0) + 1);
     const liveKey = ({ thought, answer, ...row }: JudgeNow) => [row, thought === undefined, answer === undefined];
-    const next = JSON.stringify([current.map(row => [liveKey(row.now!), row.entry, taskOf(row)]), shown.map(row => [row.entry, taskOf(row)]), [...days], [...opened], [...parts], [...details].map(([id, { key, data }]) => [id, key, !!data?.input]), entries === null, failed, search.value, state.judgeMergesSince]);
+    const next = JSON.stringify([current.map(row => [liveKey(row.now!), row.entry, taskOf(row)]), shown.map(row => [row.entry, taskOf(row), judgeOutcome(row.entry!)]), [...days], [...opened], [...parts], [...details].map(([id, { key, data }]) => [id, key, !!data?.input]), entries === null, failed, search.value]);
     if (next === signature) { for (const [node, text] of clocks) put(node, { textContent: text() }); return; }
     signature = next; clocks = []; writing = undefined;
     const held = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, focus = held && { row: held.closest<HTMLElement>('[data-key]')?.dataset.key, act: held.dataset.act, part: held.dataset.part, text: held.textContent };
@@ -8511,9 +8515,11 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       (same ?? modal.panel).focus({ preventScroll: true });
     }
   }
-  /** Opens a row and goes to it. */
-  const reveal = (key: string) => {
-    opened.add(key); if (![...rows().now, ...rows().past].some(row => row.key === key)) search.value = filter.value = '';
+  /** Opens a try where it is, among those of now or by day, and goes to it. */
+  const reveal = (id: number) => {
+    const find = () => { const { now: current, past } = rows(); return [...current, ...past].find(({ now, entry }) => (now?.id ?? entry?.id) === id)?.key; };
+    let key = find(); if (!key) { search.value = filter.value = ''; key = find(); } if (!key) return;
+    opened.add(key);
     limit = Math.max(limit, rows().past.findIndex(row => row.key === key) + 1); draw(); load();
     const node = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`); node?.scrollIntoView({ block: 'start' }); node?.querySelector<HTMLElement>('[data-act="details"]')?.focus({ preventScroll: true });
   };
@@ -8557,7 +8563,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       finally { loading = false; }
       if (entries && show) {
         const { task, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
-        follow(); draw(); const { now: current, past } = rows(), row = entry && [...current, ...past].find(({ now, entry: found }) => (now?.id ?? found?.id) === entry.id); if (row) { reveal(row.key); return; }
+        follow(); draw(); if (entry) { reveal(entry.id); return; }
       }
     }
     follow(); draw(); load();
@@ -8845,7 +8851,7 @@ async function readAlerts(): Promise<void> {
 }
 /** A failed read keeps the last known states. */
 async function readPRStates(tasks: Task[]): Promise<void> {
-  if (!rowFields.has(layoutFieldId('PRs'))) return;
+  if (!rowFields.has(layoutFieldId('PRs')) && !judgeLive) return;
   const linked = tasks.map(({ id, agent_notes }) => ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }))
     .filter(task => Object.keys(task.agent_notes).length);
   const read = linked.length ? await api.prStates(linked).catch(() => undefined) : [];

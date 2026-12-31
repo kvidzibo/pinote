@@ -154,7 +154,7 @@ export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent
 export type JudgeTry = { run: string; task: number; stopped: number; started: number; ended: number | null; model: string | null; thinking: string | null; usd: number | null;
   session: string | null; verdict: Verdict['verdict'] | null; reason: string | null; failure: string | null; steps: JudgeStep[] };
 /** A try with what became of its verdict since. `verdict` and `reason` are then the current ones. `id` is negative for a verdict from before tries were saved. */
-export type LoggedTry = JudgeTry & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean };
+export type LoggedTry = JudgeTry & { id: number; outdated: boolean; commits: string[]; sent: number | null; taken: number | null; done: number | null; complete: boolean; /** The user typed or sent something since that agent stopped. */ touched: boolean };
 /** How many steps one try keeps. */
 const MAX_STEPS = 300;
 /** Where the judge's Pi sessions are, beside the database. */
@@ -660,23 +660,22 @@ export class LocalStore {
         .run(id, run, task, stopped, started, ended, model, thinking, usd, session, verdict, reason, failure, JSON.stringify(steps)).lastInsertRowid));
     } finally { store.close(); }
   }
-  /** Adds what happened after a stop was judged to its newest try. The merge of a pull request is noted once. */
+  /** Adds what happened after a stop was judged to its newest try. */
   static addStep(database: string, run: string, step: JudgeStep) {
     const store = LocalStore.open(database);
     try {
       store?.write(() => store.db.prepare(`UPDATE judge_log SET steps=json_insert(steps,'$[#]',json(?))
-        WHERE id=(SELECT MAX(id) FROM judge_log WHERE run=?) AND json_array_length(steps)<${MAX_STEPS}
-        AND NOT EXISTS (SELECT 1 FROM json_each(steps) WHERE value->>'step'='merged' AND value->>'url'=?)`).run(JSON.stringify(step), run, step.step === 'merged' ? step.url! : null));
+        WHERE id=(SELECT MAX(id) FROM judge_log WHERE run=?) AND json_array_length(steps)<${MAX_STEPS}`).run(JSON.stringify(step), run));
     } finally { store?.close(); }
   }
   /** Every try, newest first, and the verdicts from before tries were saved; only the one with this ID if there is one. */
   static tries(database: string, id?: number): LoggedTry[] {
     return LocalStore.judged(database, db => {
       const text = (value: unknown) => value === null ? null : String(value), number = (value: unknown) => value === null ? null : Number(value), logged = hasTable(db, 'judge_log');
-      const acts = hasTable(db, 'verdict_acts'), complete = hasTable(db, 'judge_done') ? 'EXISTS (SELECT 1 FROM judge_done d WHERE d.run=v.run)' : '0';
-      const verdict = `v.verdict AS now,v.reason AS now_reason,v.commits,v.outdated<>0 OR ${PASSED} AS outdated,${acts ? 'a.sent,a.taken,a.done' : 'NULL AS sent,NULL AS taken,NULL AS done'},${complete} AS complete`;
+      const acts = hasTable(db, 'verdict_acts'), input = hasTable(db, 'task_input'), complete = hasTable(db, 'judge_done') ? 'EXISTS (SELECT 1 FROM judge_done d WHERE d.run=v.run)' : '0';
+      const verdict = `v.verdict AS now,v.reason AS now_reason,v.commits,v.outdated<>0 OR ${PASSED} AS outdated,${acts ? 'a.sent,a.taken,a.done' : 'NULL AS sent,NULL AS taken,NULL AS done'},${complete} AS complete,${input ? 'coalesce(max(i.typed,i.sent)>=r.finished,0)' : '0'} AS touched`;
       // Another commit gives the verdict before it a longer key.
-      const base = "substr(v.run,1,instr(v.run||'/','/')-1)", more = `LEFT JOIN task_runs r ON r.id=${base} ${acts ? 'LEFT JOIN verdict_acts a ON a.run=v.run' : ''}`, own = `${base}=l.run AND v.at BETWEEN l.started AND l.ended`;
+      const base = "substr(v.run,1,instr(v.run||'/','/')-1)", more = `LEFT JOIN task_runs r ON r.id=${base} ${acts ? 'LEFT JOIN verdict_acts a ON a.run=v.run' : ''} ${input ? 'LEFT JOIN task_input i ON i.task_id=v.task_id' : ''}`, own = `${base}=l.run AND v.at BETWEEN l.started AND l.ended`;
       const rows = [
         ...logged && !(id! < 0) ? db.prepare(`SELECT l.*,${verdict} FROM judge_log l LEFT JOIN task_verdicts v ON v.task_id=l.task_id AND ${own} ${more} ${id === undefined ? '' : 'WHERE l.id=?'}`).all(...id === undefined ? [] : [id]) : [],
         ...!(id! > 0) ? db.prepare(`SELECT -v.rowid AS id,${base} AS run,v.task_id,coalesce(s.at,v.at) AS stopped,v.at AS started,v.at AS ended,v.model,v.thinking,v.usd,NULL AS session,v.verdict,v.reason,NULL AS failure,'[]' AS steps,${verdict}
@@ -685,7 +684,7 @@ export class LocalStore {
         session: text(row.session), verdict: (row.now ?? row.verdict) as JudgeTry['verdict'], reason: text(row.now_reason ?? row.reason), failure: text(row.failure), steps: JSON.parse(String(row.steps)) as JudgeStep[],
         // Without a saved verdict, the agent went on before there was one.
         outdated: row.now === null ? row.verdict !== null : !!row.outdated, commits: row.commits === null ? [] : Object.keys(judgedPRs(row).commits),
-        sent: number(row.sent), taken: number(row.taken), done: number(row.done), complete: !!row.complete })).sort((a, b) => b.started - a.started || b.id - a.id);
+        sent: number(row.sent), taken: number(row.taken), done: number(row.done), complete: !!row.complete, touched: !!row.touched })).sort((a, b) => b.started - a.started || b.id - a.id);
     }) ?? [];
   }
   /** Whether there is anything in the judge log. */

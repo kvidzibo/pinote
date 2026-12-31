@@ -13,6 +13,8 @@ import { judgedContent, LAST_START, LocalStore } from '../../pi/extension/local-
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+// About noon here, whenever it runs: the headings depend on the day. Before any date is read.
+const ahead = 12-new Date().getUTCHours(); process.env.TZ = `Etc/GMT${ahead>0?'-':'+'}${Math.abs(ahead)}`;
 const root = await mkdtemp(join(tmpdir(), 'pinote-judge-log-e2e-')), bin = join(root,'bin');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
   HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
@@ -70,11 +72,9 @@ let app, page, passed = false; const errors = [];
 try {
   app = await launchApp({ env }); page = await app.firstWindow(); page.on('pageerror',e=>errors.push(String(e))); await page.locator('#draft[aria-readonly="false"]').waitFor();
   const log = page.getByRole('dialog',{name:'Judge log',exact:true}), shot = name => page.screenshot({path:join(root,`${name}.png`)}), row = title => log.locator('.judge-row',{hasText:title});
-  /** The headings over entries from these times: just after midnight some are from yesterday. */
-  const daysOf = (...times) => ['Today','Yesterday'].flatMap((name,ago) => { const at = new Date(); at.setDate(at.getDate()-ago); const count = times.filter(time=>new Date(time).toDateString()===at.toDateString()).length; return count ? [`${name} · ${count}`] : []; });
-  const past = [now-day,now-20*minute,now-6*minute], groups = () => log.locator('h3').allTextContents(), open = async item => { await item.getByRole('button',{name:'Show details',exact:true}).click(); await item.getByText('Agent stopped').waitFor(); };
+  const groups = () => log.locator('h3').allTextContents(), open = async item => { await item.getByRole('button',{name:'Show details',exact:true}).click(); await item.getByText('Agent stopped').waitFor(); };
   await page.getByRole('button',{name:'Judge log',exact:true}).click(); await row('Retry failed').first().waitFor();
-  assert.deepEqual(await groups(),daysOf(...past));
+  assert.deepEqual(await groups(),['Today · 2','Yesterday · 1']);
   // Earlier ones: the outcome beside the reason, what followed, and the way to the next judgement.
   assert.equal(await row('Retry failed').first().locator('.judge-reason').textContent(),'Waits until you merge #415 · The PR has the retry and its test.');
   const back = row('Retry failed').nth(1); await open(back);
@@ -83,8 +83,8 @@ try {
   await back.getByRole('button',{name:/^Show the judgement at/}).click(); await log.getByText('Waits until you merge #415').waitFor(); await shot('judge-log-history');
   const before = row('Compare queue'); await open(before); await before.getByText('Judged before sessions were saved').waitFor();
   const search = log.getByRole('searchbox',{name:'Find in judge log',exact:true});
-  await search.fill('choose a lib'); assert.deepEqual(await groups(),daysOf(now-day)); await search.fill('');
-  await log.getByLabel('Verdict',{exact:true}).selectOption('finished'); assert.deepEqual(await groups(),daysOf(now-6*minute)); await log.getByLabel('Verdict',{exact:true}).selectOption('');
+  await search.fill('choose a lib'); assert.deepEqual(await groups(),['Yesterday · 1']); await search.fill('');
+  await log.getByLabel('Verdict',{exact:true}).selectOption('finished'); assert.deepEqual(await groups(),['Today · 1']); await log.getByLabel('Verdict',{exact:true}).selectOption('');
   // One that goes on now opens by itself, first without a thought, then as the model writes.
   await writeFile(join(root,live+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The bar is in the list.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(now-1000+i).toISOString(),message})).join('\n')+'\n');
   stop('live',live,Date.now()); const going = row('Show upload'); await going.getByText('Waiting for the answer').waitFor();
@@ -93,7 +93,7 @@ try {
   await going.getByRole('button',{name:'Messages · 2',exact:true}).click();
   assert.deepEqual(await going.locator('.judge-message').allTextContents(),['Yougo','AgentThe bar is in the list.']); await going.getByText(/^As the judge got them: without tool calls/).waitFor();
   await allow('think-more'); await until(async()=>/says that it is there\.$/.test(await going.locator('.judge-thought').textContent()),'More of it, with the messages still open'); await shot('judge-log-live');
-  await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await until(async()=>(await groups()).join()===daysOf(...past,Date.now()).join(),'It moved to today');
+  await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await until(async()=>(await groups())[0]==='Today · 3','It moved to today');
   assert.match(await going.locator('footer').textContent(),/^Pi session 0199f3c2-7d1e-7a40 · 2,310 tokens in, 142 out · \$0\.015$/); assert.equal(await going.locator('.judge-message').count(),2,'What was open stays open');
   await going.getByText('Pinote marked the task Done').waitFor(); await shot('judge-log-done');
   await going.getByRole('button',{name:'Copy session path',exact:true}).click(); const path = await app.evaluate(({clipboard})=>clipboard.readText());
@@ -101,7 +101,7 @@ try {
   // Others wait, or failed and are tried again: that try stands above until the next one.
   for (const id of [dark,keys]) await writeFile(join(root,id+'.jsonl'),JSON.stringify({type:'message',timestamp:new Date().toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
   stop('dark',dark,Date.now()+500); stop('keys',keys,Date.now()+500); await row('Rotate the API').locator('.judge-when').filter({hasText:/^Try 2 of 3 in \d+ s$/}).waitFor();
-  assert.deepEqual(await groups(),['Now · 2',...daysOf(...past,Date.now())]);
+  assert.deepEqual(await groups(),['Now · 2','Today · 3','Yesterday · 1']);
   await log.getByLabel('Verdict',{exact:true}).selectOption('none'); assert.equal(await row('Rotate the API').count(),1,'The failed try has no verdict'); await log.getByLabel('Verdict',{exact:true}).selectOption(''); assert.match(await row('Add dark mode').locator('.judge-reason').textContent(),/^Waits for the checks of #420 \(/);
   await row('Rotate the API').getByText('The judge model did not answer: the request failed.').waitFor(); await row('Rotate the API').getByRole('button',{name:'Instructions',exact:true}).waitFor(); await log.locator('.aux-list').evaluate(list=>{ list.scrollTop = 0; }); await shot('judge-log-waiting');
   // The task and the Archive lead to their judgement.

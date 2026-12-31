@@ -83,7 +83,7 @@ test('the judge log keeps every try with what led to it and followed, and tells 
       if (id === 2) return { changed: false };
       progress({ checked: { prs: [{ url, state: 'open' }], worktrees: [] } }); progress({ sent: 'low' }); progress({ session: 'abc' }); progress({ thinking: 'Private ' }); progress({ thinking: 'thought' }); assert.deepEqual(runner.upcoming().map(({ task, state }) => [task, state]), [[1, 'judging'], [2, 'next']]);
       if (failing) return { changed: false, failure: 'No answer.' };
-      return { changed: LocalStore.recordVerdict(database, id, run, { verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01, commits: Object.fromEntries((id === 1 ? linked : []).map(({ url }) => [url, head])) }, content), verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01 };
+      return { changed: LocalStore.recordVerdict(database, id, run, { verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01, commits: {} }, content), verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01 };
     } });
   const next = () => runner.upcoming().map(({ task, state, why, count }) => [task, state, why ?? count]), steps = (at: number) => LocalStore.tries(database)[at].steps.map(({ step }) => step);
   await runner.tick(); assert.deepEqual(next(), [[1, 'waiting', `the checks of ${url} (pending)`], [2, 'next', undefined]]); assert.deepEqual(LocalStore.tries(database), [], 'Nothing was asked');
@@ -93,10 +93,6 @@ test('the judge log keeps every try with what led to it and followed, and tells 
   t.mock.timers.enable({ apis: ['Date'], now }); await runner.tick(); await runner.tick();
   assert.deepEqual(steps(0), ['try', 'checked', 'sent', 'thought', 'answered', 'done', 'not_started', 'started']); const [last, first] = LocalStore.tries(database);
   assert.deepEqual([last.verdict, last.usd, last.session, last.outdated, first.failure, first.verdict, first.outdated], ['finished', 0.01, 'abc', false, 'No answer.', null, false]); assert.ok(!lines.join().includes('Private'));
-  // A merge is noted once, whoever did it, while another one is still open.
-  const other = 'https://github.com/a/b/pull/2'; now += 1000; t.mock.timers.setTime(now); LocalStore.recordRun(database, { id: 'more', task: 1, file: 'x', started: now - 2, finished: now - 1, usd: null }); LocalStore.recordStop(database, 1, 'more', now - 1);
-  linked = [pr('passing', now), pr('passing', now, { url: other })]; await runner.tick(); linked = [pr('merged'), linked[1]]; await runner.tick(); LocalStore.addStep(database, 'more', { at: now, step: 'merged', url });
-  assert.deepEqual(LocalStore.tries(database)[0].steps.flatMap(({ step, url }) => step === 'merged' ? [url] : []), [url]);
 });
 
 test('every verdict is acted on once, up to the limit, and never after the user typed or it is outdated', async t => {

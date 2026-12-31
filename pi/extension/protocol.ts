@@ -1,5 +1,8 @@
 // View contract between the task engine and the terminal UI.
 import { z } from 'zod';
+import { clean } from './clean.ts';
+
+export { clean, cleanMarkdown, cleanUnbounded } from './clean.ts';
 
 export const UI_CONTEXT = 'native-ui/context';
 export const UI_FEATURES = 'native-ui/features';
@@ -45,20 +48,6 @@ export const ActionResultSchema = z.object({ view: ViewSchema, draft: text.optio
 export type NativeView = z.infer<typeof ViewSchema>;
 export type NativeControl = z.infer<typeof control>;
 
-export function clean(text: string): string {
-  return cleanUnbounded(text).slice(0, 20_000);
-}
-
-/** Preserve long generated preview lines while still stripping terminal controls. */
-export function cleanUnbounded(text: string): string {
-  return cleanMarkdown(text).replace(/\t/g, '');
-}
-
-/** Markdown indentation can include tabs; strip terminal controls before parsing. */
-export function cleanMarkdown(text: string): string {
-  return text.replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '');
-}
 /** Make significant whitespace and controls explicit in operator disclosures. */
 export const literal = (value: unknown) => (JSON.stringify(value) ?? '(unset)')
   .replace(/[^\x21-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
