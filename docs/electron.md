@@ -356,7 +356,9 @@ last tabs. Settings reopens on the tab used last.
   of leaving it in the editor. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
   the cleared picker to restore its last selection.
-  Named commands appear in order of last successful use. Choosing, clearing or
+  Named commands appear in order of last successful use, with their template’s
+  `argument-hint` beside them for reference: a command chosen here starts without
+  arguments. Choosing, clearing or
   restoring a command or prompt never changes the model or thinking level.
 - **Launch model** (CPU) and **Launch thinking** (brain) also persist. Right-click
   to clear or restore just that field. **Pi default** leaves the model to Pi.
