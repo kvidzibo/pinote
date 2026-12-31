@@ -143,12 +143,12 @@ function endStart(id: number): void {
 }
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
-  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', more: 'more',
+  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', failed: 'task-failed', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'task-view', unread: 'task-view-unread', reveal: 'view-reveal', menu: 'open-menu', settings: 'settings',
   close: 'window-close', warning: 'notice-warning', information: 'notice-information', schedule: 'preferences-system-notifications', find: 'edit-find',
-  archived_done: 'archive-done', archived_deleted: 'archive-deleted', show_details: 'archive-more', hide_details: 'archive-less', summary: 'archive-summary',
+  archived_done: 'archive-done', archived_failed: 'archive-failed', archived_deleted: 'archive-deleted', show_details: 'archive-more', hide_details: 'archive-less', summary: 'archive-summary',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
@@ -2860,7 +2860,7 @@ const bulkButtons = {
   edit: button('edit', 'Edit selected tasks', bulkEdit),
   later: button(laterIcon, 'Move selected tasks to Later', moveSelectedToLater),
   done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
-  archive: button('remove', 'Archive selected tasks', () => transitionSelected('rm')),
+  archive: button('trash', 'Delete selected tasks; started ones are marked as failed', () => transitionSelected('rm')),
   // A disconnected phone must not block shutdown: do not track the delivery promise.
   phone: button({ src: customIconUrl('smartphone') }, 'Send to Phone', () => { void sendToPhone(); }),
 };
@@ -2871,9 +2871,9 @@ function bulkNodes(settings: BulkActions, linking = false): HTMLElement[] {
 function transitionSelected(action: 'done' | 'rm'): void {
   if (!active || readonly || !selectedTasks.size) return;
   const tasks = active.notes.filter(task => selectedTasks.has(task.id));
-  const verb = action === 'done' ? 'Complete' : 'Archive';
+  const verb = action === 'done' ? 'Complete' : 'Delete';
   const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
-  const status = el('p', 'They move to the archive, where you can duplicate them.');
+  const status = el('p', `${action === 'rm' ? 'Started ones are marked as failed. All' : 'They'} move to the archive, where you can duplicate them.`);
   modal.panel.append(status);
   modal.close = () => { if (!modal.panel.inert) close(); };
   dialogButtons(modal.panel, close, verb, async () => {
@@ -2887,7 +2887,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
         }
       }
     } finally { close(); selectionMode(false); await refresh(); }
-  }, action === 'rm', action === 'rm' ? 'remove' : 'done');
+  }, action === 'rm');
 }
 async function moveSelectedToLater(): Promise<void> {
   if (!active || readonly || !selectedTasks.size || bulkBusy) return;
@@ -4036,7 +4036,8 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
   if (!kept) { row.dataset.id = String(task.id); rowNodes.set(task.id, row); ordinary.append(row); }
   if (taskActions?.task.id === task.id) closeTaskActions();
   exiting.add(task.id);
-  const done = action !== 'rm', content = doneContent(task, done ? 'done' : 'remove');
+  const [icon, label, style] = action !== 'rm' ? ['done', 'Completed', ''] as const : isProgress(task) ? ['failed', 'Failed', ' failed'] as const : ['trash', 'Deleted', ' removed'] as const;
+  const content = doneContent(task, icon);
   const leave = () => {
     undoable.delete(task.id); syncPins();
     const finished = finishedRows.get(task.id);
@@ -4053,7 +4054,7 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
     if (!await restoreArchived(task, revision, action)) leave();
   }), 'Undo');
   content.append(undo);
-  row.className = `task-row undoable${done ? '' : ' removed'}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
+  row.className = `task-row undoable${style}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', label); row.replaceChildren(content);
   if (!kept) row.scrollIntoView({ block: 'nearest' });
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
@@ -4240,7 +4241,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
-  archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
+  archive: { icon: 'trash', label: 'Delete' }, edit: { icon: 'edit', label: 'Edit text…' },
   schedule: { icon: 'schedule', label: 'Later or reminder…' }, pin: { icon: { src: customIconUrl('pin') }, label: 'Pin to top' }, tag: { icon: 'tag', label: 'Change tag…' },
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Open task' },
 };
@@ -4251,6 +4252,7 @@ const actionStateLabels: Record<TaskActionState, string> = { active: 'Not starte
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
   if (id === 'delegate' && shown === 'assigned') return { icon: bot, label: 'Unassign' };
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
+  if (id === 'archive' && shown === 'in_progress') return { icon: 'failed', label: 'Mark as failed' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
@@ -4454,7 +4456,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     : id === 'task-id' ? { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' } : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
     : id === 'run-state' ? { icon: turnIcon, label: 'Your turn' } : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, shown);
-  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
+  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'archive' ? 'Delete / Mark as failed' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
   const name = (id: TaskRowElementId, text = title(id)) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(choice(id).icon); image.alt = '';
@@ -4697,7 +4699,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   function drawBulk(focus?: BulkActionId): void {
     previewBulk();
-    const label = (id: BulkActionId) => bulkButtons[id].title.replace(' selected tasks', '');
+    const label = (id: BulkActionId) => bulkButtons[id].title.replace(' selected tasks', '').replace(/;.*/, '');
     orderedList(bulkList, bulk.order, label, id => {
       const name = el('span', undefined, 'action-name');
       name.append(bulkButtons[id].firstElementChild!.cloneNode(), el('span', label(id))); return name;
@@ -6293,7 +6295,7 @@ function manageTags(modal: Pane, selected?: string): void {
           if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
           saveSoon(); selected = undefined; await refresh();
         }
-      }), { danger: true, ...(open ? { option: `Also move its ${open === 1 ? 'open task' : count(open).replace(' ', ' open ')} to the archive` } : {}) });
+      }), { danger: true, ...(open ? { option: `Also move its ${open === 1 ? 'open task' : count(open).replace(' ', ' open ')} to the archive as deleted, or as failed if started` } : {}) });
     }), 'Delete…'));
     editor.append(danger);
   };
@@ -7786,11 +7788,12 @@ const workerTimeLabel = (time: number) => 'Assigned agent, from start to report:
 const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
-type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; failed?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
-  const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
-  const done = task.state === 'done', status = `${done ? 'Completed' : 'Deleted'}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
+  const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, failed = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
+  const [icon, outcome] = task.state === 'done' ? ['archived_done', 'Completed'] as const : failed ? ['archived_failed', 'Failed'] as const : ['archived_deleted', 'Deleted'] as const;
+  const status = `${outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
     if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
     if (isLayoutField(id)) {
@@ -7800,7 +7803,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const node = el('span', undefined, 'archive-field'); node.title = `${field.name}: ${fieldText(task.agent_notes[field.name])}`; node.append(chips);
       return style === 'both' ? withFieldIcon(node, field) : node;
     }
-    if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(done ? 'archived_done' : 'archived_deleted'); image.alt = image.title = status; return image; }
+    if (id === 'archive-state') { const image = el('img', undefined, 'archive-state'); image.src = iconUrl(icon); image.alt = image.title = status; return image; }
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = taskHover(task.text); return title; }
     if (id === 'task-id') return el('span', `#${task.id}`, 'task-id');
     if (id === 'more-lines') return hiddenCharacters(task.text);
@@ -8080,7 +8083,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -8102,7 +8105,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
         const at = sort === 'created' ? task.created_at : task.archived_at, day = at ? archiveDay(new Date(at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), failed: snapshot?.failed?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: sort !== 'archived', disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
