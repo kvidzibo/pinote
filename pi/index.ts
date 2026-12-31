@@ -268,9 +268,9 @@ export default function pinote(pi: ExtensionAPI): void {
     run.finished = Date.now();
     try { run.usd = sessionCost(ctx.sessionManager.getEntries().slice(run.entries)); } catch { /* A missing price must not lose the time. */ }
     writeRun(run);
-    const { id, task } = run; run = undefined;
+    const { id, task, finished } = run; run = undefined;
     if (!stopped) return;
-    writeLocal(() => LocalStore.recordStop(database(), task, id));
+    writeLocal(() => LocalStore.recordStop(database(), task, id, finished));
     if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
   };
   /** Tell the desktop that the user is at it: the judge then leaves the task alone. */
@@ -278,8 +278,8 @@ export default function pinote(pi: ExtensionAPI): void {
     const task = ordinaryTask(ctx), at = Date.now();
     if (task !== undefined) writeLocal(() => LocalStore.recordInput(database(), task, at, sent));
   };
-  /** A command such as /quit says nothing to the agent. One that does counts once it is sent. */
-  const saysSomething = (text: string) => !!text.trim() && !/^\s*\/[^\s/]*(?:\s|$)/.test(text); // Not a path.
+  /** Leaving the conversation says nothing about the task. Anything else may. */
+  const saysSomething = (text: string) => !!text.trim() && !['/quit', '/new', '/resume', '/reload'].some(command => command.startsWith(text.trim()));
   const noteTyping = (ctx: ExtensionContext, text: string) => { if (saysSomething(text)) recordInput(ctx, false); };
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {

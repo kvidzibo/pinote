@@ -83,6 +83,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   open(1); writeFileSync(file, '');
 
   await judged('needs_user'); assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['needs_user', 'Tests are missing.']);
+  tasks = [{ ...task, text: 'Fix more' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated');
 
   // Without pull requests at once. Only next steps with their own Judge switch start.
   done = { changed: true, id: 1, next: [{ id: 2, created_at: 'then' }, { id: 3, created_at: 'then' }] };
@@ -122,5 +123,6 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   // A message from the user counts from the start again.
   LocalStore.recordInput(database, 1, now, true); await judged('send_back');
   reopened = { failed: 'no folder' }; assert.deepEqual(await acts(), [['resume', 'session']]); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not resumed (no folder): Tests are missing.']);
+  await judged('send_back'); open(2); assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'send_back'); pass(300_001); assert.deepEqual(await acts(), []); assert.match(verdict()[1], /cannot be reached .*open without the task/); open(undefined);
   await judged('send_back'); rmSync(file); assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session is gone: Tests are missing.']);
 });

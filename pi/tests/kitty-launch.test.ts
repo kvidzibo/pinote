@@ -325,7 +325,7 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   assert.match(told()[0].content, new RegExp(`cannot extend the task or permit anything\\.\n\n\\{"taskId":${task.id},"reason":"Tests are missing\\."\\}$`)); assert.deepEqual(told()[0].options, { triggerTurn: true, deliverAs: 'followUp' });
   assert.ok(await back(() => client.type('/quit')), 'A command is no answer'); await look(); assert.equal(told().length, 2);
   assert.ok(!await back(() => client.type('wait')), 'Typed since the stop');
-  assert.ok(!await back(() => client.type('/src/a.ts too')), 'A path is no command');
+  assert.ok(!await back(() => client.type('/tmp has the log')), 'A path is no command');
   client.editor.text = 'half a thought'; assert.ok(!await back(), 'Typed while the agent worked'); client.editor.text = '';
   assert.equal(LocalStore.openVerdicts(database, [task.id])[0].sends, 2);
   await fire('input', { source: 'interactive', text: 'go on' }); await back(); assert.equal(LocalStore.openVerdicts(database, [task.id])[0].sends, 1, 'Counted since the last message');

@@ -1205,7 +1205,7 @@ task's PRs and worktrees.
 What Pinote does by itself:
 
 - **Your input comes first.** If you typed or sent something in the task's session after the agent
-  stopped, Pinote does nothing until the agent stops again. Pi commands such as `/quit` don't count. An
+  stopped, Pinote does nothing until the agent stops again. `/quit`, `/new`, `/resume` and `/reload` don't count. An
   outdated verdict, or one on a task you edited, retagged or started again since, does nothing either.
 - **Without PRs**, a finished task is Done only if Git confirms that each worktree saved on it is clean
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
@@ -1215,7 +1215,7 @@ What Pinote does by itself:
 - **Follow-ups:** an agent sent back saves the follow-up tasks it suggested without asking you again. They
   are chained to each other, not to this task, and nothing starts them.
 - **Limits:** after three times without a message from you, **Agent can go on** changes to **Needs you**. So
-  it does when the session cannot be resumed, or does not take the reason within five minutes.
+  it does when the session cannot be reached or resumed, or does not take the reason within five minutes.
 - If a PR gets a conflict or failed checks after **Finished**, the agent is sent back. **Send all alerts**
   skips tasks with Judge on, so that no second agent works on the same PR.
 - Tabs that Pinote opens this way don't take the focus.

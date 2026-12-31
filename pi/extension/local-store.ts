@@ -361,11 +361,11 @@ export class LocalStore {
   }
 
   /** A run ended, and nothing it started can wake its agent. */
-  static recordStop(database: string, task: number, run: string) {
+  static recordStop(database: string, task: number, run: string, at = Date.now()) {
     const store = LocalStore.open(database, true)!;
     try {
       store.write(() => {
-        store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, Date.now());
+        store.db.prepare('INSERT OR IGNORE INTO task_stops VALUES(?,?,?)').run(run, task, at);
         store.db.prepare("INSERT OR IGNORE INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
       }, true);
     }

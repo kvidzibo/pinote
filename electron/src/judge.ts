@@ -60,8 +60,8 @@ const SENDS = 3;
 export function judgeRunner({ database, settings, tasks, prs, recheck, judge, complete, start, resume, notify, alerted, log, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void } {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
-  // The same for open verdicts: when to try again, and what was logged last.
-  const pauses = new Map<string, number>(), holds = new Map<string, string>();
+  // The same for open verdicts: when to try again, what was logged last, and since when its session cannot be reached.
+  const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>();
   const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && !readOnlyTask(task.text);
   const hold = (run: string, task: number, why: string) => { if (holds.get(run) !== why) log(`Verdict on task ${task} not acted on: ${why}`); holds.set(run, why); };
   let busy = false, limit: { model: string; until: number } | undefined;
@@ -98,6 +98,11 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       if (settings()?.on(task)) await start(task); else log(`Task ${task.id} not started: Judge is off`);
     }
   };
+  /** A session that stays out of reach is the user's to sort out. */
+  const unreachable = (item: OpenVerdict, why: string) => {
+    const since = blocked.get(item.run) ?? now(); blocked.set(item.run, since);
+    if (now() - since > TAKE_MS) change(item, 'needs_user', `Its Pi session cannot be reached (${why}): ${item.reason}`, why); else hold(item.run, item.task, why);
+  };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
     const { task, run, reason, sent } = item;
     if (sent !== null) {
@@ -109,7 +114,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
     if (item.sends >= SENDS) return change(item, 'needs_user', `Sent back ${SENDS} times already: ${reason}`, `sent back ${SENDS} times without a message from the user`);
     if (alerted(task)) return hold(run, task, 'the alert session works on it');
     const { state, session } = LocalStore.sessionState(database, task, item.file);
-    if (state === 'elsewhere') return hold(run, task, 'its session is open without the task, or the task in another session');
+    if (state === 'elsewhere') return unreachable(item, 'its session is open without the task, or the task in another session');
     if (state === 'gone' || !session) return change(item, 'needs_user', `Its Pi session is gone: ${reason}`, 'its session is gone');
     if (!LocalStore.sendBack(database, run)) return;
     log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${SENDS}`);
@@ -119,18 +124,18 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && !open.touched));
     if (!failed) return;
     LocalStore.sendBack(database, run, true);
-    if (retry) { hold(run, task, 'its session could not be resumed yet'); pauses.set(run, now() + RETRY_MS); }
+    if (retry) { pauses.set(run, now() + RETRY_MS); unreachable(item, 'its session could not be resumed yet'); }
     else change(item, 'needs_user', `Its Pi session was not resumed (${failed}): ${reason}`, 'its session could not be resumed');
   };
   /** Acts on verdicts, each in the task's current state. */
   const act = async () => {
     const read = () => new Map(tasks().map(task => [task.id, task])), items = LocalStore.openVerdicts(database, [...read().keys()]);
-    for (const known of [pauses, holds]) for (const run of known.keys()) if (!items.some(item => item.run === run)) known.delete(run);
+    for (const known of [pauses, holds, blocked]) for (const run of known.keys()) if (!items.some(item => item.run === run)) known.delete(run);
     for (const item of items) {
       const { task, run, verdict } = item, note = read().get(task);
-      if (!note || note.editing || verdict === 'needs_user' || outdate(new Map([[task, note]]))) continue;
+      if (!note || note.editing || outdate(new Map([[task, note]]))) continue;
       if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); continue; }
-      if (!wanted(note)) continue;
+      if (verdict === 'needs_user' || !wanted(note)) continue;
       if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
       if (verdict === 'send_back') await sendBack(item, note);
