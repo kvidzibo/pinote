@@ -235,6 +235,12 @@ last tabs. Settings reopens on the tab used last.
 - **Enter** adds a task; **Shift+Enter** inserts a newline. The field clears at once
   for the next task. If the task cannot be added, its text returns above
   anything typed since.
+- The editor and its toolbar stay usable on every page (a task, an attached file, Settings, Archive, Later, Usage and
+  Command history) and while you select tasks. Adding from a page keeps it open and shows **Added** with the
+  task's number until you type. In a window up to 360 px high, a page covers the editor too.
+- **F6** moves between the page and the editor, and **Tab** goes on from one to the other. Closing
+  a page while you type leaves the caret in the editor. A page opened over another returns to it with **Back**;
+  **Collapse** and **Find** return to the tasks.
 - Both style Markdown **source** live (headings, bold, italic, code); markers
   stay visible and stored text is never rewritten by styling.
 - The first newline after a plain single-line task turns it into `# Task`
@@ -820,7 +826,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   Editing settings never runs an action. These preferences affect Electron only.
 - **Later or reminder… → Move to Later** hides the task from the Electron checklist,
   including Find, tag counts and the in-progress section. **Menu → Later and reminders** opens as a
-  page over the task list; **Back to tasks** or Escape returns to it. Its **No date** tab
+  page in place of the task list; **Back to tasks** or Escape returns to it. Its **No date** tab
   lists these tasks regardless of the tag filter. Use the return arrow to bring one
   back, or the bell to set a reminder. The brief **Undo** after a move also brings it back.
   Electron saves the choice in `electron/state.json`, not in the task. The task keeps
@@ -1009,14 +1015,14 @@ entries appear as chips in the field's format, including a value still saved as 
 - **Settings → Window → Open tasks above the list** (default off) opens a task from the list in the free
   space above the first row when there are at least 360 px of it, up to 60 % of the window's height. The list and
   the new-task editor stay usable below it. With less room, with **Editor at top** or with a task pinned to the top of the
-  window, the page covers the window as usual.
+  window, the page covers the list as usual.
   - The open task's row is marked. Opening another task replaces it, saving edits as closing does.
   - The rows stay where they are when tasks are added elsewhere: without room left, new ones wait out of
     sight, so scroll to see them. With **Group by tag** a new one joins its group, and the row under the pointer stays. A task you add yourself scrolls into view.
   - **F6** moves between the task, the list and the new-task editor, **Shift+F6** the other way.
   - **Escape** closes a menu or row actions first, then editing, then the task, also from the list or the
     new-task editor, where the focus then stays.
-  - The arrows button in the header fills the window with the task, and brings it back above the list. A window made too short
+  - The arrows button in the header covers the list with the task, and brings it back above the list. A window made too short
     for both does the same.
 - Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
   them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
@@ -1030,7 +1036,7 @@ Raw HTML and remote images are not loaded, and links open externally only on exp
 
 ### Archive
 
-The Archive opens as a page over the task list; **Back to tasks** or Escape returns to it.
+The Archive opens as a page in place of the task list; **Back to tasks** or Escape returns to it.
 Archived tasks are grouped by the day they were archived. The icon in front tells how a task
 ended; point at it for the full date:
 

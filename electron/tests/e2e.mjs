@@ -1292,7 +1292,7 @@ try {
     };
     const bar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${first}:`)});
     const resize = async width => {
-      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,660),width);
+      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,751),width);
       await page.waitForFunction(width=>innerWidth===width,width);
       // Chromium exposes the new viewport before dispatching its resize/reflow callbacks.
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -1344,7 +1344,7 @@ try {
     assert.equal(reached.assigned.row.includes('done'),false,'Assigned cannot show Complete');
     // A taller window shows the row of every state, and one of them chooses its state.
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(720,860));
-    if (await page.waitForFunction(()=>innerHeight>680,undefined,{timeout:2000}).catch(()=>false)) {
+    if (await page.waitForFunction(()=>innerHeight>765,undefined,{timeout:2000}).catch(()=>false)) {
       await page.waitForFunction(()=>document.querySelectorAll('#settings-pane-actions .state-rows .layout-preview').length===4);
       await page.screenshot({path:join(root,'task-actions-all-states.png')});
       assert.ok(await settings.locator('.state-rows').evaluate(n=>n.scrollWidth<=n.clientWidth && n.scrollHeight<=n.clientHeight),'Ordinary rows fit without scrolling');
@@ -1701,7 +1701,7 @@ try {
     await page.screenshot({path:join(root,'composer-settings.png')});
     const handles = settings.locator('.toolbar-settings-list .action-drag');
     const style = settings.getByLabel('New-task tag style',{exact:true});
-    for (const [width,height,pinned] of [[399,480,false],[400,901,true],[520,400,false]]) {
+    for (const [width,height,pinned] of [[399,480,false],[400,986,true],[520,400,false]]) {
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,...size}),{width,height});
       await page.waitForFunction(size=>innerWidth===size.width&&innerHeight===size.height,{width,height});
       assert.equal(await style.evaluate(node=>{
@@ -3298,9 +3298,9 @@ try {
     const collapsedHeight=await reopened.evaluate(()=>innerHeight), later=reopened.getByRole('dialog',{name:'Later',exact:true});
     for(const leave of [()=>later.getByRole('button',{name:'Back to tasks',exact:true}).click(),()=>reopened.keyboard.press('Escape')]) {
       await selectNativeMenu(() => reopened.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
-      await reopened.waitForFunction(()=>innerHeight===320);
+      await reopened.waitForFunction(()=>innerHeight===325+document.querySelector('#composer').offsetHeight);
       const box=await later.boundingBox();
-      assert.deepEqual([box.width,box.height],await reopened.evaluate(()=>[document.querySelector('.overlay').clientWidth,innerHeight]),'Later fills the window');
+      assert.deepEqual([box.width,box.height],[await reopened.evaluate(()=>document.querySelector('.overlay').clientWidth),(await reopened.locator('#composer').boundingBox()).y-5],'Later fills the window above the editor');
       await reopened.screenshot({path:join(root,'later-collapsed.png')});
       await leave(); await later.waitFor({state:'detached'});
       await reopened.waitForFunction(height=>innerHeight===height,collapsedHeight);
