@@ -360,6 +360,8 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-content > .icon-only .field-icon { margin: 0; }
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
+.pr-status { color: #b2bfd3; font-variant-numeric: tabular-nums; }
+.pr-status .field-icon, .pr-status.small .field-icon { display: inline-block; width: 14px; height: 14px; margin-right: 3px; vertical-align: -3px; background: currentColor; mask: var(--pr-icon) center/contain no-repeat; }
 .command-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 32%; height: 20px; margin: 0 3px; padding: 0 5px; border-radius: 4px; background: #303b4e; color: #c6dafe; font-size: 11px; white-space: nowrap; }
 .command-chip::before { content: ''; flex: none; width: 14px; height: 14px; background: currentColor; mask: var(--icon-row-slash, url(icons/slash-command.svg)) center/contain no-repeat; }
 .command-chip > span { overflow: hidden; text-overflow: ellipsis; }
@@ -1095,10 +1097,10 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .review-content button { margin-left: auto; color: #b2bfd3; }
 .review-content [data-pr] { color: #b2bfd3; }
 .review-content [data-pr] a { color: inherit; }
-.review-content [data-color=success], .review-content .added { color: #83df9f; }
-.review-content [data-color=error], .review-content .removed { color: #ff9196; }
-.review-content [data-color=warning] { color: #ffcc79; }
-.review-content [data-color=accent] { color: #89b4fa; }
+.pr-status[data-color=success], .review-content [data-color=success], .review-content .added { color: #83df9f; }
+.pr-status[data-color=error], .review-content [data-color=error], .review-content .removed { color: #ff9196; }
+.pr-status[data-color=warning], .review-content [data-color=warning] { color: #ffcc79; }
+.pr-status[data-color=accent], .review-content [data-color=accent] { color: #89b4fa; }
 .review-content [data-color=text] { color: #f3f5f8; }
 .review-content [data-pr] a::after { --review-icon: url(icons/lucide-external-link.svg); width: 13px; height: 13px; margin: 0 0 0 8px; vertical-align: -2px; }
 .review-content [data-pr] a:hover { text-decoration: underline; }

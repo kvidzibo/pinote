@@ -420,7 +420,9 @@ try {
   await settingsSaved(page,'Actions');
   // Two long list values share the original field budget, even when placed before the title.
   const changed = await saved();
-  for (const field of changed.footer.fields) if (['Links','PRs'].includes(field.name)) field.taskList = true;
+  changed.footer.fields.find(field => field.name === 'Links').taskList = true;
+  changed.footer.fields.push({name:'Files',type:'list',taskList:true});
+  note('agent','update',String(firstId),'--expected-updated-at',note('agent','get',String(firstId)).updated_at,'--set-json',JSON.stringify({ Files:pulls }));
   await writeFile(settingsFile,JSON.stringify(changed));
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   const lists = page.locator(`[data-id="${firstId}"] .task-content`);
@@ -443,7 +445,7 @@ try {
   const first = note('agent','get',String(firstId));
   note('agent','update',String(firstId),'--expected-updated-at',first.updated_at,'--set-json',JSON.stringify({ Links:['a'] }));
   await lists.getByText('a',{exact:true}).waitFor();
-  assert.ok(await lists.evaluate(content => content.querySelector('[data-row-element="field:PRs"]').clientWidth > content.clientWidth * .24),
+  assert.ok(await lists.evaluate(content => content.querySelector('[data-row-element="field:Files"]').clientWidth > content.clientWidth * .24),
     'The longer field uses space left by a short value');
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
@@ -461,6 +463,32 @@ try {
   assert.equal(otherTask().state,'done');
   assert.equal(note('agent','get',String(chosen)).state,'done');
   assert.equal(note('agent','get',String(firstId)).state,'active');
+
+  // The PRs field counts the PRs that pass, from what a stand-in watcher reports.
+  const beforePRs = await readFile(settingsFile,'utf8'), watcher = join(root,'pr-states.mjs'), states = join(root,'pr-states.json');
+  const [passing, pending, failed, closed] = [11,12,13,14].map(number => `https://github.com/owner/repo/pull/${number}`);
+  const report = values => writeFile(states,JSON.stringify(values));
+  await report({[passing]:'passing',[pending]:'pending',[failed]:'failed',[closed]:'closed'});
+  await writeFile(watcher,`#!${process.execPath}
+import fs from 'node:fs';
+const { value } = JSON.parse(fs.readFileSync(0,'utf8')), states = JSON.parse(fs.readFileSync(${JSON.stringify(states)},'utf8'));
+console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[url]).map(url=>({url,state:states[url]})),recheckAfterSeconds:10}));
+`,{mode:0o700});
+  const withPRs = JSON.parse(beforePRs);
+  withPRs.footer.fields.find(field => field.name === 'PRs').taskList = true;
+  withPRs.fieldWatchers = [{path:watcher,enabled:true,fields:['PRs']}];
+  const prTask = (text, urls) => { const made = note('add','--json','--',text); note('agent','update',String(made.id),'--expected-updated-at',made.updated_at,'--set-json',JSON.stringify({PRs:urls})); return page.locator(`.task-row[data-id="${made.id}"] .pr-status`); };
+  const waiting = prTask('Pending PR',[passing,pending,closed]), broken = prTask('Failed PR',[passing,failed]);
+  await writeFile(settingsFile,JSON.stringify(withPRs));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const colored = async (chip, color, text) => { await chip.and(page.locator(`[data-color="${color}"]`)).waitFor({timeout:30000}); assert.equal(await chip.textContent(),text); };
+  await colored(waiting,'warning','1/2'); await colored(broken,'error','1/2');
+  assert.equal(await waiting.getAttribute('title'),'PRs: 1 of 2 passing or merged\nrepo#11 Passing\nrepo#12 Pending\nrepo#14 Closed, not counted');
+  await page.screenshot({path:join(root,'pr-status.png')});
+  await report({[passing]:'passing',[pending]:'passing',[failed]:'failed',[closed]:'closed'});
+  await colored(waiting,'success','2/2'); await colored(broken,'error','1/2');
+  await writeFile(settingsFile,beforePRs); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waiting.waitFor({state:'detached'});
 
   // F21: the task stays unchanged while each external setting invalidates its expanded preview.
   await resize(760);

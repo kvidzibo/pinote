@@ -26,6 +26,9 @@ test('a preset removed on both sides is suggested, and a choice switched back is
   const preset = field('PRs', { saved: false });
   assert.deepEqual(mergeFooter(footer([field('A'), field('PRs')]), footer([field('A', { taskList: false, taskListSmall: true })]), footer([field('A', { taskList: true, taskListSmall: false }), preset])).fields,
     [field('A', { taskList: true, taskListSmall: false }), preset]);
+  // PRs shows its icon in the task list unless switched off, which the file must then say.
+  const prs = field('PRs', { taskList: true });
+  assert.deepEqual(mergeFooter(footer([prs]), footer([{ ...prs, taskListIcon: false }]), footer([prs])).fields, [{ ...prs, taskListIcon: false }]);
 });
 test('watcher events are separate choices', () => {
   const watcher = (fieldEvents: string[], params = {}) => ({ id: 'a', path: '/a', appEvents: [], taskEvents: [], fieldEvents, fields: [], params }) as unknown as Watcher;
