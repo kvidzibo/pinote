@@ -86,7 +86,7 @@ console.log(JSON.stringify({state:'multiple',items:value.split('\\n').map(url=>(
     /** As the desktop does every few seconds. Returns the PRs that went out. */
     route: async (auto = true) => {
       const before = new Set(automation.queue.conflicts().filter(({ waits }) => !waits).map(entry => entry.id));
-      for (const { taskId, ids, mode } of await automation.dueConflicts(auto)) { await automation.compareConflicts(ids); automation.sendToSession(taskId, ids, mode, true); }
+      for (const { taskId, ids } of await automation.dueConflicts(auto)) { await automation.compareConflicts(ids); automation.sendToSession(taskId, ids, 'all', true); }
       if (auto) for (const alert of automation.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned) { await automation.compareConflicts(alert.ids); automation.sendToSession(alert.taskId, alert.ids, 'auto'); }
       return automation.queue.conflicts().filter(({ id, waits }) => !waits && !before.has(id)).map(entry => entry.url.replace(/.*example\/(.*)\/pull\//, '$1#'));
     },
@@ -164,7 +164,7 @@ test('a chosen alert goes out though it overlaps, and send all keeps its promise
   f.set('repo#3', 'merged'); await f.check();
   // The user decides otherwise while the release is on its way.
   const [due] = await f.automation.dueConflicts(false); f.automation.takeOut(due.taskId);
-  assert.equal(f.automation.sendToSession(due.taskId, due.ids, due.mode, true), undefined);
+  assert.equal(f.automation.sendToSession(due.taskId, due.ids, 'all', true), undefined);
   assert.equal(await sendAll(2), 'queued');
 });
 
@@ -182,7 +182,7 @@ test('overlapping conflicts of one task go one by one, oldest first, until the t
     if (pr !== 'repo#3') { f.work('fixed'); f.set(pr, 'merged'); await f.check(); }
   }
   assert.equal(f.automation.takeOut(f.ids[0]), true);
-  assert.deepEqual(await f.route(), [], 'Its held PR stays too'); assert.equal(f.automation.alerts()[0].returned, 'removed');
+  assert.deepEqual(await f.route(), [], 'Its held PRs stay too'); assert.equal(f.automation.alerts()[0].returned, 'removed');
 });
 
 test('closing the session stops what waits behind its work, and an own choice stands', { timeout: 120_000 }, async t => {
@@ -224,4 +224,14 @@ test('a reported fix that did not help holds nothing back, though its task has a
   // What waits only for a merge outlives the session.
   f.work('fixed'); f.set('repo#3', 'passing'); await f.check(); f.closeSession(); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 3: '3' }); f.set('repo#3', 'merged'); await f.check();
   assert.deepEqual(await f.route(), ['repo#4']);
+});
+
+test('of one task’s conflicts those that overlap with none go together, and past the limit none waits', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1', 'repo#2', 'repo#3', 'repo#4']]);
+  f.open('repo#1', { first: 'one' }); f.open('repo#2', { first: 'two', second: 'two' }); f.open('repo#3', { third: 'three' }); f.open('repo#4', { second: 'four' });
+  f.main('repo', { first: 'main', second: 'main', third: 'main' }); await f.check();
+  assert.deepEqual(await f.route(), ['repo#1', 'repo#3', 'repo#4']);
+  f.work('fixed'); for (const pr of ['repo#1', 'repo#3', 'repo#4']) f.set(pr, 'merged');
+  f.sql(`INSERT INTO fw_alert_sends VALUES (${f.ids[0]},${Date.now()}),(${f.ids[0]},${Date.now()})`); await f.check();
+  assert.deepEqual(await f.route(), []); assert.equal(f.automation.alerts()[0].session!.state, 'unsolved'); assert.deepEqual(f.automation.queue.conflicts(), []);
 });

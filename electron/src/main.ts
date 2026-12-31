@@ -688,7 +688,7 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   /** Differs once the user or the session did something about a task's alerts. */
-  const placeInQueue = (id: number) => watching?.alertQueue.job(id)?.changed;
+  const placeInQueue = (id: number) => watching?.alertQueue.job(id)?.changed ?? null;
   /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
   const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false, before = placeInQueue(id)) => {
     const auto = mode === 'auto';
@@ -724,7 +724,7 @@ async function boot() {
     if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.model) return;
     routing = true;
     try {
-      for (const { taskId, ids, mode } of await watching.dueConflicts(!!durableState.alertSession.auto)) await sendAlerts(taskId, ids, mode, true);
+      for (const { taskId, ids } of await watching.dueConflicts(!!durableState.alertSession.auto)) await sendAlerts(taskId, ids, 'all', true);
       if (!durableState.alertSession.auto) return;
       for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, 'auto');
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
