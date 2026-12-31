@@ -20,7 +20,6 @@ import { ACTIVE } from '../../pi/alert-queue.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
-import { version } from '../package.json';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
@@ -35,6 +34,8 @@ import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DE
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
+/** Set by build.mjs from Git. */
+declare const PINOTE_VERSION: string;
 const processStarted = Date.now() - processAge(process.getCreationTime());
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -100,7 +101,7 @@ const failures = countRepeats(log);
 // The cause never includes an error's message, which can hold task text.
 const logFailure = (message: string, error: unknown) => failures.log(`${message} Cause: ${describeFailure(error)}`);
 
-const perf = perfLog({ version, run: randomUUID().slice(0, 8), failed: error => logFailure('Performance log entries were lost.', error),
+const perf = perfLog({ version: PINOTE_VERSION, run: randomUUID().slice(0, 8), failed: error => logFailure('Performance log entries were lost.', error),
   names: ['ok', 'timeout', 'oversized', 'invalid', 'conflict', 'busy', 'internal', 'unknown', 'Browser', 'Tab', 'Utility', 'Zygote', 'Sandbox helper', 'GPU', ...OPERATIONS, 'open', ...Object.getOwnPropertyNames(LiveStore.prototype)] });
 // Milliseconds from process start; logged as one line once the first list is drawn and the window shown.
 const startupMs: { handshakeMs?: number; readyMs?: number; shownMs?: number; listMs?: number } = {}; let startupLogged = false;
