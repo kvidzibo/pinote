@@ -115,6 +115,13 @@ try {
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
     await merges.click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
     await until(async()=>{ const state = await saved(); return !('judgeMergesSince' in state) && !('judgeMarksDone' in state); },'The defaults are not saved');
+    // A save that fails allows no merges, nor does another one that waited for it.
+    await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
+      await new Promise(done=>{ globalThis.failSave = done; }); throw new Error('Disk full'); }); });
+    await merges.click({force:true}); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
+    await page.getByRole('tab',{name:'Window',exact:true}).click(); await page.waitForTimeout(400); await app.evaluate(()=>globalThis.failSave()); // The chosen tab is saved, too.
+    await until(async()=>(await saved()).settingsTab==='window','The next save worked'); assert.ok(!('judgeMergesSince' in await saved()),'Not allowed');
+    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true});
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;

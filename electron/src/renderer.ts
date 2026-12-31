@@ -376,10 +376,12 @@ type StateChanges = {
   templates?: Template[];
   laterChange?: { tasks: Task[]; hide: boolean };
   phoneOnce?: boolean;
+  /** When Pinote was allowed to merge, or null if it is not. */
+  mergesSince?: number | null;
   alerts?: AlertSession;
   picks?: ModelPick[];
 };
-function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }: StateChanges = {}): Promise<void> {
+function persist({ recovery, templates, laterChange, phoneOnce, mergesSince, alerts, picks }: StateChanges = {}): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), collapsed }));
@@ -399,6 +401,8 @@ function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }:
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
     copy.phoneOnce = phoneOnce ?? state.phoneOnce;
     if (copy.phoneOnce === undefined) delete copy.phoneOnce;
+    copy.judgeMergesSince = mergesSince === undefined ? state.judgeMergesSince : mergesSince ?? undefined;
+    if (copy.judgeMergesSince === undefined) delete copy.judgeMergesSince;
     const session = alerts ? { ...state.alertSession, ...alerts } : state.alertSession;
     if (session) copy.alertSession = JSON.parse(JSON.stringify(session)); else delete copy.alertSession;
     if (changes?.length) copy.modelHistory = modelHistory(changes);
@@ -407,6 +411,7 @@ function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }:
     try { await api.saveState(copy); } finally { savingPicks.delete(laterPicks); }
     if (changes?.length) { state.modelHistory = modelHistory(laterPicks, copy.modelHistory); picks!.splice(0, changes.length); }
     if (phoneOnce !== undefined) state.phoneOnce = phoneOnce;
+    if (mergesSince !== undefined) state.judgeMergesSince = copy.judgeMergesSince;
     if (alerts) state.alertSession = copy.alertSession;
     if (laterChange) state.later = copy.later;
     if (templates) state.templates = templates;
@@ -2268,13 +2273,13 @@ function configurePi(modal: Pane, select?: string): void {
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextEnter !== !!state.enterStarts ||
           nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || judgeActs() || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking, judgeMergesSince: state.judgeMergesSince, judgeMarksDone: state.judgeMarksDone };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking, judgeMarksDone: state.judgeMarksDone };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
         state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
-        state.judgeMergesSince = judgeMerges.checked ? state.judgeMergesSince ?? Date.now() : undefined; state.judgeMarksDone = judgeEnds.chosen() === 'done' || undefined;
+        state.judgeMarksDone = judgeEnds.chosen() === 'done' || undefined;
         const [auto, model, thinking, tabTitle] = alertDraft();
-        try { await persist({ alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
+        try { await persist({ mergesSince: judgeMerges.checked ? state.judgeMergesSince ?? Date.now() : null, alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }
       }

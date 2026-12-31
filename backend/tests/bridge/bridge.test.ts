@@ -491,8 +491,10 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   writeFileSync(join(root, 'folder', 'docs', "team's notes.md"), 'Spaces');
   // Links to what the task does not name are left out, also one to Markdown elsewhere.
   writeFileSync(join(root, 'secret'), 'Secret'); writeFileSync(join(root, 'private.md'), 'Private'); symlinkSync(join(root, 'secret'), join(root, 'folder', 'secret.md')); symlinkSync(join(root, 'private.md'), join(root, 'folder', 'link.md')); symlinkSync(root, join(root, 'folder', '..links'));
-  writeFileSync(join(root, 'spec.md'), 'Attached'); store.create_tag('work', { folder: join(root, 'folder') });
-  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/../../notes.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **docs/文.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md'))] }).id);
+  writeFileSync(join(root, 'spec.md'), 'Attached'); writeFileSync(join(root, 'wish.md'), 'Wish'); store.create_tag('work', { folder: join(root, 'folder') });
+  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/../../notes.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **docs/文.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md')), readMarkdown(join(root, 'wish.md'))] }).id);
+  // Attached files count with any kind of link.
+  const linked = store.get(BigInt(id)).text.replace(/\[wish\.md\]\((pinote:sha256-\w+)[^)]*\)/, '[Wish][1]\n\n[1]: $1').replace(/\]\((pinote:sha256-\w+)/, '](<$1>'); assert.match(linked, /\[spec\.md\]\(<pinote:.*\[Wish\]\[1\]\n\n\[1\]: pinote:/s); store.edit(BigInt(id), linked, { expected_updated_at: store.get(BigInt(id)).updated_at });
   const file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
   store.transition(BigInt(id), 'start');
   // The repository tries to run a program whenever Git looks at it.
@@ -526,7 +528,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
   const input = JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!);
   assert.deepEqual(input.work.pull_requests, [{ url, state: 'open', checks: 'passed', title: 'Fix it', description: 'Because', diff }]);
-  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'docs/文.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
+  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'attached.md', text: 'Wish' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'docs/文.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);

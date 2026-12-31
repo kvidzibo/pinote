@@ -7,7 +7,7 @@ import { judgedContent, LocalStore, type MergedPR, type Verdict } from '../../pi
 import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension } from './ask-model.ts';
-import { MARKDOWN } from './images.ts';
+import { imageHashes, MARKDOWN } from './images.ts';
 import { judge, type Spec, type Work } from './judge.ts';
 import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
 import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
@@ -153,12 +153,13 @@ const MAX_READ = 400_000, MAX_NAMED = 40_000;
 /** Markdown files that say what was asked for: those attached to the task, and those its text names by path, as they are in its folder. Ends once they
  * have more than `room` characters. */
 function specs(store: Store, { text }: Note, folder: string | null, room: number): Spec[] {
-  const found: Spec[] = [], seen = new Set<string>(), links = /\[((?:\\.|[^\\\]\n])*)\]\(pinote:sha256-([0-9a-f]{64})/g;
+  const found: Spec[] = [], seen = new Set<string>(), links = /\[((?:\\.|[^\\\]\n])*)\]\(<?pinote:sha256-([0-9a-f]{64})/g;
   const add = (spec: Spec) => { found.push(spec); room -= spec.text?.length ?? 0; };
-  for (const [hash, name] of new Map(Array.from(text.matchAll(links), ([, name, hash]) => [hash, name]))) {
+  const names = new Map(Array.from(text.matchAll(links), ([, name, hash]) => [hash, name.replace(/\\(.)/g, '$1')]));
+  for (const hash of new Set(imageHashes(text))) {
     if (room < 0) return found;
     const file = store.image(hash);
-    if (file?.mime === MARKDOWN) add({ name: name.replace(/\\(.)/g, '$1'), text: Buffer.from(file.bytes).toString() });
+    if (file?.mime === MARKDOWN) add({ name: names.get(hash) ?? 'attached.md', text: Buffer.from(file.bytes).toString() });
   }
   const outside = (from: string, to: string) => relative(from, to).split('/')[0] === '..';
   // A name may have spaces if it is all that is in quotes. One before a closing quote only is the rest of something else.
