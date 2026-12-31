@@ -81,6 +81,7 @@ console.log(JSON.stringify({state:'multiple',items:value.split('\\n').map(url=>(
       for (let index = 0; index < tasks.length + 2; index++) await automation.tick();
       register();
     },
+    closeSession: () => { const db = new DatabaseSync(path); db.exec('UPDATE fw_alert_session SET pid=2147483647'); db.close(); },
     /** As the desktop does every few seconds. Returns the PRs that went out. */
     route: async (auto = true) => {
       const before = new Set(automation.queue.conflicts().filter(({ waits }) => !waits).map(entry => entry.id));
@@ -181,4 +182,22 @@ test('overlapping conflicts of one task go one by one, oldest first, until the t
   }
   assert.equal(f.automation.takeOut(f.ids[0]), true);
   assert.deepEqual(await f.route(), [], 'Its held PR stays too'); assert.equal(f.automation.alerts()[0].returned, 'removed');
+});
+
+test('a task’s newer conflict does not overtake an older one, and closing the session stops what waits', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1', 'repo#3'], ['repo#2'], ['repo#4']]);
+  f.open('repo#1', { first: 'one' }); for (const pr of ['repo#2', 'repo#3', 'repo#4']) f.open(pr, { version: pr });
+  f.main('repo', { version: '2', first: 'main' });
+  for (const pr of ['repo#1', 'repo#2', 'repo#3', 'repo#4']) f.set(pr, 'passing');
+  for (const pr of ['repo#1', 'repo#2', 'repo#3', 'repo#4']) { f.set(pr, 'conflict'); await f.check(); }
+  assert.deepEqual(await f.route(), ['repo#1', 'repo#2']);
+  f.work('fixed'); assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 1: '2', 3: '2' });
+  // Failed checks can hide the conflict for a while: the PR keeps its place.
+  f.set('repo#4', 'failed'); await f.check(); await f.route(); f.set('repo#4', 'conflict'); await f.check();
+  assert.ok(f.automation.nextForSession()); f.closeSession();
+  assert.deepEqual(await f.route(), []); assert.deepEqual(f.automation.alerts().map(({ taskId, returned }) => [f.ids.indexOf(taskId) + 1, returned]), [[2, 'closed'], [1, 'closed'], [3, 'closed']]);
+  assert.deepEqual(await f.route(), [], 'No new session by itself');
+  // A choice made while Git compares stands.
+  const { ids } = f.automation.alerts().find(({ taskId }) => taskId === f.ids[2])!; f.automation.wake(f.ids[2], ids);
+  assert.equal(f.automation.sendToSession(f.ids[2], ids, 'all'), undefined);
 });

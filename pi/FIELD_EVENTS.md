@@ -428,7 +428,7 @@ a minute.
   attempt on that task ended, or that it was closed before it reported, and where that
   transcript is. This is forgotten once the task is no longer in progress.
 - **Send all alerts** fills that queue without a click. It sends one task at most 3 times a
-  day, or once per linked PR if it has more; then, and after you close the session, alerts wait for you.
+  day. Beyond that, each PR that was held back (see below) still goes out once a day. Then, and after you close the session, alerts wait for you.
 - Since pi-note 0.155.0, **Send all alerts** and **Send all** hold back a merge conflict
   that overlaps with one already sent, until that PR is merged. Only PRs of one repository
   and target branch are compared, with Git 2.38+: each is merged with the target branch,
