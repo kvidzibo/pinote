@@ -1284,13 +1284,14 @@ the task's PRs can be merged. With it on, Pinote merges them with a merge commit
 order saved on the task. It stops at the first one it cannot merge, or that was closed since the verdict. It
 merges a PR only if:
 
-- its latest commit and its diff are the ones the judge read, and a check since the verdict found it green.
-  After Pinote merged another PR into the same repository, it is checked once more first;
+- its latest commit and its diff are the ones the judge read, and a check since the verdict and since Pinote
+  started found it green. After Pinote merged another PR into the same repository, it is checked once more first;
 - it goes into the default branch, is not a draft, does not come from a fork, and no reviewer's latest
   review requests changes;
 - GitHub or Forgejo allows it. Pinote never bypasses a rule, such as required reviews or open threads;
 - nothing else speaks against acting on the verdict: you typed nothing, the task was not edited, and the alert
-  session does not work on it. If you switch this or **Judge** off, a merge that has not reached GitHub or Forgejo yet stops.
+  session does not work on it. If you switch this or **Judge** off or quit Pinote, a merge that has not reached
+  GitHub or Forgejo yet stops.
 
 What speaks against the PR itself, such as a draft or requested changes, turns the verdict into **Needs you**
 with the reason. So does GitHub or Forgejo if it still does not allow the merge after five minutes. A PR that turns

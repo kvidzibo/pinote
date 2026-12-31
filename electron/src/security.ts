@@ -94,7 +94,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   request_changes: { id, revision, run: v => str(v, 128), message: agentText, ...launchOptions, piLaunch: actionOptions.piLaunch, command: v => command(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
   judge_merge: { id, revision, run: v => str(v, 128), url: v => str(v, 2048), head: v => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v) },
   judge_done: { id, revision, review: v => v === undefined || v === true, prs: v => v === undefined || Array.isArray(v) && v.length <= 512 && v.every(mergedPR), run: v => str(v, 128), merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
-  judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
+  judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, merges: v => v === undefined || v === true, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&

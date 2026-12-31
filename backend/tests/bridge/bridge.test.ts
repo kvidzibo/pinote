@@ -510,7 +510,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *diff*) ${says('diff')};; *) ${says('pull')};; esac\n`, { mode: 0o700 });
   const github = (change = {}, changes = diff) => { writeFileSync(join(root, 'diff'), changes); writeFileSync(join(root, 'pull'), JSON.stringify({ state: 'open', merged: false, title: 'Fix it', body: 'Because', draft: false, updated_at: '2026-01-01T00:00:00Z', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } }, ...change })); };
   github();
-  const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, revision, run, content: 'judged', model: 'bridge/large', prs }), paths)).result;
+  const judge = async (run: string, prs: object[] = [], more = {}) => (await respond(request('judge', { id, revision, run, content: 'judged', model: 'bridge/large', prs, ...more }), paths)).result;
   const shown = async () => (await call('snapshot', { view: 'active' })).verdicts?.[String(id)];
   run('one', 1000);
   assert.deepEqual(await judge('one'), { changed: false }, 'Background work may still wake the agent');
@@ -530,6 +530,9 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
+  // Only what is approved while Pinote may merge can be merged.
+  const read = () => Object.keys(LocalStore.openVerdicts(paths.database, [id])[0].diffs); assert.deepEqual(read(), []);
+  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true })).changed); assert.deepEqual(read(), [url]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.

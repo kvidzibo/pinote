@@ -17,8 +17,8 @@ export type JudgeRunner = {
   /** Asks for another check of the task's pull requests. */
   recheck(task: number): void;
   judge(request: JudgeRequest): Promise<JudgeResult>;
-  /** Merges a pull request at the commit the judge read, unless `signal` ends that first. */
-  merge(request: MergeRequest, signal: AbortSignal): Promise<MergeResult>;
+  /** Merges a pull request at the commit the judge read, unless `signal` ends that first. After a `failure`, which is safe to log, it may be merged or not. */
+  merge(request: MergeRequest, signal: AbortSignal): Promise<MergeResult | { failure: string }>;
   /** Marks a task Done or Agent complete; `failure` is safe to log. This and the next two ask again whether Judge is on once it is their turn. */
   complete(request: DoneRequest, task: JudgeTask): Promise<DoneResult | { failure: string }>;
   /** Starts this task of a chain. */
@@ -56,8 +56,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   // The same for open verdicts: when to try again, what was logged last, since when its session cannot be reached, and since when a pull request cannot be merged.
   const pauses = new Map<string, number>(), holds = new Map<string, string>(), blocked = new Map<string, number>(), unmerged = new Map<string, { url: string; since: number; stale?: number }>();
-  /** When Pinote merged into a repository last. Its other pull requests may have conflicts since. */
-  const mergedInto = new Map<string, number>();
+  /** When Pinote merged into a repository last, or may have. Its other pull requests may have conflicts since. It is not known from before `begun`. */
+  const mergedInto = new Map<string, number>(), begun = now();
   let merging: { note: JudgeTask; url: string; since: number; stop: AbortController } | undefined;
   const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && judgeable(task);
   const hold = (run: string, task: number, why: string) => { if (holds.get(run) !== why) log(`Verdict on task ${task} not acted on: ${why}`); holds.set(run, why); };
@@ -84,14 +84,16 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   };
   /** Merges an approved pull request once a check since the verdict, and since the last merge into its repository, finds it green. */
   const mergeNext = async (item: OpenVerdict, note: JudgeTask, next: LinkedPR) => {
-    const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? 0);
-    if (!item.diffs[url]) { LocalStore.outdateVerdict(database, run, true); return log(`Verdict on task ${task} outdated: ${url} was not open`); }
+    const { task, run } = item, { url } = next, repository = url.slice(0, url.lastIndexOf('/')), since = Math.max(item.at, mergedInto.get(repository) ?? begun);
+    if (!item.diffs[url]) { LocalStore.outdateVerdict(database, run, true); return log(`Verdict on task ${task} outdated: ${url} was not read for a merge`); }
     const why = against(note, next, since);
-    if (why) { unmerged.delete(run); if (next.begunAt < since) recheck(task); return hold(run, task, why); }
+    if (why) { if (next.begunAt < since) recheck(task); else unmerged.delete(run); return hold(run, task, why); }
     const head = item.commits[url], stop = new AbortController(); merging = { note, url, since, stop };
-    const result = await merge({ id: task, revision: note.updated_at, run, url, head }, stop.signal).finally(() => { merging = undefined; });
+    const answer = await merge({ id: task, revision: note.updated_at, run, url, head }, stop.signal).finally(() => { merging = undefined; });
+    if ('merged' in answer || 'failure' in answer) mergedInto.set(repository, now());
+    const result = 'failure' in answer ? { waits: answer.failure } : answer;
     if ('merged' in result) {
-      mergedInto.set(repository, now()); recheck(task);
+      recheck(task);
       return log(`Judge merged ${url} at commit ${head.slice(0, 12)}${result.commit ? ` as ${result.commit.slice(0, 12)}` : ''} for task ${task}`);
     }
     if (stop.signal.aborted) return hold(run, task, `the merge of ${url} was stopped`); // The next tick says why.
@@ -210,8 +212,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         waits.delete(run);
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
         LocalStore.judgeAgain(database, run); for (const known of [pauses, holds, blocked, unmerged]) known.delete(run); // Those are about the verdict before.
-        const started = now(), { model, launchThinking } = own;
-        const result = await judge({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), prs: found });
+        const started = now(), { model, launchThinking, mergesSince } = own;
+        const result = await judge({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), prs: found });
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.moved) { log(`Task ${id} not judged: a pull request changed since its last check`); recheck(id); tries.set(run, { failed: tried?.failed ?? 0, next: now() + NOTIFY_MS }); continue; }
         if (result.failure === undefined) {

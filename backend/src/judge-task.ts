@@ -1,6 +1,6 @@
 // Judge one stop of an ordinary task's agent and save the verdict.
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { judgedContent, LocalStore, type MergedPR, type Verdict } from '../../pi/extension/local-store.ts';
@@ -15,8 +15,8 @@ import { NoteError, Store, type Id, type Note } from './store.ts';
 
 /** A linked pull request, with checks only while it is open. */
 export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; checks?: 'passed' | 'none'; head?: string }
-/** `content` names the task text and fields that are judged. */
-export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; prs: JudgedPR[] }
+/** `content` names the task text and fields that are judged. `merges`: Pinote may merge what is approved now; nothing else can be merged later. */
+export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; prs: JudgedPR[] }
 /** Nothing is saved when the task changed or its agent went on meanwhile, a pull request was `moved` from its judged commit or state, or with a `failure`, whose text is safe to log. */
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; model?: string | null; thinking?: string | null; usd?: number | null; moved?: true; failure?: string; retryAt?: number };
 /** Merges one pull request of a task the judge found finished, at the commit it judged. */
@@ -166,17 +166,20 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
     if (room < 0) return found;
     const name = (plain ?? quoted).replace(/^file:\/\//, ''), path = folder ? resolve(folder, expandHome(name)) : expandHome(name);
     if (name.includes('://') || !isAbsolute(path)) continue; // Not from the web.
-    const real = realpathSync(path), file = statSync(real);
-    // A link in the folder must not lead to anything else.
-    if (seen.has(real) || !file.isFile() || !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) continue;
-    seen.add(real);
-    const text = file.size <= 4 * MAX_NAMED ? readFileSync(real, 'utf8') : undefined; // At most four bytes each.
-    add({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
+    const opened = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); // Before it is checked, so that nothing else can take its place.
+    try {
+      const real = realpathSync(path), file = fstatSync(opened), there = statSync(real);
+      // A link in the folder must not lead to anything else.
+      if (seen.has(real) || !file.isFile() || file.ino !== there.ino || file.dev !== there.dev || !/\.md$/i.test(real) || folder && !outside(folder, path) && outside(realpathSync(folder), real)) continue;
+      seen.add(real);
+      const text = file.size <= 4 * MAX_NAMED ? readFileSync(opened, 'utf8') : undefined; // At most four bytes each.
+      add({ name, ...(text !== undefined && text.length <= MAX_NAMED && { text }) });
+    } finally { closeSync(opened); }
   } catch { /* There is no such file. The agent may have had to do without it, too. */ }
   return found;
 }
 
-export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, prs }: JudgeRequest): Promise<JudgeResult> {
+export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, prs }: JudgeRequest): Promise<JudgeResult> {
   if (!LocalStore.stops(database, [id]).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = <T>(use: (store: Store, note: Note, folder: string | null) => T): T | undefined => {
@@ -206,7 +209,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     const { runs } = LocalStore.settledRuns(database, id);
     const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
     const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, runs }, { thinking: launchThinking, extension: await providerExtension(model) });
-    return save({ ...verdict, model, diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) });
+    return save({ ...verdict, model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {
     if (cancellationSignal.aborted) throw error;
     const { cause } = error as Error;

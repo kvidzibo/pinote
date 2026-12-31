@@ -53,12 +53,12 @@ let dataDir = ''; let logFile = ''; let readonly = false;
 let uncertain = false; let closing = false; let exiting = false; let exporting = false;
 type WatcherHost = typeof import('../../pi/watcher-host.ts');
 let watchers: Promise<Awaited<ReturnType<WatcherHost['startFieldWatchers']>> | undefined> | undefined;
-let watchersStop = false;
+let watchersStop = false; const quit = new AbortController();
 // Folders picked in this session or saved as the tag base folder; only these can become it.
 const approvedFolders = new Set<string>();
 // Bounded and never rejects: quitting must not hang on a watcher.
 const stopWatchers = () => {
-  watchersStop = true;
+  watchersStop = true; quit.abort();
   return Promise.race([
     Promise.resolve(watchers).then(started => started?.close()).catch(() => log('Pinote field watchers did not stop cleanly.')),
     new Promise<void>(done => setTimeout(done, 5000)),
@@ -728,8 +728,8 @@ async function boot() {
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     merge: async (request, signal) => {
-      const response = await judging.call('judge_merge', request, 0, signal);
-      return response.ok ? response.result as MergeResult : { waits: response.error.message };
+      const response = await judging.call('judge_merge', request, 0, AbortSignal.any([signal, quit.signal]));
+      return response.ok ? response.result as MergeResult : { failure: response.error.message };
     },
     complete: async (request, task) => {
       const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === !!judgeSettings()?.marksDone) as Result<DoneResult>;

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { getAgentDir } from '../../pi/config-path.js';
 import { instancePull, parseInstances } from '../../pi/forgejo-instances.js';
 import { NoteError } from './compat.ts';
-import { cancellationSignal, xdgPath } from './runtime.ts';
+import { cancellationSignal, checkCancelled, xdgPath } from './runtime.ts';
 
 const TIMEOUT = 30_000, MAX_BYTES = 4 * 1024 * 1024;
 /** `date`: when the host answered, by its own clock. */
@@ -161,6 +161,7 @@ export async function mergePull(url: string, head: string, digest: string, wante
   // Only the first two are about its rules. The others mean a conflict or red checks, or that it does not know yet.
   if (pull.blocked) return { waits: `${repo.host} does not allow it (${pull.blocked})`, ...(!['blocked', 'behind'].includes(pull.blocked) && { stale: true }) };
   if (!wanted()) return { waits: 'the task or its agent went on' };
+  checkCancelled(); // Also while the database was busy.
   const { status, body } = await repo.merge(head);
   let answer: unknown; try { answer = JSON.parse(body); } catch { /* Forgejo says nothing when it worked. */ }
   const said = record(answer) ? answer : {};
