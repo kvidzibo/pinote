@@ -55,7 +55,7 @@ export type Operations = {
   /** Brings the Kitty tab of the running Pi that has the task selected to the front. */
   focus_kitty: { params: { id: number }; result: { found: boolean } };
   /** Opens the Pi session for watcher alerts, or brings its pane to the front. Only the main process sends it. */
-  alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string }; result: { found: boolean } };
+  alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string; tabTitle?: string }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
@@ -634,7 +634,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
   /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
   returned?: 'closed' | 'missing' | 'removed' | 'earlier' };
 /** The one Pi session for watcher alerts. `auto`: it gets every alert without a click, once it has a model. */
-export type AlertSession = { auto?: boolean; model?: string; thinking?: string };
+export type AlertSession = { auto?: boolean; model?: string; thinking?: string; tabTitle?: string };
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };
 /** Kitty settings shared with Pi in pi-note.json. */
@@ -661,6 +661,8 @@ function validTaskAddition(value: unknown): boolean {
 export const validKittyCommandPrefix = (value: string) => /^[\p{P}\p{S}]{1,10}$/u.test(value);
 /** Start in Kitty's tab name when none is saved; the backend expands the placeholders. */
 export const DEFAULT_KITTY_TAB_TITLE = '{tag}{title:30}';
+/** The alert session's Kitty tab when no name is saved (the backend's default). */
+export const DEFAULT_ALERT_TAB_TITLE = 'Pinote alerts';
 export const validKittyTabTitle = (value: string) => !!value.trim() && Array.from(value).length <= 256 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
 /** Start in Kitty's draft for Pi's empty editor when none is saved (the backend's default); empty disables it. */
 export const DEFAULT_KITTY_START_PROMPT = 'is task clear?';
