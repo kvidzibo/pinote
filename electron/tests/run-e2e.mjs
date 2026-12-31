@@ -3,10 +3,11 @@
 // Every suite runs once, on the screen named beside it below. E2E_SCREEN runs them all on that screen instead,
 // or, with E2E_SPLIT as in CI, only those named for it. E2E_JOBS sets the number of concurrent suites.
 // Extra arguments run only `tests/e2e.mjs` with them, e.g. `--handoff-only` or `--part=queue`.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { basename, join } from 'node:path';
+import { processes } from './close-app.mjs';
 
 // Longest first, so the slowest suite never waits for a free slot. The totals of the two screens are about equal.
 const wide = '1280x900x24', small = '800x600x24';
@@ -38,12 +39,6 @@ let stopped = false;
 const signalAll = signal => { for (const child of running) try { process.kill(-child.pid, signal); } catch { /* Already gone. */ } };
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stopped = true; process.exitCode = 1; signalAll(signal); });
 
-/** The processes of a suite: what a hung one waits on. */
-const processesOf = root => {
-  const rows = spawnSync('ps', ['-eo', 'pid=,ppid=,stat=,etime=,args='], { encoding: 'utf8' }).stdout.split('\n').map(row => row.trim().split(/\s+/)), own = new Set([String(root)]);
-  for (let size = 0; size < own.size;) { size = own.size; for (const [pid, parent] of rows) if (own.has(parent)) own.add(pid); }
-  return rows.filter(([pid]) => own.has(pid)).map(row => row.join(' ')).join('\n');
-};
 const run = ([screen, ...suite], index) => new Promise(done => {
   const started = performance.now(), name = `${suite.join(' ')} at ${screen}`;
   // Displays far apart: xvfb-run gives up when several servers starting at once race for the same numbers.
@@ -57,7 +52,7 @@ const run = ([screen, ...suite], index) => new Promise(done => {
   // SIGKILL: Playwright handles SIGTERM by closing gracefully, which is what may hang.
   const limit = setTimeout(() => {
     hung = true;
-    output += `\nStill running after ${LIMIT_MS / 60_000} minutes:\n${processesOf(child.pid)}\n`;
+    output += `\nStill running after ${LIMIT_MS / 60_000} minutes; processes:\n${processes()}`;
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Already gone. */ }
     child.stdout.destroy(); child.stderr.destroy();
   }, LIMIT_MS);
