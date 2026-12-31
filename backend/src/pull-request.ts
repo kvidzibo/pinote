@@ -17,9 +17,12 @@ type Reply = { status: number; body: string; date: number };
 interface Repository { host: 'GitHub' | 'Forgejo'; pull: string; read(path: string): Promise<Reply>; diff(): Promise<Reply>; merge(head: string): Promise<Reply> }
 class TooLong extends NoteError { constructor() { super('The answer is too long.'); } }
 
+/** Newer versions of gh want this to print terminal escape sequences, which a diff can hold. Older ones don't know it. */
+const ESCAPES = '--allow-escape-sequences';
 async function gh(path: string, options: string[] = []): Promise<Reply> {
-  const { stdout } = await promisify(execFile)('gh', ['api', path, '--hostname', 'github.com', '--include', ...options],
-    { timeout: TIMEOUT, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: MAX_BYTES }).catch(error => {
+  const ask = (...more: string[]) => promisify(execFile)('gh', ['api', path, '--hostname', 'github.com', '--include', ...options, ...more],
+    { timeout: TIMEOUT, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: MAX_BYTES });
+  const { stdout } = await ask().catch(error => { if (String(error.stderr).includes(ESCAPES)) return ask(ESCAPES); throw error; }).catch(error => {
     if (error.name === 'AbortError') throw error;
     if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new TooLong();
     if (typeof error.code === 'number' && /^HTTP\/\S+ [45]/.test(error.stdout)) return error as { stdout: string }; // An error status is an answer, too. Any other one was cut off.

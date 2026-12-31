@@ -34,13 +34,18 @@ test('pull requests are read and merged on both hosts, only at the judged commit
 const args = process.argv.slice(2), all = name => args.flatMap((arg, i) => arg === name ? [args[i + 1]] : []), fields = all('--raw-field').map(field => field.split('='));
 if (args[0] !== 'api' || all('--hostname')[0] !== 'github.com') throw new Error('unexpected');
 fetch('${instance}/github/' + args[1], { method: all('--method')[0], headers: { accept: (all('--header')[0] ?? 'Accept: */*').slice(8) }, body: fields.length ? JSON.stringify(Object.fromEntries(fields)) : undefined }).then(async answer => {
-  process.stdout.write('HTTP/2.0 ' + answer.status + ' ' + answer.statusText + '\\n' + (answer.headers.has('date') ? 'Date: ' + answer.headers.get('date') + '\\r\\n' : '') + 'X-Header: 1\\r\\n\\r\\n' + await answer.text()); if (!answer.ok) process.exitCode = 1;
+  const body = await answer.text(), escapes = body.includes('\\x1b'), allowed = args.includes('--allow-escape-sequences');
+  if (allowed && !escapes) throw new Error('unknown flag'); // As in versions that don't look for them.
+  process.stdout.write('HTTP/2.0 ' + answer.status + ' ' + answer.statusText + '\\n' + (answer.headers.has('date') ? 'Date: ' + answer.headers.get('date') + '\\r\\n' : '') + 'X-Header: 1\\r\\n\\r\\n' + (escapes && !allowed ? '' : body));
+  if (escapes && !allowed) console.error('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway');
+  if (!answer.ok || escapes && !allowed) process.exitCode = 1;
 });`, { mode: 0o700 });
   Object.assign(process.env, { PATH: bin, PI_CODING_AGENT_DIR: root, XDG_CONFIG_HOME: root, READ_TOKEN: 'reader' });
   for (const [host, url, api, sent] of [['GitHub', 'https://github.com/a/b/pull/7', '/github/repos/a/b/pulls/7', { merge_method: 'merge', sha: head }], ['Forgejo', `${instance}/a/b/pulls/7`, '/api/v1/repos/a/b/pulls/7', { Do: 'merge', head_commit_id: head }]] as const) await t.test(host, async () => {
     const open = () => { meanwhile = undefined; pull = { updated_at: '2026-01-01T00:00:00Z', state: 'open', merged: false, title: 'Fix', body: 'Why', draft: false, mergeable: true, mergeable_state: 'clean', merge_commit_sha: null, head: { sha: head, repo: { id: 1 } }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } }; reviews = []; checks = [{ status: 'success' }, { status: 'skipped' }]; diff = 'diff --git a/x b/x\n'; answer = undefined; requests = []; };
     const digest = diffDigest('diff --git a/x b/x\n'), merge = async (wanted = true) => { requests = []; return mergePull(url, head, digest, () => wanted); }, asked = () => requests.filter(({ path }) => path.endsWith('/merge'));
     open(); assert.deepEqual(await readPull(url), { state: 'open', head, title: 'Fix', description: 'Why', draft: false, diff });
+    diff = '+\x1b[31mred\n'; assert.equal((await readPull(url))!.diff, diff, 'With terminal escape sequences');
     diff = 'x'.repeat(5_000_000); assert.equal((await readPull(url))!.diff, undefined); unread = 406; assert.equal((await readPull(url))!.diff, undefined, 'GitHub finds it too long');
     unread = 404; await assert.rejects(readPull(url), { message: `${host} answered with HTTP 404.` }); unread = undefined;
 
