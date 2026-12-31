@@ -6,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
-import { finishedPRs, judgeRunner, readOnlyTask, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
+import { finishedPRs, judgeRunner, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
+import { judgeable, judgeSource } from '../src/protocol.ts';
 
 const url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40);
 const pr = (state: string | undefined, begunAt = 20, more: Partial<LinkedPR> = {}): LinkedPR => ({ url, state, noChecks: false, head, begunAt, ...more });
@@ -22,9 +23,17 @@ test('pull requests are ready once every check finished after the stop, or one i
   assert.equal(typeof finishedPRs([pr('passing', 5), pr('conflict')], 10), 'string', 'Its commit is not known yet');
 });
 
-test('tasks for an answer are told by a line, not by a mention', () => {
-  for (const text of ['Why?\n\nREAD ONLY', '# READ ONLY: Why?', 'Why?\n- READ ONLY']) assert.ok(readOnlyTask(text), text);
-  for (const text of ['Why?', 'Judge tasks\nREADME ONLY', 'Judge tasks\n- Skip READ ONLY tasks']) assert.ok(!readOnlyTask(text), text);
+test('Judge follows the task, then Default, and skips assigned tasks and those for an answer, told by a line and not by a mention', () => {
+  const judgeModel = 'bridge/large', launchJudge = true, task = { id: 1, created_at: 'then' }, own = (launchJudge: true | null, created = 'then') => ({ taskLaunch: { 1: { created, options: { launchJudge } } } });
+  assert.equal(judgeSource({ judgeModel, ...own(true) }, task), 'own');
+  assert.equal(judgeSource({ judgeModel, launchJudge, ...own(null) }, task), undefined, 'Its own Off wins');
+  assert.equal(judgeSource({ judgeModel, launchJudge }, task), 'default');
+  assert.equal(judgeSource({ judgeModel, launchJudge, ...own(null, 'before') }, task), 'default', 'Options of another database');
+  assert.equal(judgeSource({ judgeModel }, task), undefined);
+  assert.equal(judgeSource({ launchJudge, ...own(true) }, task), undefined, 'No judge model');
+  assert.ok(judgeable({ text: 'Fix', agent_status: null })); assert.ok(!judgeable({ text: 'Fix', agent_status: 'assigned' }));
+  for (const text of ['Why?\n\nREAD ONLY', '# READ ONLY: Why?', 'Why?\n- READ ONLY']) assert.ok(!judgeable({ text }), text);
+  for (const text of ['Why?', 'Judge tasks\nREADME ONLY', 'Judge tasks\n- Skip READ ONLY tasks']) assert.ok(judgeable({ text }), text);
 });
 
 test('only tasks with Judge on are asked about, with retries after a limit or failure', async t => {

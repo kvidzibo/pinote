@@ -9,7 +9,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -2627,6 +2627,17 @@ function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
   badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', badge.title.replace('\n', '. '));
   return badge;
 }
+/** Whether the judge will run for a task without a verdict, in words, where the settings show it. */
+function judgePlan(task: Task, preferences: TaskActionPreferences): string | undefined {
+  if (!preferences.judgeIcon || marked.has(task.id) || active?.verdicts?.[task.id] || !judgeable(task)) return;
+  const source = judgeSource(state, task);
+  return source && `Judge: On${source === 'default' ? ' (default)' : ''}`;
+}
+function judgeBadge(plan: string): HTMLElement {
+  const badge = el('span', undefined, 'verdict planned');
+  badge.title = plan; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', plan);
+  return badge;
+}
 function verdictLine(judged: TaskVerdict): HTMLElement {
   const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
   badge.removeAttribute('title'); badge.removeAttribute('role'); badge.removeAttribute('aria-label'); badge.setAttribute('aria-hidden', 'true');
@@ -2786,8 +2797,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   // The command belongs to the title, but whose turn it is comes first.
   const chip = title.nextElementSibling, turn = chip?.matches('.command-chip') && chip.nextElementSibling;
   if (turn && turn.matches('.run-state')) turn.after(chip!);
-  const judged = sample ? undefined : active?.verdicts?.[task.id];
-  if (judged) content.insertBefore(verdictBadge(judged), content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
+  const judged = sample ? undefined : active?.verdicts?.[task.id], plan = sample ? preferences.judgeIcon && 'Judge: On' : judgePlan(task, preferences);
+  if (judged || plan) content.insertBefore(judged ? verdictBadge(judged) : judgeBadge(plan as string), content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
   const lost = !sample && active?.lostSessions?.[task.id];
   const alert = sample ? undefined : watcherAlerts.get(task.id);
   if (alert) {
@@ -3456,12 +3467,12 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const editText = button('edit', 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
   const copyNote = button('copy', 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
   tools.append(copyNote, editText, size);
-  const tagSlot = el('span', undefined, 'tag-slot');
+  const tagSlot = el('span', undefined, 'tag-slot'), judgeSlot = el('span', undefined, 'judge-slot');
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
   page.panel.addEventListener('keydown', e => { leaving = false; if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); void track(Promise.resolve(startEditing())); } }, true);
   page.panel.addEventListener('pointerdown', () => { leaving = false; }, true);
   const metrics = reviewMetrics(page.panel);
-  header.replaceChildren(back, el('span', '#' + id), title, tagSlot, tools, metrics.row, move);
+  header.replaceChildren(back, el('span', '#' + id), title, tagSlot, judgeSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
@@ -3567,6 +3578,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], judgedKey = JSON.stringify(judged ?? null);
     if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(judged ? [verdictLine(judged)] : [])); }
+    const plan = judgePlan(task, actionSettings()[taskActionState(task)]) ?? '';
+    if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id)]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
@@ -3924,7 +3937,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id]]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), judgePlan(task, settings[taskActionState(task)]), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id]]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4398,8 +4411,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -4584,11 +4597,15 @@ function configureTaskActions(modal: Pane, select?: string): void {
       }), limits('turn'), 'Show on tasks you started whether the agent works or waits for you, and for how long.');
     }
     if (every || LAUNCH_ICON_STATES.includes(selected)) {
-      const icon = el('img'), caption = el('span', undefined, 'action-name'), launch = (state: TaskActionState) => !!draft[state].launchIcon;
-      icon.src = iconUrl(launchIcon); icon.alt = ''; caption.append(icon, 'Preset icon');
-      toggle(caption, scoped('Show Preset icon in row', 'launch-icon', launch, (state, shown) => {
-        if (shown) draft[state].launchIcon = true; else delete draft[state].launchIcon;
-      }), [limits('launch-icon'), split('launch-icon', launch)].filter(Boolean).join(' · '), 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
+      const optIn = (key: 'launchIcon' | 'judgeIcon', image: IconSource, name: string, label: string, hint: string) => {
+        const icon = el('img'), caption = el('span', undefined, 'action-name'), on = (state: TaskActionState) => !!draft[state][key];
+        icon.src = iconUrl(image); icon.alt = ''; caption.append(icon, name);
+        toggle(caption, scoped(label, 'launch-icon', on, (state, shown) => {
+          if (shown) draft[state][key] = true; else delete draft[state][key];
+        }), [limits('launch-icon'), split('launch-icon', on)].filter(Boolean).join(' · '), hint);
+      };
+      optIn('launchIcon', launchIcon, 'Preset icon', 'Show Preset icon in row', 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
+      optIn('judgeIcon', launchPickers.launchJudge.icon, 'Judge icon', 'Show Judge icon in row and on task page', 'Show a gavel in the row and on the task page of tasks the judge will check once their agent stops.');
     }
     if (!every && selected === 'assigned') return;
     const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;
