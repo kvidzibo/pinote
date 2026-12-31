@@ -1,6 +1,6 @@
 // Judge one stop of an ordinary task's agent and save the verdict.
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { judgedContent, LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
@@ -82,6 +82,11 @@ async function isRoot(path: string): Promise<boolean> {
   try { return resolvePath(await (await gitIn(path))('rev-parse', '--show-toplevel')) === resolvePath(path); }
   catch { cancellationSignal.throwIfAborted(); return false; }
 }
+/** Whether a folder holds files of which the repository around it knows none, such as in an ignored folder. */
+async function unknownFiles(path: string): Promise<boolean> {
+  try { return readdirSync(path).length > 0 && !await (await gitIn(path))('ls-files', '--', '.'); }
+  catch { cancellationSignal.throwIfAborted(); return true; }
+}
 /** Why a task without pull requests may not be complete, by the worktrees saved on it. */
 async function openWork(value: FieldValue | undefined, folder: string | null): Promise<string | undefined> {
   for (const line of fieldItems(value, true)) {
@@ -91,7 +96,7 @@ async function openWork(value: FieldValue | undefined, folder: string | null): P
     try { gone = !lstatSync(path, { throwIfNoEntry: false }); } catch { /* Not readable, so not known to be gone. */ }
     let done = gone ? await listedWork(folder, path) : await merged(path, []);
     // In a folder created anew, Git finds the repository around it instead.
-    if (!gone && done && !await isRoot(path)) done = await listedWork(folder, path);
+    if (!gone && done && !await isRoot(path)) done = await unknownFiles(path) ? undefined : await listedWork(folder, path);
     if (done === undefined) return `The worktree ${path} cannot be checked.`;
     if (!done) return gone ? `The worktree ${path} is gone, but its commits are not on the main branch.` : `The worktree ${path} has changes that are not on the main branch.`;
   }

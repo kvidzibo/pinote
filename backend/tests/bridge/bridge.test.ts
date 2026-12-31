@@ -555,6 +555,8 @@ test('a task judged finished is Done once its work is on the main branch, and na
   rmSync(tree, { recursive: true }); worktrees(tree + '/'); assert.match((await complete(finished())).problem, /is gone, but its commits are not on the main branch/);
   git('branch', '-m', 'main', 'trunk'); assert.match((await complete(finished())).problem, /cannot be checked/); git('branch', '-m', 'trunk', 'main');
   worktrees('relative'); assert.match((await complete(finished())).problem, /cannot be checked/);
+  const ignored = join(repo, '.git', 'info', 'exclude'); writeFileSync(ignored, '/left\n'); mkdirSync(join(repo, 'left')); writeFileSync(join(repo, 'left', 'a'), '');
+  worktrees(join(repo, 'left')); assert.match((await complete(finished())).problem, /left cannot be checked/, 'Files the repository around it ignores');
   worktrees(tree, repo); git('merge', 'fix');
   assert.deepEqual(await complete(finished('send_back')), no, 'Not finished');
   assert.deepEqual(await complete(finished(), [], 'older'), no, 'Edited');

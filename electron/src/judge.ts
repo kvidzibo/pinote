@@ -121,11 +121,13 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
     if (!LocalStore.sendBack(database, run)) return;
     log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${SENDS}`);
     if (state === 'open') { pauses.set(run, now() + NOTIFY_MS); notify(); return; }
-    // The user may open it, or type something, while this waits for its turn.
+    // The user may open it, or type something, while this waits for its turn. After too long the session would not take the reason.
+    const begun = now();
     const { failed, retry } = await resume(note, session, () => LocalStore.sessionState(database, task, item.file).state === 'closed' &&
-      LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && !open.touched));
+      LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && now() - open.sent <= TAKE_MS && !open.touched));
     if (!failed) return;
     LocalStore.sendBack(database, run, true);
+    blocked.set(run, blocked.get(run) ?? begun);
     if (retry) { pauses.set(run, now() + RETRY_MS); unreachable(item, 'its session could not be resumed yet'); }
     else change(item, 'needs_user', `Its Pi session was not resumed (${failed}): ${reason}`, 'its session could not be resumed');
   };
