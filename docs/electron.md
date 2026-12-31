@@ -90,7 +90,7 @@ Upgrading from older versions:
 
 ### Alert session
 
-One separate Pi session, in a Kitty tab named **Pinote alerts**, can fix watcher
+One separate Pi session, in a Kitty tab named **Pinote alerts** by default, can fix watcher
 alerts of any task in progress, on its own and usually cheaper model. It needs
 pi-note 0.144.0+ in Pi.
 
@@ -100,7 +100,9 @@ pi-note 0.144.0+ in Pi.
   sends new ones too, without asking.
 - **Follow it:** alerts queue and are handled one at a time. The icon shows blue for
   in work, a clock for queued, solid amber for a question and red for not fixed. The
-  line above the task editor sums this up, and opens the Kitty tab.
+  line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab
+  bar can show the queue too, from the
+  [`pinote_alerts` variable](../pi/README.md#kitty) (pi-note 0.152.0+).
 - **Answer it** in Kitty. The queue waits for your answer.
 - **Take an alert back:** choose the task's own agent, or take it out of the queue.
   Stop the session in Kitty first if it is working on that alert.
@@ -111,6 +113,8 @@ pi-note 0.144.0+ in Pi.
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and
   fields. Its cost is not added to the tasks' [agent cost](#agent-time-cost-and-summary).
+- It handles each alert without the conversation about earlier ones. If it worked on
+  the same task before, it is told how that ended (pi-note 0.151.0+).
 
 ## Controls
 
@@ -791,6 +795,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - **Preset icon**, off by default, shows a task's
     [launch preset](#launch-options-for-one-task) beside **Start in Kitty…** or, once
     started, **Complete**. **Assigned** and **Marked** rows never show it.
+  - **Judge icon**, off by default, shows a gavel in the row and on the task page of tasks
+    that [will be judged](#judge). **Assigned** and **Marked** tasks never show it.
   - Uncheck **Agent origin** under the preview, or in **Row items** on the
     toolbar, to hide the robot,
     including during multi-select. You can still click the task title
@@ -1193,6 +1199,8 @@ hover, and so does a line on the task page.
 
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
+To see which tasks will be judged, turn on **Judge icon** in **Settings → Actions**. A gavel then marks them in the
+list and on the task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict.
 The model receives what a [summary model](#agent-time-cost-and-summary) receives, and the state of the
 task's PRs and worktrees.
@@ -1445,6 +1453,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
+| Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. Tasks with [Judge](#judge) on are left to their own agent. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |

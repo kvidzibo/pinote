@@ -206,8 +206,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
   for (const archiveSort of ARCHIVE_SORTS) assert.ok(validState({ ...initialState(), archiveSort }));
-  assert.ok(validState({ ...initialState(), alertSession: { auto: true, model: 'local/cheap', thinking: 'low' } }));
-  for (const alertSession of [null, { auto: 1 }, { model: '--x' }, { thinking: 'huge' }, { other: true }]) assert.ok(!validState({ ...initialState(), alertSession }), JSON.stringify(alertSession));
+  assert.ok(validState({ ...initialState(), alertSession: { auto: true, model: 'local/cheap', thinking: 'low', tabTitle: '[alerts] Watcher' } }));
+  for (const alertSession of [null, { auto: 1 }, { model: '--x' }, { thinking: 'huge' }, { tabTitle: ' ' }, { other: true }]) assert.ok(!validState({ ...initialState(), alertSession }), JSON.stringify(alertSession));
   for (const extra of [
     ...[null, 'title', 1].map(taskSort => ({ taskSort })), ...[null, 'newest', 1].map(archiveSort => ({ archiveSort })), { groupByTag: 'true' },
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
@@ -397,17 +397,17 @@ test('whose turn it is shows by default, also in saved layouts, and applying ano
   assert.equal(settings.active.hideRunState, undefined);
 });
 
-test('the preset icon is off by default, validated, and copied only between the states that show it', () => {
+for (const key of ['launchIcon', 'judgeIcon'] as const) test(`${key} is off by default, validated, and copied only between the states that show it`, () => {
   const settings = defaultTaskActions();
-  assert.ok(!settings.active.launchIcon);
-  settings.active.launchIcon = true;
+  assert.ok(!settings.active[key]);
+  settings.active[key] = true;
   assert.ok(validState({ ...initialState(), taskActions: settings }));
   assert.deepEqual(normalizeTaskActions(settings), settings);
-  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active: { ...settings.active, launchIcon: 'yes' } } }));
+  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active: { ...settings.active, [key]: 'yes' } } }));
   applyTaskActions(settings, 'active');
-  assert.deepEqual(TASK_ACTION_STATES.map(state => !!settings[state].launchIcon), [true, false, true, false]);
+  assert.deepEqual(TASK_ACTION_STATES.map(state => !!settings[state][key]), [true, false, true, false]);
   applyTaskActions(settings, 'marked');
-  assert.equal(settings.active.launchIcon, true);
+  assert.equal(settings.active[key], true);
 });
 
 test('row icon conditions are validated, kept and copied to other states', () => {

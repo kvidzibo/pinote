@@ -9,7 +9,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { ModelChoice, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -21,7 +21,7 @@ import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
 import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
-import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { APP_EVENTS, DEFAULT_ALERT_TAB_TITLE, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
@@ -1901,8 +1901,8 @@ function openJudgeSettings(): void {
 }
 function configurePi(modal: Pane, select?: string): void {
   // Start in Kitty: Electron-only working state.
-  const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea'), alertPrompt = el('textarea');
-  name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = alertPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2; alertPrompt.rows = 6;
+  const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea'), alertPrompt = el('textarea'), alertTab = el('input');
+  name.spellcheck = alertTab.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = alertPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2; alertPrompt.rows = 6;
   // Agent tasks: Electron-only state too, which the CLI reads.
   let summary: string | undefined;
   const picks: ModelPick[] = [];
@@ -1926,8 +1926,8 @@ function configurePi(modal: Pane, select?: string): void {
     if (model) picks.push({ model, thinking: levelOf(control as HTMLSelectElement), selected: false });
     update(); modal.edited(true);
   });
-  const alertSaved = () => { const own = state.alertSession ?? {}; return [!!own.auto, own.model, own.thinking || undefined] as const; };
-  const alertDraft = () => [alertAuto.checked, alertChoice, alertLevel.value || undefined] as const;
+  const alertSaved = () => { const own = state.alertSession ?? {}; return [!!own.auto, own.model, own.thinking || undefined, own.tabTitle] as const; };
+  const alertDraft = () => { const title = alertTab.value.trim(); return [alertAuto.checked, alertChoice, alertLevel.value || undefined, title === DEFAULT_ALERT_TAB_TITLE ? undefined : title] as const; };
   const alertsChanged = () => JSON.stringify(alertDraft()) !== JSON.stringify(alertSaved());
   const showSummary = () => {
     summaryName.textContent = summary ?? 'None'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent;
@@ -2005,7 +2005,7 @@ function configurePi(modal: Pane, select?: string): void {
   }), 'Undo remove');
   const ruleRow = settingRow('Text by title ending', ruleList, addRule, undoRule, ruleMoved);
   ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority). Older pi-note releases may not support multiple rules.', 'tag-hint'));
-  for (const input of [name, prompt, autoPrompt, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [name, prompt, autoPrompt, alertTab, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
   for (const input of [enter, duplicate, toggle, autostart, sendPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid text out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
@@ -2060,6 +2060,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
   settingSection('Agent tasks',
     settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
+    settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens, which reuses an idle tab of this name.'),
     settingRow('Send all alerts', alertAuto, alertHint),
     settingRow('Alert prompt', alertPrompt, 'Sent with every alert, to the alert session or the task’s own agent. Leave empty for the default.'),
     ruleRow,
@@ -2088,6 +2089,7 @@ function configurePi(modal: Pane, select?: string): void {
     const checks: [HTMLElement, string | false | undefined][] = [
       [name, !validKittyTabTitle(name.value) && 'the tab name needs text on one line, at most 256 characters.'],
       [prompt, !validKittyStartPrompt(prompt.value) && 'the draft prompt takes at most 4000 characters, without control characters.'],
+      [alertTab, !validKittyTabTitle(alertTab.value) && 'the alert tab name needs text on one line, at most 256 characters.'],
       [alertPrompt, !validKittyStartPrompt(alertPrompt.value) && 'the alert prompt takes at most 4000 characters, without control characters.'],
       [autoPrompt, !validKittyStartPrompt(autoPrompt.value) && 'the autostart prompt takes at most 4000 characters, without control characters.'],
       ...ruleCards.flatMap(({ rule, endings, prepend, append }, index): [HTMLElement, string | false][] => [
@@ -2117,7 +2119,7 @@ function configurePi(modal: Pane, select?: string): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
-    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
     alertAuto.disabled ||= !alertChoice;
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
@@ -2136,7 +2138,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2199,8 +2201,8 @@ function configurePi(modal: Pane, select?: string): void {
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
         state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
-        const [auto, model, thinking] = alertDraft();
-        try { await persist({ alerts: alertsChanged() ? { auto, model, thinking } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
+        const [auto, model, thinking, tabTitle] = alertDraft();
+        try { await persist({ alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }
       }
@@ -2627,6 +2629,17 @@ function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
   badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', badge.title.replace('\n', '. '));
   return badge;
 }
+/** Whether the judge will run for a task without a verdict, in words, where the settings show it. */
+function judgePlan(task: Task, preferences: TaskActionPreferences): string | undefined {
+  if (!preferences.judgeIcon || marked.has(task.id) || active?.verdicts?.[task.id] || !judgeable(task)) return;
+  const source = judgeSource(state, task);
+  return source && `Judge: On${source === 'default' ? ' (default)' : ''}`;
+}
+function judgeBadge(plan: string): HTMLElement {
+  const badge = el('span', undefined, 'verdict planned');
+  badge.title = plan; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', plan);
+  return badge;
+}
 function verdictLine(judged: TaskVerdict): HTMLElement {
   const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
   badge.removeAttribute('title'); badge.removeAttribute('role'); badge.removeAttribute('aria-label'); badge.setAttribute('aria-hidden', 'true');
@@ -2786,8 +2799,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   // The command belongs to the title, but whose turn it is comes first.
   const chip = title.nextElementSibling, turn = chip?.matches('.command-chip') && chip.nextElementSibling;
   if (turn && turn.matches('.run-state')) turn.after(chip!);
-  const judged = sample ? undefined : active?.verdicts?.[task.id];
-  if (judged) content.insertBefore(verdictBadge(judged), content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
+  const judged = sample ? undefined : active?.verdicts?.[task.id], plan = sample ? preferences.judgeIcon && 'Judge: On' : judgePlan(task, preferences);
+  if (judged || plan) content.insertBefore(judged ? verdictBadge(judged) : judgeBadge(plan as string), content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
   const lost = !sample && active?.lostSessions?.[task.id];
   const alert = sample ? undefined : watcherAlerts.get(task.id);
   if (alert) {
@@ -3456,12 +3469,12 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const editText = button('edit', 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
   const copyNote = button('copy', 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
   tools.append(copyNote, editText, size);
-  const tagSlot = el('span', undefined, 'tag-slot');
+  const tagSlot = el('span', undefined, 'tag-slot'), judgeSlot = el('span', undefined, 'judge-slot');
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
   page.panel.addEventListener('keydown', e => { leaving = false; if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); void track(Promise.resolve(startEditing())); } }, true);
   page.panel.addEventListener('pointerdown', () => { leaving = false; }, true);
   const metrics = reviewMetrics(page.panel);
-  header.replaceChildren(back, el('span', '#' + id), title, tagSlot, tools, metrics.row, move);
+  header.replaceChildren(back, el('span', '#' + id), title, tagSlot, judgeSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
@@ -3567,6 +3580,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], judgedKey = JSON.stringify(judged ?? null);
     if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(judged ? [verdictLine(judged)] : [])); }
+    const plan = judgePlan(task, actionSettings()[taskActionState(task)]) ?? '';
+    if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id)]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
@@ -3924,7 +3939,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id]]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), judgePlan(task, settings[taskActionState(task)]), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id]]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4398,8 +4413,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon];
+      const { order, hidden, row, when, styles, hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(when ?? {}).sort(), Object.entries(styles ?? {}).sort(), hideAgentOrigin, hideSlashCommand, hideBodyCount, hideRunState, launchIcon, judgeIcon];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -4584,11 +4599,15 @@ function configureTaskActions(modal: Pane, select?: string): void {
       }), limits('turn'), 'Show on tasks you started whether the agent works or waits for you, and for how long.');
     }
     if (every || LAUNCH_ICON_STATES.includes(selected)) {
-      const icon = el('img'), caption = el('span', undefined, 'action-name'), launch = (state: TaskActionState) => !!draft[state].launchIcon;
-      icon.src = iconUrl(launchIcon); icon.alt = ''; caption.append(icon, 'Preset icon');
-      toggle(caption, scoped('Show Preset icon in row', 'launch-icon', launch, (state, shown) => {
-        if (shown) draft[state].launchIcon = true; else delete draft[state].launchIcon;
-      }), [limits('launch-icon'), split('launch-icon', launch)].filter(Boolean).join(' · '), 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
+      const optIn = (key: 'launchIcon' | 'judgeIcon', image: IconSource, name: string, label: string, hint: string) => {
+        const icon = el('img'), caption = el('span', undefined, 'action-name'), on = (state: TaskActionState) => !!draft[state][key];
+        icon.src = iconUrl(image); icon.alt = ''; caption.append(icon, name);
+        toggle(caption, scoped(label, 'launch-icon', on, (state, shown) => {
+          if (shown) draft[state][key] = true; else delete draft[state][key];
+        }), [limits('launch-icon'), split('launch-icon', on)].filter(Boolean).join(' · '), hint);
+      };
+      optIn('launchIcon', launchIcon, 'Preset icon', 'Show Preset icon in row', 'Show the icon of the task’s launch preset beside Start in Kitty or Complete, and a Save button in the options a right-click on Start in Kitty opens.');
+      optIn('judgeIcon', launchPickers.launchJudge.icon, 'Judge icon', 'Show Judge icon in row and on task page', 'Show a gavel in the row and on the task page of tasks the judge will check once their agent stops.');
     }
     if (!every && selected === 'assigned') return;
     const origin = (state: TaskActionState) => !draft[state].hideAgentOrigin;

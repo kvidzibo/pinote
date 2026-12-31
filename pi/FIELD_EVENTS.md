@@ -421,6 +421,9 @@ a minute.
   leaves alerts of earlier tasks out of its model requests, and reports the end with the
   `pinote_alert_result` tool. Ending a turn without that report counts as a question.
   After a reported fix the next PR check decides whether the alert is gone.
+- Since pi-note 0.151.0, a repeat alert of a task also tells the alert session how its last
+  attempt on that task ended, or that it was closed before it reported, and where that
+  transcript is. This is forgotten once the task is no longer in progress.
 - **Send all alerts** fills that queue without a click. It sends one task at most 3 times a
   day; then, and after you close the session, alerts wait for you.
 - Each alert is delivered once, even if another conversation selects the task later.
