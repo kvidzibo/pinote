@@ -1257,6 +1257,7 @@ What Pinote does by itself:
 
 Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.121.0+. With an
 older pi-note, verdicts are only shown.
+An external backend before 0.124.0 hides an outdated verdict once the judge decides again, also if that fails.
 
 #### Tasks finished by the agent
 
