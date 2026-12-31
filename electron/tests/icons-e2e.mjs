@@ -65,11 +65,11 @@ try {
 
   // Actions: row and menu icons, those of single states, and the badges drawn as masks.
   const actions = await open('Actions');
-  for (const [item, icon] of [['Start','rocket'],['Reset progress','bug'],['Complete','trophy'],['Started task','flame'],['Actions','star'],['Tag','flag'],['Agent origin','cat']]) await change(actions,item,icon);
+  for (const [item, icon] of [['Start','rocket'],['Reset progress','bug'],['Complete','trophy'],['Started task','flame'],['Actions','star'],['Tag','flag'],['Copy note','code'],['Agent origin','cat']]) await change(actions,item,icon);
   await shot('actions');
   await actions.getByRole('tab',{name:'Multi-select',exact:true}).click(); await change(actions,'Edit','hammer'); await shot('multi');
-  await actions.getByRole('tab',{name:'Archive',exact:true}).click(); await change(actions,'Status: Deleted','bug'); await shot('archive');
-  await until(async()=>Object.keys(await icons()).length===12,'The icons of both tabs are saved');
+  await actions.getByRole('tab',{name:'Archive',exact:true}).click(); await change(actions,'Status: Deleted','bug'); await change(actions,'Tag','globe'); await shot('archive');
+  await until(async()=>Object.keys(await icons()).length===14,'The icons of both tabs are saved');
   await leave();
   const check = async () => {
     await shows(row(waiting.id).locator('[data-row-element="start"] img'),'lucide-rocket.svg');
@@ -84,6 +84,10 @@ try {
     await page.keyboard.press('Escape');
   };
   await check(); await shot('list');
+  // The task page follows too.
+  await row(waiting.id).locator('.task-title').click();
+  await shows(page.getByRole('button',{name:'Copy note',exact:true}).locator('img'),'lucide-code.svg');
+  await page.keyboard.press('Escape'); await page.getByRole('button',{name:'Copy note',exact:true}).waitFor({state:'detached'});
   // They are read back, with the file still there.
   await page.reload(); await ready(); await check();
   // Back to one shipped icon, then to all of a tab.
@@ -91,7 +95,7 @@ try {
   await change(again,'Start','Default icon');
   await until(async()=>!('action-start' in await icons()),'The choice is gone');
   await again.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click(); await page.getByRole('button',{name:'Reset all states',exact:true}).click();
-  await until(async()=>Object.keys(await icons()).sort().join()==='archive-deleted,bulk-edit,toolbar-launchModel,toolbar-settings,toolbar-tag','Only the rows’ icons are reset');
+  await until(async()=>Object.keys(await icons()).sort().join()==='archive-deleted,archive-tag,bulk-edit,toolbar-launchModel,toolbar-settings,toolbar-tag','Only the rows’ icons are reset');
   // The icon of a custom action, Start in Kitty included, is saved in its editor.
   await again.getByRole('button',{name:'Change icon: Start in Kitty',exact:true}).click();
   await picker.getByRole('button',{name:'rocket',exact:true}).click(); await again.getByRole('button',{name:'Save custom action',exact:true}).click();

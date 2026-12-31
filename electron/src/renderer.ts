@@ -326,10 +326,10 @@ function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | 
   put(label, { textContent: name || 'No tag' }); control.classList.toggle('no-tag', !name);
 }
 const tagIcon = slotted('row-tag', 'tag');
-function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
+function tagBadge(name: string, style: TaskRowStyle = 'both', icon = tagIcon): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
   if (style !== 'text') {
-    const image = iconImage(tagIcon); image.setAttribute('aria-hidden', 'true');
+    const image = iconImage(icon); image.setAttribute('aria-hidden', 'true');
     badge.append(image);
   }
   if (style !== 'icon') badge.append(el('span', name));
@@ -3522,8 +3522,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       if (!layers.length && document.activeElement === document.body) { const row = rowNodes.get(id); (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); }
     }, mount);
   };
-  const editText = button('edit', 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
-  const copyNote = button('copy', 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
+  const editText = button(actionChoices.edit.icon, 'Edit text (Ctrl+E)', () => { if (!editing) return startEditing(); direct = leaving = false; editing.close(); });
+  const copyNote = button(actionChoices.copy.icon, 'Copy note', async () => { const task = current(); if (draftText) await api.copy(draftText()); else if (task) await api.copy(task.text); });
   tools.append(copyNote, editText, size);
   const tagSlot = el('span', undefined, 'tag-slot'), judgeSlot = el('span', undefined, 'judge-slot');
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
@@ -3570,13 +3570,13 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
         editor = undefined;
         for (const part of parts) part.remove(); parts = [];
         page.overlay.classList.remove('editing'); rendered = '';
-        editText.querySelector('img')!.src = iconUrl('edit'); name(copyNote, 'Copy note');
+        showIcon(editText.querySelector('img')!, actionChoices.edit.icon); name(copyNote, 'Copy note');
         if (direct || leaving) { page.close(); return; }
         const stay = awayFrom(page);
         page.update?.(); if (!stay) reportBody.focus({ preventScroll: true }); showLine(place);
       } };
       layers.push(item); editing = item; page.overlay.classList.add('editing');
-      editText.querySelector('img')!.src = iconUrl('preview'); name(editText, 'Stop editing (Esc)'); name(copyNote, 'Copy draft');
+      showIcon(editText.querySelector('img')!, actionChoices.preview.icon); name(editText, 'Stop editing (Esc)'); name(copyNote, 'Copy draft');
       return item;
     },
     place: (value, warning, host, fields) => {
@@ -3647,7 +3647,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       const stay = awayFrom(page);
       const scrolled = [content, reportBody, sidebar].map(node => [node, node.scrollTop] as const);
       title.textContent = title.title = compactTitle(task.text);
-      const untagged = button('tag', 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
+      const untagged = button(actionChoices.tag.icon, 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
       tagSlot.replaceChildren(task.tag ? taskTagButton(task, task.tag) : untagged);
       editText.disabled = readonly || task.agent_status === 'complete';
       name(editText, task.agent_status === 'complete' ? 'Edit text: request changes first' : readonly ? 'Edit text: not available while Pinote is read-only' : 'Edit text (Ctrl+E)');
@@ -4177,7 +4177,7 @@ function animateDone(id: number): void {
   if (taskActions?.task.id === id) closeTaskActions();
   exiting.add(id); row.setAttribute('aria-label', 'Completed');
   for (const b of row.querySelectorAll('button')) b.disabled = true;
-  const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) image.src = `icons/${icons.done}-symbolic.svg`; }
+  const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) showIcon(image, actionChoices.done.icon); }
   leaveRow(id, row, 'completed');
 }
 type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
@@ -4359,6 +4359,7 @@ const badgeIcons = {
   send_back: slotted('judge-send_back', { src: 'icons/lucide-undo-2.svg' }), needs_user: slotted('judge-needs_user', { src: 'icons/lucide-message-circle-question-mark.svg' }),
 };
 const archiveIcons = {
+  tag: slotted('archive-tag', 'tag'),
   done: slotted('archive-done', 'archived_done'), failed: slotted('archive-failed', 'archived_failed'), deleted: slotted('archive-deleted', 'archived_deleted'), details: slotted('archive-details', 'show_details'), hide: slotted('archive-hide', 'hide_details'),
   duplicate: slotted('archive-duplicate', 'duplicate'), summary: slotted('archive-summary', 'summary'), time: slotted('archive-time', { src: customIconUrl('timer') }), children: slotted('archive-children', { src: 'icons/pi-child.svg' }),
 };
@@ -4854,7 +4855,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const about = (id: ArchiveItemId): { icon: IconSource; label: string } => {
       if (isLayoutField(id)) return { icon: 'list', label: id.slice(6) };
       return ({ 'archive-state': { icon: archiveIcons.done, label: 'Status' }, 'task-id': { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' }, 'task-text': { icon: 'edit', label: 'Task text' },
-        'more-lines': { icon: 'list', label: 'Body character count' }, 'task-tag': { icon: tagIcon, label: 'Tag' }, 'archived-at': { icon: { src: customIconUrl('clock') }, label: 'Archive time' }, details: { icon: archiveIcons.details, label: 'Show details' },
+        'more-lines': { icon: 'list', label: 'Body character count' }, 'task-tag': { icon: archiveIcons.tag, label: 'Tag' }, 'archived-at': { icon: { src: customIconUrl('clock') }, label: 'Archive time' }, details: { icon: archiveIcons.details, label: 'Show details' },
         duplicate: { icon: archiveIcons.duplicate, label: 'Duplicate task' }, summary: { icon: archiveIcons.summary, label: 'Agent summary' }, 'work-time': { icon: archiveIcons.time, label: 'Agent time' }, cost: { icon: { src: 'icons/cost.svg' }, label: 'Agent cost' }, children: { icon: archiveIcons.children, label: 'Pi Child tasks' } } as Record<string, { icon: IconSource; label: string }>)[id];
     };
     const caption = (id: ArchiveItemId) => {
@@ -5781,7 +5782,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   const addEntries = () => fieldsLocked || [...adders.values()].map(adder => adder.add()).every(Boolean);
   const warning = el('p', undefined, 'warning'); warning.setAttribute('role', 'status');
   const status = el('span', undefined, 'edit-status'); status.setAttribute('role', 'status');
-  const tagControl = button('tag', 'Change tag', () => tagsMenu('task', task, async (name, folder, folderIfNew) => {
+  const tagControl = button(actionChoices.tag.icon, 'Change tag', () => tagsMenu('task', task, async (name, folder, folderIfNew) => {
     // Choosing a tag is an explicit retry, so a failed tag change can be corrected. A Save in flight holds the choice.
     if (readonly || closing || conflict || held()) return false;
     queuedTag = name; queuedFolder = folder; queuedFolderIfNew = folderIfNew;
@@ -5797,7 +5798,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   tagControl.className = 'edit-tag'; tagControl.setAttribute('aria-haspopup', 'dialog');
   const tagName = el('span'); tagControl.append(tagName, el('span', '▾', 'tag-chevron'));
   // Waits for Save like the tag. A change made here belongs to the edit, so a failed or conflicting save holds it back too.
-  const launchButton = button(launchIcon, 'Launch options', () => launchMenu([task], { tag: currentTag, values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
+  const launchButton = button(actionChoices.launch.icon, 'Launch options', () => launchMenu([task], { tag: currentTag, values: () => queuedLaunch ?? taskLaunch(task), targets: () => queuedTargets, set: (options, changes) => {
     if (readonly || closing || conflict || held()) return false;
     const targets = changes ? { ...queuedTargets, ...changes } : queuedTargets;
     const pending = editDraft(options, targets);
@@ -5818,7 +5819,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
   // Disabled once saved: the text keeps the keyboard focus.
   const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement) && !awayFrom(modal)) editor.view.focus(); }));
   actions.append(retryButton, saveButton, undoButton, launchButton,
-    button('export', 'Export draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
+    button(actionChoices.export.icon, 'Export draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, currentTag())));
   modal.panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     if (event.key === 'Enter') { event.preventDefault(); finish(); }
@@ -7092,8 +7093,7 @@ function templatesMenu(): void {
 function launchPanel(menu: Layer, icon: IconSource): void {
   menu.panel.classList.add('launch-panel');
   const header = menu.panel.querySelector('header')!;
-  const image = el('img'); image.src = iconUrl(icon); image.alt = '';
-  header.prepend(layers.length > 1 ? button('back', 'Back', menu.close) : image);
+  header.prepend(layers.length > 1 ? button('back', 'Back', menu.close) : iconImage(icon));
 }
 /** Search and reset behavior shared by all launch, summary and alert pickers. */
 function launchList(title: string, icon: IconSource, searchFor: string, hint: string, model?: string) {
@@ -7945,7 +7945,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
   const [icon, outcome] = task.state === 'done' ? [archiveIcons.done, 'Completed'] as const : failed ? [archiveIcons.failed, 'Failed'] as const : [archiveIcons.deleted, 'Deleted'] as const;
   const status = `${outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
-    if (id === 'task-tag') return taskRowLabel(task, id, layout, sample, fields);
+    if (id === 'task-tag') return task.tag ? tagBadge(task.tag, rowStyle(layout, id, fields), archiveIcons.tag) : undefined;
     if (isLayoutField(id)) {
       const label = taskRowLabel(task, id, layout, sample, fields), field = fields.get(id)!, style = rowStyle(layout, id, fields);
       if (!label || sample || style === 'icon' || !isListType(field.type)) return label;
