@@ -1134,6 +1134,7 @@ const filterCount = el('span', undefined, 'filter-count'); filterControl.append(
 async function toggleChecklist(): Promise<void> {
   const next = !collapsed;
   if (next && !uncover()) return;
+  if (next && !bulkBar.hidden) selectionMode(false);
   if (next) closeFind(false);
   // Set before main answers: a fit sent meanwhile must already use the new state's height.
   const resized = api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next; await resized;
@@ -8271,7 +8272,7 @@ document.addEventListener('keydown', e => {
   if (!nativeMenuOpen && layers.length && composing() && e.key === 'F6' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault(); const at = document.activeElement, { panel, focused } = layers.at(-1)!, below = !covered();
     const places: [HTMLElement, () => HTMLElement | null][] = [
-      [panel, () => panel.querySelector<HTMLElement>('.cm-content, .review-report:not(:has(.cm-content))') ?? (focused?.isConnected && focused.getClientRects().length ? focused : panel)],
+      [panel, () => panel.querySelector<HTMLElement>('.review-report .cm-content, .review-report:not(:has(.cm-content))') ?? (focused?.isConnected && focused.getClientRects().length ? focused : panel)],
       ...(below ? [[checklist, () => (rowNodes.get(dock!.id) ?? checklist).querySelector<HTMLElement>('.task-title[tabindex], input:enabled')] as [HTMLElement, () => HTMLElement | null]] : []),
       ...(below && !bulkBar.hidden ? [[bulkBar, () => bulkBar.querySelector<HTMLElement>('button:enabled, input:enabled')] as [HTMLElement, () => HTMLElement | null]] : []),
       [$('composer'), () => composerEditor.view.contentDOM]];

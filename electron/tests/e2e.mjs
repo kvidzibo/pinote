@@ -1292,7 +1292,7 @@ try {
     };
     const bar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${first}:`)});
     const resize = async width => {
-      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,745),width);
+      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,751),width);
       await page.waitForFunction(width=>innerWidth===width,width);
       // Chromium exposes the new viewport before dispatching its resize/reflow callbacks.
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -1701,7 +1701,7 @@ try {
     await page.screenshot({path:join(root,'composer-settings.png')});
     const handles = settings.locator('.toolbar-settings-list .action-drag');
     const style = settings.getByLabel('New-task tag style',{exact:true});
-    for (const [width,height,pinned] of [[399,480,false],[400,901,true],[520,400,false]]) {
+    for (const [width,height,pinned] of [[399,480,false],[400,986,true],[520,400,false]]) {
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,...size}),{width,height});
       await page.waitForFunction(size=>innerWidth===size.width&&innerHeight===size.height,{width,height});
       assert.equal(await style.evaluate(node=>{

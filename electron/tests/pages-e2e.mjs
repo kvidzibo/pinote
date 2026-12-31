@@ -85,8 +85,10 @@ try {
   await openers.Archive(); await tool('Collapse checklist').click(); await until(()=>page.evaluate(()=>innerHeight<200),'It collapses'); assert.equal(await pages.count(),0);
   // From a collapsed window a page gets room above the editor.
   await openers.Settings(); await pages.waitFor(); await until(async()=>(await box(pages)).height>=300,'The page has room'); near((await box(pages)).bottom,(await box(composer)).top-5,'Collapsed'); await shot('collapsed');
-  await page.keyboard.press('Escape'); await pages.waitFor({state:'detached'}); await until(()=>page.evaluate(()=>innerHeight<200),'It is collapsed again'); await tool('Expand checklist').or(tool('Collapse checklist')).click(); await page.locator('.task-row').first().waitFor();
+  await page.keyboard.press('Escape'); await pages.waitFor({state:'detached'}); await until(()=>page.evaluate(()=>innerHeight<200),'It is collapsed again'); await tool('Expand checklist').click(); await page.locator('.task-row').first().waitFor();
 
+  // Collapsing ends a selection, whose bar would take the editor's room.
+  await page.locator(`[data-id="${ids[1]}"] .task-title`).click({modifiers:['Control']}); await tool('Collapse checklist').click(); await until(()=>page.evaluate(()=>innerHeight<200),'It collapses'); assert.equal(await page.locator('.bulk-bar').isVisible(),false); await tool('Expand checklist').click(); await page.locator('.task-row').first().waitFor();
   // While tasks are selected.
   await draft.fill(''); await page.locator(`[data-id="${ids[1]}"] .task-title`).click({modifiers:['Control']}); await page.locator('.bulk-bar').waitFor();
   assert.deepEqual(await box(composer),await box(composer)); await draft.click(); await page.keyboard.type('While selecting'); await page.keyboard.press('Enter'); await until(()=>find('While selecting'),'Added');
