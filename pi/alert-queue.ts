@@ -12,6 +12,9 @@ export type AlertOutcome = 'needs_you' | 'unsolved' | 'fixed';
 export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; changed: number };
 /** How the session's last turn on a task ended. 'unreported': it was closed or reloaded before that. */
 export type AlertAttempt = { at: string; outcome: AlertOutcome | 'unreported'; note?: string; transcript?: string };
+/** A pull request with a conflict that was sent to an agent, until it is merged or given up. `waits`: it is held instead,
+ * until the pull request with that URL is merged. `asked`: the user sent it with 'send all', rather than the setting. */
+export type AlertConflict = { taskId: number; url: string; id: string; waits?: string; asked: boolean };
 export type AlertModel = { model?: string; thinking?: string };
 export const ACTIVE: readonly AlertState[] = ['queued', 'working', 'needs_you'];
 /** What 'send all' sends by itself for one task within a day: a fix that fails again must not repeat without end. */
@@ -26,6 +29,7 @@ export class AlertQueue {
     CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,url));
     CREATE TABLE IF NOT EXISTS fw_alert_attempts (task_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT, note TEXT, file TEXT);
     CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
     INSERT OR IGNORE INTO fw_alert_session(id) VALUES (1);`;
@@ -62,6 +66,15 @@ export class AlertQueue {
   take(job: AlertJob, ids: string[], messages: string[]): void {
     this.db.prepare("UPDATE fw_alert_jobs SET state='working',note=NULL,ids=?,messages=?,changed=? WHERE task_id=?").run(JSON.stringify(ids), JSON.stringify(messages), Date.now(), job.taskId);
   }
+  /** In the order they were first sent or held. */
+  conflicts(): AlertConflict[] {
+    return (this.db.prepare('SELECT * FROM fw_alert_conflicts ORDER BY rowid').all() as Row[]).map(row => ({ taskId: Number(row.task_id), url: String(row.url), id: String(row.id),
+      ...(row.waits ? { waits: String(row.waits) } : {}), asked: !!row.asked }));
+  }
+  keep({ taskId, url, id, waits, asked }: AlertConflict): void {
+    this.db.prepare('INSERT INTO fw_alert_conflicts VALUES (?,?,?,?,?) ON CONFLICT(task_id,url) DO UPDATE SET id=excluded.id,waits=excluded.waits,asked=excluded.asked').run(taskId, url, id, waits ?? null, Number(asked));
+  }
+  forget({ taskId, url }: Pick<AlertConflict, 'taskId' | 'url'>): void { this.db.prepare('DELETE FROM fw_alert_conflicts WHERE task_id=? AND url=?').run(taskId, url); }
   /** How the session's last turn on this task ended. */
   attempt(taskId: number): AlertAttempt | undefined {
     const last = this.db.prepare('SELECT * FROM fw_alert_attempts WHERE task_id=?').get(taskId) as Row | undefined;

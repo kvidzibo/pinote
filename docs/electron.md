@@ -98,6 +98,13 @@ pi-note 0.144.0+ in Pi.
   time, Pinote asks for the model. **Send all** in the line above the task editor
   sends every waiting alert. **Settings → Pi → Agent tasks → Send all alerts**
   sends new ones too, without asking.
+- **Conflicts that overlap:** when merging one PR would put another in conflict again,
+  **Send all** and **Send all alerts** send the oldest only. The others wait until it is
+  merged: their icon is a clock, and its tooltip says **Waits for PR #12 to merge**.
+  They no longer wait if that PR is closed, not fixed or needs your answer. To fix one
+  sooner, select its icon and choose an agent. This needs a clone of the repository in
+  the task's tag folder or worktree; without one, all conflicts to the same branch wait
+  for each other.
 - **Follow it:** alerts queue and are handled one at a time. The icon shows blue for
   in work, a clock for queued, solid amber for a question and red for not fixed. The
   line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab

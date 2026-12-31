@@ -1,7 +1,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { LocalStore } from './extension/local-store.ts';
-import { FieldAutomation, prDisplay, type PublishReview } from './field-events.ts';
+import { FieldAutomation, prDisplay, type PublishReview, type SendMode } from './field-events.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
 import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskAdditions, parseTaskCompletion, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT } from './footer-config.ts';
@@ -26,6 +26,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
   const automation = await FieldAutomation.open({
     publishReview: options.publishReview,
     // Pi sessions watch this file, not the database: lease renewals must not refresh them.
+    decided: (line) => { options.log?.(`conflict order: ${line}`); record(`conflict order: ${line}`); },
     changed: () => { if (changes) try { writeFileSync(changes, `${Date.now()}\n`, { mode: 0o600 }); } catch { options.log?.('watcher change marker write failed'); } },
     log: (failure) => {
       if ('operation' in failure) { failures.log(`field automation check failed; will retry ${JSON.stringify(failure)}`); return; }
@@ -50,7 +51,10 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     wake: (id: number, ids: string[]) => automation.wake(id, ids),
     alertQueue: automation.queue,
     refreshSessions: () => automation.changed(),
-    sendToSession: (id: number, ids: string[], auto: boolean) => automation.sendToSession(id, ids, auto),
+    sendToSession: (id: number, ids: string[], mode?: SendMode) => automation.sendToSession(id, ids, mode),
+    compareConflicts: (ids: string[]) => automation.compareConflicts(ids),
+    dueConflicts: (auto: boolean) => automation.dueConflicts(auto),
+    unhold: (id: number) => automation.unhold(id),
     linkedPRs: (id: number, fields: Record<string, string | string[]>) => automation.linkedPRs({ id, agent_notes: fields }),
     prStates: (tasks: { id: number; agent_notes: Record<string, string> }[]) => automation.prStates(tasks),
     recheckPRs: (id: number) => automation.recheckPRs(id),

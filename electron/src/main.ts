@@ -17,6 +17,7 @@ import { notesVersion } from '../../pi/notes-version.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { ACTIVE } from '../../pi/alert-queue.ts';
+import type { SendMode } from '../../pi/field-events.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { perfLog, processAge, timedMethods } from './perf.ts';
@@ -686,21 +687,26 @@ async function boot() {
     log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}${tabTitle ? named ? ', own tab name' : ', default tab name: the backend is too old' : ''}: ${started.ok ? 'ok' : started.error.code}`);
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
-  const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
-    if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
-    const { model, thinking } = durableState.alertSession ?? {};
-    if (!model) throw new Error('Choose a model for the alert session first.');
-    const queue = host.alertQueue;
-    queue.use({ model, thinking });
-    // Before queueing, or the new alert would go back to the user with those of the closed session.
-    const closed = queue.starting();
-    let result: ReturnType<typeof host.sendToSession>;
-    try { result = host.sendToSession(id, ids, auto); } catch (error) { if (closed) queue.notStarted(); throw error; }
-    log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
-    judge.withdraw(); // Its own agent must not take up the judge's reason beside it.
-    if (!closed) return;
-    if (result === 'queued') await startAlertSession(host); else queue.notStarted();
-  });
+  /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
+  const sendAlerts = async (id: number, ids: string[], mode?: SendMode) => {
+    const auto = mode === 'auto';
+    if (mode) await watching?.compareConflicts(ids); // Git may take a while: a click on another alert need not wait for it.
+    await alertTurn(async host => {
+      if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
+      const { model, thinking } = durableState.alertSession ?? {};
+      if (!model) throw new Error('Choose a model for the alert session first.');
+      const queue = host.alertQueue;
+      queue.use({ model, thinking });
+      // Before queueing, or the new alert would go back to the user with those of the closed session.
+      const closed = queue.starting();
+      let result: ReturnType<typeof host.sendToSession>;
+      try { result = host.sendToSession(id, ids, mode); } catch (error) { if (closed) queue.notStarted(); throw error; }
+      log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : mode ? 'sent with send all' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
+      judge.withdraw(); // Its own agent must not take up the judge's reason beside it.
+      if (!closed) return;
+      if (result === 'queued') await startAlertSession(host); else queue.notStarted();
+    });
+  };
   const judgeSettings: JudgeRunner['settings'] = () => {
     const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
@@ -709,12 +715,15 @@ async function boot() {
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
   let routing = false;
-  /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. */
+  /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. Conflicts held back by
+   * that or by 'send all' go once the PR they wait for is merged. */
   const routeAlerts = async () => {
-    if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.auto || !durableState.alertSession.model) return;
+    if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.model) return;
     routing = true;
     try {
-      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
+      for (const { taskId, ids, mode } of await watching.dueConflicts(!!durableState.alertSession.auto)) await sendAlerts(taskId, ids, mode);
+      if (!durableState.alertSession.auto) return;
+      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.waitsFor && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, 'auto');
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };
@@ -1232,13 +1241,13 @@ async function boot() {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
       await releaseAlerts(id, alerts);
     },
-    'send-alerts': async (_event, id: unknown, alerts: unknown) => {
+    'send-alerts': async (_event, id: unknown, alerts: unknown, all: unknown) => {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
-      await sendAlerts(id, alerts);
+      await sendAlerts(id, alerts, all === true ? 'all' : undefined);
     },
     'unqueue-alert': (_event, id: unknown) => {
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !watching) throw new Error('Invalid watcher alerts');
-      log(`Watcher alerts of task ${id} taken out of the alert session's queue: ${watching.alertQueue.move(id, ['queued'], 'removed')}`);
+      log(`Watcher alerts of task ${id} taken out of the alert session's queue: ${watching.alertQueue.move(id, ['queued'], 'removed') || watching.unhold(id)}`);
     },
     'open-alert-session': () => alertTurn(async host => {
       const { state: now, pid, file } = host.alertQueue.session();

@@ -281,6 +281,21 @@ try {
     build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
     await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
     await page.waitForTimeout(2500); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
+    // Of two conflicts that may overlap, 'send all' sends one. Without a clone Git cannot tell, so the other waits for its merge.
+    const conflicts = join(root,'pr-conflicts.mjs');
+    await writeFile(conflicts,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({items:value.split('\\n').map(url=>({url,state:'conflict',notification:{key:url,message:'PR has merge conflicts'}}))}));\n`,{mode:0o700});
+    await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:conflicts,enabled:true,fields:['PRs']}]}));
+    const pulls = [71,72].map(number => {
+      let task = note('agent','create',`--text=Conflict ${number}`,'--tag=work'); task = note('agent','start',String(task.id),'--expected-updated-at',task.updated_at);
+      return note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({PRs:[`https://github.com/example/repo/pull/${number}`]})).id;
+    });
+    await page.locator('.alert-part',{hasText:'2 alerts'}).waitFor({timeout:45_000});
+    await page.locator('.alert-bar').getByRole('button',{name:/^Send all 2 alerts/}).click();
+    const holds = page.getByRole('button',{name:/^PR #7\d has merge conflicts — Waits for PR #7\d to merge · task \d+$/}); await holds.waitFor(); await shot('alert-held');
+    assert.equal(jobs().length,1); assert.equal(await page.locator('.alert-part',{hasText:'1 held'}).count(),1);
+    await holds.click(); await page.locator('.alert-choice',{hasText:'Send to alert session'}).waitFor(); await shot('alert-held-menu');
+    await page.locator('.alert-choice',{hasText:'Send to alert session'}).click(); await holds.waitFor({state:'detached'}); assert.equal(jobs().length,2,'Chosen alone, it goes out');
+    for (const id of pulls) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','done',String(id)],{env});
     await writeFile(settingsFile,settings); openTask(process.pid);
     await plug.waitFor({state:'detached'});
   }
