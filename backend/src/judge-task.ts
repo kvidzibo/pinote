@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { judgedContent, LocalStore, type Verdict } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore, type MergedPR, type Verdict } from '../../pi/extension/local-store.ts';
 import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
 import { ModelError, providerExtension } from './ask-model.ts';
@@ -19,7 +19,7 @@ export interface JudgeRequest { id: number; revision: string; run: string; conte
 export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; model?: string | null; thinking?: string | null; usd?: number | null; failure?: string; retryAt?: number };
 
 /** `merged`: every pull request linked to the task, none if it has none. */
-export interface DoneRequest { id: number; revision: string; run: string; merged: string[] }
+export interface DoneRequest { id: number; revision: string; run: string; merged: string[]; /** How they were merged, to show it later. */ prs?: MergedPR[] }
 /** `problem`: why the user has to look first. `next`: tasks of its chain that can start now. */
 export type DoneResult = { changed: boolean; id: number; problem?: string; next?: { id: number; created_at: string }[] };
 
@@ -102,7 +102,7 @@ async function openWork(value: FieldValue | undefined, folder: string | null): P
   }
 }
 /** Marks a task Done that the judge found finished, unless its agent went on or the user typed something meanwhile. */
-export async function completeJudged(paths: Paths, { id, revision, run, merged: prs }: DoneRequest): Promise<DoneResult> {
+export async function completeJudged(paths: Paths, { id, revision, run, merged: prs, prs: details = [] }: DoneRequest): Promise<DoneResult> {
   const { database } = paths;
   const read = new Store(database, { timeout: 1, readOnly: true });
   let note, folder: string | null, content: string;
@@ -117,7 +117,7 @@ export async function completeJudged(paths: Paths, { id, revision, run, merged: 
   return withDisplayLock(paths, false, () => {
     const store = new Store(database, { timeout: 0.1 });
     try {
-      const changed = LocalStore.finish(database, id, run, content, () =>
+      const changed = LocalStore.finish(database, id, run, content, links.map(url => details.find(pr => pr.url === url) ?? { url }), () =>
         store.transition_with_revision(BigInt(id), 'done', { expected_states: new Set(['in_progress']), expected_updated_at: revision }) !== null);
       if (!changed) return { changed: false, id };
       return { changed: true, id, next: store.ready_after(BigInt(id)).map(task => ({ ...task, id: Number(task.id) })) };

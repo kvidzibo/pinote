@@ -38,6 +38,8 @@ export interface Chain { id:Id; steps:{id:Id;title:string;state:NoteState;status
 export interface ChainFinished { id:Id; text:string; tag:string|null; updated_at:string; accepted:boolean; progress:boolean }
 /** A task deferred on this desktop without a date, as Electron saves it: see its inLater(). */
 export interface Deferral { id:number; created:string; event:string|null }
+/** A task shown by its title, such as one that followed from another. */
+export interface OutcomeTask { id:number; title:string; state:string }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
 type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null};
@@ -789,6 +791,32 @@ export class Store {
       if(session!==null) this.recordSession(note_id,r.pi_sessions,session);
       return revision;
     });
+  }
+  /** Has a completed task in progress again. */
+  reopen(id:Id,revision:string):void {
+    this.transaction(()=>{
+      const r=this.row('SELECT state,updated_at FROM notes WHERE id=?',id);
+      if(r?.state!=='done'||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its details before requesting changes.');
+      this.changeState(id,'restore','done','active'); this.changeState(id,'start','active','in_progress');
+    });
+  }
+  /** Those of these tasks that are completed, with when they were. */
+  completed_at(ids:number[]):Map<number,number> {
+    return new Map(this.query(`SELECT n.id,(SELECT MAX(occurred_at) FROM events WHERE note_id=n.id AND action='done') AS at FROM notes n
+      WHERE n.state='done' AND n.id IN (SELECT value FROM json_each(?))`,JSON.stringify(ids)).map(r=>[Number(r.id),Date.parse(r.at)]));
+  }
+  /** What followed from a task completed at this time: tasks its agent created before, and those of the next chain step started since. */
+  outcome(id:Id,at:number):{followUps:OutcomeTask[];next:OutcomeTask[]} {
+    const done=new Date(at).toISOString(), title=titleSQL('n.text');
+    const list=(rows:Row[]):OutcomeTask[]=>rows.map(r=>({id:Number(r.id),title:shortTitle(r.title),state:r.state}));
+    return {
+      followUps:list(this.query(`SELECT n.id,${title} AS title,n.state FROM notes n JOIN notes t ON t.id=?
+        WHERE n.id<>t.id AND n.creator_session IN (SELECT value FROM json_each(t.pi_sessions)) AND coalesce(n.related_task_id,t.id)=t.id
+        AND julianday(n.created_at)<=julianday(?) AND n.created_at>=(SELECT MIN(occurred_at) FROM events WHERE note_id=t.id AND action='start') ORDER BY n.id`,id,done)),
+      next:list(this.query(`SELECT n.id,${title} AS title,n.state FROM chain_tasks c JOIN notes n ON n.id=c.note_id JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.note_id=?
+        WHERE c.step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=d.chain_id AND step>d.step)
+        AND EXISTS (SELECT 1 FROM events WHERE note_id=n.id AND action='start' AND julianday(occurred_at)>=julianday(?)) ORDER BY n.id`,id,done)),
+    };
   }
   private recordSession(id:Id,encoded:string,session:string):void {
     const sessions:string[]=JSON.parse(encoded);

@@ -48,9 +48,14 @@ const scalar = (value) => ['string', 'number', 'boolean'].includes(typeof value)
 const pick = (record, ...keys) => keys.map((key) => scalar(record[key]));
 const records = (value) => Array.isArray(value) && value.every(object);
 
-function observePR(pr, checks, inline) {
+function counts(checks) {
   const pending = checks.filter((check) => check.pending).length;
   const failed = checks.filter((check) => check.failed).length;
+  return { pending, failed, passed: checks.length - pending - failed };
+}
+
+function observePR(pr, checks, inline) {
+  const { pending, failed, passed } = counts(checks);
   const attempts = pr.statusCheckRollup.map((check, i) => [
     ...checks[i].fingerprint,
     // gh exposes timestamps and (for Actions) job URLs that can distinguish reruns.
@@ -61,7 +66,7 @@ function observePR(pr, checks, inline) {
     mergeable: { MERGEABLE: 'yes', CONFLICTING: 'no', UNKNOWN: 'unknown' }[pr.mergeable],
     checks: digest(attempts),
     ...(failed && { failures: digest(attempts.filter((_, i) => checks[i].failed)) }),
-    pending, failed, passed: checks.length - pending - failed,
+    pending, failed, passed,
   };
   if (fullSha(pr.baseRefOid)) observation.base = pr.baseRefOid.toLowerCase();
   if (typeof pr.baseRefName === 'string') observation.target = pr.baseRefName.slice(0, 256);
@@ -168,12 +173,14 @@ async function inlineComments(owner, repo, number, signal) {
 async function checkPullRequest({ url, number, item }, signal, event) {
   const [, owner, repo] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//.exec(url);
   const manager = event.managerPR === true;
-  const fields = manager ? `${prFields},${managerFields}` : prFields;
+  const merged = event.reportMerge === true && !manager;
+  const fields = merged ? `${prFields},mergeCommit` : manager ? `${prFields},${managerFields}` : prFields;
   const pr = JSON.parse(await github(['pr', 'view', number, '--repo', `github.com/${owner}/${repo}`, '--json', fields], signal, 20_000, () => logRequest(event, item)));
   const checks = validateResponse(pr);
   const summary = `PR #${number}`;
   const metadata = prDiff(pr);
-  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase() } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
+  // An older scheduler refuses what it does not know.
+  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase(), ...(merged && pr.state === 'MERGED' && fullSha(pr.mergeCommit?.oid) && { merge: pr.mergeCommit.oid.toLowerCase(), ...counts(checks) }) } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
   if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...metadata, display: { strikethrough: false, color: 'accent' } };
   if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...metadata, display: { strikethrough: false, color: 'muted' } };
   const failed = checks.filter((check) => check.failed);

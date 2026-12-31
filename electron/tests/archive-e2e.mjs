@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
@@ -114,7 +115,7 @@ try {
   assert.equal(await match(login).count(),0,'A match the row shows is not repeated');
   // A range that hides matches says so.
   const range = name => archive().locator('.segmented label').filter({hasText:name}), older = archive().locator('.archive-older');
-  await search().fill('log'); await range('7d').click(); await older.getByText('1 older task matches.',{exact:true}).waitFor();
+  await search().fill('log'); await range('7d').click(); await older.getByText('1 other task matches.',{exact:true}).waitFor();
   assert.deepEqual(await listed(),[login]); await shot('archive-older');
   await older.getByRole('button',{name:'Search all',exact:true}).click();
   await until(async()=>(await listed()).join()===[login,oldLog].join(),'Search all');
@@ -300,6 +301,45 @@ try {
   await rowItems().click(); await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(280,120)); await page.waitForFunction(()=>innerHeight<=130);
   assert.ok(await page.locator('#toolbar').evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight),'The toolbar stays in the window'); await page.screenshot({path:join(root,'row-items-short.png')});
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,620)); await page.waitForFunction(()=>innerWidth===880); await page.keyboard.press('Escape');
+  // Tasks the judge completed: counted until checked, and changes stay with the task when no session can take them.
+  const judge = (text, at, thinking, prs) => {
+    const { id } = call('add',{text,tag:'app'}), run = 'judged'+id, file = join(root,run+'.jsonl'), db = new DatabaseSync(database), local = () => new DatabaseSync(database+'.local.db');
+    db.prepare('UPDATE notes SET agent_notes=? WHERE id=?').run(JSON.stringify(prs.length ? {PRs:prs.map(pr=>pr.url)} : {}),id); db.close();
+    const note = () => call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
+    call('transition',{id,revision:note().updated_at,state:'active',action:'start'});
+    LocalStore.recordRun(database,{id:run,task:id,file,started:at,finished:at,usd:0.1}); LocalStore.recordStop(database,id,run,at);
+    assert.ok(LocalStore.recordVerdict(database,id,run,{verdict:'finished',reason:`Merged ${prs[0]?.url ?? 'by hand'}.`,model:'example/astra',thinking,usd:0.02,commits:{}},'content'));
+    assert.ok(LocalStore.finish(database,id,run,'content',prs,()=>{ call('transition',{id,revision:note().updated_at,state:'in_progress',action:'done'}); return true; }));
+    const store = local(); store.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,0,?)').run(id,randomUUID(),file,1,null,at); store.close();
+    return { id, file };
+  };
+  const merged = judge('Judged with a PR',Date.now()-2000,'low',[{url:'https://github.com/org/repo/pull/31',merge:'c'.repeat(40),checks:'passed'}]), plain = judge('Judged without a PR',Date.now()-1000,'low',[]);
+  await writeFile(merged.file,''); // Its session is closed, the other one is gone.
+  const archiveButton = count => page.getByRole('button',{name:'Archive'+(count ? ` · ${count} finished by agent, not checked` : ''),exact:true});
+  await archiveButton(2).click(); await archive().getByRole('button',{name:'Finished by agent · 2 not checked',exact:true}).click();
+  await until(async()=>(await listed()).join()===[plain.id,merged.id].join(),'Only tasks finished by the agent');
+  assert.deepEqual(await archive().locator('.archive-day').allTextContents(),['Not checked · 2']);
+  await row(merged.id).getByRole('button',{name:'Show details',exact:true}).click();
+  const card = row(merged.id).getByRole('region',{name:'Judge',exact:true}); await shot('judged');
+  assert.equal(await card.locator('.judge-facts').innerText().then(text=>text.replace(/\s+/g,' ')),'Merged #31 as ccccccc · checks passed Sent back Never Judge astra · low thinking · 1 verdict · $0.020');
+  assert.equal(await card.getByRole('link',{name:'ccccccc',exact:true}).getAttribute('href'),'https://github.com/org/repo/commit/'+'c'.repeat(40));
+  await card.getByRole('button',{name:'Looks good',exact:true}).click(); await archiveButton(1).waitFor();
+  assert.deepEqual(await archive().locator('.archive-day').allTextContents(),['Not checked · 1','Checked · 1']);
+  assert.equal(await page.evaluate(()=>document.activeElement.closest('[data-task]')?.dataset.task),String(plain.id),'The next one to check');
+  await archive().getByRole('button',{name:'Undo',exact:true}).click(); await archiveButton(2).waitFor(); assert.ok(await card.getByRole('button',{name:'Looks good',exact:true}).evaluate(node=>node===document.activeElement));
+  // Its tag has no folder, so nothing can open the session: the task stays, with the text.
+  const changes = card.getByRole('textbox',{name:'Requested changes',exact:true});
+  await card.getByRole('button',{name:'Request changes',exact:true}).click(); await changes.fill('Keep the old order'); await page.keyboard.press('Tab'); await page.keyboard.press('Escape'); await changes.waitFor({state:'detached'});
+  await card.getByRole('button',{name:'Request changes',exact:true}).click(); assert.equal(await changes.inputValue(),'Keep the old order'); await changes.press('Control+Enter');
+  await card.getByRole('alert').getByText('Not sent: Its tag has no folder. The task stays in the archive, and your text is kept.',{exact:true}).waitFor(); await shot('judged-failed');
+  assert.equal(call('snapshot',{view:'archive'}).notes.some(note=>note.id===merged.id),true); assert.equal(await changes.inputValue(),'Keep the old order');
+  // An open session takes them.
+  LocalStore.openTask(database,'0190a0a0-0000-7000-8000-000000000001',merged.file,merged.id); LocalStore.openTask(database,'0190a0a0-0000-7000-8000-000000000001',merged.file,null);
+  { const store = new DatabaseSync(database+'.local.db'); store.prepare("DELETE FROM task_sessions WHERE file=? AND session<>'0190a0a0-0000-7000-8000-000000000001'").run(merged.file); store.close(); }
+  await card.getByText(/^Reopens the task and sends this to its Pi session\./).waitFor(); await changes.press('Control+Enter');
+  await archive().getByText('Reopened “Judged with a PR”. Its Pi session gets your text.',{exact:true}).waitFor(); await archiveButton(1).waitFor();
+  assert.deepEqual(LocalStore.requestedChanges(database,merged.file),{task:merged.id,text:'Keep the old order'});
+  await archive().getByRole('button',{name:'Go to task',exact:true}).click(); await page.locator(`.task-row.progress[data-id="${merged.id}"]`).waitFor();
   // A failed save puts the row back, before Settings copies it.
   await rowItems().click(); await app.evaluate(({ipcMain})=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ await new Promise(done=>setTimeout(done,300)); throw new Error('disk full'); }); });
   await item('preview').click(); await item('actions').click(); await page.getByText(/disk full/).first().waitFor(); await same(full,'Unsaved switches are undone');

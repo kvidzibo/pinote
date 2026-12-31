@@ -1,9 +1,9 @@
 // Judges every stop of an agent once, as soon as the checks of its linked pull requests have finished, and acts on the verdict.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
-import { judgedContent, LocalStore, TAKE_MS, type OpenVerdict } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore, TAKE_MS, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
 export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; tag: string | null; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
-export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number };
+export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: MergedPR['checks']; begunAt: number };
 export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. */
@@ -88,7 +88,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < now() - CLOSED_MS)) recheck(note.id);
       return;
     }
-    const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url) }, note);
+    const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url),
+      prs: linked.map(({ url, merge, checks }) => ({ url, ...(merge && { merge }), ...(checks && { checks }) })) }, note);
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');

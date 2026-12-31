@@ -265,7 +265,9 @@ must be executable (`chmod u+x`).
   optional review data depends on provider access. Use current watcher
   scripts; an older saved path may provide only aggregate states.
   For other tasks a result names only the commit (`observation.head`), so the desktop's
-  judge can tell when a verdict is about an older one.
+  judge can tell when a verdict is about an older one. With `reportMerge: true`, a merged one
+  also names its merge commit (`observation.merge`) and counts its checks (`passed`, `failed`,
+  `pending`). Schedulers that do not send it reject `merge`.
 - Otherwise each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
 - **Flag task when all PRs merge** (`wakeOnMerge`, off by default,

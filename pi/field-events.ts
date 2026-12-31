@@ -29,7 +29,7 @@ const TaskBatch = z.object({ cursor: integer, events: z.array(TaskEventSchema).m
 const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/).optional();
 const digest = z.string().regex(/^[0-9a-f]{64}$/).optional();
 const observation = z.object({
-  head: sha, base: sha, target: z.string().max(256).optional(), draft: z.boolean().optional(),
+  head: sha, merge: sha, base: sha, target: z.string().max(256).optional(), draft: z.boolean().optional(),
   mergeable: z.enum(['yes', 'no', 'unknown']).optional(), checks: digest, failures: digest,
   pending: integer.optional(), failed: integer.optional(), passed: integer.optional(),
   requests: digest, comments: digest, reviews: digest, inline: digest, hasFeedback: z.boolean().optional(),
@@ -511,12 +511,12 @@ export class FieldAutomation {
     });
   }
   /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. */
-  linkedPRs(task: Pick<Task, 'id' | 'agent_notes'>): { url: string; state?: string; noChecks: boolean; head?: string; begunAt: number }[] {
+  linkedPRs(task: Pick<Task, 'id' | 'agent_notes'>): { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none'; begunAt: number }[] {
     const statuses = this.statuses(task);
     return [...new Set(['PRs', 'PR'].flatMap((name) => watcherPullRequests(noteText(task, name)).map(({ url }) => url)))].map((url) => {
-      const { status, result } = prObservation(statuses, url);
+      const { status, result } = prObservation(statuses, url), { head, merge, failed, pending, passed } = result?.observation ?? {};
       return { url, ...(status && !status.stale && { state: result?.state }), noChecks: !!result?.summary?.includes(' has no checks'),
-        head: result?.observation?.head, begunAt: status?.begunAt ?? 0 };
+        head, ...(merge && { merge }), ...(passed !== undefined && { checks: failed ? 'failed' : pending ? 'pending' : passed ? 'passed' : 'none' }), begunAt: status?.begunAt ?? 0 };
     });
   }
   /** Opt-in alert once every linked PR is merged. The ID names the set of links, so receipts keep it to one turn per set. */
@@ -1049,7 +1049,7 @@ export class FieldAutomation {
     job.managerLaunch = managerLaunch;
     const begunAt = Date.now();
     const run = await this.invoke(watcher, {
-      ...(managerLaunch ? { managerPR: true } : {}), ...(builtinPR(watcher) ? { reportCause: true } : {}),
+      ...(managerLaunch ? { managerPR: true } : {}), ...(builtinPR(watcher) ? { reportCause: true, reportMerge: true } : {}),
       version: 1, eventId: `${event.id}:${event.field}`, taskId: event.taskId, field: event.field,
       event: job.checkedAt ? 'check' : event.event, value: event.value, previousValue: event.previousValue,
       ...(job.result ? { previousResult: job.result } : {}),

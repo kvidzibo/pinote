@@ -5,7 +5,7 @@ import type { ExportNote } from './export.ts';
 import type { ClaudeUsage, Usage } from '../../backend/src/usage.ts';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
-import type { ChildUsage, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
+import type { ChildUsage, FinishedTask, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, TaskSort } from './task-order.ts';
@@ -31,7 +31,10 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+/** A task the judge completed, with the tasks its agent created and those of the next chain step started since. */
+export type FinishedByAgent = Required<Omit<FinishedTask, 'at'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
+export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -100,6 +103,10 @@ export type Operations = {
   // Asks a model for up to a minute, so the main process runs it beside the task queue.
   judge: { params: JudgeRequest; result: JudgeResult };
   judge_done: { params: DoneRequest; result: DoneResult };
+  /** Whether the user has checked a task the judge completed. */
+  judge_check: { params: { id: number; run: string; checked: boolean }; result: Mutation };
+  /** Reopens such a task with the user's text for its Pi session. Only the main process sends it. */
+  request_changes: { params: ChangesRequest & LaunchOptions & { command: string[]; piLaunch?: boolean; tabTitle?: string }; result: Mutation & { id: number; session: 'open' | 'closed' | 'gone'; /** The session opened again. */ resumed?: string } };
   summarize: { params: { id: number; model: string; launchThinking?: LaunchOptions['launchThinking'] }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
@@ -499,6 +506,8 @@ export function resetToolbar(layout: ToolbarSettings): ToolbarSettings {
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; pendingLaunch?: TaskLaunch; pendingLaunchTargets?: LaunchTargets; fields?: Record<string, FieldValue> };
 /** `about` is a checksum of the question or report it was written for. */
+/** `about`: the report it answers, or CHANGES for a completed task. */
+export const CHANGES = -1;
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
@@ -584,10 +593,11 @@ export const summaryModel = (state: UIState): string | undefined => state.taskSu
 /** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
 export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge' | 'judge_done'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge' | 'judge_done' | 'request_changes'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
-export type MenuRequest = MenuPoint & { kind: 'app' };
+/** `unchecked`: how many tasks finished by the agent wait for a check. */
+export type MenuRequest = MenuPoint & { kind: 'app'; unchecked?: number };
 export type MenuAction = 'select' | 'find' | 'filter' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'usage' | 'later' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
@@ -781,9 +791,12 @@ export type PinoteApi = BackendApi & {
   readAttachment(hash: string): Promise<string>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
+  /** Something the main process has to tell, outside any request. */
+  onNotice(callback: (text: string) => void): void;
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
   /** Starts these tasks of a chain, if they are ready, each in its own Kitty tab. */
   startChain(ids: number[]): Promise<Result<ChainStart>>;
+  requestChanges(request: ChangesRequest): Promise<Result<Operations['request_changes']['result']>>;
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   perf(records: PerfRecord[]): void;

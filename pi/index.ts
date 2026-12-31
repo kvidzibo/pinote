@@ -20,7 +20,7 @@ import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost 
 import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
-import { JUDGE, sentBack } from './extension/judge.ts';
+import { changesMessage, JUDGE, sentBack } from './extension/judge.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
@@ -293,6 +293,28 @@ export default function pinote(pi: ExtensionAPI): void {
       catch (error) { watcherDispatchPending = false; back.undo(); throw error; }
     } catch { /* The desktop asks again while the reason waits. */ }
   };
+  /** Goes on with a completed task the user wants changed: selects it again, then sends the user's text. At rest only, and never over other work. */
+  let selecting = false;
+  const takeChanges = async (ctx: ExtensionContext) => {
+    const owner = session, state = owner?.view?.state, file = ctx.sessionManager.getSessionFile();
+    if (!owner || !ready || running || selecting || local.waiting || watcherDispatchPending || !state || state.dispatchedId !== undefined || ctx.mode !== 'tui' || !file ||
+      !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
+    try {
+      const changes = LocalStore.requestedChanges(database(), file);
+      if (!changes || typeof state.selectedId === 'number' && state.selectedId !== changes.task) return;
+      if (state.selectedId !== changes.task) {
+        selecting = true;
+        // Its view then brings this back with the task selected.
+        try { await owner.select(changes.task); } finally { selecting = false; }
+        if (session === owner && owner.view?.state.selectedId === changes.task) { await kitty.claim(changes.task, owner.signal).catch(() => {}); await takeChanges(ctx); }
+        return;
+      }
+      if (!LocalStore.takeChanges(database(), changes.task, file)) return;
+      watcherDispatchPending = true;
+      try { pi.sendUserMessage(changesMessage(changes.task, changes.text), { deliverAs: 'followUp' }); }
+      catch (error) { watcherDispatchPending = false; LocalStore.takeChanges(database(), changes.task, file, true); throw error; }
+    } catch { /* The text waits: the next view tries again. */ }
+  };
   const trackRun = (ctx: ExtensionContext, stopped = false) => {
     if (!running && !run) return;
     const state = session?.view?.state;
@@ -317,6 +339,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id !== shownSelection) { shownSelection = id; await sync(ctx); }
     takeSentBack(ctx);
+    await takeChanges(ctx);
   };
   /** Freeze the interface and field definitions together until /reload or a new session. */
   const register = (ctx: ExtensionContext) => {

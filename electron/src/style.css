@@ -1436,6 +1436,44 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 .archive-more { display: block; margin: 8px auto; }
 .archive-row mark { background: #6a5524; color: inherit; border-radius: 2px; }
 .archive-state { width: 16px; height: 16px; flex: none; }
+/* A task finished by the agent that the user has not checked, as on the unread task icon */
+.archive-unchecked { position: relative; display: inline-flex; flex: none; }
+.archive-unchecked::after { content: ''; position: absolute; top: -3px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: #8ab4f8; border: 1px solid #232832; forced-color-adjust: none; }
+.archive-row:hover .archive-unchecked::after { border-color: #2b3240; }
+.check-count { display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: #8ab4f8; color: #14181f; font-size: 10px; font-weight: bold; line-height: 1; }
+/* Over the button, so the toolbar keeps its layout */
+#toolbar button:has(> .check-count) { position: relative; }
+#toolbar .check-count { position: absolute; top: -1px; right: -2px; min-width: 13px; height: 13px; padding: 0 3px; box-shadow: 0 0 0 1px #232832; }
+@media (width < 380px) { #toolbar .check-count { min-width: 12px; height: 12px; padding: 0 2px; font-size: 9px; } }
+.finished-filter { gap: 6px; min-height: 30px; padding: 4px 8px; border-color: #4b5563; }
+.finished-filter[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+.checked-strip { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 4px 4px 4px 9px; border: 1px solid #4b5563; border-radius: 4px; background: #2b313c; }
+.checked-strip[hidden] { display: none; }
+.checked-strip > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.checked-strip button { border-color: #66758b; padding: 3px 9px; }
+/* What the judge did */
+.judge-card { margin: 4px 0 12px; padding: 8px 12px 10px; border: 1px solid #4b5563; border-radius: 6px; background: #2a303c; }
+.judge-card .verdict-line { margin: 0 0 8px; }
+.judge-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; }
+.judge-facts dt { color: #b6bfce; }
+.judge-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.judge-facts dd > div + div { margin-top: 3px; }
+.judge-facts time { color: #b6bfce; margin-right: 8px; white-space: nowrap; }
+.judge-card a { color: #9ec5ff; }
+.judge-facts .task-link { display: inline; min-height: 0; padding: 0; border: 0; color: #9ec5ff; text-align: left; white-space: normal; text-decoration: underline; }
+.judge-facts .task-link:hover { background: none; color: #c9e0ff; }
+.judge-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.judge-actions button.labelled { min-height: 30px; padding: 4px 10px; }
+.judge-actions button.labelled.primary { background: #94e6cf; border-color: #94e6cf; color: #122e2c; font-weight: bold; }
+.judge-actions button.labelled.primary:hover:enabled { background: #b8f1df; }
+.judge-actions button.labelled.primary:focus-visible { outline-offset: 2px; }
+.judge-actions .primary img { filter: brightness(.2); }
+.judge-actions button.labelled[aria-pressed="true"] { background: #2b4a42; border-color: #5fae98; }
+.judge-reply { margin-top: 10px; padding-top: 10px; border-top: 1px solid #445166; }
+.judge-reply textarea { display: block; width: 100%; min-height: 64px; max-height: 40vh; field-sizing: content; overflow: auto; }
+.judge-reply p { margin: 5px 0 0; }
+.judge-reply .failed { color: #ffb4b4; }
+@media (width < 420px) { .judge-facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .judge-facts dd { margin-bottom: 7px; } .judge-card { padding-inline: 9px; } }
 .archive-time { color: #bac4d3; font-size: 11px; white-space: nowrap; flex: none; }
 .archive-below { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 0 6px 5px 22px; color: #bac4d3; font-size: 11px; }
 .archive-below img { width: 14px; height: 14px; flex: none; margin: 0; }
