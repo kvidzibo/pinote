@@ -1,4 +1,4 @@
-// Started tasks whose Pi sessions have closed, watcher alerts and the alert session: what each opens in Kitty.
+// Agents of ordinary tasks: summaries of their work, the judge, closed Pi sessions, watcher alerts and the alert session.
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,8 +9,8 @@ import { saveFailure } from './diagnostics.mjs';
 import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 import { LocalStore } from '../../pi/extension/local-store.ts';
-import { initialState } from '../src/protocol.ts';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -27,6 +27,7 @@ await mkdir(bin); await mkdir(project);
 await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`,{mode:0o700});
 await writeFile(env.TEST_KITTY_LS,'[]');
 await writeFile(join(bin,'pi'),`#!/bin/sh
+if [ "$1" = "--mode" ]; then echo "$*" > '${join(root,'pi-args')}'; cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
 [ "$*" = "--list-models" ] || exit 1
 echo 'provider   model       context  max-out  thinking  images'
 echo 'example    org/astra   200K     32K      yes       no'
@@ -38,7 +39,6 @@ await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
-await writeFile(stateFile,JSON.stringify({...initialState(),taskSummaries:true,summaryModel:'example/org/astra',summaryThinking:'high',modelHistory:[{model:'example/org/astra',thinking:'high'}]}));
 await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),'{}');
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
@@ -60,7 +60,91 @@ try {
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
   const shot = name => page.screenshot({path:join(root,`${name}.png`)});
+  const kittyPane = page.locator('#settings-pane-kitty');
 
+  {
+    // Summaries are opt-in.
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
+    const summaries = kittyPane.getByRole('checkbox',{name:'Task summaries',exact:true});
+    await until(async()=>!await summaries.isDisabled(),'Agent task settings load');
+    assert.equal(await summaries.isChecked(),false); await summaries.check();
+    await kittyPane.getByRole('button',{name:'Summary model: None',exact:true}).click();
+    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('ASTRA');
+    const summaryModels = page.getByRole('dialog',{name:'Summary model',exact:true});
+    await summaryModels.getByRole('button',{name:/Choose example\/org\/astra and set thinking/}).click();
+    const levels = page.getByRole('dialog',{name:'Summary thinking',exact:true});
+    await levels.getByRole('button',{name:'high',exact:true}).click();
+    const level = kittyPane.getByLabel('Summary thinking',{exact:true});
+    assert.equal(await level.inputValue(),'high');
+    await page.keyboard.press('Control+s');
+    await until(async()=>{ const s=await saved(); return s.taskSummaries===true&&s.summaryModel==='example/org/astra'&&s.summaryThinking==='high'; },'Summary model and thinking saved together');
+    await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  }
+  {
+    // Work on an ordinary task is timed and summarized when its preview opens.
+    const worked = note('agent','create','--text=Summarize me','--tag=work'), file = join(root,'worked.jsonl'), at = Date.now()-60_000;
+    await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
+    LocalStore.recordRun(call('handshake',{}).database,{id:'run',task:worked.id,file,started:at-845_000,finished:at,usd:0.123});
+    await page.locator(`.task-row[data-id="${worked.id}"]`).waitFor();
+    await selectTaskAction(page,worked.id,'Open task');
+    const details = page.locator('.review-page');
+    const retry = details.getByRole('button',{name:'Retry summary',exact:true}); await retry.waitFor();
+    assert.match(await details.locator('.run-time.final').textContent(),/^00:14:05 · finished /);
+    assert.equal(await details.locator('.run-cost').textContent(),'≈$0.123');
+    await writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Build fixed.\n\nVerification: tests pass\n'}]}})+'\n');
+    await retry.click(); await details.getByText('Build fixed.').waitFor();
+    await details.locator('.summary-status').waitFor({state:'detached'});
+    assert.match(await readFile(join(root,'pi-args'),'utf8'),/--thinking high/);
+    await shot('ordinary-summary');
+    await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
+    const { id, updated_at: revision } = note('agent','get',String(worked.id));
+    call('transition',{id,revision,state:'active',action:'rm'});
+  }
+  {
+    // A task with Judge on is judged once its agent stopped. The verdict is only shown.
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
+    const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
+    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); await judgeRow.click();
+    await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
+    await page.keyboard.press('Control+s');
+    await until(async()=>(await saved()).judgeModel==='example/org/astra','Judge model saved');
+    await kittyPane.locator('.setting-row',{hasText:'Judge model'}).scrollIntoViewIfNeeded(); await shot('judge-model');
+    await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+    const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
+    call('transition',{id:judged.id,revision:judged.updated_at,state:'active',action:'start'});
+    await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
+    await page.locator(`.task-row[data-id="${judged.id}"]`).waitFor();
+    await selectTaskAction(page,judged.id,'Launch options…');
+    const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), judge = own.getByRole('button',{name:/^Judge: /});
+    assert.equal(await judge.getAttribute('aria-label'),'Judge: Use default (Off)');
+    await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: On/);
+    await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: Off/);
+    await judge.click(); await shot('judge-switch'); await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
+    await until(async()=>(await saved()).taskLaunch?.[judged.id]?.options.launchJudge===true,'The switch is saved');
+    // Pi also tries again while the database is locked.
+    const record = run => until(async()=>{ LocalStore.recordRun(database,run); return true; },'The run is recorded');
+    const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
+    await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
+    await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
+    const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict`); await icon.waitFor();
+    assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
+    await shot('judge-row'); await says('All fixed.');
+    await selectTaskAction(page,judged.id,'Open task');
+    const line = page.locator('.review-page .verdict-line'); await line.waitFor();
+    assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
+    assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
+    assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Nothing acts on it');
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
+    await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
+    const { updated_at: revision } = note('agent','get',String(judged.id));
+    call('transition',{id:judged.id,revision,state:'in_progress',action:'rm'});
+  }
   // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
   const lostTask = note('agent','start',String(paused.id),'--expected-updated-at',paused.updated_at);
   const carried = 'c1234567-89ab-4cde-8fab-0123456789ab';

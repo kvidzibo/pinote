@@ -136,7 +136,7 @@ try {
   await tagButton().click(); await beside(menu('New-task tag'),tagButton(),'below',420); await shot('top-tags'); await page.keyboard.press('Escape');
   await row(plain).getByRole('button',{name:/^Change tag:/}).click(); await beside(menu('Task tag'),row(plain),'below',420); await shot('top-row'); await page.keyboard.press('Escape');
   // Settings can hide the badge, for tasks in progress only.
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
+  await resize(880,800); await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
   const pane = page.locator('#settings-pane-actions'), shown = pane.getByRole('checkbox',{name:'Show Your turn in row',exact:true});
   await shot('settings');
   assert.equal(await pane.locator('.layout-preview .run-state').count(),1);

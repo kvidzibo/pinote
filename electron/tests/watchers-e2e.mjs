@@ -356,8 +356,8 @@ try {
   assert.deepEqual([updated.autostartWithoutPrompt,updated.autostartPrompt],[false,'Check scope\nthen wait'],'Turning off prompt-free autostart preserves the prompt');
   assert.deepEqual([updated.commandOnStart,updated.commandPrefix],[true,'::'],'Other Kitty edits preserve command settings');
   // Hidden tabs stay out of the keyboard loop.
-  await page.getByRole('button',{name:'Back',exact:true}).focus(); await page.keyboard.press('Shift+Tab');
-  assert.ok(await page.evaluate(()=>document.querySelector('#settings-pane-watchers').contains(document.activeElement)),'Shift+Tab wraps to the visible tab');
+  await page.locator('#draft').focus(); await page.keyboard.press('Shift+Tab');
+  assert.ok(await page.evaluate(()=>document.querySelector('#settings-pane-watchers').contains(document.activeElement)),'Shift+Tab goes from the new-task editor to the visible tab');
   // A change made elsewhere is not adopted: after a tab that read it saves, the older draft is still refused.
   await removed.check();
   await writeFile(settingsFile,`${await readFile(settingsFile,'utf8')}\n`);

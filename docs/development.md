@@ -87,30 +87,38 @@ tests then use the shipped wrappers instead of loading TypeScript on every call.
 Local tests default to source so they never pick up a stale build. Node's compile
 cache is shared by subprocesses within a test job, not between runners.
 
-In `pi/`, shard 1 runs `node --import ./tests/clean-env.mjs --test --experimental-strip-types tests/{engine,kitty-launch,kitty-autostart}.test.ts`
+In `pi/`, shard 1 runs `node --import ./tests/clean-env.mjs --test --experimental-strip-types tests/{engine,kitty-*}.test.ts`
 in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
-and `test-load.ts`. The import drops inherited `PI_*` and `PINOTE*` variables, so
-keep it when running single files inside a Pi session. Each Kitty scenario has its own process and temporary data.
+and `test-load.ts`. When the two `Test shard` steps drift more than 20 seconds
+apart, move files between them in `tests.yml`. The import drops inherited `PI_*`
+and `PINOTE*` variables, so keep it when running single files inside a Pi
+session. Only files run in parallel, and nearly all of their time is spent in
+`note` processes: keep a file below about 30 seconds.
 
-Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
-is lifecycle/recovery, `--part=2` the agent queue and `--part=3` layout,
-workflow and editor checks. Each CI suite runs once. At 800×600 CI runs part 1,
-the image and new-task suites, and the Manager suite, in parallel on separate displays. The
-smaller screen exercises window bounds and viewer fit.
-At 1280×900 CI runs four sequences: part 2; custom actions, watchers then
-autosave; part 3 (including narrow-window checks); and fields then phone.
-The flags do not include the other suites. Without `--part`, `tests/e2e.mjs`
-runs all three parts in one application. Locally,
-`npm run test:e2e` starts those servers itself and runs the three parts and the
-other suites concurrently: `E2E_SCREEN` sets the screen (default `1280x900x24`)
-and `E2E_JOBS` the number of concurrent suites (default one per CPU, at most one
-per suite). Arguments after `--` run only `tests/e2e.mjs` with them. With
-`E2E_LOG_DIR` set to an existing directory, each suite writes its Playwright
+`electron/tests/run-e2e.mjs` lists the Electron E2E suites, longest first, and
+runs each on its own Xvfb server and D-Bus session. Add a new suite there: CI
+runs the same list, each suite once, on the screen named beside it. The
+smaller screen exercises window bounds and viewer fit. Keep a suite below about
+45 seconds and split longer ones, as `tests/e2e.mjs` is by `--part=`: `rows`,
+`settings`, `queue` (the agent queue), `tasks`, `editor`, `tags` and `recovery`
+(lifecycle and recovery). Without `--part` it runs all of them in one
+application. Locally, `npm run test:e2e` runs every suite on one screen:
+`E2E_SCREEN` sets it (default `1280x900x24`) and `E2E_JOBS` the number of
+concurrent suites (default one per CPU, at most one per suite). Arguments after
+`--` run only `tests/e2e.mjs` with them.
+
+Start the app with `launchApp` from `tests/launch.mjs`. It checks for a waited
+element more often than Playwright does, and for changes made outside the app
+every 200 ms instead of every second. `skipUndo` ends the 5 seconds for which a
+finished task keeps its row, except where a check is about that time.
+
+With `E2E_LOG_DIR` set to an existing directory, each suite writes its output
+there (`<suite>.log`) and its Playwright
 calls there with their times, selectors and outcomes (`<suite>.api.log`): what a
 hung suite waited on and which waits were slow. A failed suite saves each
 window's screenshot, focused element and visible text as `failure.png` and
-`failure.txt` in its temporary directory. CI uploads the call logs and its
-sequence logs for every run as `electron-e2e-logs-<screen>`, and a failed
+`failure.txt` in its temporary directory. CI uploads the logs of every run as
+`electron-e2e-logs-<screen>`, and a failed
 suite's directory as `electron-e2e-<screen>`. Type/unit
 checks run in the 800×600 job and packaged-app validation in the 1280×900 job.
 Pass an unpacked app directory to `test:package` for relocation checks; CI tests

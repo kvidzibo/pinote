@@ -8,16 +8,17 @@ import { writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { basename, join } from 'node:path';
 
-// Longest first, so the slowest suite never waits for a free slot. Each has the screen for E2E_SPLIT, with about equal totals.
+// Longest first, so the slowest suite never waits for a free slot. Each names its screen for E2E_SPLIT: both have about equal totals.
 const wide = '1280x900x24', small = '800x600x24';
 const all = [
-  [wide, 'tests/custom-actions-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=recovery'], [small, 'tests/e2e.mjs', '--part=tasks'],
-  [small, 'tests/archive-e2e.mjs'], [wide, 'tests/fields-e2e.mjs'], [wide, 'tests/e2e.mjs', '--part=rows'],
-  [wide, 'tests/e2e.mjs', '--part=queue'], [small, 'tests/e2e.mjs', '--part=editor'], [wide, 'tests/sessions-e2e.mjs'],
-  [wide, 'tests/autosave-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tags'], [small, 'tests/chains-e2e.mjs'],
-  [wide, 'tests/e2e.mjs', '--part=settings'], [small, 'tests/images-e2e.mjs'], [wide, 'tests/watchers-e2e.mjs'],
-  [small, 'tests/instant-actions-e2e.mjs'], [small, 'tests/manager-e2e.mjs'], [wide, 'tests/phone-e2e.mjs'],
-  [wide, 'tests/above-list-e2e.mjs'], [wide, 'tests/turn-menus-e2e.mjs'], [small, 'tests/new-task-e2e.mjs'], [small, 'tests/usage-e2e.mjs'],
+  [wide, 'tests/custom-actions-e2e.mjs'], [small, 'tests/archive-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tasks'],
+  [wide, 'tests/e2e.mjs', '--part=queue'], [small, 'tests/e2e.mjs', '--part=recovery'], [wide, 'tests/fields-e2e.mjs'],
+  [wide, 'tests/e2e.mjs', '--part=rows'], [wide, 'tests/e2e.mjs', '--part=editor'], [wide, 'tests/autosave-e2e.mjs'],
+  [small, 'tests/sessions-e2e.mjs'], [small, 'tests/chains-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tags'],
+  [wide, 'tests/watchers-e2e.mjs'], [wide, 'tests/e2e.mjs', '--part=settings'], [small, 'tests/images-e2e.mjs'],
+  [wide, 'tests/phone-e2e.mjs'], [small, 'tests/instant-actions-e2e.mjs'], [small, 'tests/manager-e2e.mjs'],
+  [wide, 'tests/pages-e2e.mjs'], [wide, 'tests/above-list-e2e.mjs'], [small, 'tests/turn-menus-e2e.mjs'], [small, 'tests/new-task-e2e.mjs'],
+  [small, 'tests/usage-e2e.mjs'],
 ];
 // A hung suite is stopped after this long, which keeps its log and files. The longest takes about a minute.
 const LIMIT_MS = 10 * 60 * 1000;
