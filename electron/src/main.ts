@@ -28,10 +28,11 @@ import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, va
 import { backendCommand, supportsBackend, supportsDelegation } from './backend-command.ts';
 import { judgeRunner, type JudgeRunner } from './judge.ts';
 import type { DoneResult, JudgeResult } from '../../backend/src/judge-task.ts';
+import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -685,7 +686,7 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
-    if (auto && (!durableState.alertSession?.auto || judged(id))) return; // Turned off, or left to its own agent, while this waited for its turn.
+    if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
     const { model, thinking } = durableState.alertSession ?? {};
     if (!model) throw new Error('Choose a model for the alert session first.');
     const queue = host.alertQueue;
@@ -700,24 +701,19 @@ async function boot() {
     if (result === 'queued') await startAlertSession(host); else queue.notStarted();
   });
   const judgeSettings: JudgeRunner['settings'] = () => {
-    const { judgeModel: model, judgeThinking: launchThinking } = durableState;
-    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 121)) return;
-    return { model: model ?? '', launchThinking, on: task => !!judgeSource(durableState, task) };
+    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone } = durableState;
+    if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 124)) return;
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, on: task => !!judgeSource(durableState, task) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
-  /** Its own agent gets the pull request back from the judge, so no other one may work on it. */
-  const judged = (id: number) => {
-    const on = judgeSettings()?.on, task = on && ownTasks().find(task => task.id === id);
-    return !!task && on(task) && judgeable(task);
-  };
   let routing = false;
   /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. */
   const routeAlerts = async () => {
     if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.auto || !durableState.alertSession.model) return;
     routing = true;
     try {
-      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto && !judged(alert.taskId)) await sendAlerts(alert.taskId, alert.ids, true);
+      for (const alert of watching.alerts()) if (!alert.session && !alert.waiting && !alert.returned && durableState.alertSession?.auto) await sendAlerts(alert.taskId, alert.ids, true);
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };
@@ -730,9 +726,12 @@ async function boot() {
       const response = await judging.call('judge', request);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
+    merge: async (request, task) => {
+      const response = await judging.call('judge_merge', () => stillJudged(task)() && judgeSettings()?.mergesSince !== undefined ? request : undefined);
+      return response.ok ? response.result as MergeResult : { waits: response.error.message };
+    },
     complete: async (request, task) => {
-      const { prs: _prs, ...older } = request; // Backends before 0.123.0 refuse how they were merged.
-      const response = await callBackend('judge_done', supportsBackend(identity.version, 123) ? request : older, undefined, stillJudged(task)) as Result<DoneResult>;
+      const response = await callBackend('judge_done', request, undefined, stillJudged(task)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async task => { await startChain([task.id], stillJudged(task)); },
@@ -785,7 +784,7 @@ async function boot() {
   };
   /** `allowed`: asked just before the backend runs, for a call that nobody clicked. */
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks, allowed?: () => boolean) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'judge_merge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
@@ -1031,7 +1030,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1061,9 +1060,13 @@ async function boot() {
       const refused = (message: string) => ({ protocol: 1 as const, ok: false as const, error: { code: 'invalid' as const, message } });
       if (!validChangesRequest(request)) return refused('Invalid operation.');
       if (!supportsBackend(identity.version, 123)) return refused('This needs Pinote 0.123.0 or newer.');
-      const { id } = request, archive = await backend.call('snapshot', { view: 'archive' });
-      if (!archive.ok) return archive;
-      const note = (archive.result as Snapshot).notes.find(task => task.id === id);
+      const { id } = request;
+      let note: Task | undefined;
+      for (const view of ['active', 'archive']) { // As Agent complete it is still in the list.
+        const list = note ? undefined : await backend.call('snapshot', { view });
+        if (list && !list.ok) return list;
+        note ??= (list?.result as Snapshot | undefined)?.notes.find(task => task.id === id);
+      }
       if (!note) return refused('This task changed elsewhere. Refresh before trying again.');
       // Only a new session uses these, in place of one that is gone.
       const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;

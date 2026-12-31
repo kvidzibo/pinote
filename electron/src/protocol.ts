@@ -3,7 +3,8 @@ import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { ClaudeUsage, Usage } from '../../backend/src/usage.ts';
-import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
+import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
+import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, FinishedTask, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -31,8 +32,8 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
-/** A task the judge completed, with the tasks its agent created and those of the next chain step started since. */
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+/** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
@@ -102,6 +103,8 @@ export type Operations = {
   stats: { params: Record<string, never>; result: BackendStats };
   // Asks a model for up to a minute, so the main process runs it beside the task queue.
   judge: { params: JudgeRequest; result: JudgeResult };
+  /** Merges a pull request the judge approved. Like that, only the main process sends it. */
+  judge_merge: { params: MergeRequest; result: MergeResult & { changed: boolean } };
   judge_done: { params: DoneRequest; result: DoneResult };
   /** Whether the user has checked a task the judge completed. */
   judge_check: { params: { id: number; run: string; checked: boolean }; result: Mutation };
@@ -548,6 +551,10 @@ export type UIState = LaunchSelection & {
   summaryThinking?: LaunchOptions['launchThinking'];
   /** Judges whether agents that stopped are finished, for tasks with Judge on. */
   judgeModel?: string; judgeThinking?: LaunchOptions['launchThinking'];
+  /** When Pinote was allowed to merge what the judge approves, in milliseconds. Earlier verdicts merge nothing. */
+  judgeMergesSince?: number;
+  /** Finished tasks are Done. Without this they are Agent complete until the user accepts them. */
+  judgeMarksDone?: boolean;
   /** Slash commands saved in tasks, latest first. */
   promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */
@@ -604,7 +611,7 @@ export const summaryModel = (state: UIState): string | undefined => state.taskSu
 /** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
 export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge' | 'judge_done' | 'request_changes'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge' | 'judge_merge' | 'judge_done' | 'request_changes'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 /** `unchecked`: how many tasks finished by the agent wait for a check. */

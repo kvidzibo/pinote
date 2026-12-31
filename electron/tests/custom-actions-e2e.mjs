@@ -1,6 +1,6 @@
 // Custom actions in the running desktop: defined in Settings, confirmed natively, run in the background and in a Kitty tab.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -910,11 +910,14 @@ try {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
     const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
-    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); await judgeRow.click();
+    const merges = kittyPane.getByRole('checkbox',{name:'Merge approved PRs',exact:true}), ends = name => kittyPane.getByRole('radio',{name,exact:true});
+    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
-    await page.keyboard.press('Control+s');
-    await until(async()=>(await saved()).judgeModel==='example/org/astra','Judge model saved');
-    await kittyPane.locator('.setting-row',{hasText:'Judge model'}).scrollIntoViewIfNeeded(); await shot('judge-model');
+    await merges.click({force:true}); await ends('Done').check({force:true}); await page.keyboard.press('Control+s');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone } = await saved(); return judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
+    await merges.click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
+    await until(async()=>{ const state = await saved(); return !('judgeMergesSince' in state) && !('judgeMarksDone' in state); },'The defaults are not saved');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -944,9 +947,18 @@ try {
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
-    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
-    const { updated_at: revision } = note('agent','get',String(judged.id));
-    call('transition',{id:judged.id,revision,state:'in_progress',action:'rm'});
+    // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
+    await says('{"reason":"All of it is done.","verdict":"finished"}');
+    await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is blue.'}})+'\n');
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'next'); return true; },'The stop is recorded');
+    const review = page.locator(`.task-row[data-id="${judged.id}"]`).getByRole('button',{name:`Review — Agent complete: task ${judged.id}`,exact:true}); await review.waitFor(); await shot('judge-complete-row');
+    await says('It is blue.'); await review.click();
+    const pane = page.locator('.review-page'), card = pane.locator('.judge-card'); await card.waitFor(); await shot('judge-complete-page');
+    assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
+    await pane.getByRole('button',{name:'Request changes',exact:true}).click(); await pane.locator('.review-reply textarea').fill('Make it green'); await shot('judge-complete-changes');
+    await pane.getByRole('button',{name:'Cancel',exact:true}).click();
+    await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
+    assert.equal(note('agent','get',String(judged.id)).state,'done');
   }
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.
@@ -1264,16 +1276,13 @@ try {
     const sendAll = () => agentTasks(input => input('Send all alerts').click({force:true}));
     const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
-    // Except those of a task with Judge on: its own agent gets it back from the judge.
-    const switchJudge = async on => {
-      await selectTaskAction(page,lostTask.id,/^Launch options…/);
-      const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
-      await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
-      await until(async()=>!!(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===on,'The Judge switch is saved');
-    };
-    await switchJudge(true); await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
-    build('second'); await nobody.waitFor({timeout:45_000}); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Judge is on');
-    await switchJudge(false); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
+    // With Judge on, too: the judge waits until it is fixed.
+    await selectTaskAction(page,lostTask.id,/^Launch options…/);
+    const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
+    await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
+    await until(async()=>(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===true,'The Judge switch is saved');
+    await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
+    build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
     await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
     await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
     await writeFile(settingsFile,settings); openTask(process.pid);

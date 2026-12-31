@@ -130,16 +130,17 @@ export type CommandUse = { id: string; task: number; command: string; args: stri
 /** `finished`: null while it goes on, undefined when unknown. */
 export type RecordedCommand = CommandUse & { finished?: number | null; usd: number | null };
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
-/** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request it judged. */
+/** The judge's answer for one stop of a task's agent. `model` is null when no model was asked, `commits` the head of each unmerged pull request it read. */
 export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason: string; model: string | null; thinking: string | null; usd: number | null; commits: Record<string, string> };
 /** `outdated`: the agent went on, a pull request got another commit, or the task was edited. */
 export type TaskVerdict = Omit<Verdict, 'commits'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
- * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; content: string; file: string; sent: number | null; sends: number; touched: boolean };
+ * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
+ * `complete` whether nothing is left but the user's review. */
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Verdict['commits']; content: string; file: string; sent: number | null; sends: number; touched: boolean; complete: boolean };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
-/** What the judge did for a task it completed, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
+/** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
  * for a task completed before they were saved. `session`: `open` without a task, `busy` with another one, `gone` with its file. `sent`: what its session took. `runs`: when its agent worked, from start to end. */
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
@@ -164,10 +165,15 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
+/** Also `outdated`: a pull request got another commit since, which nobody has judged. */
+const MOVED = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
-  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run)`;
+  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${MOVED})`;
+const hasTable = (db: DatabaseSync, name: string) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name);
 // Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
-const OPEN_VERDICT = `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,
+// A row in judge_done without a time in verdict_acts means Agent complete. The first newer writer creates that table.
+const openVerdict = (db: DatabaseSync) => `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,coalesce(i.sent>=r.finished,0) AS answered,
+  ${hasTable(db, 'judge_done') ? 'EXISTS (SELECT 1 FROM judge_done d WHERE d.run=v.run)' : '0'} AS complete,
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
   FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
   WHERE v.outdated=0 AND a.done IS NULL AND NOT ${PASSED}
@@ -387,7 +393,7 @@ export class LocalStore {
     if (!path) return;
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
     // Created by the first newer writer.
-    try { return db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(table) ? read(LocalStore.withGone(db)) : undefined; }
+    try { return hasTable(db, table) ? read(LocalStore.withGone(db)) : undefined; }
     finally { db.close(); }
   }
 
@@ -397,12 +403,17 @@ export class LocalStore {
       .map(row => ({ task: Number(row.task_id), run: String(row.run), at: Number(row.at) }))) ?? [];
   }
 
-  /** False when the agent has gone on meanwhile, or this stop has its verdict. */
+  /** False when the agent has gone on meanwhile, or this stop has a verdict on the same commits. */
   static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits }: Verdict, content: string): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
+        const earlier = store.db.prepare('SELECT at FROM task_verdicts WHERE run=?').get(run);
+        if (earlier) { // It stays for the history, under a name that no run has.
+          store.db.prepare('UPDATE task_verdicts SET run=? WHERE run=?').run(`${run}@${earlier.at}`, run);
+          if (store.db.prepare('UPDATE verdict_acts SET run=? WHERE run=?').run(`${run}@${earlier.at}`, run).changes) store.db.prepare("INSERT INTO verdict_acts(run,task_id,content) VALUES(?,?,'')").run(run, task);
+        }
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify(commits));
         store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
         return true;
@@ -412,9 +423,9 @@ export class LocalStore {
 
   /** The verdicts on these tasks that Pinote can act on. */
   static openVerdicts(database: string, tasks: number[]): OpenVerdict[] {
-    return LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
-      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), content: String(row.content),
-      file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched })), 'verdict_acts') ?? [];
+    return LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
+      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), commits: JSON.parse(String(row.commits)), content: String(row.content),
+      file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched, complete: !!row.complete })), 'verdict_acts') ?? [];
   }
 
   /** Changes an open verdict; false when it no longer counts. */
@@ -422,7 +433,7 @@ export class LocalStore {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
-        const row = LocalStore.withGone(store.db).prepare(OPEN_VERDICT + ' AND v.run=?').get(run);
+        const row = LocalStore.withGone(store.db).prepare(openVerdict(store.db) + ' AND v.run=?').get(run);
         return !!row && act(store.db, row);
       });
     } finally { store?.close(); }
@@ -437,7 +448,7 @@ export class LocalStore {
   }
   /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
   static takeSentBack(database: string, task: number, file: string): { reason: string; undo(): void } | undefined {
-    const waiting = LocalStore.judged(database, db => db.prepare(OPEN_VERDICT + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
+    const waiting = LocalStore.judged(database, db => db.prepare(openVerdict(db) + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
     const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
     if (!waiting || waiting.touched || !inTime()) return;
     // The desktop may be closed, so nobody else notices that the task was edited or ended.
@@ -451,29 +462,29 @@ export class LocalStore {
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
   }
-  /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. */
-  static finish(database: string, task: number, run: string, content: string, prs: MergedPR[], complete: () => boolean): boolean {
-    return LocalStore.actOn(database, run, (db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && row.content === content &&
-      complete() && !!db.prepare('INSERT INTO judge_done VALUES(?,?,?,NULL)').run(run, task, JSON.stringify(prs)).changes &&
-      !!db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes);
+  /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. Without `complete`, it is left to the user as Agent complete. */
+  static finish(database: string, task: number, run: string, content: string, prs: MergedPR[], complete?: () => boolean): boolean {
+    return LocalStore.actOn(database, run, (db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && !row.complete && row.content === content &&
+      (!complete || complete()) && !!db.prepare('INSERT INTO judge_done VALUES(?,?,?,NULL)').run(run, task, JSON.stringify(prs)).changes &&
+      (!complete || !!db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now(), run).changes));
   }
   /** When the judge completed tasks last, and whether the user has checked them: for every refresh of the list. */
   static finishedAt(database: string): Map<number, { at: number; checked: boolean }> {
     try {
-      return new Map(LocalStore.judged(database, db => db.prepare(`SELECT a.task_id,MAX(a.done) AS done,${LocalStore.savedChecks(db) ? 'd.checked FROM verdict_acts a LEFT JOIN judge_done d ON d.run=a.run' : 'NULL AS checked FROM verdict_acts a'}
+      return new Map(LocalStore.judged(database, db => db.prepare(`SELECT a.task_id,MAX(a.done) AS done,${hasTable(db, 'judge_done') ? 'd.checked FROM verdict_acts a LEFT JOIN judge_done d ON d.run=a.run' : 'NULL AS checked FROM verdict_acts a'}
         WHERE a.done IS NOT NULL GROUP BY a.task_id`).all().map(row => [Number(row.task_id), { at: Number(row.done), checked: row.checked !== null }] as const), 'verdict_acts'));
     } catch { return new Map(); /* An unavailable or older local store must not block the task list. */ }
   }
-  private static savedChecks(db: DatabaseSync): boolean { return !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='judge_done'").get(); } // Created by the first newer writer.
-  /** The tasks the judge completed, by ID. Whether they are still completed, only their own store knows. */
-  static finishedTasks(database: string): Map<number, FinishedTask> {
+  /** The tasks the judge completed, by ID, or those of `started` it left to the user as Agent complete. Whether they are still completed, only their own store knows. */
+  static finishedTasks(database: string, started?: number[]): Map<number, FinishedTask> {
     try { return LocalStore.judged(database, db => {
-      const saved = LocalStore.savedChecks(db), runs = db.prepare('SELECT started,finished FROM task_runs WHERE task_id=? AND finished<=?');
+      const saved = hasTable(db, 'judge_done'), runs = db.prepare('SELECT started,finished FROM task_runs WHERE task_id=? AND finished<=?');
       const verdicts = db.prepare('SELECT v.*,a.taken FROM task_verdicts v JOIN verdict_acts a ON a.run=v.run WHERE v.task_id=? AND v.at>? AND v.at<=? ORDER BY v.at');
-      const rows = db.prepare(`SELECT a.run,a.task_id,a.done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
-        coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<a.done),0) AS earlier
+      const waiting = started && db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(started)).flatMap(row => row.complete && !row.answered ? [row.run] : []);
+      const rows = db.prepare(`SELECT a.run,a.task_id,coalesce(a.done,v.at) AS done,v.reason,v.model,v.thinking,v.at,r.file,${saved ? 'd.prs,d.checked' : 'NULL AS prs,NULL AS checked'},
+        coalesce((SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id AND done<coalesce(a.done,v.at)),0) AS earlier
         FROM verdict_acts a JOIN task_verdicts v ON v.run=a.run JOIN task_runs r ON r.id=a.run ${saved ? 'LEFT JOIN judge_done d ON d.run=a.run' : ''}
-        WHERE a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id)`).all();
+        WHERE ${waiting ? 'a.run IN (SELECT value FROM json_each(?))' : 'a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=a.task_id)'}`).all(...waiting ? [JSON.stringify(waiting)] : []);
       return new Map(rows.map(row => {
         const all = verdicts.all(row.task_id, row.earlier, row.at), asked = all.filter(verdict => verdict.model !== null);
         return [Number(row.task_id), { run: String(row.run), at: Number(row.done), reason: String(row.reason), model: row.model === null ? null : String(row.model),
@@ -501,11 +512,12 @@ export class LocalStore {
     const other = live.find(row => row.open === 1 && row.task_id !== task), session = String(saved);
     return other ? { state: 'busy', session, other: Number(other.task_id) } : { state: live.length ? 'open' : existsSync(file) ? 'closed' : 'gone', session };
   }
-  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. */
-  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at: number } | undefined {
+  /** Where the user's changes to a task go that the judge completed last at the end of this run, and when that was. Without a time, it is still in progress as Agent complete. */
+  static finishedSession(database: string, task: number, run: string): ReturnType<typeof LocalStore.freeSession> & { file: string; at?: number } | undefined {
     return LocalStore.judged(database, db => {
-      const row = db.prepare('SELECT r.file,a.done FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=?)').get(run, task);
-      return row && { ...LocalStore.freeSession(db, task, String(row.file)), file: String(row.file), at: Number(row.done) };
+      const row = db.prepare('SELECT r.file,a.done FROM verdict_acts a JOIN task_runs r ON r.id=a.run WHERE a.run=? AND a.done=(SELECT MAX(done) FROM verdict_acts WHERE task_id=?)').get(run, task) ??
+        db.prepare(openVerdict(db) + ' AND v.run=? AND v.task_id=?').all(run, task).find(row => row.complete && !row.answered);
+      return row && { ...LocalStore.freeSession(db, task, String(row.file)), file: String(row.file), ...(row.done !== undefined && { at: Number(row.done) }) };
     }, 'verdict_acts');
   }
   /** Leaves the user's text on a reopened task for its session, which takes it once it has the task again. `started`: that start of the task.
@@ -584,9 +596,10 @@ export class LocalStore {
     return db;
   }
 
-  static outdateVerdict(database: string, run: string) {
+  /** `moved`: only a pull request got another commit, so this stop is judged again. */
+  static outdateVerdict(database: string, run: string, moved = false) {
     const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=1 WHERE run=?').run(run)); } finally { store?.close(); }
+    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=?').run(moved ? MOVED : 1, run)); } finally { store?.close(); }
   }
 
   /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */

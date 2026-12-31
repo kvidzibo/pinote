@@ -62,7 +62,9 @@ export class ReminderModel {
       const judgeEnded = view === 'scheduled' ? new Map<number, { at: number; checked: boolean }>() : LocalStore.finishedAt(this.paths.database), completed = store.completed_at([...judgeEnded.keys()]);
       for (const [id, { at }] of judgeEnded) if (!((completed.get(id) ?? Infinity) <= at)) judgeEnded.delete(id);
       const unchecked = [...judgeEnded].filter(([, { checked }]) => !checked).map(([id]) => id);
-      const finishedTasks = view === 'archive' && judgeEnded.size ? Object.fromEntries([...LocalStore.finishedTasks(this.paths.database)].filter(([id]) => judgeEnded.has(id)).map(([id, { at, runs, ...task }]) => [String(id), { ...task,
+      // In the active list, those that wait for the user's review as Agent complete.
+      const complete = view === 'active' ? new Set(notes.flatMap(n => n.state === 'in_progress' && !n.agent_status ? [Number(n.id)] : [])) : judgeEnded;
+      const finishedTasks = view !== 'scheduled' && complete.size ? Object.fromEntries([...LocalStore.finishedTasks(this.paths.database, view === 'active' ? [...complete.keys()] : undefined)].filter(([id]) => complete.has(id)).map(([id, { at, runs, ...task }]) => [String(id), { ...task,
         // Before 0.123.0 only the links were known.
         prs: task.prs ?? (reviewLinks(notes.find(n => Number(n.id) === id)?.agent_notes ?? {}) ?? []).map(url => ({ url })), ...store.outcome(BigInt(id), at, runs) }])) : {};
       const judged = view === 'active' ? LocalStore.verdicts(this.paths.database) : {};
