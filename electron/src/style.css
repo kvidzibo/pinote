@@ -321,11 +321,11 @@ button.running:is(.labelled, .tag-choice)::after { position: static; order: -1; 
 }
 .toolbar-preview.layout-preview { flex-shrink: 0; container-type: inline-size; }
 .toolbar-settings-list select, .row-styles select { padding: 2px 6px; }
-.row-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 6px 20px; margin-bottom: 12px; }
+.row-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 6px 20px; margin-bottom: 12px; }
 .panel .row-styles label { flex-direction: row; align-items: center; justify-content: space-between; padding-inline: 4px; }
 .status-icons { display: flex; align-items: center; padding-inline: 4px; }
 .row-styles .action-name { overflow-wrap: anywhere; }
-.row-styles .action-name:has(> .scope-note) { flex-wrap: wrap; row-gap: 0; }
+.row-styles .action-name:has(> .scope-note) { flex: 1; flex-wrap: wrap; row-gap: 0; }
 .row-styles .action-name > .scope-note { flex: 1 1 90px; }
 .row-styles select { flex-shrink: 0; }
 .required-element { color: #b6bfce; font-size: 10px; text-align: center; }
