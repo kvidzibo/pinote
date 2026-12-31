@@ -246,16 +246,13 @@ try {
     const sendAll = () => agentTasks(input => input('Send all alerts').click({force:true}));
     const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
-    // Except those of a task with Judge on: its own agent gets it back from the judge.
-    const switchJudge = async on => {
-      await selectTaskAction(page,lostTask.id,/^Launch options…/);
-      const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
-      await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
-      await until(async()=>!!(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===on,'The Judge switch is saved');
-    };
-    await switchJudge(true); await sendAll(); await page.waitForTimeout(2500); assert.deepEqual(jobs(),[]);
-    build('second'); await nobody.waitFor({timeout:45_000}); await page.waitForTimeout(2500); assert.deepEqual(jobs(),[],'Judge is on');
-    await switchJudge(false); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
+    // Also for a task with Judge on: the judge leaves its problems to the alerts.
+    await selectTaskAction(page,lostTask.id,/^Launch options…/);
+    const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
+    await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
+    await until(async()=>(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===true,'The Judge switch is saved');
+    await sendAll(); await page.waitForTimeout(2500); assert.deepEqual(jobs(),[]);
+    build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
     await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
     await page.waitForTimeout(2500); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
     await writeFile(settingsFile,settings); openTask(process.pid);
