@@ -58,9 +58,9 @@ async function merged(path: string, heads: string[]): Promise<boolean | undefine
     return await inDefault(git, 'HEAD', heads);
   } catch { cancellationSignal.throwIfAborted(); return; }
 }
-/** Whether the work of a worktree whose folder is gone is in the default branch. One removed after its merge is listed nowhere:
- * nothing speaks against it. Undefined if the repository of the task's folder cannot tell. */
-async function lostWorktree(folder: string | null, path: string): Promise<boolean | undefined> {
+/** Whether the commit that the repository of the task's folder lists for a worktree is in its default branch, also with the worktree's
+ * folder gone. One removed after its merge is listed nowhere: nothing speaks against it. Undefined if Git cannot tell. */
+async function listedWork(folder: string | null, path: string): Promise<boolean | undefined> {
   try {
     if (!folder) return true;
     const git = await gitIn(folder);
@@ -77,7 +77,9 @@ async function openWork(value: FieldValue | undefined, folder: string | null): P
     if (!isAbsolute(path)) return `The worktree ${path} cannot be checked.`;
     let gone = false;
     try { gone = !lstatSync(path, { throwIfNoEntry: false }); } catch { /* Not readable, so not known to be gone. */ }
-    const done = gone ? await lostWorktree(folder, path) : await merged(path, []);
+    let done = gone ? await listedWork(folder, path) : await merged(path, []);
+    // In a folder created anew, Git may find the repository around it instead.
+    if (!gone && done && await listedWork(folder, path) === false) done = false;
     if (done === undefined) return `The worktree ${path} cannot be checked.`;
     if (!done) return gone ? `The worktree ${path} is gone, but its commits are not on the main branch.` : `The worktree ${path} has changes that are not on the main branch.`;
   }

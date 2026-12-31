@@ -682,7 +682,7 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const sendAlerts = (id: number, ids: string[], auto = false) => alertTurn(async host => {
-    if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
+    if (auto && (!durableState.alertSession?.auto || judged(id))) return; // Turned off, or left to its own agent, while this waited for its turn.
     const { model, thinking } = durableState.alertSession ?? {};
     if (!model) throw new Error('Choose a model for the alert session first.');
     const queue = host.alertQueue;
@@ -718,7 +718,7 @@ async function boot() {
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };
-  const judgeTick = judgeRunner({
+  const judge = judgeRunner({
     database, log,
     settings: judgeSettings, tasks: ownTasks,
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
@@ -732,14 +732,14 @@ async function boot() {
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async task => { await startChain([task.id], stillJudged(task)); },
-    resume: async (task, session) => {
+    resume: async (task, session, wanted) => {
       const { id, updated_at: revision } = task;
       const settled = await tagFolder(id).catch(() => undefined);
       if (!settled) return { retry: true, failed: 'the task could not be read' };
       const { tag, folder, directory } = settled;
       if (!directory) return { failed: 'its tag has no available folder' };
       const response = await callBackend('kitty', { id, revision, tag, folder, directory, command: ['pi', '--session', session], handoff: true, resume: session, background: true,
-        ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }, undefined, stillJudged(task)) as Result<Operations['kitty']['result']>;
+        ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }, undefined, () => stillJudged(task)() && wanted()) as Result<Operations['kitty']['result']>;
       if (response.ok || response.error.code === 'unknown') return {}; // It may be open: it then takes the reason, or the wait for it ends.
       return response.error.code === 'invalid' ? { failed: response.error.message } : { retry: true, failed: response.error.message };
     },
@@ -767,7 +767,7 @@ async function boot() {
       handoff: action.handoff, ...resolved(saved), ...(own.length && { own, ownPrompt: resolved({}).prompt }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
-  /** `allowed`: asked once the call has its turn, for one that nobody clicked. */
+  /** `allowed`: asked just before the backend runs, for a call that nobody clicked. */
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks, allowed?: () => boolean) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
@@ -796,7 +796,6 @@ async function boot() {
           if (!list.ok) return list;
           chained = (list.result as Snapshot).notes;
         }
-        if (allowed && !allowed()) return { protocol:1 as const,ok:false as const,error:{code:'conflict' as const,message:'Judge was switched off.'} };
         if (journaled) { uncertain = true; await persist(); }
         if (grant && (liveTasks !== grant || closing || exiting)) {
           if (journaled) { uncertain = false; await persist(); }
@@ -804,7 +803,7 @@ async function boot() {
         }
         // Settings and the Later list can change while a chained start waits its turn.
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
-        const response = early ?? await backend.call(op,op === 'chain_start' ? () => chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params, waited);
+        const response = early ?? await backend.call(op,op === 'chain_start' || allowed ? () => allowed && !allowed() ? undefined : op === 'chain_start' ? chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params : params, waited);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
@@ -1021,6 +1020,7 @@ async function boot() {
         }
         throw error;
       }
+      judge.withdraw();
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
         log(`Alert session settings: send all ${own?.auto ? 'on' : 'off'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}`);
@@ -1370,7 +1370,7 @@ async function boot() {
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
-  setInterval(() => { void routeAlerts(); void judgeTick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
+  setInterval(() => { void routeAlerts(); judge.withdraw(); void judge.tick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 let quitFlushed = false, quitting: Promise<void> | undefined;

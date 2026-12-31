@@ -273,23 +273,14 @@ export default function pinote(pi: ExtensionAPI): void {
     writeLocal(() => LocalStore.recordStop(database(), task, id));
     if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
   };
-  /** Tell the desktop that the user is at it: the judge then leaves the task alone. While typing, once a second. */
-  let typing: ReturnType<typeof setTimeout> | undefined, typedMore = false;
+  /** Tell the desktop that the user is at it: the judge then leaves the task alone. */
   const recordInput = (ctx: ExtensionContext, sent: boolean) => {
     const task = ordinaryTask(ctx), at = Date.now();
     if (task !== undefined) writeLocal(() => LocalStore.recordInput(database(), task, at, sent));
   };
   /** A command such as /quit says nothing to the agent. One that does counts once it is sent. */
   const saysSomething = (text: string) => !!text.trim() && !text.trimStart().startsWith('/');
-  const noteTyping = (ctx: ExtensionContext, text: string) => {
-    if (!saysSomething(text)) return;
-    if (typing) { typedMore = true; return; }
-    recordInput(ctx, false);
-    typing = setTimeout(() => {
-      typing = undefined;
-      if (typedMore) try { typedMore = false; noteTyping(ctx, text); } catch { /* The session was replaced. */ }
-    }, 1000).unref();
-  };
+  const noteTyping = (ctx: ExtensionContext, text: string) => { if (saysSomething(text)) recordInput(ctx, false); };
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {
     const task = ordinaryTask(ctx), file = ctx.sessionManager.getSessionFile();

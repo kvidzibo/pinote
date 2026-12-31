@@ -38,7 +38,7 @@ test('only tasks with Judge on are asked about, with retries after a limit or fa
   }
   const asked: JudgeRequest[] = [], lines: string[] = [], rechecked: number[] = [];
   let now = Date.now() + 1000, linked: LinkedPR[] = [pr('pending', now)], answer: JudgeResult = { changed: false, failure: 'Limit.', retryAt: now + 5000 }, on = true;
-  const tick = judgeRunner({ ...idle, database, settings: () => on ? { model: 'bridge/large', on: ({ id }) => id !== 2 } : undefined, tasks: () => tasks, prs: () => linked, recheck: id => rechecked.push(id),
+  const { tick } = judgeRunner({ ...idle, database, settings: () => on ? { model: 'bridge/large', on: ({ id }) => id !== 2 } : undefined, tasks: () => tasks, prs: () => linked, recheck: id => rechecked.push(id),
     judge: async request => { asked.push(request); return answer; }, log: line => lines.push(line), now: () => now });
   const count = async () => { asked.length = 0; await tick(); return asked.length; };
   assert.equal(await count(), 0); await tick(); assert.deepEqual(lines, [`Judging task 1 waits for the checks of ${url}`]);
@@ -67,10 +67,10 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   let now = Date.now();
   t.mock.timers.enable({ apis: ['Date'], now });
   const did: unknown[] = [], lines: string[] = [], requests: DoneRequest[] = [];
-  const tick = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck() {}, log: line => lines.push(line), now: () => now,
+  const { tick, withdraw } = judgeRunner({ database, settings: () => ({ model: 'bridge/large', on: ({ id }) => on && id !== 3 }), tasks: () => tasks, prs: () => linked, recheck() {}, log: line => lines.push(line), now: () => now,
     judge: async ({ id, run, content }) => ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: linked[0]?.state === 'passing' ? { [url]: head } : {} }, content), verdict: answer }),
     complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); },
-    resume: async (_task, session) => { did.push(['resume', session]); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
+    resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted });
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
   /** The agent works and stops, and is judged. */
   const judged = async (verdict: typeof answer, prs: LinkedPR[] = []) => {
@@ -102,7 +102,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   await judged('finished'); LocalStore.recordInput(database, 1, now, false); assert.deepEqual(await acts(), []); assert.deepEqual(await acts(), []); assert.match(lines.at(-1)!, /user typed/);
 
   // Switched off, the reason is withdrawn. An edited task's session does not take it either.
-  await judged('send_back'); assert.deepEqual(await acts(), ['notify']); on = false; assert.deepEqual(await acts(), []); assert.equal(take(), undefined); on = true;
+  await judged('send_back'); assert.deepEqual(await acts(), ['notify']); on = false; withdraw(); assert.equal(take(), undefined); on = true;
   assert.deepEqual(await acts(), []); pass(30_000); assert.deepEqual(await acts(), ['notify']);
   notes.exec("UPDATE notes SET text='Fix more'"); assert.equal(take(), undefined); notes.exec("UPDATE notes SET text='Fix'"); pass(300_001); assert.equal(take(), undefined, 'Too late');
   LocalStore.recordInput(database, 1, now, true); await judged('send_back'); assert.deepEqual(await acts(), ['notify']); take();

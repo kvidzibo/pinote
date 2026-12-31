@@ -18,8 +18,9 @@ export type JudgeRunner = {
   complete(request: DoneRequest, task: JudgeTask): Promise<DoneResult | { failure: string }>;
   /** Starts this task of a chain. */
   start(task: Pick<JudgeTask, 'id' | 'created_at'>): Promise<void>;
-  /** Opens the closed Pi session of a task. `failed`: why it is not open, for the user; `retry`: nothing was tried yet. */
-  resume(task: JudgeTask, session: string): Promise<{ failed?: string; retry?: boolean }>;
+  /** Opens the closed Pi session of a task. `failed`: why it is not open, for the user; `retry`: nothing was tried yet.
+   * `wanted`: whether it is still closed, with the reason waiting. */
+  resume(task: JudgeTask, session: string, wanted: () => boolean): Promise<{ failed?: string; retry?: boolean }>;
   /** Has the open Pi sessions look for a reason left for them. */
   notify(): void;
   /** Whether the alert session has an alert of this task. */
@@ -56,7 +57,7 @@ const problems = (prs: JudgedPR[]) => prs.filter(bad).map(({ url, checks }) => c
 const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000;
 /** How often an agent is sent back without a message from the user. */
 const SENDS = 3;
-export function judgeRunner({ database, settings, tasks, prs, recheck, judge, complete, start, resume, notify, alerted, log, now = Date.now }: JudgeRunner): () => Promise<void> {
+export function judgeRunner({ database, settings, tasks, prs, recheck, judge, complete, start, resume, notify, alerted, log, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void } {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   // The same for open verdicts: when to try again, and what was logged last.
@@ -111,7 +112,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
     if (!LocalStore.sendBack(database, run)) return;
     log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${SENDS}`);
     if (state === 'open') { pauses.set(run, now() + NOTIFY_MS); notify(); return; }
-    const { failed, retry } = await resume(note, session);
+    // The user may open it, or type something, while this waits for its turn.
+    const { failed, retry } = await resume(note, session, () => LocalStore.sessionState(database, task, item.file).state === 'closed' &&
+      LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && !open.touched));
     if (!failed) return;
     LocalStore.sendBack(database, run, true);
     if (retry) { hold(run, task, 'its session could not be resumed yet'); pauses.set(run, now() + RETRY_MS); }
@@ -125,14 +128,25 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       const { task, run, verdict } = item, note = read().get(task);
       if (!note || note.editing || verdict === 'needs_user' || outdate(new Map([[task, note]]))) continue;
       if (judgedContent(note) !== item.content) { LocalStore.outdateVerdict(database, run); log(`Verdict on task ${task} outdated: the task was edited or started again`); continue; }
-      if (!wanted(note)) { if (item.sent !== null) LocalStore.sendBack(database, run, true); continue; } // Switched off: a reason not taken yet is withdrawn.
+      if (!wanted(note)) continue;
       if ((pauses.get(run) ?? 0) > now()) continue;
       if (item.touched) { hold(run, task, 'the user typed or sent something'); continue; }
       if (verdict === 'send_back') await sendBack(item, note);
       else await finish(item, note, prs(note));
     }
   };
-  return async () => {
+  /** Takes back a reason no session has taken yet, after Judge was switched off or a pull request got another commit. Also while a model is asked. */
+  const withdraw = () => {
+    try {
+      const open = new Map(tasks().map(task => [task.id, task])), own = settings();
+      if (!own) return; // Not known while Pinote starts or closes.
+      outdate(open);
+      for (const { task, run, sent } of LocalStore.openVerdicts(database, [...open.keys()])) {
+        if (sent !== null && !own.on(open.get(task)!) && LocalStore.sendBack(database, run, true)) log(`Task ${task} no longer sent back: Judge is off`);
+      }
+    } catch { /* Busy: the next tick does it. */ }
+  };
+  const tick = async () => {
     if (busy) return;
     busy = true;
     try {
@@ -169,4 +183,5 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, co
       }
     } finally { busy = false; }
   };
+  return { tick, withdraw };
 }

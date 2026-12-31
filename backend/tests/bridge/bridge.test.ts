@@ -520,7 +520,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
 
 test('a task judged finished is Done once its work is on the main branch, and names the next steps', async t => {
   const store = new Store(paths.database); t.after(() => store.close());
-  const repo = join(root, 'repo'), tree = join(root, 'tree'), file = join(root, 'session.jsonl');
+  const repo = join(root, 'repo'), tree = join(repo, 'tree'), file = join(root, 'session.jsonl');
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args], { stdio: 'pipe' });
   mkdirSync(repo); git('init', '-b', 'main'); git('commit', '--allow-empty', '-m', 'x');
   await call('create_tag', { name: 'work', folder: repo });
@@ -540,6 +540,7 @@ test('a task judged finished is Done once its work is on the main branch, and na
   assert.deepEqual(await complete(finished()), { ...no, problem: `The worktree ${tree} has changes that are not on the main branch.` });
   execFileSync('git', ['-C', tree, 'add', '.']); execFileSync('git', ['-C', tree, '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'a']);
   assert.match((await complete(finished())).problem, /has changes/);
+  rmSync(tree, { recursive: true }); mkdirSync(tree); assert.match((await complete(finished())).problem, /has changes/, 'Git finds the repository around it');
   rmSync(tree, { recursive: true }); worktrees(tree + '/'); assert.match((await complete(finished())).problem, /is gone, but its commits are not on the main branch/);
   git('branch', '-m', 'main', 'trunk'); assert.match((await complete(finished())).problem, /cannot be checked/); git('branch', '-m', 'trunk', 'main');
   worktrees('relative'); assert.match((await complete(finished())).problem, /cannot be checked/);

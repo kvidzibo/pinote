@@ -24,15 +24,16 @@ export class Backend {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(readonly executable: string, private env: NodeJS.ProcessEnv = process.env, private args: string[] = [], private timed?: (timing: CallTiming) => void) {}
   idle() { return this.tail; }
-  /** A function supplies the parameters once the calls queued before this one have finished.
+  /** A function supplies the parameters once the calls queued before this one have finished, or none to drop the call.
    * `priorWaitMs` accounts for time the caller spent in a separate queue. */
   call(operation: Operation, params: unknown, priorWaitMs = 0): Promise<Result<unknown>> {
     const invalid: Result<unknown> = { protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } };
     if (typeof params !== 'function' && !validParams(operation, params)) return Promise.resolve(invalid);
     const queued = performance.now();
-    const run = this.tail.then(() => {
+    const run = this.tail.then((): Result<unknown> | Promise<Result<unknown>> => {
       const queueMs = priorWaitMs + performance.now() - queued;
       const current = typeof params === 'function' ? params() : params;
+      if (current === undefined) return { protocol: PROTOCOL, ok: false, error: { code: 'conflict', message: 'This is no longer wanted.' } };
       return current === params || validParams(operation, current) ? this.run(operation, current, queueMs) : invalid;
     });
     this.tail = run.catch(() => {});

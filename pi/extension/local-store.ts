@@ -447,6 +447,9 @@ export class LocalStore {
   }
   /** The user typed, or sent, something in a session with this task selected. */
   static recordInput(database: string, task: number, at: number, sent: boolean) {
+    // On every key: only the first since an agent stopped, in any session, needs a write.
+    if (!sent && LocalStore.judged(database, db => db.prepare(`SELECT 1 FROM task_input WHERE task_id=? AND max(typed,sent)>=
+      coalesce((SELECT MAX(finished) FROM task_runs WHERE task_id=task_input.task_id),0)`).get(task), 'task_input')) return;
     const store = LocalStore.open(database, true)!;
     try {
       store.write(() => store.db.prepare(`INSERT INTO task_input VALUES(?,?,?)
