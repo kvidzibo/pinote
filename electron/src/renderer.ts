@@ -376,10 +376,12 @@ type StateChanges = {
   templates?: Template[];
   laterChange?: { tasks: Task[]; hide: boolean };
   phoneOnce?: boolean;
+  /** When Pinote was allowed to merge, or null if it is not. */
+  mergesSince?: number | null;
   alerts?: AlertSession;
   picks?: ModelPick[];
 };
-function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }: StateChanges = {}): Promise<void> {
+function persist({ recovery, templates, laterChange, phoneOnce, mergesSince, alerts, picks }: StateChanges = {}): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), collapsed }));
@@ -399,6 +401,8 @@ function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }:
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
     copy.phoneOnce = phoneOnce ?? state.phoneOnce;
     if (copy.phoneOnce === undefined) delete copy.phoneOnce;
+    copy.judgeMergesSince = mergesSince === undefined ? state.judgeMergesSince : mergesSince ?? undefined;
+    if (copy.judgeMergesSince === undefined) delete copy.judgeMergesSince;
     const session = alerts ? { ...state.alertSession, ...alerts } : state.alertSession;
     if (session) copy.alertSession = JSON.parse(JSON.stringify(session)); else delete copy.alertSession;
     if (changes?.length) copy.modelHistory = modelHistory(changes);
@@ -407,6 +411,7 @@ function persist({ recovery, templates, laterChange, phoneOnce, alerts, picks }:
     try { await api.saveState(copy); } finally { savingPicks.delete(laterPicks); }
     if (changes?.length) { state.modelHistory = modelHistory(laterPicks, copy.modelHistory); picks!.splice(0, changes.length); }
     if (phoneOnce !== undefined) state.phoneOnce = phoneOnce;
+    if (mergesSince !== undefined) state.judgeMergesSince = copy.judgeMergesSince;
     if (alerts) state.alertSession = copy.alertSession;
     if (laterChange) state.later = copy.later;
     if (templates) state.templates = templates;
@@ -529,8 +534,9 @@ function checklistTagCounts() {
   }
   return counts;
 }
-function matchesAgent(task: Pick<Task, 'agent_status'>): boolean {
-  return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
+function matchesAgent(task: Pick<Task, 'agent_status'> & { id?: number }): boolean {
+  const status = agentStatus(task);
+  return agentFilter === 'all' || (agentFilter === 'agent' ? !!status : agentFilter === (status ?? 'unassigned'));
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || starting.has(task.id) || matches(task)); }
 // A search asks for each task several times per key. A refresh brings new objects; an edit in place drops its entry.
@@ -1987,7 +1993,8 @@ function configurePi(modal: Pane, select?: string): void {
   const judgeRow = button({ src: 'icons/lucide-cpu.svg' }, 'Judge model', () =>
     settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
   judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
-  for (const control of [alertAuto, alertLevel, summaryLevel, summaries, judgeLevel]) control.addEventListener('change', () => {
+  const judgeMerges = settingSwitch(), judgeEnds = segmented<'complete' | 'done'>('When judged finished', 'judge-ends', [['complete', 'Agent complete'], ['done', 'Done']]);
+  for (const control of [alertAuto, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeEnds.inputs]) control.addEventListener('change', () => {
     const model = control === alertLevel ? alertChoice : control === summaryLevel ? summary : control === judgeLevel ? judge : undefined;
     if (model) picks.push({ model, thinking: levelOf(control as HTMLSelectElement), selected: false });
     update(); modal.edited(true);
@@ -1995,6 +2002,7 @@ function configurePi(modal: Pane, select?: string): void {
   const alertSaved = () => { const own = state.alertSession ?? {}; return [!!own.auto, own.model, own.thinking || undefined, own.tabTitle] as const; };
   const alertDraft = () => { const title = alertTab.value.trim(); return [alertAuto.checked, alertChoice, alertLevel.value || undefined, title === DEFAULT_ALERT_TAB_TITLE ? undefined : title] as const; };
   const alertsChanged = () => JSON.stringify(alertDraft()) !== JSON.stringify(alertSaved());
+  const judgeActs = () => judgeMerges.checked !== (state.judgeMergesSince !== undefined) || (judgeEnds.chosen() === 'done') !== !!state.judgeMarksDone;
   const showSummary = () => {
     summaryName.textContent = summary ?? 'None'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent;
     summaryLevel.hidden = !summary;
@@ -2132,7 +2140,9 @@ function configurePi(modal: Pane, select?: string): void {
     ruleRow,
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions don’t work here.'),
-    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. Pinote then completes the task and starts the next one in its chain, or sends the agent back. It receives the same text as the summary model, plus the state of the task’s PRs and worktrees. Models added by Pi extensions work here. None: no task is judged.')),
+    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and approves them, sends the agent back or leaves the task to you. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, and the state of its PRs and worktrees. Models added by Pi extensions work here. None: no task is judged.'),
+    settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
+    settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Done: Pinote completes it and starts the next one in its chain.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -2185,8 +2195,8 @@ function configurePi(modal: Pane, select?: string): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
-    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
-    alertAuto.disabled ||= !alertChoice;
+    name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertAuto.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
+    alertAuto.disabled ||= !alertChoice; judgeMerges.disabled ||= !judge; for (const input of judgeEnds.inputs) input.disabled = judgeMerges.disabled;
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
     const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
@@ -2195,7 +2205,7 @@ function configurePi(modal: Pane, select?: string): void {
     modal.note(failed || (settings && footer ? '' : 'Loading…'), !!failed);
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || !!picks.length || alertsChanged() || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || judgeActs() || !!picks.length || alertsChanged() || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -2204,7 +2214,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); [alertAuto.checked, alertChoice] = alertSaved(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2261,14 +2271,15 @@ function configurePi(modal: Pane, select?: string): void {
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextEnter !== !!state.enterStarts ||
-          nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || picks.length || alertsChanged()) {
+          nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || judgeActs() || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking, judgeMarksDone: state.judgeMarksDone };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
         state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
+        state.judgeMarksDone = judgeEnds.chosen() === 'done' || undefined;
         const [auto, model, thinking, tabTitle] = alertDraft();
-        try { await persist({ alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
+        try { await persist({ mergesSince: judgeMerges.checked ? state.judgeMergesSince ?? Date.now() : null, alerts: alertsChanged() ? { auto, model, thinking, tabTitle } : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }
       }
@@ -2690,11 +2701,14 @@ function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: Pick<TaskActi
   if (style === 'icon') iconOnly(label);
   return label;
 }
+/** What the judge found finished in a task of your own, which waits for your review. */
+function judgedComplete({ id, agent_status }: Pick<Task, 'agent_status'> & { id?: number }): FinishedByAgent | undefined { return agent_status || id === undefined ? undefined : active?.finishedTasks?.[id]; }
+function agentStatus(task: Pick<Task, 'agent_status'> & { id?: number }): Task['agent_status'] { return task.agent_status ?? (judgedComplete(task) ? 'complete' : null); }
 function showAgentBadge(task: Task, preferences: TaskActionPreferences): boolean {
-  return !!task.agent_status || (!!task.agent_origin && !preferences.hideAgentOrigin);
+  return !!agentStatus(task) || (!!task.agent_origin && !preferences.hideAgentOrigin);
 }
 function agentBadge(task: Task, interactive: boolean): HTMLElement {
-  const status = task.agent_status ?? 'origin';
+  const status = agentStatus(task) ?? 'origin';
   const label = status === 'origin' ? 'Agent origin' : agentLabels[status];
   const action = status === 'needs_input' ? 'Reply' : status === 'complete' ? 'Review' : '';
   const name = (action ? action + ' — ' : '') + label + ': task ' + task.id;
@@ -2741,7 +2755,7 @@ function verdictLine(judged: TaskVerdict): HTMLElement {
 type RunState = { working: boolean; since: number };
 /** What the agent of a task you started does, by its recorded runs: it works, or it has stopped and waits for you. */
 function runState(task: Task): RunState | undefined {
-  const run = isProgress(task) && !task.agent_status ? active?.taskRuns?.[task.id] : undefined;
+  const run = isProgress(task) && !agentStatus(task) ? active?.taskRuns?.[task.id] : undefined;
   if (run?.running.length) return { working: true, since: Math.min(...run.running) };
   return run?.finished ? { working: false, since: run.finished } : undefined;
 }
@@ -2896,7 +2910,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   if (turn && turn.matches('.run-state')) turn.after(chip!);
   const judged = sample ? undefined : active?.verdicts?.[task.id], plan = sample ? preferences.judgeIcon && 'Judge: On' : judgePlan(task, preferences);
   if (judged || plan) content.insertBefore(judged ? verdictBadge(judged) : judgeBadge(plan as string), content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
-  const lost = !sample && active?.lostSessions?.[task.id];
+  // A finished task waits for you, not for its session.
+  const lost = !sample && !judgedComplete(task) && active?.lostSessions?.[task.id];
   const alert = sample ? undefined : watcherAlerts.get(task.id);
   if (alert) {
     const text = alert.messages.join('\n'), waiting = alert.waiting && alert.open && !lost, look = alertLook(alert);
@@ -3682,12 +3697,12 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(id, active?.agentRuns?.[id], work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], judgedKey = JSON.stringify(judged ?? null);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(judged ? [verdictLine(judged)] : [])); }
+    const judged = active?.verdicts?.[id], complete = judgedComplete(task), judgedKey = JSON.stringify([judged, complete]);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById)] : judged ? [verdictLine(judged)] : [])); }
     const plan = judgePlan(task, actionSettings()[taskActionState(task)]) ?? '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id)]);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     if (key !== rendered) {
@@ -3729,6 +3744,11 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
+/** Opens a task wherever it is by now. */
+function openById(id: number, state: string): unknown {
+  const task = active?.notes.find(note => note.id === id);
+  return task ? openReview(task, '.task-title') : auxiliary(state === 'scheduled' ? 'scheduled' : 'archive', id);
+}
 function handleManagerWake(wake: Mutation['managerWake'], priorNotice: HTMLElement | null) {
   if (!wake) return;
   void manager.refresh();
@@ -3756,6 +3776,19 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
     await refreshAfterWrite();
     if (action !== 'accept' && action !== 'force_done') showSaved(task.id);
     handleManagerWake(result.managerWake, priorNotice);
+    return true;
+  } finally { setBusy([task.id], false); restoreFocus(); }
+}
+/** Sends what should change to the Pi session of a task the judge found finished. */
+async function requestChanges(task: Task, { run }: FinishedByAgent, message: string): Promise<boolean> {
+  if (busyTasks.has(task.id)) return false;
+  const review = layers.find(l => l.kind === 'review' && l.taskId === task.id), restoreFocus = holdRowFocus(task.id);
+  setBusy([task.id], true);
+  try {
+    const result = await submit(true, () => api.requestChanges({ ...target(task), run, message }));
+    if (!result) return false;
+    if (result.resumed) resumedAt.set(result.resumed, Date.now());
+    review?.close(); await refreshAfterWrite(); showSaved(task.id);
     return true;
   } finally { setBusy([task.id], false); restoreFocus(); }
 }
@@ -3788,7 +3821,8 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   const forget = () => { if (state.replies?.[id]) { delete state.replies[id]; saveSoon(); } };
   // Text for an earlier question or report stays, but is sent only after an edit.
   let changed = false;
-  const about = () => Array.from(task.agent_report ?? '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
+  const report = () => { const found = judgedComplete(task); return found ? found.run + found.reason : task.agent_report ?? ''; };
+  const about = () => Array.from(report()).reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
   const blocked = () => {
     const kept = state.replies?.[id];
     return readonly || busyTasks.has(id) || closedEdits.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
@@ -3802,8 +3836,8 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   };
   function update(next: Task) {
     task = next;
-    const kept = state.replies?.[id];
-    const shown = task.agent_status === 'needs_input' ? 'reply' : task.agent_status === 'complete' && (opened ?? kept?.action === 'changes') ? 'changes' : undefined;
+    const kept = state.replies?.[id], status = agentStatus(task);
+    const shown = status === 'needs_input' ? 'reply' : status === 'complete' && (opened ?? kept?.action === 'changes') ? 'changes' : undefined;
     if (shown !== action) {
       action = shown; box.hidden = !shown;
       text.value = kept && kept.action === shown ? kept.text : '';
@@ -3815,7 +3849,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
   }
   async function send() {
     if (!action || blocked()) return;
-    const sending = reviewAction(task, action, text.value); sync();
+    const complete = judgedComplete(task), sending = complete ? requestChanges(task, complete, text.value) : reviewAction(task, action, text.value); sync();
     if (await sending) forget(); else sync();
   }
   function toggle(open: boolean) {
@@ -3837,7 +3871,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
 }
 
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
-  const managed = task.agent_status;
+  const managed = agentStatus(task);
   const status = managed ? agentBadge(task, false) : el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
   if (managed) status.textContent = status.title;
   bar.replaceChildren(status);
@@ -3846,13 +3880,13 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
     bar.append(control); return control;
   };
   const addSend = (label: string) => { const send = add({ src: customIconUrl('send') }, label, reply.send); send.classList.add('primary'); reply.attach(send); };
-  if (task.agent_status === 'complete') {
+  if (managed === 'complete') {
     if (reply.active()) {
       add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector('button')?.focus(); });
       addSend('Send changes');
     } else {
       add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
-      add('done', 'Accept & mark Done', () => reviewAction(task, 'accept')).classList.add('primary');
+      add('done', 'Accept & mark Done', () => task.agent_status ? reviewAction(task, 'accept') : transition(task, 'done')).classList.add('primary');
     }
   } else {
     if (!task.agent_status) { const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
@@ -4043,7 +4077,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), judgePlan(task, settings[taskActionState(task)]), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, !!judgedComplete(task), taskLaunch(task), settings[taskActionState(task)].launchIcon && launchLook(task), judgePlan(task, settings[taskActionState(task)]), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -5362,7 +5396,7 @@ function closedSessions(): { task: Task; session: string }[] {
   const closed = new Map<string, Task>();
   for (const task of active?.notes ?? []) {
     const session = active!.lostSessions?.[task.id];
-    if (!session || !visible(task) || active!.liveSessions?.includes(session) || Date.now() - (resumedAt.get(session) ?? 0) < RESUME_WAIT) continue;
+    if (!session || !visible(task) || judgedComplete(task) || active!.liveSessions?.includes(session) || Date.now() - (resumedAt.get(session) ?? 0) < RESUME_WAIT) continue;
     const other = closed.get(session);
     if (!other || other.updated_at < task.updated_at) closed.set(session, task);
   }
@@ -8225,11 +8259,6 @@ function commandHistory(): void {
     choose('Tag', 'Search tags…', [undefined, ...new Set(runs.map(run => run.tag))].map(name => ({ value: name, label: tagName(name), last: runs.find(run => name === undefined || run.tag === name) })), name => { tag = name; });
   });
   modal.panel.append(bar, list);
-  const openRun = (run: CommandRun) => {
-    const task = active?.notes.find(t => t.id === run.id);
-    if (task) return openReview(task, '.task-title');
-    auxiliary(run.state === 'scheduled' ? 'scheduled' : 'archive', run.id);
-  };
   const took = (ms: number) => { const minutes = Math.floor(ms / 60000); return minutes < 1 ? Math.floor(ms / 1000) + 's' : minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm'; };
   function describe(run: CommandRun) {
     const working = run.finished === null, started = new Date(run.started).toLocaleString();
@@ -8260,7 +8289,7 @@ function commandHistory(): void {
       head.append(...['Tag', 'Task', 'Started', 'Took', 'Cost'].map(name => el('span', name))); list.append(head);
     } else list.append(el('p', command ? `No runs recorded for /${command}.` : 'No commands recorded yet.', 'empty'));
     for (const { run, working, age, time, cost, ageTitle, timeTitle, costTitle } of shown) {
-      const title = compactTitle(run.title), row = button(null, [title, run.args, 'tag ' + tagName(run.tag), age.replace('~', 'uncertain '), time, cost === '—' ? '' : cost].filter(Boolean).join(', '), () => openRun(run));
+      const title = compactTitle(run.title), row = button(null, [title, run.args, 'tag ' + tagName(run.tag), age.replace('~', 'uncertain '), time, cost === '—' ? '' : cost].filter(Boolean).join(', '), () => openById(run.id, run.state));
       row.className = 'history-row'; row.title = '';
       const text = el('span', undefined, 'history-text'); text.append(el('span', title)); text.title = [title, run.args].filter(Boolean).join('\n');
       if (run.args) text.append(el('span', run.args, 'history-args'));

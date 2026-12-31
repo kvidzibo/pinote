@@ -1,6 +1,6 @@
 // Agents of ordinary tasks: summaries of their work, the judge, closed Pi sessions, watcher alerts and the alert session.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -107,11 +107,21 @@ try {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
     const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
-    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); await judgeRow.click();
+    const merges = kittyPane.getByRole('checkbox',{name:'Merge approved PRs',exact:true}), ends = name => kittyPane.getByRole('radio',{name,exact:true});
+    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
-    await page.keyboard.press('Control+s');
-    await until(async()=>(await saved()).judgeModel==='example/org/astra','Judge model saved');
-    await kittyPane.locator('.setting-row',{hasText:'Judge model'}).scrollIntoViewIfNeeded(); await shot('judge-model');
+    await merges.click({force:true}); await ends('Done').check({force:true}); await page.keyboard.press('Control+s');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone } = await saved(); return judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
+    await merges.click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
+    await until(async()=>{ const state = await saved(); return !('judgeMergesSince' in state) && !('judgeMarksDone' in state); },'The defaults are not saved');
+    // A save that fails allows no merges, nor does another one that waited for it.
+    await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
+      await new Promise(done=>{ globalThis.failSave = done; }); throw new Error('Disk full'); }); });
+    await merges.click({force:true}); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
+    await page.getByRole('tab',{name:'Window',exact:true}).click(); await page.waitForTimeout(400); await app.evaluate(()=>globalThis.failSave()); // The chosen tab is saved, too.
+    await until(async()=>(await saved()).settingsTab==='window','The next save worked'); assert.ok(!('judgeMergesSince' in await saved()),'Not allowed');
+    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true});
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -141,9 +151,25 @@ try {
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
-    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
-    const { updated_at: revision } = note('agent','get',String(judged.id));
-    call('transition',{id:judged.id,revision,state:'in_progress',action:'rm'});
+    // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
+    await says('{"reason":"All of it is done.","verdict":"finished"}');
+    await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is blue.'}})+'\n');
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'next'); return true; },'The stop is recorded');
+    const review = page.locator(`.task-row[data-id="${judged.id}"]`).getByRole('button',{name:`Review — Agent complete: task ${judged.id}`,exact:true}); await review.waitFor(); await shot('judge-complete-row');
+    await says('It is blue.'); await review.click();
+    const pane = page.locator('.review-page'), card = pane.locator('.judge-card'); await card.waitFor(); await shot('judge-complete-page');
+    assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
+    await pane.getByRole('button',{name:'Request changes',exact:true}).click(); const changes = pane.locator('.review-reply textarea'); await changes.fill('Make it green'); await shot('judge-complete-changes');
+    // Text kept unsent is not about what the agent does after it.
+    await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'}); await says('{"reason":"It is red now.","verdict":"finished"}');
+    await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+3500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is red.'}})+'\n');
+    await record({id:'last',task:judged.id,file,started:at+3000,finished:at+4000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'last'); return true; },'The stop is recorded');
+    await until(async()=>LocalStore.verdicts(database)[judged.id]?.reason==='It is red now.','It is judged again'); await says('It is red.');
+    await review.click(); await card.filter({hasText:'It is red now.'}).waitFor(); assert.equal(await changes.inputValue(),'Make it green');
+    assert.match(await pane.locator('.review-reply [role=status]').textContent(),/^The report changed/); assert.ok(await pane.getByRole('button',{name:'Send changes',exact:true}).isDisabled());
+    await pane.getByRole('button',{name:'Cancel',exact:true}).click();
+    await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
+    assert.equal(note('agent','get',String(judged.id)).state,'done');
   }
   // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
   const lostTask = note('agent','start',String(paused.id),'--expected-updated-at',paused.updated_at);

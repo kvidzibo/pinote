@@ -650,6 +650,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
   [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
   counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
+- Green **Review** on such a task means that the [judge](#when-everything-is-merged) found it finished. It waits for you to accept it.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
   finished its turn (needs pi-note 0.138.2+). Select it to choose who fixes it: the
@@ -1213,32 +1214,47 @@ Pinote 0.94.0+. Earlier work is not measured.
 
 ### Judge
 
-When the agent of a task with **Judge** on stops and its PRs are green, a separate model decides whether
-it is finished, and Pinote acts on the verdict. An icon in the task's row shows it, with the reason on
-hover, and so does a line on the task page.
+When the agent of a task with **Judge** on stops and its PRs are green, a separate model compares them
+with the task and decides whether it is finished. Pinote acts on the verdict. An icon in the task's row
+shows it, with the reason on hover, and so does a line on the task page.
 
 | Verdict | Meaning | What Pinote does |
 | --- | --- | --- |
-| Finished | Everything asked for is done, and nothing is running or open | Marks the task Done, once you have merged all its PRs, and marks it in the [Archive](#tasks-finished-by-the-agent) until you have checked it |
-| Agent can go on | Something is missing or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
+| Finished | Everything asked for is done, its open PRs can be merged as they are, and nothing is running or open | [Merges its PRs](#merging-approved-prs) if you allow that, or waits until you have. The task is then [Agent complete, or Done](#when-everything-is-merged) |
+| Agent can go on | Something is missing, wrong or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
 | Needs you | You have to decide, answer or read something | Leaves the task to you |
 
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 To see which tasks will be judged, turn on **Judge icon** in **Settings → Actions**. A gavel then marks them in the
 list and on the task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
-Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict.
-The model receives what a [summary model](#agent-time-cost-and-summary) receives, and the state of the
-task's PRs and worktrees.
+Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
+$0.40 with long diffs.
+
+The model has no tools and changes nothing itself. It receives what a [summary model](#agent-time-cost-and-summary)
+receives, plus:
+
+- the title, description and whole diff of each open PR,
+- the Markdown files attached to the task, and those that its text names by path, such as `docs/plan.md`,
+- the state of the task's PRs and worktrees.
+
+Named files are read from the tag's folder when the judge decides; changing them later doesn't change the verdict.
+A name with spaces must stand alone in quotes or backticks. Links that lead out of the folder are left out. Of a
+file with more than 40,000 characters, the model only learns that it is too long.
+
+When it decides:
 
 - The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and all linked PRs
-  are green: no conflict, and checks that passed, or none at all. Merged and closed PRs don't hold it up.
-  That needs the [PR watchers](../pi/README.md); a PR they don't check is waited for, also with a saved
+  are green: no conflict, and checks that passed, or none at all. A draft on Forgejo is not green, as it doesn't
+  tell whether it has conflicts. Merged and closed PRs don't hold it up.
+  That needs the [PR watchers](../pi/README.md#field-watchers); a PR they don't check is waited for, also with a saved
   watcher script from before pi-note 0.148.0.
 - Failed checks and merge conflicts are left to the watcher alerts, for you, the task's own agent or the
-  [alert session](#alert-session). Judge doesn't send the agent back for them, also after **Finished**.
+  [alert session](#alert-session). Judge doesn't send the agent back for them, also after **Finished**. It also
+  waits while the alert session works on the task.
 - A verdict is dimmed as outdated once the agent works again or an open PR gets another commit. After
   another commit, for example a fix by the alert session, the judge decides again once the PRs are green.
+- PRs and Markdown files of more than 400,000 characters together are too long: the task **Needs you**, without asking the model.
 - A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
   to an agent are never judged.
 - When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
@@ -1250,25 +1266,61 @@ What Pinote does by itself:
 - **Your input comes first.** If you typed or sent something in the task's session after the agent
   stopped, Pinote does nothing until the agent stops again. `/quit`, `/new`, `/resume` and `/reload` don't count. An
   outdated verdict does nothing either. One on a task you edited, retagged or started again since is outdated too.
-- **Without PRs**, a finished task is Done only if Git confirms that each worktree saved on it is clean
+- **Without PRs**, a finished task is complete only if Git confirms that each worktree saved on it is clean
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
-- **Chains:** after the judge completes a step, the next one starts if its own **Judge** is on. A step you
-  complete yourself starts nothing. The agent only begins by itself with a **Start command** or
-  [autostart](#configuration); otherwise its tab waits for you.
 - **Follow-ups:** an agent sent back saves the follow-up tasks it suggested without asking you again. They
   are chained to each other, not to this task, and nothing starts them.
 - **Limits:** after three times without a message from you, **Agent can go on** changes to **Needs you**. So
   it does when the session cannot be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
 
-Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.121.0+. With an
+Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.125.0+. With an
 older pi-note, verdicts are only shown.
-An external backend before 0.124.0 hides an outdated verdict once the judge decides again, also if that fails.
+
+#### Merging approved PRs
+
+**Settings → Pi → Agent tasks → Merge approved PRs** is off by default, so **Finished** only tells you that
+the task's PRs can be merged. With it on, Pinote merges them with a merge commit, one after the other in the
+order saved on the task. It stops at the first one it cannot merge, or that was closed since the verdict. It
+merges a PR only if:
+
+- its latest commit and its diff are the ones the judge read, and a check since the verdict and since Pinote
+  started found it green. After Pinote merged another PR into the same repository, it is checked once more first;
+- it goes into the default branch, is not a draft, does not come from a fork, and no reviewer's latest
+  review requests changes;
+- GitHub or Forgejo allows it. Pinote never bypasses a rule, such as required reviews or open threads;
+- nothing else speaks against acting on the verdict: you typed nothing, the task was not edited, and the alert
+  session does not work on it. If you switch this or **Judge** off or quit Pinote, a merge that has not reached
+  GitHub or Forgejo yet stops.
+
+What speaks against the PR itself, such as a draft or requested changes, turns the verdict into **Needs you**
+with the reason. So does GitHub or Forgejo if it still does not allow the merge after five minutes. A PR that turns
+red after the verdict is left to its watcher. Only verdicts from after you turned this on count: merge the
+PRs of earlier ones yourself.
+
+- **GitHub** uses the account that `gh` is signed in with.
+- **Forgejo** needs a token with write access to the repositories, separate from the one of the
+  [watcher](../pi/FIELD_EVENTS.md#forgejo-pr), which should stay read-only. Save it in `~/.config/pinote/forgejo-merge-token`,
+  readable only by you (`chmod 600`), with one line per instance: its URL, a space and the token. Pinote reads the
+  file for each merge, sends a token only to its own instance and never passes it on to Pi or to watchers.
+
+#### When everything is merged
+
+**Settings → Pi → Agent tasks → When finished** decides what a finished task becomes:
+
+- **Agent complete** (default): the task stays in progress, with a green **Review** in its row. Its page shows
+  [what the judge found](#tasks-finished-by-the-agent). **Accept & mark Done** completes it. **Request changes** sends your
+  text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
+- **Done:** Pinote completes the task, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
+  it. The next step of its [chain](#task-chains) then starts if its own **Judge** is on. Its agent only begins by itself with
+  a **Start command** or [autostart](#configuration); otherwise its tab waits for you.
+
+A chain step you complete or accept yourself starts nothing: choose [**Start next**](#task-chains).
 
 #### Tasks finished by the agent
 
-Check afterwards what the judge completed. A blue dot marks these tasks in the [Archive](#archive) until you
-have checked them, and the Archive button and menu item count them. The gavel next to the time range shows
+With **When finished** set to **Done**, check afterwards what the judge completed. A blue dot marks these tasks in
+the [Archive](#archive) until you have checked them, and the Archive button and menu item count them. The gavel next to the time range shows
 only these tasks, unchecked ones first. It is hidden while no judge model is set and nothing was finished.
 
 The details show why the task was judged finished, its merged PRs with their commits and checks, what was
@@ -1507,6 +1559,8 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
+| Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
+| When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. See [the difference](#when-everything-is-merged). |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

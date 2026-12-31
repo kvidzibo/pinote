@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getAgentDir } from '../config-path.js';
-import { instanceURL, parseInstances } from '../forgejo-instances.js';
+import { instancePull, instanceURL, parseInstances } from '../forgejo-instances.js';
 import { CheckError, checkPRBatch, headOnly, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 import { watcherPullRequests } from '../pull-requests.js';
 
@@ -63,9 +63,9 @@ export async function handleFieldEvent(event) {
     const parsed = watcherPullRequests(value);
     if (!parsed.length) return {};
     const trusted = await instances();
-    const requests = parsed.filter((request) => matchRequest(request.url, trusted));
+    const requests = parsed.filter((request) => instancePull(request.url, trusted));
     if (!requests.length) return {};
-    const batch = await checkPRBatch(event, requests, (request, signal) => checkPR(matchRequest(request.url, trusted),
+    const batch = await checkPRBatch(event, requests, (request, signal) => checkPR(instancePull(request.url, trusted),
       event.previousResult?.items?.find((item) => item.url === request.url), manager, event.reportMerge === true, signal), errorResult);
     if (!manager) batch.items = batch.items.map(headOnly);
     return batch;
@@ -74,19 +74,8 @@ export async function handleFieldEvent(event) {
   const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(entry)?.[1] ?? entry;
   // Preserve legacy validation before loading configuration.
   try { instanceURL(raw); } catch { return {}; }
-  const request = matchRequest(raw, await instances());
+  const request = instancePull(raw, await instances());
   return request ? withInterval(event, await checkPR(request, event.previousResult, manager, event.reportMerge === true)) : {};
-}
-
-function matchRequest(raw, trusted) {
-  let url;
-  try { url = instanceURL(raw).href.replace(/\/$/, ''); } catch { return; }
-  const instance = trusted.find((entry) => url.startsWith(`${entry.url}/`));
-  if (!instance) return;
-  const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pulls\/([1-9][0-9]*)$/.exec(url.slice(instance.url.length));
-  if (!match || !Number.isSafeInteger(Number(match[3]))) return;
-  const [, owner, repo, number] = match;
-  return { instance, owner, repo, number };
 }
 
 async function commitStatuses(request, head, manager) {

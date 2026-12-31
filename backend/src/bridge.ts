@@ -13,7 +13,7 @@ import { VERSION, MAX_REQUEST, discoverPaths, resolvePath, withDisplayLock, Busy
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
-import { completeJudged, judgeTask, type DoneRequest, type JudgeRequest } from './judge-task.ts';
+import { completeJudged, judgeTask, mergeJudged, type DoneRequest, type JudgeRequest, type MergeRequest } from './judge-task.ts';
 import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { changesMessage } from '../../pi/extension/changes-message.ts';
@@ -25,7 +25,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const judgedPR = (v: any) => isObject(v) && exact(v, ['url', 'state', ...['checks', 'head'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
   ['open', 'merged', 'closed'].includes(v.state) && ['passed', 'none', undefined].includes(v.checks) && (v.checks !== undefined) === (v.state === 'open') && (v.head === undefined || /^[0-9a-f]{40,64}$/.test(v.head));
 const mergedPR = (v: any) => isObject(v) && exact(v, ['url', ...['merge', 'checks'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
@@ -98,7 +98,8 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
-  if (op === 'judge_done' && Object.hasOwn(p, 'prs')) allowed = [...allowed, 'prs'];
+  if (op === 'judge' && Object.hasOwn(p, 'merges')) allowed = [...allowed, 'merges'];
+  if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review'].filter(key => Object.hasOwn(p, key))];
   if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
   if (op === 'alert_session') allowed = [...allowed, ...['pid', 'session', 'launchModel', 'launchThinking', 'tabTitle'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand', 'ownStartCommand', 'resume', 'background'].filter(key => Object.hasOwn(p, key))];
@@ -126,7 +127,8 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'merges') { if (v !== true) invalid(); }
+    else if (key === 'head') { if (typeof v !== 'string' || !/^[0-9a-f]{40,64}$/.test(v)) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
@@ -218,11 +220,11 @@ async function startChained(store: Store, p: Record<string, any>) {
   }
 }
 
-/** Reopens a task the judge completed, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
+/** Reopens a task the judge completed, or goes on with one that is Agent complete, for its Pi session to take the user's text. A closed one is resumed, one that is gone gets a successor.
  * Without a session nothing changes. */
 async function requestChanges(store: Store, p: Record<string, any>, database: string) {
   const id = BigInt(p.id), [, folder] = store.get_with_folder(id), found = LocalStore.finishedSession(database, p.id, p.run) ?? conflict();
-  if (!((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
+  if (found.at !== undefined && !((store.completed_at([p.id]).get(p.id) ?? Infinity) <= found.at)) conflict(); // The user completed it again since.
   const { state, session, file } = found, prompt = changesMessage(p.id, p.message.replace(/\r\n?/g, '\n'));
   if (state === 'busy') throw new NoteError(`Its Pi session works on task #${found.other} now.`);
   let directory = '';
@@ -231,12 +233,14 @@ async function requestChanges(store: Store, p: Record<string, any>, database: st
     try { directory = validate_directory(folder); } catch { throw new NoteError('Its tag folder is unavailable.'); }
   }
   if (state === 'gone' && !validStartCommand({ prompt })) throw new NoteError('Its Pi session is gone, and a new one takes at most 3,800 characters without control characters.');
-  await store.reopen(id, p.revision, async note => {
-    LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
+  const uncertain = (error: unknown) => error instanceof BridgeError && error.code === 'unknown';
+  let undo: (() => void) | undefined;
+  await store.reopen(id, p.revision, found.at === undefined ? 'in_progress' : 'done', async note => {
+    undo = LocalStore.requestChanges(database, p.id, state === 'gone' ? undefined : file, p.message, store.last_start(id));
     const { command, launchModel, launchThinking, piLaunch, tabTitle } = p;
     if (state === 'closed') await launchTask(note, directory, { command: ['pi', '--session', session!], tabTitle, resume: session }, true);
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
-  }, error => error instanceof BridgeError && error.code === 'unknown');
+  }, uncertain).catch(error => { if (!uncertain(error)) undo?.(); throw error; });
   return { changed: true, id: p.id, session: state, ...(state === 'closed' && { resumed: session }) };
 }
 
@@ -324,6 +328,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
   if (op === 'judge') return judgeTask(paths.database, p as JudgeRequest);
+  if (op === 'judge_merge') return mergeJudged(paths.database, p as MergeRequest);
   if (op === 'judge_done') return completeJudged(paths, p as DoneRequest);
   if (op === 'judge_check') return { changed: LocalStore.checkFinished(paths.database, p.id, p.run, p.checked), id: p.id };
   if (op === 'summarize') return { changed: await summarize(paths.database, p.id, p.model, p.launchThinking) };

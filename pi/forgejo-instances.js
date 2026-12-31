@@ -1,4 +1,4 @@
-// Trusted Forgejo instances: the rules shared by the watcher and the settings that save them.
+// Trusted Forgejo instances: the rules shared by the watcher, the judge and the settings that save them.
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const unsafe = /[\s\\\u0000-\u001f\u007f-\u009f]/u;
 const segment = /^[A-Za-z0-9_.-]+$/;
@@ -28,4 +28,17 @@ export function parseInstances(entries) {
     seen.add(url);
     return { url, tokenEnv: entry.tokenEnv };
   }).sort((a, b) => b.url.length - a.url.length);
+}
+
+/** The pull request a link names on one of these instances.
+ * @param {string} raw @param {ReturnType<typeof parseInstances>} trusted */
+export function instancePull(raw, trusted) {
+  let url;
+  try { url = instanceURL(raw).href.replace(/\/$/, ''); } catch { return; }
+  const instance = trusted.find((entry) => url.startsWith(`${entry.url}/`));
+  if (!instance) return;
+  const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pulls\/([1-9][0-9]*)$/.exec(url.slice(instance.url.length));
+  if (!match || !Number.isSafeInteger(Number(match[3]))) return;
+  const [, owner, repo, number] = match;
+  return { instance, owner, repo, number };
 }

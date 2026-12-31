@@ -792,13 +792,13 @@ export class Store {
       return revision;
     });
   }
-  /** Has a completed task in progress again once `open` has a session for it. Nothing is saved if that fails, unless `keep` tells it may have one. */
-  async reopen(id:Id,revision:string,open:(note:Note)=>Promise<void>|void,keep:(error:unknown)=>boolean):Promise<void> {
+  /** Has a completed task in progress again, or keeps one that still is, once `open` has a session for it. Nothing is saved if that fails, unless `keep` tells it may have one. */
+  async reopen(id:Id,revision:string,from:'done'|'in_progress',open:(note:Note)=>Promise<void>|void,keep:(error:unknown)=>boolean):Promise<void> {
     this.connection.exec('BEGIN EXCLUSIVE');
     try {
       const r=this.row('SELECT state,updated_at FROM notes WHERE id=?',id);
-      if(r?.state!=='done'||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
-      this.changeState(id,'restore','done','active'); this.changeState(id,'start','active','in_progress');
+      if(r?.state!==from||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
+      if(from==='done') { this.changeState(id,'restore','done','active'); this.changeState(id,'start','active','in_progress'); }
       await open(this.get(id));
     } catch(e) { this.connection.exec(keep(e)?'COMMIT':'ROLLBACK'); throw e; }
     this.connection.exec('COMMIT');

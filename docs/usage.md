@@ -662,8 +662,9 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 - `app.log` rotates at 1 MB, keeping three backups. Note text is not routinely logged there.
 - With [task summaries](electron.md#agent-time-cost-and-summary) on, Pinote sends the summary model
   the task text, fields and your conversation with the agent on that task, never tool output.
-- With the [judge](electron.md#judge) on for a task, Pinote sends the judge model the same, plus the state
-  of the task's PRs and worktrees.
+- With the [judge](electron.md#judge) on for a task, Pinote sends the judge model the same, plus the diffs of its
+  open PRs, the Markdown files it names or has attached, and the state of its PRs and worktrees. It reads the PRs
+  from GitHub or your Forgejo instance, and merges them there if you allow that.
 - The display lock lives in the data directory; it serializes mutations and
   notifications. Relative XDG paths are ignored. App directories and new files are private to
   the current user.
@@ -671,7 +672,7 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 - A pasted image typically adds 50–300 KB. An image that no task text or Electron
   draft uses is deleted, so history may refer to deleted images. The file only
   shrinks after SQLite `VACUUM`.
-- Data stays local: no telemetry and no network calls. The only network access is the
+- Otherwise data stays local: no telemetry and no network calls. The only other network access is the
   Electron [phone link](phone-link.md), which is off until you turn it on. The database and exports are
   **not encrypted**, and notifications may remain in Dunst's history, so avoid
   secrets in notes.

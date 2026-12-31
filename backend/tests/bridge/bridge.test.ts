@@ -8,6 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { decode, validate, respond } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
+import { readMarkdown } from '../../src/preview.ts';
 import { judgedContent, LocalStore, workerReview } from '../../../pi/extension/local-store.ts';
 import { MAX_REQUEST, discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
 let root: string, paths: Paths, saved: NodeJS.ProcessEnv;
@@ -193,7 +194,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.124.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.125.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -484,7 +485,17 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
 
 test('each stop of an agent is judged once, until the agent goes on', async t => {
   const store = new Store(paths.database); t.after(() => store.close());
-  const id = Number(store.add('Fix the build')), file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
+  // Its text names files that say what to do, one of them changed by its pull request, and some that do not exist.
+  mkdirSync(join(root, 'folder', 'docs'), { recursive: true }); writeFileSync(join(root, 'folder', 'docs', 'plan.md'), 'Step 1'); writeFileSync(join(root, 'folder', 'README.md'), 'Readme'); writeFileSync(join(root, 'folder', 'spec.md'), 'Not named');
+  writeFileSync(join(root, 'folder', 'docs/文.md'), '文'.repeat(40_000)); writeFileSync(join(root, 'folder', 'long.md'), 'x'.repeat(40_001)); for (const name of ['env.md', 'notes.md']) writeFileSync(join(root, 'folder', name), 'Not named');
+  writeFileSync(join(root, 'folder', 'docs', "team's notes.md"), 'Spaces');
+  // Links to what the task does not name are left out, also one to Markdown elsewhere.
+  writeFileSync(join(root, 'secret'), 'Secret'); writeFileSync(join(root, 'private.md'), 'Private'); symlinkSync(join(root, 'secret'), join(root, 'folder', 'secret.md')); symlinkSync(join(root, 'private.md'), join(root, 'folder', 'link.md')); symlinkSync(root, join(root, 'folder', '..links'));
+  writeFileSync(join(root, 'spec.md'), 'Attached'); writeFileSync(join(root, 'wish.md'), 'Wish'); store.create_tag('work', { folder: join(root, 'folder') });
+  const id = Number(store.add_note('Fix the build by docs/plan.md.\nUpdate `README.md`, not https://example.com/../../notes.md or gone.md. See secret.md, link.md, ..links/private.md and ../private.md, **docs/文.md**, long.md, env.md.example, "docs/team\'s notes.md", `docs/gone notes.md` and \'docs/team\'s notes.md\'.', { tag: 'work', attachments: [readMarkdown(join(root, 'spec.md')), readMarkdown(join(root, 'wish.md'))] }).id);
+  // Attached files count with any kind of link.
+  const linked = store.get(BigInt(id)).text.replace(/\[wish\.md\]\((pinote:sha256-\w+)[^)]*\)/, '[Wish][1]\n\n[1]: $1').replace(/\]\((pinote:sha256-\w+)/, '](<$1>'); assert.match(linked, /\[spec\.md\]\(<pinote:.*\[Wish\]\[1\]\n\n\[1\]: pinote:/s); store.edit(BigInt(id), linked, { expected_updated_at: store.get(BigInt(id)).updated_at });
+  const file = join(root, 'judged.jsonl'), bin = join(root, 'bin'), url = 'https://github.com/a/b/pull/1';
   store.transition(BigInt(id), 'start');
   // The repository tries to run a program whenever Git looks at it.
   const repo = join(root, 'repo'), ran = join(root, 'ran'), git = (...args: string[]) => spawnSync('git', ['-C', repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
@@ -496,7 +507,12 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   const asked = join(root, 'asked');
   const answer = (says: string) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) echo 'pinote-provider "/opt/bridge.ts"'; exit;; esac\n{ echo "$*"; cat; } > '${asked}'\n${says}\n`, { mode: 0o700 });
   const run = (run: string, started: number, finished: number | null = started + 1000) => LocalStore.recordRun(paths.database, { id: run, task: id, file, started, finished, usd: null });
-  const judge = async (run: string, prs: object[] = []) => (await respond(request('judge', { id, revision, run, content: 'judged', model: 'bridge/large', prs }), paths)).result;
+  // GitHub tells about the pull request and, asked for it, its diff.
+  const says = (...parts: string[]) => `printf 'HTTP/2.0 200 OK\\nDate: Thu, 01 Jan 2026 00:01:00 GMT\\r\\n\\r\\n'; cat '${join(root, ...parts)}'`, head = 'a'.repeat(40), diff = 'diff --git a/README.md b/README.md\n+New\n';
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *diff*) ${says('diff')};; *) ${says('pull')};; esac\n`, { mode: 0o700 });
+  const github = (change = {}, changes = diff) => { writeFileSync(join(root, 'diff'), changes); writeFileSync(join(root, 'pull'), JSON.stringify({ state: 'open', merged: false, title: 'Fix it', body: 'Because', draft: false, updated_at: '2026-01-01T00:00:00Z', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } }, ...change })); };
+  github();
+  const judge = async (run: string, prs: object[] = [], more = {}) => (await respond(request('judge', { id, revision, run, content: 'judged', model: 'bridge/large', prs, ...more }), paths)).result;
   const shown = async () => (await call('snapshot', { view: 'active' })).verdicts?.[String(id)];
   run('one', 1000);
   assert.deepEqual(await judge('one'), { changed: false }, 'Background work may still wake the agent');
@@ -504,19 +520,27 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   answer(piSays('', { error: 'Claude quota exceeded — rate limit' }));
   const limited = await judge('one'); assert.match(limited.failure, /usage limit reached/); assert.ok(limited.retryAt > Date.now());
   answer(piSays('{"reason":"Nothing is left.","verdict":"finished"}', { usd: 0.01 }));
-  const open = { url, state: 'open', checks: 'passed', head: 'a'.repeat(40) };
+  const open = { url, state: 'open', checks: 'passed', head };
+  github({ head: { sha: 'b'.repeat(40) } }); assert.deepEqual(await judge('one', [open]), { changed: false, moved: true }, 'Another commit meanwhile'); github();
   assert.deepEqual(await judge('one', [open]), { changed: true, verdict: 'finished', model: 'bridge/large', thinking: 'low', usd: 0.01 });
   assert.ok(readFileSync(asked, 'utf8').includes(`"worktrees":[{"path":"${repo}","merged":false}]`), 'Uncommitted work');
   assert.ok(!existsSync(ran), 'Nothing from the repository ran');
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
+  const input = JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!);
+  assert.deepEqual(input.work.pull_requests, [{ url, state: 'open', checks: 'passed', title: 'Fix it', description: 'Because', diff }]);
+  assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'attached.md', text: 'Wish' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'docs/文.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
+  // Only what is approved while Pinote may merge can be merged.
+  const read = () => Object.keys(LocalStore.openVerdicts(paths.database, [id])[0].diffs); assert.deepEqual(read(), []);
+  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true })).changed); assert.deepEqual(read(), [url]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
-  // A run that goes on hides the verdict, and its end needs a new stop.
-  run('two', 3000); LocalStore.recordStop(paths.database, id, 'two');
-  assert.ok(LocalStore.recordVerdict(paths.database, id, 'two', { verdict: 'needs_user', reason: 'x', model: null, thinking: null, usd: null, commits: {} }, 'judged')); assert.equal((await shown()).outdated, false);
+  // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
+  answer('exit 1'); run('two', 3000); LocalStore.recordStop(paths.database, id, 'two'); github({}, 'x'.repeat(400_001));
+  assert.deepEqual(await judge('two', [open]), { changed: true, verdict: 'needs_user', model: null, thinking: null, usd: null });
+  assert.match((await shown()).reason, /at most 400,000 characters/);
   // Two sessions on one task: the one that ends last is judged, in the task's current revision.
   run('three', 5000, null); run('four', 5500); assert.equal((await shown()).outdated, true);
   LocalStore.recordStop(paths.database, id, 'four'); assert.deepEqual(LocalStore.stops(paths.database, [id]), []);
@@ -571,6 +595,12 @@ test('a task judged finished is Done once its work is on the main branch, and na
   const inner = join(repo, 'inner'), nested = (...args: string[]) => execFileSync('git', ['-C', inner, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
   mkdirSync(inner); nested('init', '-qb', 'main'); nested('commit', '-qm', 'x', '--allow-empty'); git('add', 'inner'); git('commit', '-m', 'inner');
   writeFileSync(join(inner, 'b'), ''); assert.match((await complete(finished())).problem, /repo has changes/); rmSync(join(inner, 'b'));
+  // Edited while Git is asked, it is not Agent complete either.
+  const bin = join(root, 'bin'), [asked, go] = ['asked', 'go'].map(name => join(root, name)), path = process.env.PATH, real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  mkdirSync(bin); writeFileSync(join(bin, 'git'), `#!/bin/sh\n: > '${asked}'\nwhile [ ! -e '${go}' ]; do sleep 0.01; done\nexec '${real}' "$@"\n`, { mode: 0o700 }); process.env.PATH = bin + ':' + path;
+  const review = respond(request('judge_done', { id: Number(id), revision: store.get(id).updated_at, run: finished(), merged: [], review: true }), paths);
+  while (!existsSync(asked)) await new Promise(done => setTimeout(done, 5));
+  store.edit(id, 'Edited', { expected_updated_at: store.get(id).updated_at }); writeFileSync(go, ''); assert.deepEqual((await review).result, no); process.env.PATH = path;
   assert.deepEqual(await complete(finished()), { changed: true, id: Number(id), next: [next, beside].map(task => ({ id: Number(task), created_at: store.get(task).created_at })) });
   assert.equal(store.get(id).state, 'done'); assert.deepEqual(store.ready_after(next), [], 'Not one beside it');
   store.transition(id, 'restore'); store.transition(id, 'start'); assert.deepEqual(await complete('run' + runs), no, 'Once');
@@ -584,6 +614,7 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   const [id, next] = ['First', 'Next'].map(text => store.add(text, { tag: 'work' })), number = Number(id);
   store.save_chain([[id], [next]]); store.transition(id, 'start', { pi_session_id: session });
   store.update_agent(id, { PRs: [url] }, [], { expected_updated_at: store.get(id).updated_at });
+  await new Promise(done => setTimeout(done, 2)); // In the same millisecond it would look older than the start.
   const follow = store.add_note('Later', { tag: 'work', origin: { session, related: id } }).id;
   LocalStore.openTask(paths.database, session, file, number);
   const verdict = (run: string, outcome: 'finished' | 'send_back', at: number) => {
@@ -623,6 +654,44 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   store.transition(id, 'done'); assert.equal(await archive(), undefined); assert.equal((await change()).error.code, 'conflict'); assert.equal(store.get(id).state, 'done'); assert.equal(LocalStore.requestedChanges(paths.database, file), undefined);
   db.prepare('UPDATE verdict_acts SET done=? WHERE run=?').run(Date.now() + 5000, 'two'); db.exec('DROP TABLE judge_done'); assert.deepEqual((await archive()).prs, [{ url }]);
   db.exec('DROP TABLE task_runs; CREATE TABLE task_runs(id)'); db.close(); assert.ok((await call('snapshot', { view: 'active' })).notes.some((note: any) => note.id === other));
+});
+
+test('an approved pull request is merged only for the open verdict, and Agent complete leaves the task to the user', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const file = join(root, 'session.jsonl'), url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40), commit = 'b'.repeat(40), session = '0190a0a0-0000-7000-8000-000000000001', bin = join(root, 'bin'), asked = join(root, 'asked'); writeFileSync(file, '');
+  await call('create_tag', { name: 'work', folder: root });
+  const [id, next] = ['First', 'Next'].map(text => store.add(text, { tag: 'work' })), number = Number(id);
+  store.save_chain([[id], [next]]); store.transition(id, 'start', { pi_session_id: session });
+  store.update_agent(id, { PRs: [url] }, [], { expected_updated_at: store.get(id).updated_at });
+  LocalStore.openTask(paths.database, session, file, number);
+  const finished = (run: string, at: number) => {
+    LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
+    LocalStore.recordVerdict(paths.database, number, run, { verdict: 'finished', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, commits: { [url]: head }, diffs: { [url]: 'digest' } }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
+  };
+  const now = Date.now(); finished('one', now);
+  mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH;
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> '${asked}'\nprintf 'HTTP/2.0 200 OK\\nDate: Thu, 01 Jan 2026 00:01:00 GMT\\r\\n\\r\\n'; case "$*" in *reviews*) echo '[]'; exit;; esac; echo '${JSON.stringify({ state: 'closed', merged: true, draft: false, title: '', merge_commit_sha: commit, updated_at: '2026-01-01T00:00:00Z', head: { sha: head }, base: { ref: 'main', repo: { id: 1, default_branch: 'main' } } })}'\n`, { mode: 0o700 });
+  const merge = (change = {}) => call('judge_merge', { id: number, revision: store.get(id).updated_at, run: 'one', url, head, ...change }), no = { changed: false, waits: 'the task or its agent went on' };
+  for (const change of [{ revision: 'older' }, { run: 'other' }, { url: 'https://github.com/a/b/pull/2' }, { head: commit }]) assert.deepEqual(await merge(change), no, JSON.stringify(change));
+  assert.ok(!existsSync(asked), 'The host is not asked'); assert.deepEqual(await merge(), { changed: true, merged: true, commit });
+
+  const prs = [{ url, merge: commit, checks: 'passed' }], active = async () => (await call('snapshot', { view: 'active' })).finishedTasks?.[number], done = (run: string) => call('judge_done', { id: number, revision: store.get(id).updated_at, run, merged: [url], prs, review: true });
+  assert.equal(await active(), undefined); assert.deepEqual(await done('one'), { changed: true, id: number }, 'No next step starts');
+  assert.deepEqual(await active(), { run: 'one', reason: 'All done.', model: 'x/large', thinking: 'low', usd: 0.01, verdicts: 1, checked: false, prs, sent: [], session: 'open', followUps: [], next: [] });
+  assert.equal(store.get(id).state, 'in_progress'); assert.deepEqual(await done('one'), { changed: false, id: number }, 'Once'); assert.deepEqual(LocalStore.openVerdicts(paths.database, [number]).map(({ complete }) => complete), [true]);
+  store.edit(id, 'Edited', { expected_updated_at: store.get(id).updated_at }); assert.equal(await active(), undefined, 'Nobody judged this'); store.edit(id, 'First', { expected_updated_at: store.get(id).updated_at });
+  // Text in the editor changes nothing. Changes go to the session, which works again.
+  LocalStore.recordInput(paths.database, number, now + 1, false); assert.ok(await active());
+  const change = () => respond(request('request_changes', { id: number, revision: store.get(id).updated_at, run: 'one', message: 'Fix it', command: ['pi'] }), paths), before = store.get(id).updated_at;
+  // Without a Kitty to resume a closed one in, the task keeps waiting for its review.
+  const path = process.env.PATH, review = await active(); LocalStore.openTask(paths.database, session, file, undefined); process.env.PATH = join(root, 'none');
+  assert.match((await change()).error.message, /cannot find/); process.env.PATH = path; assert.deepEqual(await active(), { ...review, session: 'closed' }); assert.equal(LocalStore.changesWait(paths.database, number), false);
+  LocalStore.openTask(paths.database, session, file, number);
+  assert.deepEqual((await change()).result, { changed: true, id: number, session: 'open' }); assert.deepEqual([store.get(id).state, store.get(id).updated_at], ['in_progress', before]);
+  assert.deepEqual(LocalStore.requestedChanges(paths.database, file, number), { task: number, text: 'Fix it' }); assert.equal(await active(), undefined); assert.equal((await change()).error.code, 'conflict');
+  // Accepted, it is the user's own completion.
+  finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
+  assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked], [undefined, undefined]);
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {
