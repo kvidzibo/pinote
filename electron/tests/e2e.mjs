@@ -33,7 +33,7 @@ env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 const reviewPR = 'https://github.com/example/pinote/pull/350';
 const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
-// These parts use fixed widths and shared Pi settings.
+// These parts use shared Pi settings.
 if (runs('rows','settings','queue','editor')) {
   // Local stand-ins for both providers, without credentials or network access.
   const fieldWatchers = [];
@@ -50,13 +50,11 @@ console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merge
     fieldWatchers.push({path,enabled:true,fields:['PRs']});
   }
   await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers}));
-  // Content fits can otherwise restore the startup width during a layout check.
-  const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
-  await mkdir(dataDir,{recursive:true});
-  await writeFile(join(dataDir,'window.json'),JSON.stringify({width:420,height:360}));
 }
 // A saved filter and tag selector stay as they are; the layout and queue checks rely on this one.
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
+// Content fits can otherwise restore the startup width during a layout check.
+if (runs('rows','settings','queue','editor','tags')) await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:360}));
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
   // Saved by versions with a separate Light worker or automatic duplicate detection; must not make the state unreadable.
   lightModel:'example/light',clearedLaunch:{lightThinking:'low'},duplicateDetection:true,decisionModel:'example/decide'}));
