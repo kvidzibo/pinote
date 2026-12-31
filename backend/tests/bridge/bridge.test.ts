@@ -609,6 +609,7 @@ test('a task the judge completed waits for a check, and changes reopen it only w
   const [id, next] = ['First', 'Next'].map(text => store.add(text, { tag: 'work' })), number = Number(id);
   store.save_chain([[id], [next]]); store.transition(id, 'start', { pi_session_id: session });
   store.update_agent(id, { PRs: [url] }, [], { expected_updated_at: store.get(id).updated_at });
+  await new Promise(done => setTimeout(done, 2)); // In the same millisecond it would look older than the start.
   const follow = store.add_note('Later', { tag: 'work', origin: { session, related: id } }).id;
   LocalStore.openTask(paths.database, session, file, number);
   const verdict = (run: string, outcome: 'finished' | 'send_back', at: number) => {
