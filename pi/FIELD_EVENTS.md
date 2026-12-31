@@ -264,6 +264,8 @@ must be executable (`chmod u+x`).
   This is snapshot-based: a transition between checks may not be observed;
   optional review data depends on provider access. Use current watcher
   scripts; an older saved path may provide only aggregate states.
+  For other tasks a result names only the commit (`observation.head`), so the desktop's
+  judge can tell when a verdict is about an older one.
 - Otherwise each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
 - **Flag task when all PRs merge** (`wakeOnMerge`, off by default,

@@ -333,8 +333,8 @@ last tabs. Settings reopens on the tab used last.
   or the summary in the editor's top right corner. Hide or move the arrow with
   **Launch options** in **Settings → Editor**; it still appears while toolbar
   presets don't fit. **Default** sets the command,
-  model and thinking level for every Start in Kitty, except for options
-  [set on the task](#launch-options-for-one-task). Adding a task normally leaves
+  model and thinking level for every Start in Kitty, except for options set
+  [on its tag](#launch-options-for-a-tag) or [on the task](#launch-options-for-one-task). Adding a task normally leaves
   those fields linked to Default. Hover over the summary or focus it to see what
   the next task will get, including full model names and a preview of a custom prompt.
   The summary starts with what **Enter** does: **↵** and the cat adds and starts the task,
@@ -354,13 +354,15 @@ last tabs. Settings reopens on the tab used last.
   thinking. Pi limits the level to what the model supports. The compact model
   name omits the provider and `claude-`. The list comes from `pi --list-models`
   in your home folder; project-only providers may not appear.
-- All model pickers, including **Summary** and **Alert session**, show recently
+- **Judge** (gavel) switches the [judge](#judge) on or off; it is off by default.
+  Right-click a task's own switch to follow Default again.
+- All model pickers, including **Summary**, **Judge** and **Alert session**, show recently
   selected models first. Picking a model recalls its last thinking level. With
   no history, the level stays as shown. Changing Thinking updates that memory
   without moving the model up or changing another picker's current setting.
   **Use default** inherits without changing memory. Press **Esc** or **Enter**
   in an empty search to keep the current selection.
-- **Presets** override any combination of the three fields. Use **New preset**
+- **Presets** override any combination of the four fields. Use **New preset**
   in Launch options or **Settings → Editor**. Right-click a preset or use the
   pencil to edit it. A preset copies just its overrides to each new task. Later
   edits or removal don't change those tasks. To see which preset a task matches, turn on
@@ -621,9 +623,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   long ago and waits for you. The orbit with a time, such as **4m**, means the
   agent has been working that long. Click either to go to its Kitty tab. Windows narrower than
   700 px show only the icon and the time. The badge comes from Pi's
-  recorded agent runs, so a task without one shows nothing. A run ends when the agent's turn
-  does: an agent waiting for a background job, which wakes it later, also shows
-  **Your turn**. Hide the badge in **Settings → Actions**.
+  recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
+  [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
+  counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
 - An amber robot with an exclamation mark means a [watcher](#field-watchers) found
   something for the agent; hover for details. It appears only once the agent has
   finished its turn (needs pi-note 0.138.2+). Select it to choose who fixes it: the
@@ -978,7 +980,7 @@ Electron only.
   - Right-click the new-task tag in the toolbar to go back to the first checked
     tag. Clicking a tag instead of its box picks only that one.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
-  project folder, creates tags, and deletes them after confirmation
+  project folder and [launch options](#launch-options-for-a-tag), creates tags, and deletes them after confirmation
   (keeping tasks and history). A project folder that no longer exists or can't be
   opened is marked. The confirmation says how many tasks lose the tag,
   archived and scheduled ones included (an external backend needs 0.84.0+). It can also move the tag's
@@ -1003,6 +1005,18 @@ entries appear as chips in the field's format, including a value still saved as 
   the filters. It closes after a review action, or when the task is completed, archived or otherwise
   leaves the active list. **Edit text…** in a row's actions opens the page already editing, and one
   Escape returns to the list.
+- **Settings → Window → Open tasks above the list** (default off) opens a task from the list in the free
+  space above the first row when there are at least 360 px of it, up to 60 % of the window's height. The list and
+  the new-task editor stay usable below it. With less room, with **Editor at top** or with a task pinned to the top of the
+  window, the page covers the window as usual.
+  - The open task's row is marked. Opening another task replaces it, saving edits as closing does.
+  - The rows stay where they are when tasks are added elsewhere: without room left, new ones wait out of
+    sight, so scroll to see them. With **Group by tag** a new one joins its group, and the row under the pointer stays. A task you add yourself scrolls into view.
+  - **F6** moves between the task, the list and the new-task editor, **Shift+F6** the other way.
+  - **Escape** closes a menu or row actions first, then editing, then the task, also from the list or the
+    new-task editor, where the focus then stays.
+  - The arrows button in the header fills the window with the task, and brings it back above the list. A window made too short
+    for both does the same.
 - Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
   them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
 - The footer shows the status and the next action: **Launch options**, **Assign to agent**, and **Start** or
@@ -1123,8 +1137,8 @@ for a week in `claude-usage-*.db` in its state directory, never message text. De
 
 For a task you select in Pi yourself, its preview and expanded Archive entry show:
 
-- **Time**: how long the agent worked over all runs, without the time it waited for you, and
-  when it last finished. A run cut off by a crash counts until its last saved message.
+- **Time**: how long the agent worked over all runs, with the time it waited for background jobs but
+  not for you, and when it last finished. A run cut off by a crash counts until its last saved message.
 - **Cost**: the estimated USD price of those runs. `≥` means some had no price,
   such as a run cut off by a crash.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
@@ -1144,6 +1158,37 @@ summaries always run with thinking off. **None** clears the Summary model.
 
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
+
+### Judge
+
+When the agent of a task with **Judge** on stops, a separate model decides once whether it is
+finished. Pinote only shows the verdict: an icon in the task's row, with the reason on hover, and a
+line on the task page. Nothing else happens yet.
+
+| Verdict | Meaning |
+| --- | --- |
+| Finished | Everything asked for is done, and nothing is running or open |
+| Agent can go on | Something is missing or still running that the agent can do alone |
+| Needs you | You have to decide, answer or read something |
+
+To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
+**Judge** in [Launch options](#composer-and-editor), for all tasks or [for one](#launch-options-for-one-task).
+Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.015 per verdict.
+The model receives what a [summary model](#agent-time-cost-and-summary) receives, and the state of the
+task's PRs and worktrees.
+
+- The judge waits until no background job (pi-job, Pi Delegate) can wake the agent and the
+  checks of all linked PRs have finished. That needs the [PR watchers](../pi/README.md);
+  a PR they don't check is waited for, also with a saved watcher script from before pi-note 0.148.0.
+- Failed checks and merge conflicts count as **Agent can go on**, without asking the model.
+- A verdict is dimmed as outdated once the agent works again or an open PR gets another commit.
+- A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
+  to an agent are never judged.
+- When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
+  three times. The desktop's `app.log` says what was judged, what it waits for and why it failed.
+- Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits.
+
+Requires pi-note 0.148.0+ in the task's session and, with an external backend, Pinote 0.117.0+.
 
 ### Resume in Kitty
 
@@ -1186,7 +1231,7 @@ not resumed.
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
 Pinote and runs `pi`, adding `--model` and `--thinking` for the
-model and thinking level in the task's own or the global [launch options](#composer-and-editor). Without one Pi uses its default. To take
+model and thinking level in the task's own, [its tag's](#launch-options-for-a-tag) or the global [launch options](#composer-and-editor). Without one Pi uses its default. To take
 the model from a task field instead, edit the command to add
 `--model {field:Name}`.
 
@@ -1200,28 +1245,43 @@ the effective arguments. Neither the saved command nor the task is changed.
 For wrappers and other custom actions, use `{launch:model}` and
 `{launch:thinking}` explicitly where the command expects those values.
 
+#### Launch options for a tag
+
+**Launch options** in **Settings → Tags** sets a model and thinking level for the tasks
+of one tag. Each value replaces Default for those tasks, including existing ones, from
+their next start. A preset and the task's own launch options win over it. Right-click a
+field to follow Default again; **Pi default** and **Model default** leave the choice to Pi.
+
+With such a tag picked for new tasks, the editor's summary shows a tag icon and the
+values the tag gives, or **Differs** if several picked tags disagree. Changing a task's
+tag changes what it starts with. Renaming a tag in Pinote keeps its options, and deleting
+it removes them; after a rename in another client or the CLI, set them again. They stay on
+this computer. Resume and tasks assigned to an agent don't use them.
+
 #### Launch options for one task
 
 **Launch options…** in a task's actions, or beside the tag in its editor, sets the
-start command, model and thinking level for that task alone. Each option you set
-wins over Default; the button is highlighted while there is one. A
+start command, model, thinking level and [Judge](#judge) for that task alone. Each option you set
+wins over the tag's options and Default; the button is highlighted while there is one. A
 [preset](#composer-and-editor) copies its overrides here.
 
 Turn on **Preset icon** in **Settings → Actions** to see these options in the task list.
 The **Start in Kitty…** button, and **Complete** once the task is started, then has a second
 icon: that of the preset the task matches, or the launch icon if none does. A preset matches
 when every field it sets equals what the task launches with; of several, the one that sets
-the most fields wins. Tasks that only follow Default have no second icon, and neither do rows
-too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
+the most fields wins. Options that come only from the task's [tag](#launch-options-for-a-tag) show the
+matching preset too, or a tag with a play sign if none matches. Tasks that only follow Default have
+no second icon, and neither do rows too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
 can then uncheck **Row** for **Launch options**, which would show the same.
 
 To choose them and start in one step, right-click the task's **Start in Kitty…**
 button. They are saved when you click **Start in Kitty** (Ctrl+Enter); **Cancel**
 changes nothing. With **Preset icon** on, **Save** keeps them without starting.
 
-- **Use default**, the initial choice, follows Default and shows its current value.
-- **None** (command), **Pi default** (model) or **Model default** (thinking)
-  ignores the corresponding default for this task, leaving the choice to Pi.
+- **Use default**, the initial choice, follows Default and shows its current value. It is
+  **Use tag default** where the task's tag sets that option.
+- **None** (command), **Pi default** (model), **Model default** (thinking) or **Off** (Judge)
+  ignores the corresponding default, also the tag's, for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use default**.
 - In a chain, turn on **Also apply to later steps** to copy this task's options to
   the listed number of active, unassigned tasks in later steps. Options those
@@ -1343,6 +1403,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
+| Judge model | None by default, so no task is judged. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

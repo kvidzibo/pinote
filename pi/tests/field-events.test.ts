@@ -651,13 +651,15 @@ test('a Pi session brings only its own healthy PR checks forward', async (t) => 
     (db.prepare("SELECT json_extract(job,'$.due') AS due FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field=?").get(watcherId, taskId, field) as { due: number | null }).due;
   add(github, 1, 'PRs', {}); add(github, 1, 'PR', { checkedAt: checked(2000) }); add(other, 1, 'PRs', {}); add(github, 2, 'PRs', {});
   add(github, 3, 'PRs', { failures: 1, stale: true }); add(github, 4, 'PRs', { due: null }); add(github, 5, 'PRs', { due: now - 1000 });
-  for (const id of [1, 3, 4, 5]) automation.recheckPRs(id);
+  add(github, 6, 'PRs', { due: null, result: { state: 'multiple', items: [{ url: pr, state: 'closed' }] } });
+  for (const id of [1, 3, 4, 5, 6]) automation.recheckPRs(id);
   assert.ok(due(github, 1)! >= now && due(github, 1)! <= Date.now(), 'due at once');
   assert.equal(due(github, 1, 'PR'), now + 8000, 'two observations stay at least 10 seconds apart');
   assert.equal(due(other, 1), later, 'other watchers keep their schedule');
   assert.equal(due(github, 2), later, 'other tasks keep their schedule');
   assert.equal(due(github, 3), later, 'failed checks keep their retry delay');
   assert.equal(due(github, 4), null, 'final results stay final');
+  assert.ok(due(github, 6)! >= now, 'a closed PR may be open again');
   assert.equal(due(github, 5), now - 1000, 'a due or running check is not replaced');
 });
 

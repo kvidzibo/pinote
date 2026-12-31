@@ -3,8 +3,9 @@ import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { ClaudeUsage, Usage } from '../../backend/src/usage.ts';
+import type { JudgeRequest, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
-import type { ChildUsage, TaskCosts, TaskRun } from '../../pi/extension/local-store.ts';
+import type { ChildUsage, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, TaskSort } from './task-order.ts';
@@ -21,7 +22,7 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type { ChildUsage, TaskRun };
+export type { ChildUsage, TaskRun, TaskVerdict };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
@@ -30,7 +31,7 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; unsummarized?: Record<number, number>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -84,8 +85,8 @@ export type Operations = {
   // Starts one ready task of these in its tag's folder; unchanged when none is left. Only the main process sends it.
   chain_start: { params: LaunchOptions & { ids: number[]; database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: StartCommand; piLaunch?: boolean; tabTitle?: string; tags?: string[];
-    /** Tasks with their own launch options: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
-    own?: (LaunchOptions & { id: number; created: string; startCommand?: StartCommand; ownStartCommand?: true; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
+    /** Tasks with launch options of their own or, for `tag`, of that tag: the ones they start with, in place of the shared ones, and the start prompt of those without a start command. */
+    own?: (LaunchOptions & { id: number; created: string; tag?: string | null; startCommand?: StartCommand; ownStartCommand?: true; piLaunch?: boolean })[]; ownPrompt?: string }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -97,6 +98,7 @@ export type Operations = {
   // Read by the main process for Settings → Data; not exposed to renderers.
   stats: { params: Record<string, never>; result: BackendStats };
   // Asks a model for up to a minute, so the main process runs it beside the task queue.
+  judge: { params: JudgeRequest; result: JudgeResult };
   summarize: { params: { id: number; model: string; launchThinking?: LaunchOptions['launchThinking'] }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
@@ -388,7 +390,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 /** Launch values and next-task actions can stand in the new-task editor's top right corner, as these do by default. */
-export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking'] as const;
+export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'] as const;
 export type LaunchItemId = typeof LAUNCH_ITEMS[number];
 // The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
 export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'recentTags', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
@@ -398,7 +400,7 @@ export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with a style selector. */
-export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'filter'];
+export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'launchJudge', 'filter'];
 export type NextActionId = `next:${string}`;
 /** A launch preset. Like task overrides, an omitted field inherits, null explicitly skips it. */
 export type NextAction = TaskLaunch & { id: NextActionId; name?: string; icon: string };
@@ -446,10 +448,16 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
     if (hidden.has('addStart')) hidden.add('launch');
     for (const list of [starts, adds]) if (list.includes('addStart')) list.push('launch');
   }
+  // Judge stands where thinking does.
+  const placed: ToolbarId[] = [...value.corner ?? LAUNCH_ITEMS.filter(id => id !== 'launchJudge' && (!value.order.includes(id) || value.hidden.includes(id)))];
+  if (!withUsage.includes('launchJudge')) {
+    withUsage.splice(withUsage.indexOf('launchThinking') + 1, 0, 'launchJudge');
+    for (const list of [starts, adds, placed]) if (list.includes('launchThinking') && !list.includes('launchJudge')) list.push('launchJudge');
+    if (hidden.has('launchThinking')) hidden.add('launchJudge');
+  }
   // Recent tags use the free space, also in layouts saved without them.
   if (!withUsage.includes('recentTags')) withUsage.splice(withUsage.indexOf('space'), 0, 'recentTags');
   // Before the corner had items of its own it showed every launch value; the ones also shown in the toolbar stay there.
-  const placed = value.corner ?? LAUNCH_ITEMS.filter(id => !value.order.includes(id) || value.hidden.includes(id));
   if (!value.corner) for (const id of placed) hidden.delete(id);
   const corner = withUsage.filter(id => placed.includes(id));
   return { order: [...corner, ...withUsage.filter(id => !corner.includes(id))], corner, hidden: [...hidden], compact, ...(starts.length && { starts }), ...(adds.length && { adds }), ...(next.length && { next }) };
@@ -493,12 +501,17 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
-export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand };
+export type LaunchSelection = LaunchOptions & { kittyStartCommand?: StartCommand; launchJudge?: true };
 type LaunchHistoryEntry = LaunchOptions & { kittyStartCommand?: string };
 /** Each propagated pick is independent of later edits to the source task. No value means Use default; `fill` keeps a choice the later task has when saving. */
 export type LaunchTargets = { [K in keyof TaskLaunch]?: { tasks: Record<string, string>; value?: TaskLaunch[K]; fill?: true } };
 /** A task's own launch options: a missing one follows the global option, null means none for this task. */
 export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
+/** A tag's launch options, the defaults of its tasks: a missing one follows the global option, null means none. */
+type TagLaunch = Pick<TaskLaunch, 'launchModel' | 'launchThinking'>;
+export const TAG_LAUNCH_KEYS = ['launchModel', 'launchThinking'] as const satisfies (keyof TagLaunch)[];
+export const tagLaunch = (saved: Pick<UIState, 'tagLaunch'>, tag: string | null | undefined): TagLaunch =>
+  tag && saved.tagLaunch && Object.hasOwn(saved.tagLaunch, tag) ? saved.tagLaunch[tag] : {};
 export const TASK_LAUNCH_LIMIT = 5000;
 /** Tags one add can take, as in the backend. */
 export const MAX_ADD_TAGS = 32;
@@ -512,12 +525,16 @@ export type UIState = LaunchSelection & {
   modelHistory?: ModelChoice[];
   pinnedPreset?: NextActionId;
   summaryThinking?: LaunchOptions['launchThinking'];
+  /** Judges whether agents that stopped are finished, for tasks with Judge on. */
+  judgeModel?: string; judgeThinking?: LaunchOptions['launchThinking'];
   /** Slash commands saved in tasks, latest first. */
   promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */
   clearedLaunch?: LaunchSelection;
   /** Launch options set on a task, by task. They win over the global ones above. */
   taskLaunch?: Record<string, { created: string; options: TaskLaunch }>;
+  /** Launch options set on a tag, by its name. They win over the global ones and give way to the task's own. */
+  tagLaunch?: Record<string, TagLaunch>;
   draft: string; filters: string[] | null; read: Record<string, number>;
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
@@ -527,7 +544,7 @@ export type UIState = LaunchSelection & {
   creationTag?: string | string[] | null;
   /** The tasks added for several tags are linked in a chain. */
   creationLinked?: boolean;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -566,7 +583,7 @@ export const summaryModel = (state: UIState): string | undefined => state.taskSu
 /** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
 export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };

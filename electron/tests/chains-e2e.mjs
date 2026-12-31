@@ -126,10 +126,10 @@ try {
   await closeApp(app); app = undefined;
   for (const id of [left,right,folderless]) cli('done',String(id));
   assert.equal(state(last),'active');
-  // It starts with its own launch options, following the global ones it leaves unset. Pi Child options saved by older versions are dropped.
+  // It starts with its own launch options, following those of its tag, then the global ones, where it sets none. Pi Child options saved by older versions are dropped.
   const old = add('Old options','work'), childOnly = add('Old child options','work');
   const created = id => call('snapshot',{view:'active'}).notes.find(note=>note.id===id).created_at;
-  await writeFile(stateFile,JSON.stringify({ ...JSON.parse(await readFile(stateFile,'utf8')), launchModel:'example/global', launchThinking:'low', childModel:'example/child', childThinking:'high', kittyLaunchOptions:false,
+  await writeFile(stateFile,JSON.stringify({ ...JSON.parse(await readFile(stateFile,'utf8')), launchModel:'example/global', launchThinking:'low', tagLaunch:{ work:{ launchModel:'example/tag', launchThinking:'max' } }, childModel:'example/child', childThinking:'high', kittyLaunchOptions:false,
     clearedLaunch:{ launchModel:'example/cleared', childThinking:'low' },
     edits:{ [left]:{ text:'Left draft', revision:'old', pendingLaunch:{ launchThinking:'low', childModel:'example/child' } } },
     taskLaunch:{ [last]:{ created:created(last), options:{ launchThinking:'high', childModel:null } }, [childOnly]:{ created:created(childOnly), options:{ childThinking:'low' } },
@@ -143,12 +143,12 @@ try {
   assert.equal(state(last),'in_progress');
   assert.deepEqual(await launched(),[left,right,last],'Each task starts once');
   const latest = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes('launch')).at(-1);
-  assert.deepEqual((await latest()).slice(-4),[':--model',':example/global',':--thinking',':high']);
+  assert.deepEqual((await latest()).slice(-4),[':--model',':example/tag',':--thinking',':high']);
   await page.getByText('Started in Kitty: Last').waitFor();
   await page.getByRole('button',{name:'Dismiss notice'}).click();
   await selectTaskAction(page,old,'Start in Kitty…');
   await until(async()=>(await launched()).at(-1)===old,'Start in Kitty works with old saved options');
-  assert.deepEqual((await latest()).slice(-4),[':--model',':example/global',':--thinking',':off']);
+  assert.deepEqual((await latest()).slice(-4),[':--model',':example/tag',':--thinking',':off']);
   await until(async()=>!/child(Model|Thinking)/.test(await readFile(stateFile,'utf8')),'Old Pi Child options are dropped');
   const kept = JSON.parse(await readFile(stateFile,'utf8'));
   assert.deepEqual([kept.launchModel,kept.launchThinking,kept.clearedLaunch,kept.edits[left].pendingLaunch],['example/global','low',{launchModel:'example/cleared'},{launchThinking:'low'}]);

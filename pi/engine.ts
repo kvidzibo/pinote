@@ -673,11 +673,12 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   const statuses = (automation?.statuses(task) ?? [])
     .filter((status) => !status.stale && status.result.state !== 'error')
     .flatMap((status) => {
-      if (!status.result.items) return needsAttention(status.result) ? [status] : [];
-      const items = status.result.items.filter(needsAttention);
+      const { observation: _observation, ...own } = status.result; // The commit is for the judge.
+      if (!own.items) return needsAttention(own) ? [{ ...status, result: own }] : [];
+      const items = own.items.filter(needsAttention).map(({ observation: _observation, ...item }) => item);
       // Batch-level notifications can retain old failure identities through
       // outages. Only the current, available per-item observations belong here.
-      const { notification: _notification, ...result } = status.result;
+      const { notification: _notification, ...result } = own;
       return items.length ? [{ ...status, result: { ...result, items } }] : [];
     });
   const result: AgentContext = { task: data };
@@ -687,7 +688,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   // Values already appear in the task's fields. Preserve the complete task
   // ahead of optional automation details, with an explicit omission count.
   // A successful poll with unchanged results must not change the context.
-  const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, ...status }) => status), omitted: 0 };
+  const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, begunAt: _begunAt, ...status }) => status), omitted: 0 };
   const fits = () => fitsContext({ task: data, checks });
   while (checks.fields.length && !fits()) { checks.fields.pop(); checks.omitted++; }
   if (fits()) result.checks = checks;

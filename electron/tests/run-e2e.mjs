@@ -17,7 +17,7 @@ const all = [
   [wide, 'tests/autosave-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tags'], [small, 'tests/chains-e2e.mjs'],
   [wide, 'tests/e2e.mjs', '--part=settings'], [small, 'tests/images-e2e.mjs'], [wide, 'tests/watchers-e2e.mjs'],
   [small, 'tests/instant-actions-e2e.mjs'], [small, 'tests/manager-e2e.mjs'], [wide, 'tests/phone-e2e.mjs'],
-  [wide, 'tests/turn-menus-e2e.mjs'], [small, 'tests/new-task-e2e.mjs'], [small, 'tests/usage-e2e.mjs'],
+  [wide, 'tests/above-list-e2e.mjs'], [wide, 'tests/turn-menus-e2e.mjs'], [small, 'tests/new-task-e2e.mjs'], [small, 'tests/usage-e2e.mjs'],
 ];
 // A hung suite is stopped after this long, which keeps its log and files. The longest takes about a minute.
 const LIMIT_MS = 10 * 60 * 1000;

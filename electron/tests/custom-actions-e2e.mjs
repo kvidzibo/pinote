@@ -28,7 +28,7 @@ await chmod(join(bin,'kitty'),0o700); await writeFile(env.TEST_KITTY_LS,'[]');
 // Programs named without a folder are found on Pinote's PATH before the tab is asked for.
 await writeFile(join(bin,'show'),'#!/bin/sh\n',{mode:0o700});
 await writeFile(join(bin,'pi'),`#!/bin/sh
-if [ "$1" = "--print" ]; then echo "$*" > '${join(root,'pi-args')}'; cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
+if [ "$1" = "--mode" ]; then echo "$*" > '${join(root,'pi-args')}'; cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
 [ "$*" = "--list-models" ] && [ "$PWD" = "$HOME" ] && [ -z "$PINOTE_LAUNCH_TASK" ] || exit 1
 echo 'extension diagnostic'
 echo 'provider   model       context  max-out  thinking  images'
@@ -265,7 +265,7 @@ try {
   await page.screenshot({path:join(root,'launch-options.png')});
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   // The composer's corner shows compact global choices over its top edge.
-  const summary = page.locator('#draft-host').getByRole('button',{name:'Launch options · Add only · Enter only adds · Start command: /review · Launch model: example/org/astra · Launch thinking: low',exact:true});
+  const summary = page.locator('#draft-host').getByRole('button',{name:'Launch options · Add only · Enter only adds · Start command: /review · Launch model: example/org/astra · Launch thinking: low · Judge: Off',exact:true});
   assert.deepEqual(await summary.locator('span > span').allTextContents(),['/review','org/astra','low']);
   const editorBox = await page.locator('#draft-host').boundingBox(), summaryBox = await summary.boundingBox();
   const textBox = await page.locator('#draft .cm-line').first().boundingBox();
@@ -297,7 +297,7 @@ try {
     while (await inCorner()!==corner) await page.keyboard.press(corner?'ArrowUp':'ArrowDown');
   };
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  for (const name of ['Start command','Launch model','Launch thinking']) await place(name,false);
+  for (const name of ['Start command','Launch model','Launch thinking','Judge']) await place(name,false);
   await until(async()=>(await saved()).toolbar?.corner.length===0,'The pickers are saved in the toolbar');
   await page.keyboard.press('Escape');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -335,9 +335,9 @@ try {
     const picker = page.getByRole('dialog',{name:row,exact:true}); await picker.getByRole('button',{name:choice,exact:true}).click(); await picker.waitFor({state:'detached'});
   };
   await selectTaskAction(page,task.id,'Launch options…');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','Default: low']);
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','Default: low','Default: Off']);
   await pickOwn('Start command','None'); await pickOwn('Launch model','Pi default'); await pickOwn('Launch thinking','Model default');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Pi default','Model default']);
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Pi default','Model default','Default: Off']);
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   await until(async()=>Object.values(await own()??{}).filter(value=>value===null).length===3,'The options are saved with the task');
   await writeFile(kittyLog,'');
@@ -521,7 +521,7 @@ try {
   await shot('next-task-on');
   const nextSummary = page.locator('.draft-options .summary');
   assert.equal(await nextSummary.textContent(),'Next only: Maxmini▾');
-  assert.match(await nextSummary.getAttribute('aria-label'),/Next only: Max .*Launch model: other\/mini · Launch thinking: max · Then: Default$/);
+  assert.match(await nextSummary.getAttribute('aria-label'),/Next only: Max .*Launch model: other\/mini · Launch thinking: max · Judge: Off · Then: Default$/);
   await writeFile(kittyLog,'');
   const strong = await enter('Needs the strong model');
   await until(async()=>await launches()===1,'The task starts');
@@ -608,7 +608,7 @@ try {
   const taskEditor = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
   for (const row of await ownDialog.locator('.launch-row').all()) await row.click({button:'right'});
   await pickOwn('Launch thinking','high');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high']);
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high','Default: Off']);
   await shot('task-launch-options');
   await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
   await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
@@ -619,10 +619,10 @@ try {
     await rowBar.getByRole('button',{name:'Start in Kitty…',exact:true}).click({button:'right'}); await ownDialog.waitFor();
   };
   await startWithOptions(); await pickOwn('Launch thinking','off');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','off']);
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','off','Default: Off']);
   await shot('task-start-options'); await ownDialog.getByRole('button',{name:'Cancel',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
   assert.equal(await launches(),0,'Cancel starts nothing');
-  await startWithOptions(); assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high'],'Cancel drops the picks');
+  await startWithOptions(); assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high','Default: Off'],'Cancel drops the picks');
   // A task changed meanwhile, here its title, neither starts nor saves picks.
   await pickOwn('Launch thinking','off'); const title = current().text;
   execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),'Run something else'],{env});
@@ -727,6 +727,46 @@ try {
   await pickOwn('Launch thinking','Use default: low');
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   await until(async()=>!(await own()) && !(await saved()).taskLaunch[other.id],'Following the default leaves the preset tasks untouched');
+  // A tag's own model and thinking level replace the global ones for its tasks, and give way to a task's own.
+  const tag = other.tag, settings = page.getByRole('dialog',{name:'Settings',exact:true}), tagLaunch = async () => (await saved()).tagLaunch;
+  const openTag = async name => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Tags',exact:true}).click();
+    await settings.locator('.tag-list').getByRole('button',{name,exact:true}).click();
+  };
+  const renameTag = async (from,to) => {
+    await openTag(from); await settings.getByLabel('Tag name',{exact:true}).fill(to); await settings.getByRole('button',{name:'Rename tag',exact:true}).click();
+    await settings.getByRole('heading',{name:to,exact:true}).waitFor(); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  };
+  await showPreset(); await until(async()=>await startIcons.count()===1,'Following Default shows no second icon');
+  await openTag(tag); await settings.getByRole('button',{name:'Launch model: Use default (example/org/astra)',exact:true}).click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click(); await settings.getByRole('button',{name:/^Launch model: other\/mini/}).waitFor();
+  await shot('tag-launch'); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  await until(async()=>!!(await tagLaunch())?.[tag],'The tag has launch options');
+  const { launchThinking: level } = (await tagLaunch())[tag]; assert.deepEqual(await tagLaunch(),{[tag]:{launchModel:'other/mini',launchThinking:level}});
+  assert.ok(level && level!=='low','The model brings its last thinking level');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]);
+  // The row shows the preset that the tag's options match, or that they come from the tag.
+  await until(async()=>/ · Preset: .+ · From tag /.test(await startButton.getAttribute('title')),'The matching preset is shown');
+  assert.doesNotMatch(await startIcons.last().getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
+  await selectTaskAction(page,other.id,'Launch options…'); await ownDialog.getByRole('button',{name:`Launch thinking: Use tag default (${level})`,exact:true}).waitFor(); await shot('tag-launch-task');
+  await pickOwn('Launch thinking','off'); await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The task has its own level');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini','off']);
+  await pickOwn('Launch thinking',`Use tag default: ${level}`); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  const setLevel = async value => {
+    await openTag(tag); await settings.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:value,exact:true}).click();
+    await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>(await tagLaunch())[tag].launchThinking===value,'The level of the tag is saved');
+  };
+  await setLevel('minimal'); await until(async()=>/tag-play/.test(await startIcons.last().getAttribute('src')),'Without a match the row shows the tag icon');
+  assert.match(await startButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal; `)); await shot('tag-launch-row');
+  await setLevel(level);
+  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
+  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
+  await renameTag(tag,'renamed'); await until(async()=>!!(await tagLaunch())?.renamed && !(await tagLaunch())[tag],'A renamed tag keeps its launch options');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]); await renameTag('renamed',tag);
+  await openTag(tag); for (const row of ['model','thinking']) await settings.getByRole('button',{name:new RegExp(`^Launch ${row}:`)}).click({button:'right'});
+  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>await tagLaunch()===undefined,'Without options the tag follows Default');
+  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low']);
+  await showPreset();
   // An existing task starts with the global launch options too.
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
@@ -852,7 +892,7 @@ try {
     const retry = details.getByRole('button',{name:'Retry summary',exact:true}); await retry.waitFor();
     assert.match(await details.locator('.run-time.final').textContent(),/^00:14:05 · finished /);
     assert.equal(await details.locator('.run-cost').textContent(),'≈$0.123');
-    await writeFile(join(root,'answer'),'Build fixed.\n\nVerification: tests pass\n');
+    await writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Build fixed.\n\nVerification: tests pass\n'}]}})+'\n');
     await retry.click(); await details.getByText('Build fixed.').waitFor();
     await details.locator('.summary-status').waitFor({state:'detached'});
     assert.match(await readFile(join(root,'pi-args'),'utf8'),/--thinking high/);
@@ -860,6 +900,49 @@ try {
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
     const { id, updated_at: revision } = note('agent','get',String(worked.id));
     call('transition',{id,revision,state:'active',action:'rm'});
+  }
+  {
+    // A task with Judge on is judged once its agent stopped. The verdict is only shown.
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
+    const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
+    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); await judgeRow.click();
+    await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
+    await page.keyboard.press('Control+s');
+    await until(async()=>(await saved()).judgeModel==='example/org/astra','Judge model saved');
+    await kittyPane.locator('.setting-row',{hasText:'Judge model'}).scrollIntoViewIfNeeded(); await shot('judge-model');
+    await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+    const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
+    call('transition',{id:judged.id,revision:judged.updated_at,state:'active',action:'start'});
+    await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
+    await page.locator(`.task-row[data-id="${judged.id}"]`).waitFor();
+    await selectTaskAction(page,judged.id,'Launch options…');
+    const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), judge = own.getByRole('button',{name:/^Judge: /});
+    assert.equal(await judge.getAttribute('aria-label'),'Judge: Use default (Off)');
+    await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: On/);
+    await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: Off/);
+    await judge.click(); await shot('judge-switch'); await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
+    await until(async()=>(await saved()).taskLaunch?.[judged.id]?.options.launchJudge===true,'The switch is saved');
+    // Pi also tries again while the database is locked.
+    const record = run => until(async()=>{ LocalStore.recordRun(database,run); return true; },'The run is recorded');
+    const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
+    await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
+    await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
+    const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict`); await icon.waitFor();
+    assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
+    await shot('judge-row'); await says('All fixed.');
+    await selectTaskAction(page,judged.id,'Open task');
+    const line = page.locator('.review-page .verdict-line'); await line.waitFor();
+    assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
+    assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
+    assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Nothing acts on it');
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
+    await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
+    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
+    const { updated_at: revision } = note('agent','get',String(judged.id));
+    call('transition',{id:judged.id,revision,state:'in_progress',action:'rm'});
   }
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.

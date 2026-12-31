@@ -277,7 +277,7 @@ if (args[0] === 'api') {
   assert.deepEqual(calls[1], ['api', 'repos/owner/repo/pulls/42/comments?per_page=100', '--hostname', 'github.com', '--paginate', '--jq', '.[] | [.node_id, .pull_request_review_id, .updated_at, .body] | @json']);
   for (const managerPR of [undefined, false, 'true', 1]) {
     const result = run(snapshot, { managerPR });
-    assert.deepEqual(result.output, ordinary);
+    assert.deepEqual(result.output, { ...ordinary, observation: { head: observation.head } }, 'Only the commit');
     assert.deepEqual(result.calls, [[...calls[0].slice(0, 6), 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']]);
   }
   assert.deepEqual(run({ ...snapshot, comments: [...snapshot.comments].reverse(), reviews: [...snapshot.reviews].reverse(),
@@ -328,9 +328,8 @@ if (args[0] === 'api') {
   const previousResult = { items: [batch.items[0]] };
   const deferred = { ...event, field: 'PRs', value: url(1), previousResult };
   assert.deepEqual(await handleFieldEvent(deferred), { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: previousResult.items });
-  const { observation: _, ...merged } = batch.items[0];
   assert.deepEqual(await handleFieldEvent({ ...deferred, managerPR: false }),
-    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [merged] });
+    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [{ ...batch.items[0], observation: { head: observation.head } }] });
 });
 
 test('PR parser canonicalizes safe bounded links and combines notes without mutation', () => {
