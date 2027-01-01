@@ -66,19 +66,10 @@ Regular mode shows status only. In fullscreen the footer is clickable:
 - **Pinned note** opens Pinote. Local Kitty sessions use the custom icon when
   the [Pinote Icons font](#field-icons) is installed and visible to `fc-list`.
   Other terminals and older fonts show **📌** instead.
-- **Task title:** on an ordinary task, single-click opens a list above it:
+- **Task title:** single-click opens a list above it:
   complete the task, **Mark as failed**, or **Preview full task** with any agent report.
   Click an entry, or use the arrow keys and **Enter**; **Esc** or a click elsewhere closes it.
-  Double-click completes the task immediately. On a managed task, single-click previews it.
-- **Managed task** (pi-note 0.94.0+, backend 0.58.0+): a network icon
-  appears before the title. Without the custom font, Kitty draws 🖧 across
-  two cells. Hover for the status.
-  While **Working** (accent) or **Needs input** (warning), double-click the
-  title and choose **Force complete** to mark Done without waiting for a report.
-  This frees the slot and runs enabled completion handlers, including worktree
-  cleanup. It does not stop Pi or prevent further file edits. **Cancel** and
-  Esc leave the task alone. When **Ready for review** (green), double-click
-  the title to accept and mark Done without another prompt.
+  Double-click completes the task immediately.
 
 Compact titles hide leading Markdown heading markers; saved text is unchanged.
 
@@ -134,8 +125,7 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
 - **Tab name:** selecting or creating a task renames
   the current tab to `[tag] task title` (`Task #<id>` without a title). A rename
   failure warns without undoing selection. Completion and deselection leave the
-  name unchanged. A manager-launched worker tab keeps its 🤖 prefix even
-  after takeover or selection of another task in that tab.
+  name unchanged.
 - **One task per Kitty tab** (off by default; also in Electron's **Kitty…**):
   each Pi records its task in its window's `pinote_task` user variable. When
   another pane in the tab holds a different task, selecting one first moves this
@@ -177,60 +167,6 @@ in the session file.
 [CLI Kitty launches](../docs/usage.md#start-in-kitty) also carry a UUID
 `launch_id`. After selection, a `pinote-launch` custom entry associates it
 with `task_id` and the actual `pi_session_id`, outside model context.
-An explicit `--dispatch` handoff is for an assigned task only. It consumes the
-assigned revision with `agent work`, then uses promptless autostart once,
-regardless of the interactive draft, command or autostart settings. Reloading
-or resuming never repeats that turn. **Agent complete** leaves Pi open
-for review. Only the original worker session retains the task in its footer.
-**Unassign** (backend 0.69.0+ and pi-note 0.105.0+) ends management but keeps
-that worker's selection as an ordinary task, even if the session resumes later.
-Acceptance in Electron or the footer lets the original idle worker check
-its session, launch and dedicated
-Kitty tab before exiting normally. Taking over the
-worker, switching sessions or splitting its tab prevents automatic closure.
-
-When dispatched from Pi's shell tool, the [local response inbox](../docs/usage.md#local-pi-responses)
-notifies the dispatching session on settlement. Resume that manager session
-to recover pending events. Escape pauses a managed turn without releasing
-its slot. The same Pi worker stays connected through `/reload` and waits
-for an explicit Manager reply; neither operation replays the launch.
-With pi-note 0.122.0+, a worker that ends its turn while a
-[pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child runs
-stays running until it has been woken and settles again.
-With pi-note 0.101.0+, desktop 0.108.0+ and CLI 0.65.0+, enable the
-[current bundled PR watchers](FIELD_EVENTS.md#github-pr) for the providers
-you use. On managed tasks the owner receives PR changes directly, even
-while a report awaits merges. No worker turn or selected task is required.
-For missing verification on a saved report, use `pinote message --clarify`
-(CLI 0.74.0+), not a passing PR event. See
-[clarification and PR remediation](../docs/usage.md#local-pi-responses).
-Manual input in the worker tab ends the link;
-ordinary sessions have no new tools or worker instructions.
-
-Only **Start manager** or **Resume manager** in [Electron](../docs/electron.md#agent-tasks)
-opts a session into queue wake-ups. The manager wakes when idle with an empty
-editor for unreserved assignments with capacity, including newly freed slots.
-An Electron reply wakes the original dispatching session, not a different
-queue manager. The notification carries identifiers, not feedback text.
-Review the latest revision and response before continuing the same worker.
-With pi-note 0.97.0+ and backend 0.62.0+, an explicit answer in the owning
-Manager chat uses the same reply path. After manual takeover following a
-report, only settlement and exit metadata can reach the owner, never private
-turn contents. Exit releases the slot without redispatching the task.
-[Verify the delivery](../docs/usage.md#interactive-manager) before reporting completion.
-
-With pi-note 0.103.0+ and backend 0.67.0+, new and resumed queue managers
-keep each task summary to 30 words without cost or usage notices. Preview
-steps and verification details go below the summary. The local inbox stores
-one cumulative estimate per launch from Pi's recorded session usage for
-the Electron task preview and `pinote response ID --json`. A follow-up
-replaces the estimate; a replacement worker starts fresh.
-
-With pi-note 0.104.0+ and backend 0.68.0+, Agent complete releases the
-slot, not the Manager inbox. Request changes and explicit corrections in
-Manager chat wait for capacity, then reach the original session as a
-follow-up. If that worker exited, a replacement gets the feedback as
-`requestChangesFeedback` in its initial task context.
 
 For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
 local session identifier instead of a draft. Only the matching new TUI session
@@ -382,7 +318,7 @@ in Pi**) applies after you complete an ordinary task, or mark it as failed, from
 **Settings → Pi → Sessions → Accept closes Pi** in Electron also closes Pi after **Accept & mark Done** there,
 with its pane for `close-pane`.
 
-Outside that setting and the dispatched worker acceptance described above, external completion
+Outside that setting, external completion
 and failed or uncertain completion never close Pi. Completion itself runs
 no Git commands, but an enabled watcher such as
 [Worktree cleanup](FIELD_EVENTS.md#worktree-cleanup) can.
@@ -392,8 +328,7 @@ no Git commands, but an enabled watcher such as
 As of pi-note 0.108.0, **Startup** in pi-context can preview Pinote’s
 instructions for the preset’s tools. This requires
 pi-context’s `promptGuidelines` preview support. Previewing does not refresh
-the task or start a CLI. Dispatch ownership not yet known to the session is
-checked on the real request.
+the task or start a CLI.
 
 Since 0.109.0, pi-note answers `context:sources-v1` synchronously with labels
 for Pinote’s custom messages, prompt sections and rules, including the live
@@ -598,13 +533,10 @@ shows their alerts on tasks, and Pi shows their results.
 - **GitHub PR** needs authenticated `gh` and Node on the desktop's `PATH`.
 - **Forgejo PR** uses configured HTTPS instances and API tokens from the
   desktop's environment.
-- Both trigger the owning Pi worker to investigate and fix failed CI or merge
+- Both can have the task's agent investigate and fix failed CI or merge
   conflicts. Unchanged failures are deduplicated, also while GitHub recalculates
-  mergeability, and busy workers wait until
-  idle. Polling normally stops once every PR is closed or merged. If an
-  [agent report](../docs/usage.md#interactive-manager) is waiting, closed PRs
-  are rechecked in case they reopen. Only confirmed merges release the report;
-  acceptance is manual.
+  mergeability, and alerts wait until the agent is idle. Polling normally stops
+  once every PR is closed or merged.
 - Execution failures appear as one terminal-only notice with the log path; they
   never enter model context.
 

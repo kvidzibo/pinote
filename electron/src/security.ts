@@ -59,7 +59,6 @@ const actionOptions = {
 const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: v => v === undefined || nullable(v), tags: v => v === undefined || tagNames(v), link: v => v === undefined || typeof v === 'boolean' },
-  pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   alert_session: { action: v => v === 'start' || v === 'focus', pid: v => v === undefined || id(v), session: v => v === undefined || absolute(v), ...launchOptions, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
   duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id },
@@ -480,7 +479,6 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.resumed === undefined || session(result.resumed));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
-  if (operation === 'pr_review') return exact(result, ['changed','id','revision']) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' && result.ids !== undefined && !(Array.isArray(result.ids) && [...result.ids].every(id) && result.ids[0] === result.id)) return false;

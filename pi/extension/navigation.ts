@@ -37,12 +37,12 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
       break;
     case 'fields':
       title = 'Pinote / Settings / Fields'; body = 'Agents maintain a saved field that has agent instructions. The bottom-bar layout is a separate setting.';
-      controls = [group('watchers', 'Watchers…', 'Bundled and custom field watchers; explicitly enable trusted code and automatic worker actions.'),
+      controls = [group('watchers', 'Watchers…', 'Bundled and custom field watchers; explicitly enable trusted code and automatic agent actions.'),
         ...view.controls.filter((c) => c.id.startsWith('field:')), ...take('add-field')];
       break;
     case 'watchers':
       title = 'Pinote / Settings / Fields / Watchers';
-      body = 'Shared watchers · enabling runs trusted code and triggers the owning worker on alerts. New files are disabled.';
+      body = 'Shared watchers · enabling runs trusted code and alerts the agent of the task. New files are disabled.';
       controls = [...view.controls.filter((c) => c.id.startsWith('watcher:') || c.id.startsWith('remove-watcher:')), ...take('add-watcher')];
       break;
     case 'field':

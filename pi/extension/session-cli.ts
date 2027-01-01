@@ -6,8 +6,8 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import type { PinoteSession } from './session.ts';
 import { runCommand, type CommandField } from './tools.ts';
 
-// Only the live session knows which task the model saw, the worker lease and
-// which profile to use. Keep those checks and the write queue in this process.
+// Only the live session knows which task the model saw and which
+// profile to use. Keep those checks and the write queue in this process.
 export async function sessionCli(pi: ExtensionAPI, ctx: ExtensionContext, current: PinoteSession, fields: CommandField[]) {
   if (process.platform === 'win32' || !pi.getActiveTools().includes('bash') ||
     !pi.getAllTools?.().some(tool => tool.name === 'bash' && tool.sourceInfo.source === 'builtin')) return;

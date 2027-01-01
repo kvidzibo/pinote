@@ -6,15 +6,13 @@ import { promisify } from 'node:util';
 import { appendFileSync, lstatSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { watcherPullRequests } from '../pull-requests.js';
-import { CheckError, checkPRBatch, headOnly, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
+import { CheckError, checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 
 const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const errorResult = () => ({ state: 'error', summary: 'Unable to check PR status', recheckAfterSeconds: 120 });
 const fullSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
 const prFields = 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions';
-const managerFields = 'baseRefOid,isDraft,reviewDecision,reviewRequests,comments,reviews';
-const decisions = new Map([['APPROVED', 'approved'], ['CHANGES_REQUESTED', 'changes_requested'], ['REVIEW_REQUIRED', 'review_required'], ['', 'none'], [null, 'none']]);
 
 function validateResponse(pr) {
   if (!object(pr) || !['OPEN', 'CLOSED', 'MERGED'].includes(pr.state)
@@ -41,50 +39,10 @@ function validateResponse(pr) {
   });
 }
 
-// Sort serialized tuples, not API objects: collection order and object key order
-// are not evidence of a change. Feedback text is only used as hash input.
-const digest = (rows) => createHash('sha256').update(JSON.stringify(rows.map((row) => JSON.stringify(row)).sort())).digest('hex');
-const scalar = (value) => ['string', 'number', 'boolean'].includes(typeof value) ? value : null;
-const pick = (record, ...keys) => keys.map((key) => scalar(record[key]));
-const records = (value) => Array.isArray(value) && value.every(object);
-
 function counts(checks) {
   const pending = checks.filter((check) => check.pending).length;
   const failed = checks.filter((check) => check.failed).length;
   return { pending, failed, passed: checks.length - pending - failed };
-}
-
-function observePR(pr, checks, inline) {
-  const { pending, failed, passed } = counts(checks);
-  const attempts = pr.statusCheckRollup.map((check, i) => [
-    ...checks[i].fingerprint,
-    // gh exposes timestamps and (for Actions) job URLs that can distinguish reruns.
-    ...pick(check, 'workflowName', 'createdAt', 'startedAt', 'completedAt', 'detailsUrl', 'targetUrl', 'id', 'databaseId', 'runAttempt'),
-  ]);
-  const observation = {
-    head: pr.headRefOid.toLowerCase(),
-    mergeable: { MERGEABLE: 'yes', CONFLICTING: 'no', UNKNOWN: 'unknown' }[pr.mergeable],
-    checks: digest(attempts),
-    ...(failed && { failures: digest(attempts.filter((_, i) => checks[i].failed)) }),
-    pending, failed, passed,
-  };
-  if (fullSha(pr.baseRefOid)) observation.base = pr.baseRefOid.toLowerCase();
-  if (typeof pr.baseRefName === 'string') observation.target = pr.baseRefName.slice(0, 256);
-  if (typeof pr.isDraft === 'boolean') observation.draft = pr.isDraft;
-  if (decisions.has(pr.reviewDecision)) observation.decision = decisions.get(pr.reviewDecision);
-  if (records(pr.reviewRequests)) observation.requests = digest(pr.reviewRequests.map((request) => [
-    ...pick(request, '__typename', 'id', 'login', 'slug'), scalar(request.organization?.login),
-  ]));
-  if (records(pr.comments)) observation.comments = digest(pr.comments.map((comment) =>
-    pick(comment, 'id', 'body', 'createdAt', 'updatedAt', 'lastEditedAt', 'includesCreatedEdit')));
-  // Inline comments are review feedback. Don't hash an unavailable page as an
-  // empty set: that would look like the comments were deleted and then restored.
-  if (records(pr.reviews)) observation.reviews = digest(pr.reviews.map((review) =>
-    [...pick(review, 'id', 'state', 'body', 'submittedAt', 'updatedAt', 'lastEditedAt', 'includesCreatedEdit'), scalar(review.commit?.oid)]));
-  if (inline !== undefined) observation.inline = digest(inline);
-  if (inline?.length || pr.comments?.length || records(pr.reviews) && pr.reviews.some(review =>
-    review.body || review.state === 'COMMENTED')) observation.hasFeedback = true;
-  return observation;
 }
 
 export async function handleFieldEvent(event) {
@@ -106,10 +64,7 @@ export async function handleFieldEvent(event) {
     return withInterval(event, await checkPullRequest(requests[0], AbortSignal.timeout(25_000), event));
   }
   if (!requests.length && event.value?.trim()) return {};
-  const batch = await checkPRBatch(event, requests, (request, signal) => checkPullRequest(request, signal, event), errorResult);
-  // The batch helper can carry forward an already confirmed merge on deadline.
-  if (event.managerPR !== true) batch.items = batch.items.map(headOnly);
-  return batch;
+  return checkPRBatch(event, requests, (request, signal) => checkPullRequest(request, signal, event), errorResult);
 }
 
 // Log actual PR lookup starts, not scheduled checks or items that missed the batch deadline.
@@ -146,7 +101,7 @@ function ghFailure(error) {
 async function github(args, signal, timeout, onSpawn) {
   signal.throwIfAborted();
   const execution = run('gh', args, { timeout, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
-  if (onSpawn) execution.child.once('spawn', onSpawn);
+  execution.child.once('spawn', onSpawn);
   // execFile's signal cancellation uses SIGTERM independently of its timeout killSignal.
   const abort = () => execution.child.kill('SIGKILL');
   signal.addEventListener('abort', abort, { once: true });
@@ -159,28 +114,16 @@ async function github(args, signal, timeout, onSpawn) {
   }
 }
 
-async function inlineComments(owner, repo, number, signal) {
-  try {
-    // gh pr view's comments are conversation comments, not inline review comments.
-    // Use JSON lines to consume all pages without retaining diff hunks or URLs.
-    const stdout = await github(['api', `repos/${owner}/${repo}/pulls/${number}/comments?per_page=100`,
-      '--hostname', 'github.com', '--paginate', '--jq', '.[] | [.node_id, .pull_request_review_id, .updated_at, .body] | @json'], signal, 4_000);
-    const rows = stdout.trim() ? stdout.trim().split('\n').map((line) => JSON.parse(line)) : [];
-    if (rows.every((row) => Array.isArray(row) && row.length === 4 && row.every((value) => value === scalar(value)))) return rows;
-  } catch { /* Optional metadata; never disclose gh's output or fail the main snapshot. */ }
-}
-
 async function checkPullRequest({ url, number, item }, signal, event) {
   const [, owner, repo] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//.exec(url);
-  const manager = event.managerPR === true;
-  const merged = event.reportMerge === true && !manager;
-  const fields = merged ? `${prFields},mergeCommit` : manager ? `${prFields},${managerFields}` : prFields;
+  const merged = event.reportMerge === true;
+  const fields = merged ? `${prFields},mergeCommit` : prFields;
   const pr = JSON.parse(await github(['pr', 'view', number, '--repo', `github.com/${owner}/${repo}`, '--json', fields], signal, 20_000, () => logRequest(event, item)));
   const checks = validateResponse(pr);
   const summary = `PR #${number}`;
   const metadata = prDiff(pr);
   // An older scheduler refuses what it does not know.
-  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase(), ...(typeof pr.baseRefName === 'string' && { target: pr.baseRefName.slice(0, 256) }), ...(merged && pr.state === 'MERGED' && fullSha(pr.mergeCommit?.oid) && { merge: pr.mergeCommit.oid.toLowerCase(), ...counts(checks) }) } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
+  metadata.observation = { head: pr.headRefOid.toLowerCase(), ...(typeof pr.baseRefName === 'string' && { target: pr.baseRefName.slice(0, 256) }), ...(merged && pr.state === 'MERGED' && fullSha(pr.mergeCommit?.oid) && { merge: pr.mergeCommit.oid.toLowerCase(), ...counts(checks) }) };
   if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...metadata, display: { strikethrough: false, color: 'accent' } };
   if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...metadata, display: { strikethrough: false, color: 'muted' } };
   const failed = checks.filter((check) => check.failed);

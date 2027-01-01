@@ -39,7 +39,6 @@ export class PinoteSession {
   private saved?: SavedState;
   view?: NativeView;
   fullscreen = false;
-  acceptingReview = false;
   isCommand?: IsCommand;
   /** The task whose Start command is about to be sent. The saved state remembers it only once sent, as it may never be. */
   startCommand?: { id: number; sent?: true };
@@ -281,7 +280,7 @@ export class PinoteSession {
         if (!current() || this.peer !== peer) throw new PinoteFailure(true);
         const applied = ViewSchema.parse(next);
         this.apply(applied);
-        if (['done', 'force-done', 'accept-done'].includes(control.id) && control.kind === 'action' &&
+        if (control.id === 'done' && control.kind === 'action' &&
             typeof taskId === 'number' && Number.isSafeInteger(taskId) && taskId > 0 &&
             applied.state.selectedId == null) completedId = taskId;
         return result;

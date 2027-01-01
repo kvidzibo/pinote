@@ -4,10 +4,9 @@ import { clean } from './protocol.ts';
 import type { PinoteSession } from './session.ts';
 
 /** Exit and /new companion. /quit and nonempty-editor exit input remain Pi-owned. */
-type Submit = (text: string) => void;
 export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession | undefined,
   prepareCompletedExit: () => Promise<(() => void) | undefined> = async () => undefined,
-  observeSubmit?: (submit: Submit) => Submit, onTyped?: (ctx: ExtensionContext, text: string) => void): void {
+  onTyped?: (ctx: ExtensionContext, text: string) => void): void {
   let invalidate: (() => void) | undefined;
   let stop: (() => void) | undefined;
   let confirm: ((reason: 'exit' | 'new') => Promise<boolean>) | undefined;
@@ -80,10 +79,6 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
     };
     const factory: NonNullable<ReturnType<typeof ctx.ui.getEditorComponent>> = (tui, theme, keybindings) => {
       const editor = previous ? previous(tui, theme, keybindings) : new CustomEditor(tui, theme, keybindings);
-      // Pi assigns its submit callback immediately after the factory returns.
-      queueMicrotask(() => {
-        if (alive && observeSubmit && editor.onSubmit) editor.onSubmit = observeSubmit(editor.onSubmit.bind(editor));
-      });
       const handleInput = editor.handleInput.bind(editor);
       editor.handleInput = (data) => {
         if (alive && keybindings.matches(data, 'app.exit') && editor.getText().length === 0) { void exit(); return; }
