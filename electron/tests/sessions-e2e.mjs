@@ -288,8 +288,8 @@ try {
   // So does the status on the task's page.
   assert.equal(await lostRow.locator('.task-reason').textContent(),'Its Pi session is closed'); await writeFile(kittyLog,''); await lostRow.locator('.task-title').click({position:{x:5,y:5}});
   // Clicks do nothing until the resume above has ended, which the page does not show: click again when none followed.
-  const onPage = page.locator('.review-page').getByRole('button',{name:`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`,exact:true}); let clicked = 0;
-  await until(async()=>{ if ((await readFile(kittyLog,'utf8')).includes(':'+carried)) return true; if (Date.now()-clicked>3000) { await onPage.click(); clicked = Date.now(); } return false; },'the status on the page resumes the session'); await shot('lost-session-page'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+  const onPage = page.locator('.review-page').getByRole('button',{name:`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`,exact:true}); await onPage.click(); let clicked = Date.now();
+  await until(async()=>{ if ((await readFile(kittyLog,'utf8')).includes(':'+carried)) return true; if (Date.now()-clicked>3000) { clicked = Date.now(); await onPage.click({timeout:1000}); } return false; },'the status on the page resumes the session'); await shot('lost-session-page'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
   // A watcher alert waits on the row. Its status hands it to the running Pi, or resumes a closed one without a draft.
