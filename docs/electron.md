@@ -1205,6 +1205,17 @@ on the page once there is a verdict. When the agent works again, the row shows t
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
 $0.40 with long diffs.
 
+A line above the editor always shows what the judge is doing, also on pages that leave the editor visible:
+
+- On the left is the current step with its task, such as **Judging**, **Merging PR #121**, **Sending agent back**, **Next** or
+  **Waiting for checks**. **Waiting for a fix** means that checks failed or a PR has a conflict. Blue is under
+  way, grey waits, and amber is a retry or the model's usage limit. **+2 waiting** counts the other tasks that wait for
+  the judge or Pinote; the tooltip lists them with their full reasons. Click it for the [judge log](#judge-log).
+- On the right is the last verdict, or **Not judged** when the judge failed. It is **outdated** once it no longer counts,
+  for example because the agent works again. Click it to open it in the judge log. Windows narrower than 700 px leave out its task and age.
+
+Turn it off with **Show judge status** in [Settings → Pi → Judge](#configuration).
+
 The model has no tools and changes nothing itself. It receives what a [summary model](#agent-time-cost-and-summary)
 receives, plus:
 
@@ -1644,6 +1655,7 @@ the task unless another Pi pane in the tab already holds it.
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions, such as `claude-bridge`, work; an external backend needs Pinote 0.129.1+. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
+| Show judge status | On by default; needs a judge model. The [line above the editor](#judge) that says what the judge is doing, how many tasks wait for it and what it decided last. |
 | Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.129.0+. |
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. With **Done**, Pinote also creates the [follow-ups](#suggested-follow-ups) it finds important. See [the difference](#when-everything-is-merged). |

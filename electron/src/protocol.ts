@@ -39,7 +39,7 @@ export type TaskOutlook = { task: number;
   /** Checks of its PRs run, or Pinote still has to check them. */ checks?: 'running' | 'due';
   /** The alert session reported a fix that no check has confirmed yet. */ fixed?: true;
   /** The judge reads the task after those checks. */ reads?: true;
-  /** What the judge or Pinote does next. */ next?: { why: string; until?: number };
+  /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way. */ next?: { why: string; until?: number; short?: string; now?: true };
   /** Why the current verdict is left to you. */ left?: string;
   /** The judge failed too often. */ gaveUp?: true };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
@@ -630,6 +630,8 @@ export type UIState = LaunchSelection & {
   judgeExpired?: ExpiredCache; judgeExpiredTokens?: number;
   /** How long the judge's reasons are; up to three sentences without this. */
   judgeReason?: ReasonLength;
+  /** The line above the editor about the judge is off. */
+  judgeStatusHidden?: true;
   /** Accept & mark Done also closes the Pi that has the task. */
   acceptClosesPi?: boolean;
   /** Slash commands saved in tasks, latest first. */
@@ -745,7 +747,9 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
+export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason', 'judgeStatusHidden'] as const;
+/** How often a stop is judged when the judge fails. */
+export const JUDGE_TRIES = 3;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;
