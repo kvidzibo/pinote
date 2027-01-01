@@ -149,7 +149,7 @@ async function fixtures() {
     const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
     const say = (name: string, text: string, asked = item) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
       return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, {}, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
-    const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
+    const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished", "to_read": false}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
       say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] }),
       say('silent', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [...item.runs, { file, started: 5500, finished: 5600 }] })]);
     const content = good.entries.find(({ message }) => message?.role === 'user')?.message.content, sent = JSON.parse(typeof content === 'string' ? content : content[0].text);

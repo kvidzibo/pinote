@@ -177,7 +177,7 @@ try {
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await planned.waitFor(); await mark('work','its agent works on it').waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
     // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
-    const suggests = reason => says(JSON.stringify({reason,verdict:'finished',follow_ups:[{title:'Delete old exports',text:'They hold addresses.',important:true},{title:'Measure it',text:'In two days.',important:true},{title:'Export as XLSX',text:'Dates keep their format.',important:false}]}));
+    const suggests = reason => says(JSON.stringify({reason,verdict:'finished',to_read:false,follow_ups:[{title:'Delete old exports',text:'They hold addresses.',important:true},{title:'Measure it',text:'In two days.',important:true},{title:'Export as XLSX',text:'Dates keep their format.',important:false}]}));
     const draft = 'Export as XLSX\n- Dates stay dates\n- Same filters as CSV\n\n'+'Excel shows the dates of CSV files wrongly. '.repeat(30).trim()+'\n\nReport: audit.md, F1';
     await suggests('All of it is done.');
     await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:`It is blue.\n\n\`\`\`\n${draft}\n\`\`\``}})+'\n');

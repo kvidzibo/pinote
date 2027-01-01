@@ -35,7 +35,7 @@ save({ role:'system', content:'', sections:{ preamble:args[args.indexOf('--syste
 if (input.includes('Rotate')) process.exit(1);
 say({ type:'message_start', message:{ role:'assistant' } });
 gate('think'); part('thinking_start'); part('thinking_delta','The task asks for a progress bar. '); gate('think-more'); part('thinking_delta','The agent says that it is there.');
-gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
+gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","to_read":false,"follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
 const message = { role:'assistant', stopReason:'stop', usage:{ input:2300, output:142, cacheRead:10, cacheWrite:0, cost:{ total:0.015 } }, content:[{ type:'thinking', thinking:'The task asks for a progress bar. The agent says that it is there.' }, { type:'text', text }] };
 save(message); say({ type:'message_end', message });
 `,{mode:0o700});

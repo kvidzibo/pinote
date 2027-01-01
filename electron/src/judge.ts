@@ -23,8 +23,8 @@ export type JudgeRunner = {
   judge(request: JudgeRequest, progress: (part: JudgeProgress) => void): Promise<JudgeResult>;
   /** Merges a pull request at the commit the judge read, unless `signal` ends that first. After a `failure`, which is safe to log, it may be merged or not. */
   merge(request: MergeRequest, signal: AbortSignal): Promise<MergeResult | { failure: string }>;
-  /** Marks a task Done or Agent complete; `failure` is safe to log. This and the next two ask again whether Judge is on once it is their turn. */
-  complete(request: DoneRequest, task: JudgeTask): Promise<DoneResult | { failure: string }>;
+  /** Marks a task Done or Agent complete, always the latter with something to read; `failure` is safe to log. This and the next two ask again whether Judge is on once it is their turn. */
+  complete(request: DoneRequest, task: JudgeTask, toRead: boolean): Promise<DoneResult | { failure: string }>;
   /** Starts this task of a chain; false when it did not start. */
   start(task: Pick<JudgeTask, 'id' | 'created_at'>): Promise<boolean>;
   /** Opens the closed Pi session of a task. `failed`: why it is not open, for the user; `retry`: nothing was tried yet.
@@ -152,7 +152,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     }
     const review = item.toRead || !settings()?.marksDone;
     const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url),
-      prs: linked.map(({ url, merge, checks }) => ({ url, ...(merge && { merge }), ...(checks && { checks }) })), ...(review && { review }) }, note);
+      prs: linked.map(({ url, merge, checks }) => ({ url, ...(merge && { merge }), ...(checks && { checks }) })), ...(review && { review }) }, note, item.toRead);
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');

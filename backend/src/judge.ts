@@ -53,7 +53,7 @@ With finished, follow_ups lists what deserves a task of its own now. The app sho
 - important is true for what the task itself asks for later, and for risks and defects left behind. It is false for ideas, improvements and extras. If to_read is true, it says instead whether the agent recommends to create the task: true for every task it suggests, unless it advises against it or names only others to create.
 - Put them in the order in which they should be done: first what others need, then what matters most.
 - title says in a few words what to do. text says in one to three sentences why, and what is known about it. Both must make sense to someone who knows neither this conversation nor its abbreviations. Write in the language of the task.
-- If the agent drafted the task in a code block, title is the first line of that block, word for word, and one sentence is enough for text: the app takes the whole block instead.
+- If the agent drafted the task in a code block, title is the first line of that block, word for word, and one sentence is enough for text: the app takes the whole block instead. If later messages changed the task since that block, add "changed": true and say in text what it is now.
 - Leave out what one of open_tasks or saved_follow_ups covers, also in other words, what the person turned down, and what the app does by itself, such as merging, removing worktrees or starting the next task.
 - Of previous_follow_ups, repeat those that still apply, with the same title: it keeps the person's choice. ticked means chosen, and chosen_by says by whom. Leave out those that are created already.
 
@@ -79,7 +79,7 @@ const shorten = (text: string, most: number) => (text.length > most ? text.slice
 function readFollowUps(value: unknown, drafts: string[], most: number): FollowUp[] {
   const line = (text: unknown) => typeof text === 'string' ? text.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '';
   return (Array.isArray(value) ? value : []).map(item => {
-    const title = line(item?.title), draft = title && drafts.findLast(text => sameTitle(line(text.split('\n', 1)[0]), title));
+    const title = line(item?.title), draft = title && item.changed !== true && drafts.findLast(text => sameTitle(line(text.split('\n', 1)[0]), title));
     return { title: shorten(shownTitle(title), MAX_TITLE), text: draft || shorten(line(item?.text), MAX_TEXT), important: item?.important === true };
   }).filter(({ title }, index, all) => title && all.findIndex(other => sameTitle(other.title, title)) === index).slice(0, most);
 }
@@ -99,7 +99,7 @@ export function parseVerdict(answer: string, drafts: string[] = []): Verdict {
   try {
     const { verdict, reason, to_read, follow_ups } = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')), why = typeof reason === 'string' ? reason.trim() : '';
     if (['finished', 'send_back', 'needs_user'].includes(verdict) && why) {
-      const toRead = verdict === 'finished' && to_read === true;
+      const toRead = verdict === 'finished' && to_read !== false; // Without a clear no, the user looks at it before anything is closed.
       return { verdict, reason: shorten(why, MAX_REASON), ...(toRead && { toRead }), followUps: verdict === 'finished' ? readFollowUps(follow_ups, drafts, toRead ? MAX_REPORTED : MAX_FOLLOW_UPS) : [] };
     }
   } catch { /* Its message can quote the answer. */ }

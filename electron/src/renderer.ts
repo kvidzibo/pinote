@@ -8673,7 +8673,7 @@ function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement 
     tick.addEventListener('change', () => void track(tickFollowUp(task, run, id, tick.checked)));
     const draft = text.includes('\n'); // The whole task as its agent wrote it, beginning with the title.
     words.append(el('strong', title), ...text && !draft ? [el('span', text)] : []); label.append(tick, words); if (!draft) return label;
-    const row = el('div', undefined, 'follow-up-draft'), body = el('p', text.slice(text.indexOf('\n')).trim()); body.id = `follow-up-${id}`;
+    const row = el('div', undefined, 'follow-up-draft'), body = el('p', title.endsWith('…') ? text : text.slice(text.indexOf('\n')).trim()); body.id = `follow-up-${id}`;
     const show = (open: boolean) => {
       const toggle = button(open ? archiveIcons.hide : archiveIcons.details, open ? 'Hide details' : 'Show details', () => { show(!open).focus(); });
       toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-controls', body.id); row.classList.toggle('open', open); row.replaceChildren(label, toggle, body); return toggle;

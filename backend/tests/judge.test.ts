@@ -35,10 +35,14 @@ test('a verdict belongs to its try before that is saved as ended', t => {
 test('only a complete verdict is accepted', () => {
   const verdict = { verdict: 'send_back', reason: 'The tests still run.' };
   const read = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Read it.', to_read: true, follow_ups: Array.from({ length: 12 }, (_, i) => ({ title: `Task ${i}` })) }));
+  assert.equal(parseVerdict('{"verdict":"finished","reason":"x","to_read":"true"}').toRead, true, 'Nothing is closed without a clear no');
   assert.deepEqual([read('finished').toRead, read('finished').followUps.length, read('needs_user').toRead], [true, 10, undefined]);
   for (const answer of [JSON.stringify(verdict), '```json\n' + JSON.stringify(verdict) + '\n```\n']) assert.deepEqual(parseVerdict(answer), { ...verdict, followUps: [] });
   for (const answer of ['', 'finished', 'null', '{"verdict":"finished"}', '{"verdict":"finished","reason":" "}', '{"verdict":"done","reason":"x"}', 'Sure: ' + JSON.stringify(verdict)])
     assert.throws(() => parseVerdict(answer), /unusable answer/, answer);
+  // A draft counts as the agent wrote it last, unless the conversation changed the task since.
+  const drafted = (changed?: boolean) => parseVerdict(JSON.stringify({ verdict: 'finished', reason: 'x', follow_ups: [{ title: 'Delete', text: 'After 90 days.', changed }] }), ['Delete\nAfter 3 days.', 'Delete\nAfter 7 days.']).followUps[0].text;
+  assert.deepEqual([drafted(), drafted(true)], ['Delete\nAfter 7 days.', 'After 90 days.']);
   // Suggestions come with Finished only, one line each, and an unusable one costs no verdict.
   const follow_ups = [{ title: ' Delete\nold files ', text: 'They pile up.', important: true }, { title: 'delete old files', text: 'Again' }, { text: 'No title' }, 'x', null, { title: 'x'.repeat(201), important: 'yes' }], said = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Done.', follow_ups })).followUps;
   assert.deepEqual(said('finished'), [{ title: 'Delete old files', text: 'They pile up.', important: true }, { title: 'x'.repeat(199) + '…', text: '', important: false }]); assert.deepEqual(said('send_back'), []);

@@ -533,7 +533,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   LocalStore.recordStop(paths.database, id, 'one');
   answer(piSays('', { error: 'Claude quota exceeded — rate limit' }));
   const limited = await judge('one'); assert.match(limited.failure, /usage limit reached/); assert.ok(limited.retryAt > Date.now());
-  answer(piSays('{"reason":"Nothing is left.","verdict":"finished"}', { usd: 0.01 }));
+  answer(piSays('{"reason":"Nothing is left.","verdict":"finished","to_read":false}', { usd: 0.01 }));
   const open = { url, state: 'open', checks: 'passed', head };
   github({ head: { sha: 'b'.repeat(40) } }); assert.deepEqual(await judge('one', [open]), { changed: false, moved: true }, 'Another commit meanwhile'); github();
   assert.deepEqual(await judge('one', [open]), { changed: true, verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01 });
@@ -712,7 +712,7 @@ test('an approved pull request is merged only for the open verdict, and Agent co
 test('follow-ups the judge suggests are created once, with the task they follow, as the user ticked them', async t => {
   const store = new Store(paths.database); t.after(() => store.close());
   const file = join(root, 'session.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked'); mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
-  const says = (answer: object) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) exit;; esac\ncat > '${asked}'\n${piSays(JSON.stringify({ reason: 'All done.', verdict: 'finished', ...answer }), { usd: 0.01 })}\n`, { mode: 0o700 });
+  const says = (answer: object) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) exit;; esac\ncat > '${asked}'\n${piSays(JSON.stringify({ reason: 'All done.', verdict: 'finished', to_read: false, ...answer }), { usd: 0.01 })}\n`, { mode: 0o700 });
   const input = () => JSON.parse(readFileSync(asked, 'utf8')), now = Date.now();
   store.create_tag('work'); store.add('# Rotate logs', { tag: 'work' }); store.add('Elsewhere');
   const id = store.add('Export orders\nAs CSV', { tag: 'work' }), number = Number(id), revision = () => store.get(id).updated_at; store.transition(id, 'start');
