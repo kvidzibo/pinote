@@ -44,6 +44,8 @@ try {
   await settingsTab(); for (const name of ['Claude', 'Codex']) { await provider(name).and(page.locator(':enabled')).waitFor(); assert.equal(await provider(name).isChecked(), false); }
   assert.equal(await gauge.isVisible(), false); await assert.rejects(page.evaluate(() => window.pinote.usage('Claude')), /Claude is off/);
   const cached = async () => (await readdir(env.XDG_STATE_HOME, { recursive: true })).some(name => name.includes('claude-usage-')); assert.equal(await cached(), false);
+  // Settings arranges the gauge also while it is off.
+  await page.locator('#settings-tab-editor').click(); await page.locator('#settings-pane-editor .toolbar-preview .usage-control').first().waitFor(); await page.locator('#settings-tab-usage').click();
   await provider('Codex').check(); await storedProviders(['Codex']); await says('Codex usage');
   await provider('Claude').check(); await storedProviders(['Claude', 'Codex']); await back(); await gauge.waitFor(); await says('Claude usage: no reading yet');
   // The list can appear before the first reading ends. Readings queue, so another one ends after it.
