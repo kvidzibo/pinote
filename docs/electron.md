@@ -1685,6 +1685,10 @@ checkout dependencies, but still the [runtime requirements](#install-and-launch-
 above, including external Node.js 22.19+. There is no auto-updater or
 public publishing flow.
 
+`npm --prefix electron run package:staged` packages into `electron/out.next`
+instead, so the application in `electron/out` can keep running. An external
+updater can then close it and swap the two folders.
+
 The renderer uses a custom secure protocol, restrictive CSP, sandboxing, context
 isolation, and a narrow preload API. Only the main process listens on the network,
 and only with the [phone link](phone-link.md) turned on. Packaged fuses disable Node/debug-inspect

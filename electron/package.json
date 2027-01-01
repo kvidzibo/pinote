@@ -18,7 +18,8 @@
     "test:e2e": "npm run build && node tests/run-e2e.mjs",
     "test:package": "node tests/package-smoke.mjs",
     "test:macos": "node tests/macos-smoke.mjs",
-    "package": "npm run build && node package.mjs"
+    "package": "npm run build && node package.mjs",
+    "package:staged": "npm run build && node package.mjs out.next"
   },
   "overrides": {
     "glob": "14.0.4",
