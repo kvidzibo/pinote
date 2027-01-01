@@ -78,7 +78,7 @@ let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolv
 let contentHeight: number | undefined;
 // Collapsed, the window fits the composer and toolbar: `height` until the page has measured them.
 const COLLAPSED = { height: 89, least: 80 };
-let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let collapsedHeight = COLLAPSED.height; let fullSize = { width: 420, height: 360 };
+let manualSize = false; let geometryReady = false; let collapsed = false; let collapsedHeight = COLLAPSED.height; let fullSize = { width: 420, height: 360 };
 // Window settings: fixed start-up position/size, kept in window.json beside the last geometry.
 let startup: WindowStartup = {};
 // Window settings: where a clicked image opens.
@@ -208,6 +208,19 @@ function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
 function bounds() {
   return screen.getDisplayNearestPoint(window ? { x: window.getBounds().x, y: window.getBounds().y } : { x: 25, y: 1300 }).workArea;
 }
+type Size = { width: number; height: number };
+const sameSize = (a: Size, b: Size) => Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+// Sizes the window had and was asked to take in the last 150 ms, the latest request last. Empty once settled.
+let fitSizes: Size[] = []; let fitSettles: ReturnType<typeof setTimeout> | undefined;
+let refused: { asked: Size; given: Size } | undefined;
+// A window manager that adjusts or refuses a fit leaves a size between these. Any other size is a resize by the user.
+function fromFit(size: Size) {
+  const asked = fitSizes.at(-1);
+  const within = (side: keyof Size) => { const sides = fitSizes.map(each => each[side]); return size[side] >= Math.min(...sides) - 1 && size[side] <= Math.max(...sides) + 1; };
+  if (!asked || !within('width') || !within('height')) return false;
+  refused = sameSize(size, asked) ? undefined : { asked, given: { width: size.width, height: size.height } };
+  return true;
+}
 function resize(width: number, height: number, anchored = true, top?: number) {
   if (!window) return;
   const area = bounds(); const old = window.getBounds();
@@ -217,8 +230,11 @@ function resize(width: number, height: number, anchored = true, top?: number) {
   const y = Math.max(area.y, Math.min(top ?? (anchored ? old.y + old.height - h : old.y), area.y + area.height - h));
   // Settings can ask for more height than the screen has on every refresh. Repeating the same bounds would hide a resize by the user.
   if (x === old.x && y === old.y && w === old.width && h === old.height) return;
-  changingSize = true; window.setBounds({ x, y, width: w, height: h });
-  setTimeout(() => { changingSize = false; }, 150);
+  // Every resize makes the page ask for its fit again: repeating a refused one would never end.
+  if (refused && sameSize(refused.asked, { width: w, height: h }) && sameSize(refused.given, old)) return;
+  fitSizes.push({ width: old.width, height: old.height }, { width: w, height: h });
+  clearTimeout(fitSettles); fitSettles = setTimeout(() => { fitSizes = []; }, 150);
+  window.setBounds({ x, y, width: w, height: h });
 }
 
 function geometry() {
@@ -501,18 +517,20 @@ async function boot() {
   window.once('show', () => started('shownMs'));
   window.once('show', () => setTimeout(() => {
     if (!window) return;
-    const current = window.getBounds(); changingSize = true;
+    const current = window.getBounds();
     // Clamp against the height actually shown, which a first content fit may have changed.
     window.setBounds({ x, y: Math.max(area.y, keepTop === undefined && !state.composerAtTop ? bottom - current.height : Math.min(keepTop ?? y, area.y + area.height - current.height)), width: current.width, height: current.height });
-    setTimeout(() => { changingSize = false; geometryReady = true; }, 150);
+    setTimeout(() => { geometryReady = true; }, 150);
   }, 100));
   window.on('resize', () => {
-    if (!window || !geometryReady || changingSize || collapsed) return;
-    manualSize = true;
+    if (!window || fromFit(window.getBounds()) || !geometryReady || collapsed) return;
+    if (!manualSize) { const { width, height } = window.getBounds(); log(`Window resized to ${width}x${height} by the user: it no longer fits its content.`); }
+    manualSize = true; fitSizes = [];
     void saveGeometry();
   });
   window.on('move', () => {
-    if (changingSize) return;
+    if (fitSizes.length) return;
+    refused = undefined; // Another place may have room for it.
     void saveGeometry();
   });
   window.on('close', event => {
@@ -815,6 +833,10 @@ async function boot() {
         const waited = performance.now() - queued;
         if (grant && (liveTasks !== grant || closing || exiting)) throw new Error('Live tasks unavailable.');
         if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
+        if ((op === 'transition' || op === 'agent_action') && (params as { closePi?: true }).closePi && !supportsBackend(identity.version, 126)) {
+          const { closePi: _, ...rest } = params as Operations['transition']['params']; params = rest;
+          log(`Pi stays open after accepting task ${rest.id}: this needs Pinote 0.126.0 or newer`);
+        }
         // Drafts last written to disk keep their images too, sampled after any write in flight.
         if (op === 'image_prune') {
           await stateWrites.catch(() => {});
@@ -1047,7 +1069,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'acceptClosesPi'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;

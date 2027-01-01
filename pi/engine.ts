@@ -592,7 +592,8 @@ function truncateContextText(data: AgentTask, key: 'text' | 'requestChangesFeedb
   }
   return cut(shown);
 }
-function logAddition(line: string) {
+/** Adds a line to `pi.log`. */
+export function logLine(line: string) {
   const state = process.env.XDG_STATE_HOME;
   const directory = join(state && isAbsolute(state) ? state : join(homedir(), '.local/state'), 'pinote');
   try { mkdirSync(directory, { recursive: true, mode: 0o700 }); appendFileSync(join(directory, 'pi.log'), `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); }
@@ -623,10 +624,10 @@ async function selectedWithAdditions(state: State, signal: AbortSignal, isComman
     if (text === task.text) return task;
     try {
       await note(['edit', '--expected-updated-at', task.updated_at, '--', String(task.id), text], signal);
-      logAddition(`task additions saved: task ${task.id}`);
+      logLine(`task additions saved: task ${task.id}`);
     } catch (error) {
       signal.throwIfAborted();
-      logAddition(`task additions not saved: task ${task.id}, attempt ${attempt}: ${describeFailure(error)}`);
+      logLine(`task additions not saved: task ${task.id}, attempt ${attempt}: ${describeFailure(error)}`);
     }
     task = await selected(state, signal);
   }

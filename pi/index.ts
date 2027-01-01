@@ -23,7 +23,7 @@ import { alertSession } from './extension/alert-session.ts';
 import { changesMessage } from './extension/changes-message.ts';
 import { JUDGE, sentBack } from './extension/judge.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
+import { agentMessage, database, logLine, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -203,21 +203,27 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
   let running = false, run: TaskWork | undefined;
-  const writeLocal = (write: () => void, retries = 300) => {
+  /** Arms closing the Kitty pane too, if completing a task does that. */
+  const closePane = async () => taskCompletion() === 'close-pane' ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined;
+  const writeLocal = (what: string, write: () => void, retries = 300) => {
     // Keep trying for ten minutes: a run without its end would count as still working. At first often, as the judge may act on what is missing.
     try { write(); }
-    catch { if (retries) setTimeout(() => writeLocal(write, retries - 1), retries > 290 ? 100 : 2000).unref(); }
+    catch (error) {
+      // A busy database is normal at first. Anything else may never succeed, and Pi may close before the last try.
+      if (!retries || retries === 300 && (error as { errcode?: number }).errcode !== 5) logLine(`${what} not saved, ${retries ? 'trying again' : 'giving up'}: ${(error as Error).message}`);
+      if (retries) setTimeout(() => writeLocal(what, write, retries - 1), retries > 290 ? 100 : 2000).unref();
+    }
   };
   // A late retry writes the current state, not the one that failed.
-  const trackTurn = (ctx: ExtensionContext) => { if (ctx.mode === 'tui') writeLocal(() => LocalStore.recordTurn(database(), running)); };
-  const writeRun = (record: OrdinaryRun) => writeLocal(() => LocalStore.recordRun(database(), record));
+  const trackTurn = (ctx: ExtensionContext) => { if (ctx.mode === 'tui') writeLocal('agent turn', () => LocalStore.recordTurn(database(), running)); };
+  const writeRun = (record: OrdinaryRun) => writeLocal(`agent run of task ${record.task}`, () => LocalStore.recordRun(database(), record));
   /** Count and price the Pi Child tasks of each agent run, for the last task it had: ordinary or assigned. */
   let children: ChildRun | undefined, childTimer: ReturnType<typeof setTimeout> | undefined;
   const saveChildren = (ctx: ExtensionContext) => {
     if (!children || ctx.sessionManager.getSessionId() !== children.session) return true;
     const { id, task, from, session } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
     children.from = entries.length;
-    if (reports.length) writeLocal(() => task === undefined ? LocalStore.missChildren(database(), session) : LocalStore.recordChildren(database(), task, id, reports));
+    if (reports.length) writeLocal('Pi Child reports', () => task === undefined ? LocalStore.missChildren(database(), session) : LocalStore.recordChildren(database(), task, id, reports));
     if (reports.length) closeChildren();
     return reports.length > 0;
   };
@@ -226,7 +232,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!children?.open || children.task === undefined) return;
     const { id, task } = children;
     children.open = false;
-    writeLocal(() => LocalStore.openChildren(database(), task, id, false));
+    writeLocal(`Pi Child runs of task ${task}`, () => LocalStore.openChildren(database(), task, id, false));
   };
   // Pi Child reports in a later agent_settled handler, once its children have stopped and been priced.
   const awaitChildren = (ctx: ExtensionContext, retries = 24) => {
@@ -247,7 +253,7 @@ export default function pinote(pi: ExtensionAPI): void {
       if (state?.dispatchedId !== undefined && !children.open) {
         const { id } = children;
         children.open = true;
-        writeLocal(() => LocalStore.openChildren(database(), task, id, true));
+        writeLocal(`Pi Child runs of task ${task}`, () => LocalStore.openChildren(database(), task, id, true));
       }
     }
   };
@@ -262,7 +268,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const [, command, args = ''] = /^\/(\S+)(?:\s+([^]*))?$/.exec(text) ?? [];
     return command !== undefined && pi.getCommands().some(item => item.name === command && item.source !== 'extension') ? { command, args: args.trim() } : undefined;
   };
-  const recordCommand = (use: CommandUse) => writeLocal(() => LocalStore.recordCommand(database(), use));
+  const recordCommand = (use: CommandUse) => writeLocal('command use', () => LocalStore.recordCommand(database(), use));
   /** `stopped`: its agent has nothing left to wait for, so the desktop may judge whether the task is finished. */
   const endRun = (ctx: ExtensionContext, stopped = false) => {
     if (!run) return;
@@ -271,13 +277,13 @@ export default function pinote(pi: ExtensionAPI): void {
     writeRun(run);
     const { id, task, finished } = run; run = undefined;
     if (!stopped) return;
-    writeLocal(() => LocalStore.recordStop(database(), task, id, finished));
+    writeLocal(`agent stop of task ${task}`, () => LocalStore.recordStop(database(), task, id, finished));
     if (saysSomething(ctx.ui.getEditorText())) recordInput(ctx, false); // Text already waiting in the editor counts for this stop too.
   };
   /** Tell the desktop that the user is at it: the judge then leaves the task alone. */
   const recordInput = (ctx: ExtensionContext, sent: boolean) => {
     const task = ordinaryTask(ctx), at = Date.now();
-    if (task !== undefined) writeLocal(() => LocalStore.recordInput(database(), task, at, sent));
+    if (task !== undefined) writeLocal(`user input on task ${task}`, () => LocalStore.recordInput(database(), task, at, sent));
   };
   /** Leaving the conversation says nothing about the task. Anything else may. */
   const saysSomething = (text: string) => !!text.trim() && !['/quit', '/new', '/resume', '/reload'].some(command => command.startsWith(text.trim()));
@@ -316,6 +322,23 @@ export default function pinote(pi: ExtensionAPI): void {
       catch (error) { watcherDispatchPending = false; LocalStore.takeChanges(database(), changes.task, file, true); throw error; }
     } catch { /* The text waits: the next view tries again. */ }
   };
+  /** Closes Pi after the user accepted its task in the desktop and wants that. Only at rest: a Pi in use stays open. */
+  const takeClose = async (ctx: ExtensionContext) => {
+    const owner = session, selected = owner?.view?.state.selectedId;
+    if (!owner?.view || ctx.mode !== 'tui') return;
+    const current = owner.current();
+    const busy = () => session !== owner || !current() || !owner.view || owner.view.state.selectedId != null ? 'it went on with something else'
+      : running || local.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ui?.inUse ? 'its Pinote menu is open' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
+    let task: number | undefined;
+    try { task = LocalStore.takeClose(database(), ctx.sessionManager.getSessionId(), typeof selected === 'number' ? selected : undefined); }
+    catch (error) { logLine(`close request not read: ${(error as Error).message}`); }
+    if (task === undefined) return;
+    const arm = busy() ? undefined : await closePane();
+    const reason = busy();
+    logLine(`task ${task} accepted in the desktop: Pi ${reason ? `stays open, ${reason}` : 'closes'}`);
+    if (reason) return;
+    arm?.(); ctx.shutdown();
+  };
   const trackRun = (ctx: ExtensionContext, stopped = false) => {
     if (!running && !run) return;
     const state = session?.view?.state;
@@ -341,6 +364,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id !== shownSelection) { shownSelection = id; await sync(ctx); }
     takeSentBack(ctx);
     await takeChanges(ctx);
+    await takeClose(ctx);
   };
   /** Freeze the interface and field definitions together until /reload or a new session. */
   const register = (ctx: ExtensionContext) => {
@@ -819,6 +843,5 @@ export default function pinote(pi: ExtensionAPI): void {
     syncs = run.catch(() => {});
     return run;
   });
-  registerExit(pi, () => session, async () => taskCompletion() === 'close-pane'
-    ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined, local.observeSubmit, noteTyping);
+  registerExit(pi, () => session, closePane, local.observeSubmit, noteTyping);
 }
