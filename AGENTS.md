@@ -13,8 +13,9 @@
 - XDG paths do not isolate `pi-note.json`: tests that load it point `PI_CODING_AGENT_DIR` at a temporary directory and restore it, or personal handlers load.
 - Before Electron E2E work or screenshots, read [Electron frontend](docs/development.md#electron-frontend).
 - When testing several packages, build `backend` first, then run their `npm test` in parallel with separate logs. Check every exit status.
-- After the review loop, fetch and merge `origin/main`, then run the final full suite once.
-- If `main` moves after that, merge it again only for a conflict, a version clash or a change you depend on. Then rerun only the tests covering files that conflicted or that both sides changed. PR CI covers the rest.
+- Measured `test-slot --tokens` counts: 2 for one E2E suite (or `--part=`) or one test file, 20 for the full `npm run test:e2e`.
+- After the review loop, fetch and merge `origin/main`, then run only the tests your change affects. This replaces the final full suite: PR CI runs it. Run all E2E suites locally only after changing what they share, such as `run-e2e.mjs` or `launch.mjs`.
+- If `main` moves after that, merge it again only for a conflict, a version clash or a change you depend on. Then rerun only the tests covering files that conflicted or that both sides changed.
 
 # CI
 - For new jobs, top-level paths or job inputs, follow [CI](docs/development.md#ci). Update the `changes` job and path table together.

@@ -101,9 +101,12 @@ their time is spent in `note` processes: keep a file below about 30 seconds.
 runs each on its own Xvfb server and D-Bus session. Add a new suite there: CI
 runs the same list, each suite once, on the screen named beside it. The
 smaller screen exercises window bounds and viewer fit. Keep a suite below about
-45 seconds and split longer ones, as `tests/e2e.mjs` is by `--part=`: `rows`,
-`settings`, `queue` (the agent queue), `tasks`, `editor`, `tags` and `recovery`
-(lifecycle and recovery). Locally, `npm run test:e2e` runs all of them, as both CI
+45 seconds and split longer ones by `--part=`, as `tests/e2e.mjs` is: `rows`,
+`settings`, `review`, `tasks`, `editor`, `tags` and `recovery`
+(lifecycle and recovery). The parts of `tests/custom-actions-e2e.mjs` are `actions`
+(custom actions, an edited Start in Kitty and resuming), `composer` (global launch
+options, presets, and adding tasks that start at once) and `launch` (launch options
+of tasks and tags, their history, and tasks already open in Kitty). Locally, `npm run test:e2e` runs all of them, as both CI
 jobs together do. `E2E_SCREEN` (`1280x900x24` or `800x600x24`) runs every suite on
 that screen, and `E2E_JOBS` sets the number of concurrent suites (default one per
 CPU, at most one per suite). Arguments after `--` run only `tests/e2e.mjs` with
