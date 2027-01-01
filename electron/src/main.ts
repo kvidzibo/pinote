@@ -391,7 +391,7 @@ async function boot() {
     return { ...result, settings: { path, bytes }, home: homedir() };
   };
   // Field watchers run exactly as long as this desktop; Pi sessions read their saved results.
-  let watching: Awaited<typeof watchers>;
+  let watching: Awaited<typeof watchers>, watchersSettled = false;
   const startWatchers = async () => {
     if (watchersStop) return;
     try {
@@ -749,8 +749,15 @@ async function boot() {
     start: async task => { const started = await startChain([task.id], () => { const own = judgeSettings(); return !!own?.on(task) && !!own.marksDone && !!own.startsNext; }); return started.ok && started.result.started.includes(task.id); },
     resume: (task, session, wanted) => resumeOwn(task, session, () => stillJudged(task)() && wanted()),
     notify: () => watching?.refreshSessions(),
-    alerted: id => alerts.busy(id),
+    alerted: id => alerts.busy(id), fixed: id => !!watching?.fixUnchecked(id),
   });
+  /** Logs what changed: it decides a task's status in the list. */
+  const taskOutlook = () => {
+    const rows = judge.outlook(), now = new Map(rows.map(({ task, ...row }) => [task, JSON.stringify(row)]));
+    for (const [task, row] of now) if (outlooks.get(task) !== row) log(`Outlook of task ${task}: ${row}`);
+    outlooks = now; return rows;
+  };
+  let outlooks = new Map<number, string>();
   // Text for the open session of a reopened task: it looks for it when told, at rest. By task, when it was sent.
   const changesSent = new Map<number, { at: number; asked: number; noticed?: true }>();
   const followChanges = () => {
@@ -966,6 +973,7 @@ async function boot() {
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request, !!state.judgeModel || LocalStore.anyTry(database)); },
     'judge-now': () => closing ? [] : judge.upcoming(),
+    'task-outlook': () => watchersSettled || closing ? taskOutlook() : null,
     'data-version': () => {
       const { notes, local } = dataVersions();
       if (notes !== undefined && local !== undefined) return `${notes} ${local}`;
@@ -1233,7 +1241,13 @@ async function boot() {
     // Never waits for the watchers to start, as the task list waits for this: a later tick shows their alerts.
     'watcher-alerts': () => {
       if (watchersStop || !watching) return [];
-      try { return watching.alerts().map(alert => { const waits = alerts.waits(alert.taskId); return waits ? { ...alert, waits } : alert; }); }
+      try {
+        const jobs = new Map(watching.alertQueue.jobs().map(({ taskId, changed }) => [taskId, changed]));
+        return watching.alerts().map(alert => {
+          const { taskId, session } = alert, waits = alerts.waits(taskId), since = session && session.state !== 'own' ? jobs.get(taskId) : undefined;
+          return { ...alert, ...(waits && { waits }), ...(since && { since }), ...(alerts.sends(alert) && { sends: true as const }) };
+        });
+      }
       catch { throw new Error('Cannot read watcher alerts.'); }
     },
     'wake-agent': async (_event, id: unknown, alerts: unknown) => {
@@ -1427,6 +1441,7 @@ async function boot() {
   const loaded = window.loadURL(`${origin}/index.html`);
   // Starting them earlier would delay the first list.
   watchers = loaded.then(startWatchers, () => undefined);
+  void watchers.finally(() => { watchersSettled = true; });
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();

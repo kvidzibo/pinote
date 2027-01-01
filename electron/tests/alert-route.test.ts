@@ -167,7 +167,11 @@ test('saved as on, every alert goes to the alert session; off, none goes', { tim
   const r = await routed(t, ['repo#1', 'repo#2'], { auto: false }), { f, router } = r; r.off.add(r.id(2)); r.session(1, 5);
   for (const pr of ['repo#1', 'repo#2']) { f.heads[pr] = 'a'.repeat(40); f.set(pr, 'failed'); }
   await f.check(); await router.route(); assert.deepEqual(r.agents(), ['-', '-']);
-  r.settings.auto = true; await router.route(); assert.deepEqual(r.agents(), ['session', 'session']);
+  const sends = () => [1, 2].map(task => router.sends(r.alert(task)!)); assert.deepEqual(sends(), [false, false]); r.settings.auto = 'judge'; assert.deepEqual(sends(), [true, false], 'The list says what the next look sends');
+  r.settings.auto = true; assert.deepEqual(sends(), [true, true]); await router.route(); assert.deepEqual(r.agents(), ['session', 'session']); assert.deepEqual(sends(), [false, false]);
+  // A reported fix waits for its check, which is planned.
+  const fixed = f.work('fixed'), pr = `repo#${fixed}`, notes = { id: r.id(fixed), agent_notes: { PRs: f.url(pr) } }; assert.equal(r.alert(fixed), undefined); assert.ok(f.automation.fixUnchecked(r.id(fixed)));
+  assert.deepEqual(f.automation.linkedPRs(notes).map(({ state, planned }) => [state, planned]), [['failed', true]]); f.set(pr, 'passing'); await f.check(); assert.ok(!f.automation.fixUnchecked(r.id(fixed)));
 });
 
 test('the end of a session file tells its size and when its cache was used last', t => {

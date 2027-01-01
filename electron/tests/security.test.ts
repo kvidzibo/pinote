@@ -340,7 +340,9 @@ test('task row validation requires unique tag and text and allows optional reord
 
 // What layouts saved before every row item had a place of its own looked like.
 const oldLayout = (row: string[], settings: object = {}) => ({ order: defaultTaskActions().active.order, hidden: [], row, when: { pin: 'active' }, ...settings });
-const defaultRow = (primary: string) => [primary, 'preset', 'task-id', 'task-tag', 'progress', 'task-text', 'run-state', 'slash', 'agent-status', 'origin', 'more-lines', 'preview', 'pin', 'judge', 'actions'];
+const defaultRow = (primary: string) => [primary, 'preset', 'task-id', 'task-tag', 'progress', 'task-text', 'status', 'slash', 'origin', 'more-lines', 'preview', 'pin', 'judge', 'actions'];
+/** The same from before Status: the badge of assigned and marked tasks came after the command. */
+const movedRow = (state: string, primary: string) => { const row = defaultRow(primary), at = row.indexOf('status'); if (state === 'assigned' || state === 'marked') row.splice(at, 2, 'slash', 'status'); return row; };
 const migrate = (active: object, in_progress = active, iconless: string[] = []) => {
   const taskActions = { active, assigned: active, in_progress, marked: { ...active, order: defaultTaskActions().marked.order } } as unknown as Parameters<typeof normalizeTaskActions>[0];
   assert.ok(validState({ ...initialState(), taskActions }), 'An old layout loads');
@@ -353,16 +355,24 @@ const migrate = (active: object, in_progress = active, iconless: string[] = []) 
 test('an old layout gives every row item the place where the row showed it', () => {
   const settings = migrate(oldLayout(['kitty', 'task-text', 'run-state', 'agent-status', 'more-lines', 'field:Notes', 'task-tag', 'pin', 'actions'], { launchIcon: true }),
     oldLayout(['field:Notes', 'done', 'kitty', 'task-tag', 'task-text', 'agent-status', 'run-state', 'more-lines', 'preview'], { launchIcon: true, hideAgentOrigin: true }));
-  assert.deepEqual(settings.active.row, ['kitty', 'preset', 'task-text', 'run-state', 'slash', 'agent-status', 'origin', 'more-lines', 'field:Notes', 'task-id', 'task-tag', 'progress', 'pin', 'judge', 'actions']);
+  assert.deepEqual(settings.active.row, ['kitty', 'preset', 'task-text', 'status', 'slash', 'origin', 'more-lines', 'field:Notes', 'task-id', 'task-tag', 'progress', 'pin', 'judge', 'actions']);
   assert.deepEqual(settings.active.shown, { preset: true }, 'Without a judge setting, its mark shows');
   // Your turn came next to the title there, as the robot between them was hidden. No Actions button: the judge's mark ended the row.
-  assert.deepEqual(settings.in_progress.row, ['field:Notes', 'done', 'preset', 'kitty', 'task-id', 'task-tag', 'progress', 'task-text', 'agent-status', 'origin', 'run-state', 'slash', 'more-lines', 'preview', 'judge', 'actions']);
+  assert.deepEqual(settings.in_progress.row, ['field:Notes', 'done', 'preset', 'kitty', 'task-id', 'task-tag', 'progress', 'task-text', 'status', 'origin', 'slash', 'more-lines', 'preview', 'judge', 'actions']);
   assert.deepEqual(settings.in_progress.shown, { actions: false, preset: true, origin: false });
   // Without a button to stand beside, the preset did not show.
   assert.equal(migrate(oldLayout(['start', 'task-tag', 'task-text'], { launchIcon: true })).active.shown?.preset, undefined);
   const settled = migrate(oldLayout(['task-id', 'task-tag', 'task-text', 'preview', 'actions'], { hideBodyCount: true, hideRunState: true, hideSlashCommand: true }));
-  assert.deepEqual(settled.active.row, ['task-id', 'task-tag', 'progress', 'task-text', 'slash', 'run-state', 'agent-status', 'origin', 'more-lines', 'field:Notes', 'preview', 'preset', 'judge', 'actions']);
-  assert.deepEqual(settled.active.shown, { 'task-id': true, 'more-lines': false, 'run-state': false, slash: false });
+  assert.deepEqual(settled.active.row, ['task-id', 'task-tag', 'progress', 'task-text', 'slash', 'status', 'origin', 'more-lines', 'field:Notes', 'preview', 'preset', 'judge', 'actions']);
+  assert.deepEqual(settled.active.shown, { 'task-id': true, 'more-lines': false, slash: false }, 'Status starts visible');
+});
+
+test('Status takes the place and style of the first of the items it replaces that showed', () => {
+  const row = ['task-tag', 'run-state', 'task-text', 'agent-status', 'slash', 'origin', 'more-lines', 'preset', 'task-id', 'progress', 'field:Notes', 'judge', 'actions', 'pin'], styles = { 'run-state': 'icon', 'agent-status': 'text' };
+  const both = migrate(oldLayout(row, { styles })); // Only In progress had Your turn.
+  assert.deepEqual([both.in_progress.row.indexOf('status'), both.in_progress.styles], [1, { status: 'icon' }]); assert.deepEqual([both.assigned.row.indexOf('status'), both.assigned.styles], [2, { status: 'text' }]); assert.equal(both.in_progress.row.length, row.length - 1);
+  const hidden = migrate(oldLayout(row, { styles, shown: { 'run-state': false } })).in_progress; assert.deepEqual([hidden.row.indexOf('status'), hidden.styles, hidden.shown], [2, { status: 'text' }, undefined]);
+  const none = migrate(oldLayout(row, { shown: { 'run-state': false, 'agent-status': false } })).in_progress; assert.deepEqual([none.row.indexOf('status'), none.shown], [1, undefined], 'It starts visible');
 });
 
 test('old slash command choices become styles, and a field without an icon keeps showing its text', () => {
@@ -379,10 +389,10 @@ test('what rows show and how is validated, kept and copied between the states th
   for (const invalid of [{ shown: { origin: 'yes' } }, { shown: { 'task-text': false } }, { shown: { start: false } }, { shown: { 'field:Gone': true } }, { styles: { 'task-text': 'icon' } }, { styles: { slash: 'name' } }, { hideBodyCount: 'yes' }, { slashCommand: 'yes' }])
     assert.ok(!accepts(invalid), JSON.stringify(invalid));
   settings.active.shown = { origin: false, preset: true, 'task-tag': false }; settings.active.styles = { slash: 'icon', judge: 'text', start: 'both', copy: 'both' };
-  settings.in_progress.shown = { 'run-state': false }; settings.in_progress.styles = { done: 'text' }; settings.marked.styles = { unmark: 'both' };
+  settings.in_progress.shown = { status: false }; settings.in_progress.styles = { done: 'text' }; settings.marked.styles = { unmark: 'both' };
   assert.ok(accepts({})); assert.deepEqual(normalizeTaskActions(settings), settings);
   applyTaskActions(settings, 'active');
-  assert.deepEqual(settings.in_progress.shown, { origin: false, preset: true, 'task-tag': false, 'run-state': false });
+  assert.deepEqual(settings.in_progress.shown, { origin: false, preset: true, 'task-tag': false, status: false });
   assert.deepEqual(settings.assigned.shown, { 'task-tag': false }, 'Assigned has no robot or preset');
   // The first button of each state keeps its own style.
   assert.deepEqual(settings.in_progress.styles, { slash: 'icon', judge: 'text', copy: 'both', done: 'text' });
@@ -414,8 +424,8 @@ test('row icon conditions are validated, kept and copied to other states', () =>
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
-  assert.deepEqual(active.row, [...defaultRow('start').slice(0, 11), 'field:Notes', 'field:Child', ...defaultRow('start').slice(11)]);
-  const placed = ['preset', 'task-text', 'run-state', 'slash', 'agent-status', 'origin', 'more-lines', 'field:Notes', 'task-id', 'task-tag', 'progress', 'judge', 'actions'] as const;
+  assert.deepEqual(active.row, [...defaultRow('start').slice(0, 10), 'field:Notes', 'field:Child', ...defaultRow('start').slice(10)]);
+  const placed = ['preset', 'task-text', 'status', 'slash', 'origin', 'more-lines', 'field:Notes', 'task-id', 'task-tag', 'progress', 'judge', 'actions'] as const;
   active.row = ['field:Child', 'start', ...placed];
   active.styles = { 'field:Child': 'icon', 'field:Notes': 'text', 'task-tag': 'both' };
   const accepts = (patch: object) => validState({ ...initialState(), taskActions: { ...settings, active: { ...active, ...patch } } });
@@ -475,7 +485,7 @@ test('task action defaults and normalization migrate both legacy formats without
     for (const state of TASK_ACTION_STATES) {
       assert.deepEqual(migrated[state].order, migratedOrder([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
-      assert.deepEqual(migrated[state].row, defaultRow(state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary));
+      assert.deepEqual(migrated[state].row, movedRow(state, state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary));
     }
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
   }
@@ -496,7 +506,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
     const source = old[state === 'assigned' ? 'active' : state];
-    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: defaultRow(source.primary), when: { pin: 'active' } });
+    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: movedRow(state, source.primary), when: { pin: 'active' } });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';

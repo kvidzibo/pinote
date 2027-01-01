@@ -94,24 +94,24 @@ One separate Pi session, in a Kitty tab named **Pinote alerts** by default, can 
 alerts of any task in progress, on its own and usually cheaper model. It needs
 pi-note 0.144.0+ in Pi.
 
-- **Send one:** select the alert's icon, then **Send to alert session**. The first
+- **Send one:** select the task's **Your turn** [status](#who-is-next), then **Send to alert session**. The first
   time, Pinote asks for the model. **Send all** in the line above the task editor
   sends every waiting alert.
 - **Without asking:** under **Settings → Pi → Agent tasks → Watcher alerts**, **Alert session**
   sends it new ones too. **Judge decides** picks [the cheaper agent](#judge-decides) for each.
 - **Conflicts that overlap:** when merging one PR would put another in conflict again,
   Pinote sends the oldest only, unless you choose the agent for one alert. The others wait until it is
-  merged: their icon is a clock, and its tooltip says **Waits for PR #12 to merge**.
+  merged: they are **Waiting**, and the tooltip says **Waits for PR #12 to merge**.
   They no longer wait if that PR is closed, not fixed or needs your answer. To fix one
-  sooner, select its icon and choose an agent. This needs the tag folder to be a clone of
+  sooner, select the status and choose an agent. This needs the tag folder to be a clone of
   the repository; otherwise all conflicts with the same branch wait for each other.
-- **Follow it:** alerts queue and are handled one at a time. The icon shows blue for
-  in work, a clock for queued, solid amber for a question and red for not fixed. The
+- **Follow it:** alerts queue and are handled one at a time. The task's status is **Working**, **Waiting** while
+  queued, or **Your turn** for a question and an alert it did not fix. The
   line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab
   bar can show the queue too, from the
   [`pinote_alerts` variable](../pi/README.md#kitty) (pi-note 0.152.0+).
-- **Answer it** in Kitty. The queue waits for your answer.
-- **Take an alert back:** choose the task's own agent, or take it out of the queue.
+- **Answer it** in Kitty. The queue waits for your answer. The status goes there.
+- **Take an alert back:** open the alert from its status, or from the line above the editor, and choose the task's own agent, or take it out of the queue.
   Stop the session in Kitty first if it is working on that alert.
 - **Close the tab** to stop it: its unfinished alerts, and conflicts held behind them,
   wait for you. Only a new alert opens the session again, or a merge that a held
@@ -139,10 +139,10 @@ agents of different repositories can work at the same time. For tasks with [Judg
    within **Cache lifetime**. A closed session is resumed in the background.
 4. Otherwise the alert session gets it. So it does when the own session cannot be resumed, or does
    not take the alert within five minutes.
-5. It is left to you, with a red icon, if the own agent stopped and a later check finds the same
+5. It is left to you, as **Your turn**, if the own agent stopped and a later check finds the same
    problem on the same commit, or after **Tries a day**.
 
-It needs a judge model and an alert session model. Alerts of other tasks are only marked. The icon shows
+It needs a judge model and an alert session model. Alerts of other tasks are only marked. The task's status shows
 who has an alert, and choosing an agent for one alert skips these rules. The reasons are in the
 [judge log](#judge-log) and, with sizes and times, in the desktop's `app.log`.
 
@@ -171,14 +171,13 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   tasks separately. Both offer **Oldest first** (default), **Newest first** and **Last
   changed first**, which counts edits, tag changes, starts, due reminders and agent
   updates. An order saved before they were separate applies to both. **In progress** adds:
-  - **Your turn first:** tasks whose agent stopped, the latest first, then those with a
-    working agent or **CI running**, the latest first, then the rest by last change.
+  - **Your turn first:** by [status](#who-is-next): **Your turn**, **Review**, **Waiting**,
+    **Working**, in each the latest first, then the rest by last change.
   - **Last started first:** agent updates do not move a task. An external backend needs
     Pinote 0.128.0+.
 
   Pinned tasks are sorted like the not-started ones. Agent-managed tasks come after the
-  in-progress ones you started, except with **Your turn first**, where one with a question
-  or a report to review counts as your turn. **Group by tag** comes before the chosen
+  in-progress ones you started, except with **Your turn first**. **Group by tag** comes before the chosen
   order: tags A to Z in every list, tasks without a tag last. Linked tasks stay together.
   Later, Archive and other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
@@ -677,33 +676,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.
 
-- The clock means **Assigned** (waiting in the active list). The orbit means
-  **Working**, amber **Reply** means **Needs input**, and green **Review**
-  means **Agent complete**. In Progress shows manual tasks first, then these
-  three managed statuses together, keeping the chosen task order within each group.
+- Each task has [one status](#who-is-next). In Progress shows manual tasks first, then those
+  a Manager handles, keeping the chosen task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
-- On a task you started yourself, amber **Your turn · 12m** means its agent stopped that
-  long ago and waits for you. The orbit with **Working · 4m** means the
-  agent has been working that long. While checks of its linked PRs are pending and none
-  has failed or has a conflict, a stopped agent shows **CI running** instead of **Your turn**. This
-  needs an enabled PR [watcher](#field-watchers). Click any of them to go to its Kitty tab. Windows
-  narrower than 700 px show only the icon and, except for **CI running**, the time, and a full row
-  leaves out **Working**. The badge comes from Pi's
-  recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
-  [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
-  counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
-- Green **Review** on such a task means that the [judge](#when-everything-is-merged) found it finished. It waits for you to accept it.
-- An amber robot with an exclamation mark means a [watcher](#field-watchers) found
-  something for the agent; hover for details. It appears only once the agent has
-  finished its turn (needs pi-note 0.138.2+). Select it to choose who fixes it: the
-  [alert session](#alert-session) or the task's own agent. An open Pi gets the
-  alert once idle, and the icon spins until then. A closed Pi session is resumed
-  in Kitty first, so the icon replaces the plug; a task without one is started.
-  The icon leaves when the agent gets the alert or the problem is gone, and
-  returns for a new alert.
-  Hover for the full status. The **Agent status** filter applies to both lists
-  and resets on restart.
-- Select the status or title to open the task's [page](#task-page), which adds
+- Select the title to open the task's [page](#task-page), which adds
   the agent's report, metrics and review actions. Use the copy buttons for
   paths and session IDs.
   Agent summaries and questions display as Markdown when Markdown preview is
@@ -840,21 +816,20 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - **Task ID** is the task's number, such as `#1706`. On an in-progress task,
     clicking it runs **Go to Kitty tab**.
   - **In-progress count** is the amber number of started tasks with the tag. The tag's tooltip has it too.
-  - **Your turn** tells whether the agent of a started task [works or waits for you](#agent-tasks). Only
-    **In progress** has it.
+  - **Status** says [who is next](#who-is-next): you, Pinote or an agent. **Not started** rows have none.
+    Its four icons can be changed here.
   - **Slash command** shows the command when the last line of a task
     starts with one, such as `/review src/main.ts`, also during multi-select. Hover for the full line. Long
     arguments are cut short. Windows up to 420 px
     wide show only the icon. This does not affect which commands run.
-  - **Agent status** is the status badge of an assigned task, and **Agent origin** the robot of one an agent
-    created. With both hidden you can still click the task title to open its review.
+  - **Agent origin** is the robot of a task an agent created. With it and **Status** hidden you can still click the task
+    title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
-  - **Judge** shows a gavel for tasks that [will be judged](#judge), then the verdict, unless **Review**
-    already says that the task is finished. **Assigned** and **Marked** rows never show it. The task page
-    shows both, also while this is off.
+  - **Judge** shows a gavel for tasks that [will be judged](#judge), until their agent stops.
+    **Assigned** and **Marked** rows never show it. The task page shows it too, and the verdict.
   - **Actions button** opens the action menu.
-  - Layouts saved by older versions keep their look: every item starts where it stood. **Judge** starts
-    on, and a slash command set to **Name only** becomes **Icon + text**.
+  - Layouts saved by older versions keep their look: every item starts where it stood. **Status** takes the
+    place and style of **Your turn** or **Agent status**, whichever showed first, and starts on. So does **Judge**, and a slash command set to **Name only** becomes **Icon + text**.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu.
@@ -1254,13 +1229,57 @@ summaries always run with thinking off. **None** clears the Summary model.
 Requires pi-note 0.132.0+ in a saved interactive session and, with an external backend,
 Pinote 0.94.0+. Earlier work is not measured.
 
+### Who is next
+
+A task you started or assigned has one status. It says who is next, and hovering it says why, what
+else is true of the task and what a click does.
+
+| Status | Shown when |
+| --- | --- |
+| **Your turn · 12m** (amber) | An agent asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
+| **Review** (green) | The Manager's agent or the [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
+| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, an alert that an agent gets, or the Manager |
+| **Working · 4m** (blue) | Its agent or the alert session works on it |
+
+The first of these that is true counts:
+
+1. An agent asks, or the alert session and the task's own agent both work on it: stop one.
+2. An agent works on it.
+3. An alert has no agent, was not fixed or was sent too often. The verdict is **Needs you**, or
+   Pinote may not act on it: you typed something since, Judge is off, a PR was closed, or
+   [your settings](#what-pinote-may-do), or a permission given only after the verdict, don't allow it.
+4. It is ready for review.
+5. Something comes by itself. Once you typed or sent something after the agent stopped, this does not count:
+   Pinote then does nothing.
+6. Its Pi session is closed, or its agent stopped.
+
+A failed check or a conflict needs someone, whatever the other checks find. So does a PR that only a
+draft holds up, or one no [watcher](#field-watchers) checks. A task started without an agent has no
+status, also when it is started again after an agent worked on it. Just after the desktop starts,
+a stopped agent has none until the watchers run.
+
+A click goes where you can act: to the task page for a review, a question of the Manager's agent or a verdict, to the
+[alert's menu](#alert-session), to the alert session when it works or asks, to the closed Pi session, which it
+resumes, and otherwise to the task's Kitty tab.
+
+The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
+and the time, but always **Review**, and a full row leaves out **Working** and **Waiting**. An agent whose turn ended while a
+[pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
+counts as working (pi-note 0.147.1+). Hide the status in **Settings → Actions**. The **Status** filter in the
+tag filter applies to both lists and resets on restart.
+
+An alert is listed only once the agent has finished its turn (needs pi-note 0.138.2+). Its menu lets you choose who
+fixes it: the [alert session](#alert-session) or the task's own agent. An open Pi gets the alert once idle. A closed Pi session is resumed
+in Kitty first; a task without one is started.
+
 ### Judge
 
 When the agent of a task with **Judge** on stops and its PRs are green, a separate model compares them
 with the task and decides whether it is finished. By default, Pinote only shows the verdict;
-[you choose what it may do about it](#what-pinote-may-do). An icon in the task's row
-shows it, or **Review** once the task is [Agent complete](#when-everything-is-merged), with the reason on hover.
-So does a line on the task page. The [judge log](#judge-log) shows
+[you choose what it may do about it](#what-pinote-may-do). The task's [status](#who-is-next)
+follows from it: **Your turn** when it is left to you, **Waiting** while Pinote acts on it, and **Review** once the task is
+[Agent complete](#when-everything-is-merged), with the verdict and its reason on hover.
+A line on the task page shows them too. The [judge log](#judge-log) shows
 how each verdict came about.
 
 | Verdict | Meaning | What Pinote does if you allow it |
@@ -1272,8 +1291,8 @@ how each verdict came about.
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
-task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
-Once a verdict is outdated, the row shows the gavel again.
+task page, with **(default)** in its tooltip if the task only follows Default. In the list it goes once the agent stops,
+on the page once there is a verdict. When the agent works again, the row shows the gavel again.
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
 $0.40 with long diffs.
 
@@ -1481,22 +1500,24 @@ Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
 fork instead. Decline to avoid creating a separate conversation.
 
-An amber plug marks a started task that no open Pi session has selected: Pi
-was closed, crashed or moved to another task. Click it to resume the task's most
+When no open Pi session has a started task selected, because Pi
+was closed, crashed or moved to another task, its [status](#who-is-next) is **Your turn**, unless
+something else comes first. Click it to resume the task's most
 recently used session, without the picker, with `continue` drafted in an empty
 editor: press Enter to send it. Resuming that session from **Resume in Kitty…**
 drafts it too. This needs pi-note 0.131.0+. If a running Pi still has that session
-open, on another task or none, the plug says so and asks before opening a second
+open, on another task or none, the tooltip says so and asks before opening a second
 copy; select the task in that Pi instead. Without a task, this needs pi-note
-0.133.1+. The plug disappears once a session has
-the task again. An idle session still counts as open. The plug needs backend
+0.133.1+. That ends once a session has
+the task again. An idle session still counts as open. This needs backend
 0.79.0+ and pi-note 0.118.0+ and tracks interactive sessions only. Restart Pi
 sessions opened before the update. Tasks never opened in a tracked session, and
-reports waiting for **Review**, show no plug. A session closed before its
+reports waiting for **Review**, don't count as closed, nor do sessions last used before
+the task was started again. A session closed before its
 first reply can't be reopened, so it isn't offered. Resuming an exited agent worker
 continues its session but doesn't reconnect it to the Manager.
 
-When the tasks shown have two or more closed sessions between them, the same amber plug
+When the tasks shown have two or more closed sessions between them, an amber plug
 appears in the toolbar. It resumes them one after another, each in its own tab, with `continue`
 drafted but not sent. It skips sessions a running Pi still has open and, for a minute,
 ones just resumed. A session that several tasks share opens once, for the task changed

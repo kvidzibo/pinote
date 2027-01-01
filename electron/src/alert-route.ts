@@ -1,7 +1,7 @@
 // Gives watcher alerts to the alert session, or with 'Judge decides' to whichever agent fixes them for less: the task's own session while its prompt cache lasts, or else the alert session.
 import { ACTIVE } from '../../pi/alert-queue.ts';
+import type { FieldAlert, SendMode } from '../../pi/field-events.ts';
 import { LocalStore, TAKE_MS, type JudgeStep } from '../../pi/extension/local-store.ts';
-import type { SendMode } from '../../pi/field-events.ts';
 import type { startFieldWatchers } from '../../pi/watcher-host.ts';
 import type { JudgeTask } from './judge.ts';
 import { ALERT_DEFAULTS, type AlertSession } from './protocol.ts';
@@ -151,6 +151,9 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
   return { send, route, turn, place,
     /** Why an alert waits that could be sent. */
     waits: (id: number) => waiting.get(id),
+    /** Whether the next look sends this alert without the user, or hands it over when the task's own agent does not take it. */
+    sends: ({ taskId, session, waiting: left, waitsFor, returned }: Pick<FieldAlert, 'taskId' | 'session' | 'waiting' | 'waitsFor' | 'returned'>) => ready() && !!settings().model &&
+      (session ? session.state === 'own' && left && !session.asked && settings().auto === 'judge' : !left && !waitsFor && !returned) && automatic(taskId),
     /** Whether the alert session has an alert of this task. */
     busy: (id: number) => { const job = host()?.alertQueue.job(id); return !!job && ACTIVE.includes(job.state); } };
 }

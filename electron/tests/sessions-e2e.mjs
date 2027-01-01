@@ -104,7 +104,8 @@ try {
     call('transition',{id,revision,state:'active',action:'rm'});
   }
   {
-    // A task with Judge on is judged once its agent stopped.
+    // A task with Judge on is judged once its agent stopped. What agents did before a start says nothing about it.
+    const startedEarlier = () => { const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db')); db.exec('PRAGMA busy_timeout=5000'); db.prepare("UPDATE events SET occurred_at=? WHERE action='start'").run(new Date(Date.now()-3_600_000).toISOString()); db.close(); };
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
     const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
@@ -137,7 +138,7 @@ try {
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
     call('transition',{id:judged.id,revision:judged.updated_at,state:'active',action:'start'});
     await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
-    await page.locator(`.task-row.progress[data-id="${judged.id}"]`).waitFor();
+    startedEarlier(); await page.locator(`.task-row.progress[data-id="${judged.id}"]`).waitFor();
     await selectTaskAction(page,judged.id,'Launch options…');
     const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), judge = own.getByRole('button',{name:/^Judge: /});
     assert.equal(await judge.getAttribute('aria-label'),'Judge: Use default (Off)');
@@ -145,7 +146,7 @@ try {
     await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: Off/);
     await judge.click(); await shot('judge-switch'); await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
     await until(async()=>(await saved()).taskLaunch?.[judged.id]?.options.launchJudge===true,'The switch is saved');
-    // Without Judge the row shows neither gavel nor verdict; the task page has both.
+    // Without Judge the row shows no gavel; the task page has it, and the verdict.
     const showJudge = async on => {
       await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
       await page.getByRole('checkbox',{name:'Show Judge in row',exact:true}).setChecked(on); await settingsSaved(page,'Actions');
@@ -159,24 +160,23 @@ try {
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
     await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
     await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
-    const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict:not(.planned)`); await icon.waitFor();
-    assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
+    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status.${status}[title*="${text}"]`), icon = mark('turn','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
+    assert.match(await icon.getAttribute('title'),/^Your turn for \S+: .+\nJudge: Needs you\. The person has to choose a color\.\nClick: opens the task page$/);
     await shot('judge-row'); await says('All fixed.');
-    await showJudge(false); await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).waitFor({state:'detached'});
     await selectTaskAction(page,judged.id,'Open task');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
-    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await showJudge(true); await icon.waitFor();
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await icon.waitFor();
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
-    await planned.waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
+    await planned.waitFor(); await mark('work','its agent works on it').waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
     // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
     await says('{"reason":"All of it is done.","verdict":"finished"}');
     await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is blue.'}})+'\n');
     await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'next'); return true; },'The stop is recorded');
-    const review = page.locator(`.task-row[data-id="${judged.id}"]`).getByRole('button',{name:`Review — Agent complete: task ${judged.id}`,exact:true}); await review.waitFor(); await page.mouse.move(0,0); await shot('judge-complete-row');
-    assert.match(await review.getAttribute('title'),/\nAll of it is done\.$/); assert.equal(await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).count(),0,'Review is the only mark');
+    const review = mark('review','Judge: Finished.'); await review.waitFor(); await page.mouse.move(0,0); await shot('judge-complete-row');
+    assert.match(await review.getAttribute('title'),/^Review for \S+: the judge found it finished\nJudge: Finished\. All of it is done\.\nClick: opens the task page$/); assert.equal(await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).count(),0,'Review is the only mark');
     await says('It is blue.'); await review.click();
     const pane = page.locator('.review-page'), card = pane.locator('.judge-card'); await card.waitFor(); await shot('judge-complete-page');
     assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
@@ -203,36 +203,36 @@ try {
         await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
       }
       const { id, updated_at } = note('agent','create','--text=Accept me','--tag=work'), run = `ring-${closesPi}`, row = page.locator(`.task-row.progress[data-id="${id}"]`);
-      call('transition',{id,revision:updated_at,state:'active',action:'start'}); await row.waitFor();
+      call('transition',{id,revision:updated_at,state:'active',action:'start'}); startedEarlier(); await row.waitFor();
       const { notes, starts } = call('snapshot',{view:'active'}), { tag, text, agent_notes } = notes.find(note=>note.id===id), now = Date.now();
       await record({id:run,task:id,file,started:now-2000,finished:now-1000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,id,run); return true; },'The stop is recorded');
       const content = judgedContent({started:starts[id],tag,text,agent_notes});
       await until(async()=>LocalStore.recordVerdict(database,id,run,{verdict:'finished',reason:'Nothing is left.',model:'example/org/astra',thinking:'low',usd:0.01,commits:{}},content),'The verdict is recorded');
       await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await until(async()=>{ LocalStore.openTask(database,one,file,id); return true; },'This process has the task');
-      await row.getByRole('button',{name:`Review — Agent complete: task ${id}`,exact:true}).waitFor();
+      await row.locator('.task-status.review').waitFor();
       const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done; right-click reset`,exact:true}); await ring.click();
       await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it');
       assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);
     }
   }
-  // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
+  // A started task whose Pi is gone is your turn, and a click resumes its last session without asking which.
   const lostTask = note('agent','start',String(paused.id),'--expected-updated-at',paused.updated_at);
   const carried = 'c1234567-89ab-4cde-8fab-0123456789ab';
   const openTask = (pid,moved=false) => {
     const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
     db.exec('PRAGMA busy_timeout=2000');
     db.exec('DELETE FROM task_sessions');
-    for (const [session,used] of [[carried,2],[one,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(lostTask.id,session,iconFile,pid,used);
-    if (moved) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,3)').run(other.id,carried,iconFile,process.pid);
+    const now = Date.now(); for (const [session,used] of [[carried,now+2],[one,now+1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(lostTask.id,session,iconFile,pid,used);
+    if (moved) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(other.id,carried,iconFile,process.pid,now+3);
     db.close();
   };
   LocalStore.open(join(env.XDG_DATA_HOME,'pinote/notes.db'),true).close();
   openTask(process.pid);
-  const plug = page.locator('.lost-session'), lostRow = page.locator(`.task-row.progress[data-id="${lostTask.id}"]`);
+  const lostRow = page.locator(`.task-row.progress[data-id="${lostTask.id}"]`), plug = lostRow.getByRole('button',{name:/: its Pi session is (closed|open without this task)\./});
   await lostRow.waitFor(); assert.equal(await plug.count(),0);
   // A running Pi moved the session to another task: a second copy opens only when confirmed.
   openTask(2147483647,true);
-  await lostRow.getByRole('button',{name:`Pi session still open without task ${lostTask.id} — resume in Kitty…`,exact:true}).waitFor();
+  await plug.and(page.locator('[title*="is open without this task"]')).waitFor();
   await writeFile(kittyLog,'');
   await plug.click();
   const second = page.getByRole('dialog',{name:'Session still open',exact:true});
@@ -241,29 +241,27 @@ try {
   await page.keyboard.press('Escape'); await second.waitFor({state:'detached'});
   assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
   openTask(2147483647);
-  await lostRow.getByRole('button',{name:`Pi session closed — resume task ${lostTask.id} in Kitty`,exact:true}).waitFor();
-  assert.equal(await plug.count(),1);
-  assert.equal(await plug.getAttribute('aria-label'),`Pi session closed — resume task ${lostTask.id} in Kitty`);
-  await until(()=>plug.locator('img').evaluate(img=>img.naturalWidth>0),'plug icon loaded');
-  assert.ok(await lostRow.locator('.task-content').evaluate(content=>content.scrollWidth<=content.clientWidth),'the plug fits a narrow row');
+  await plug.and(page.locator('[title*="session is closed"]')).waitFor();
+  assert.equal(await plug.getAttribute('aria-label'),`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`);
+  assert.ok(await lostRow.locator('.task-content').evaluate(content=>content.scrollWidth<=content.clientWidth),'the status fits a narrow row');
   await shot('lost-session');
   await writeFile(kittyLog,'');
   await plug.click();
-  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the plug asked for a tab');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the status asked for a tab');
   assert.equal(await page.getByRole('dialog',{name:'Resume in Kitty',exact:true}).count(),0);
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
   assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
-  // A watcher alert waits on the row. Its icon hands it to the running Pi, or resumes a closed one without a draft.
+  // A watcher alert waits on the row. Its status hands it to the running Pi, or resumes a closed one without a draft.
   {
     const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), settings = await readFile(settingsFile,'utf8'), script = join(root,'build-status.mjs');
     await writeFile(script,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build'+value,message:'Build failed'}}));\n`,{mode:0o700});
     await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:script,enabled:true,fields:['Build']}]}));
     const flagged = note('agent','get',String(lostTask.id));
     note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
-    const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} · task ${lostTask.id}`,exact:true}), nobody = alertIcon('nobody works on it, choose an agent');
+    const alertIcon = text => lostRow.getByRole('button',{name:new RegExp(`^Task \\d+: [^:]+: ${text}\\. Build failed\\.`)}), nobody = alertIcon('nobody works on it, choose an agent');
     const choose = async (icon,name) => { await icon.click(); await page.locator('.alert-choice',{hasText:name}).click(); };
     await nobody.waitFor({timeout:45_000}); await shot('watcher-alert');
     // An agent still in its turn may be fixing it already: the alert waits for the turn to end.
@@ -304,8 +302,8 @@ try {
     if (listing === undefined) await rm(env.TEST_KITTY_LS); else await writeFile(env.TEST_KITTY_LS,listing);
     // The user gives it to the task's own agent instead.
     await writeFile(kittyLog,'');
-    await choose(alertIcon('the alert session needs your answer'),'Wake the task’s own agent');
-    await lostRow.getByRole('button',{name:`Build failed — waiting for the agent on task ${lostTask.id}`,exact:true}).and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');
+    await alertIcon('the alert session needs your answer').waitFor(); await choose(page.locator('.alert-part',{hasText:'asks you'}),'Wake the task’s own agent');
+    await alertIcon('the task’s own agent gets it when it is idle').and(page.locator('.wait')).waitFor(); await shot('watcher-alert-waiting');
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
     openTask(2147483647);
     await choose(nobody,'Wake the task’s own agent');
@@ -344,12 +342,12 @@ try {
     });
     await page.locator('.alert-part',{hasText:'2 alerts'}).waitFor({timeout:45_000});
     await page.locator('.alert-bar').getByRole('button',{name:/^Send all 2 alerts/}).click();
-    const holds = page.getByRole('button',{name:/^PR #7\d has merge conflicts — Waits for PR #7\d to merge · task \d+$/}); await holds.waitFor(); await shot('alert-held');
+    const holds = page.getByRole('button',{name:/: Waits for PR #7\d to merge\. PR #7\d has merge conflicts\./}); await holds.waitFor(); await shot('alert-held');
     assert.equal(jobs().length,1); assert.equal(await page.locator('.alert-part',{hasText:'1 held'}).count(),1);
     await holds.click(); await page.locator('.alert-choice',{hasText:'Send to alert session'}).waitFor(); await shot('alert-held-menu');
     await page.locator('.alert-choice',{hasText:'Send to alert session'}).click(); await holds.waitFor({state:'detached'}); assert.equal(jobs().length,2,'Chosen alone, it goes out');
     for (const id of pulls) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','done',String(id)],{env});
-    await until(async()=>await page.locator('.watcher-alert').and(page.getByRole('button',{name:/^PR #7\d/})).count()===0,'done tasks have no alert');
+    await until(async()=>await page.getByRole('button',{name:/PR #7\d has merge conflicts/}).count()===0,'done tasks have no alert');
     await writeFile(settingsFile,settings); openTask(process.pid);
     await plug.waitFor({state:'detached'});
   }
@@ -365,7 +363,7 @@ try {
     await writeFile(kittyLog,'');
     const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
     db.exec('PRAGMA busy_timeout=2000');
-    for (const {id,session} of closed) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,1)').run(id,session,iconFile,2147483647);
+    for (const {id,session} of closed) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(id,session,iconFile,2147483647,Date.now());
     db.close();
     const all = page.getByRole('button',{name:'Resume 3 closed Pi sessions in Kitty',exact:true});
     await all.waitFor(); await shot('resume-all');
@@ -379,7 +377,7 @@ try {
     // A Pi that opens the session on its task again while the folder is picked keeps it: no second copy.
     await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);
     await writeFile(kittyLog,'');
-    await page.locator(`.task-row[data-id="${noFolder.id}"] .lost-session`).click();
+    await page.locator(`.task-row[data-id="${noFolder.id}"] .task-status`).click();
     await until(()=>app.evaluate(()=>!!globalThis.pickFolder),'The folder is asked for');
     const opened = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
     opened.exec('PRAGMA busy_timeout=2000');
