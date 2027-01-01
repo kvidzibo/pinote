@@ -15,7 +15,7 @@ const all = [
   [wide, 'tests/fields-e2e.mjs'], [wide, 'tests/e2e.mjs', '--part=rows'], [small, 'tests/e2e.mjs', '--part=tasks'],
   [small, 'tests/e2e.mjs', '--part=recovery'], [small, 'tests/sessions-e2e.mjs'], [small, 'tests/archive-e2e.mjs'],
   [wide, 'tests/e2e.mjs', '--part=queue'], [wide, 'tests/e2e.mjs', '--part=editor'], [wide, 'tests/autosave-e2e.mjs'],
-  [small, 'tests/custom-actions-e2e.mjs', '--part=launch'], [small, 'tests/custom-actions-e2e.mjs', '--part=composer'],
+  [small, 'tests/custom-actions-e2e.mjs', '--part=launch'], [wide, 'tests/custom-actions-e2e.mjs', '--part=composer'],
   [wide, 'tests/custom-actions-e2e.mjs', '--part=actions'], [small, 'tests/chains-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tags'],
   [wide, 'tests/e2e.mjs', '--part=settings'], [wide, 'tests/watchers-e2e.mjs'], [small, 'tests/images-e2e.mjs'],
   [wide, 'tests/phone-e2e.mjs'], [small, 'tests/instant-actions-e2e.mjs'], [small, 'tests/manager-e2e.mjs'],
