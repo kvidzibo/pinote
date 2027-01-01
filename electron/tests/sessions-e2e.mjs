@@ -138,6 +138,15 @@ try {
     await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: Off/);
     await judge.click(); await shot('judge-switch'); await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
     await until(async()=>(await saved()).taskLaunch?.[judged.id]?.options.launchJudge===true,'The switch is saved');
+    // Without Judge the row shows neither gavel nor verdict; the task page has both.
+    const showJudge = async on => {
+      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
+      await page.getByRole('checkbox',{name:'Show Judge in row',exact:true}).setChecked(on); await settingsSaved(page,'Actions');
+      await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
+    };
+    const planned = page.locator(`.task-row[data-id="${judged.id}"] .verdict.planned`); await planned.waitFor(); await showJudge(false); await planned.waitFor({state:'detached'});
+    await selectTaskAction(page,judged.id,'Open task'); await page.locator('.review-page .verdict.planned').waitFor();
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await showJudge(true); await planned.waitFor();
     // Pi also tries again while the database is locked.
     const record = run => until(async()=>{ LocalStore.recordRun(database,run); return true; },'The run is recorded');
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
@@ -146,12 +155,6 @@ try {
     const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict:not(.planned)`); await icon.waitFor();
     assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
     await shot('judge-row'); await says('All fixed.');
-    // Without Judge the row shows neither verdict nor gavel; the task page still has the verdict.
-    const showJudge = async on => {
-      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
-      await page.getByRole('checkbox',{name:'Show Judge in row',exact:true}).setChecked(on); await settingsSaved(page,'Actions');
-      await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
-    };
     await showJudge(false); await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).waitFor({state:'detached'});
     await selectTaskAction(page,judged.id,'Open task');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();

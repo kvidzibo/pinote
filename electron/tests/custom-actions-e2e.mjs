@@ -678,7 +678,7 @@ try {
   };
   await showPreset(); await presetButton.waitFor();
   const kittyCalls = await readFile(kittyLog,'utf8');
-  assert.match(await presetButton.getAttribute('title'),/: Launch options · Launch thinking: off$/); await presetButton.click(); await ownDialog.waitFor(); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  assert.match(await presetButton.getAttribute('title'),/: Launch options · .*no thinking · Launch thinking: off$/); await presetButton.click(); await ownDialog.waitFor(); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   const pickAndSave = async (name) => {
     await startButton.click({button:'right'}); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click();
     await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name,exact:true}).click();

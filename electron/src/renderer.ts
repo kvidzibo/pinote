@@ -2982,7 +2982,7 @@ function fitTaskRows(): void {
     if (characterCount) characterCount.hidden = false;
     const taskId = content.querySelector<HTMLElement>('.task-id');
     if (taskId) taskId.hidden = false;
-    const runTime = content.querySelector<HTMLElement>('.run-time');
+    const runTime = content.querySelector<HTMLElement>('.run-state:not(.text-only) .run-time');
     if (runTime) runTime.hidden = false;
     const origin = content.querySelector<HTMLElement>('.agent-status.origin');
     if (origin) origin.hidden = false;
@@ -6778,8 +6778,9 @@ function launchLook(task: Task): { icon: IconSource; label: string; name: string
   const fromTag = !Object.keys(own).length && !task.agent_status ? tagLaunch(state, task.tag) : {}, tagged = !!Object.keys(fromTag).length;
   if (!Object.keys(own).length && !tagged) return;
   const preset = launchPreset(own, task.tag), { launchModel = null, launchThinking } = { ...state, ...tagLaunch(state, task.tag), ...own };
-  return { icon: preset ? { src: customIconUrl(preset.icon) } : tagged ? tagLaunchIcon : ownLaunchIcon, name: nextActionName(preset ?? { id: 'next:', icon: '', launchModel, launchThinking }),
-    label: [...preset ? [`Preset: ${nextActionName(preset)}`] : [], ...tagged ? [`From tag ${task.tag}`] : [], ...launchSummary(tagged ? fromTag : own)].join(' · ') };
+  const name = nextActionName(preset ?? { id: 'next:', icon: '', launchModel, launchThinking });
+  return { icon: preset ? { src: customIconUrl(preset.icon) } : tagged ? tagLaunchIcon : ownLaunchIcon, name,
+    label: [preset ? `Preset: ${name}` : name, ...tagged ? [`From tag ${task.tag}`] : [], ...launchSummary(tagged ? fromTag : own)].join(' · ') };
 }
 const launchSummary = (options: TaskLaunch) => Object.values(launchPickers).flatMap(picker => picker.ownSummary(options));
 const pendingLaunchSummary = (targets?: LaunchTargets) => targets ? Object.values(launchPickers).flatMap(picker => picker.pendingSummary(targets)) : [];
@@ -7657,6 +7658,7 @@ function configureFields(modal: Pane): void {
     try {
       const fresh = await api.fieldSettings();
       draft = mergeFooter(settings.footer, draft, structuredClone(fresh.footer)); settings = fresh; stale = false; note = '';
+      for (const item of draft.fields) if (turned.has(item.name)) { if (turned.get(item.name)) item.taskList = true; else delete item.taskList; }
       if (!draft.fields.some(field => field.name === selected)) selected = draft.fields[0]?.name;
       busy = false; draw(); modal.edited(true); void loadFieldDefinitions();
     } catch (reason) { busy = false; error = `Could not reload: ${ipcMessage(reason)}`; update(); }
