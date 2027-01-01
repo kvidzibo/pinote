@@ -550,14 +550,30 @@ export class FieldAutomation {
       return { id: task.id, states: Object.fromEntries(states) };
     });
   }
-  /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. */
-  linkedPRs(task: Pick<Task, 'id' | 'agent_notes'>): { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none'; begunAt: number }[] {
-    const statuses = this.statuses(task);
-    return [...new Set(['PRs', 'PR'].flatMap((name) => watcherPullRequests(noteText(task, name)).map(({ url }) => url)))].map((url) => {
+  /** Every linked PR as last checked, for the judge. Without a state, no watcher has a current result. `planned`: a check of it comes, unless they keep failing; `draft`: that alone keeps it pending. */
+  linkedPRs(task: Pick<Task, 'id' | 'agent_notes'>): { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none'; begunAt: number; planned?: true; draft?: true }[] {
+    const statuses = this.statuses(task), urls = [...new Set(['PRs', 'PR'].flatMap((name) => watcherPullRequests(noteText(task, name)).map(({ url }) => url)))];
+    // Also a first check, which has no result yet.
+    const planned = new Set(urls.length ? this.enabled.flatMap((watcher) => (this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
+      const job = JSON.parse(raw) as Job;
+      if (unboundGitHub(watcher, job) || job.due === null || failedChecks(job) >= 2 || job.event.value !== noteText(task, job.event.field)) return [];
+      // A watcher checks only the PRs of its own hosts.
+      const links = watcherPullRequests(job.event.value ?? undefined).map(({ url }) => url), { items, state } = job.result ?? {};
+      return !job.checkedAt ? links : items ? items.map(({ url }) => url) : state && links.length === 1 ? links : [];
+    })) : []);
+    return urls.map((url) => {
       const { status, result } = prObservation(statuses, url), { head, merge, failed, pending, passed } = result?.observation ?? {};
       return { url, ...(status && !status.stale && { state: result?.state }), noChecks: !!result?.summary?.includes(' has no checks'),
-        head, ...(merge && { merge }), ...(passed !== undefined && { checks: failed ? 'failed' : pending ? 'pending' : passed ? 'passed' : 'none' }), begunAt: status?.begunAt ?? 0 };
+        head, ...(merge && { merge }), ...(passed !== undefined && { checks: failed ? 'failed' : pending ? 'pending' : passed ? 'passed' : 'none' }), begunAt: status?.begunAt ?? 0,
+        ...(planned.has(url) && { planned: true }), ...(result?.state === 'pending' && PR_WAIT.exec(result.summary ?? '')?.[1] === 'draft' && { draft: true }) };
     });
+  }
+  /** Whether the alert session reported a fix for this task that no check has confirmed or refuted yet. */
+  fixUnchecked(taskId: number): boolean {
+    const job = this.queue.job(taskId); if (job?.state !== 'fixed') return false;
+    const task = this.notes.startedTasks().find(({ id }) => id === taskId), released = this.releases(taskId);
+    // No check follows an alert that does not clear by itself: the report settled it.
+    return !!task && this.openNotices(task, (id) => job.ids.includes(id) && released.get(id) !== true).length > 0;
   }
   /** Opt-in alert once every linked PR is merged. The ID names the set of links, so receipts keep it to one turn per set. */
   private mergeNotice(task: Task, statuses: readonly FieldStatus[]): FieldNotice | undefined {

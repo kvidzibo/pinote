@@ -61,6 +61,7 @@ const api: PinoteApi = {
   onPhoneReceived: callback => { ipcRenderer.removeAllListeners('phone-received'); ipcRenderer.on('phone-received', (_event, report, warning) => callback(report, warning)); },
   onNotice: callback => { ipcRenderer.removeAllListeners('notice'); ipcRenderer.on('notice', (_event, text) => callback(text)); },
   judgeNow: () => ipcRenderer.invoke('judge-now'),
+  taskOutlook: () => ipcRenderer.invoke('task-outlook'),
   onJudge: callback => { ipcRenderer.removeAllListeners('judge-live'); ipcRenderer.on('judge-live', (_event, live) => callback(live)); },
   onPhoneStatus: callback => { ipcRenderer.removeAllListeners('phone-status'); ipcRenderer.on('phone-status', (_event, status) => callback(status)); },
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },

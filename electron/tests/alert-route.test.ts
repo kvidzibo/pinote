@@ -62,11 +62,11 @@ test('Judge decides wakes a small session while it is cached, open or closed, an
   assert.deepEqual(r.agents(), ['own', 'session', 'session', 'own', '-', '-', 'session']);
   assert.deepEqual(r.resumed, [4]); assert.equal(f.automation.nextForSession()?.taskId, r.id(2));
   assert.match(r.log.join('\n'), new RegExp(`alerts of task ${r.id(1)}: own agent;.*open session, size 50k of 200k, idle 12 of 60 min.*overlap none`));
-  assert.match(router.waits(r.id(6))!, /typed/); assert.equal(router.waits(r.id(5)), undefined);
+  assert.match(router.waits(r.id(6))!, /typed/); assert.ok(!router.sends(r.alert(6)!), 'The user goes on there, or chooses'); assert.equal(router.waits(r.id(5)), undefined);
   assert.equal(r.alert(5)!.session, undefined, 'Judge is off: only marked');
   assert.ok(r.notes.some(note => /^1: Its own agent gets it/.test(note)) && r.notes.some(note => /^3: The alert session gets it.*61 min/.test(note)));
   // It waits for the turn that follows what the user typed, also while a background job goes on.
-  r.ran(6, Date.now(), null); await router.route(); assert.match(router.waits(r.id(6))!, /works/);
+  r.ran(6, Date.now(), null); await router.route(); assert.match(router.waits(r.id(6))!, /works/); assert.ok(router.sends(r.alert(6)!));
   r.local('UPDATE task_runs SET finished=? WHERE finished IS NULL', Date.now() + 1); await router.route(); assert.equal(r.agents()[5], 'own');
   // Choosing an agent for one alert skips the rules.
   await router.send(r.id(5), r.alert(5)!.ids); assert.equal(r.agents()[4], 'session');
@@ -167,7 +167,11 @@ test('saved as on, every alert goes to the alert session; off, none goes', { tim
   const r = await routed(t, ['repo#1', 'repo#2'], { auto: false }), { f, router } = r; r.off.add(r.id(2)); r.session(1, 5);
   for (const pr of ['repo#1', 'repo#2']) { f.heads[pr] = 'a'.repeat(40); f.set(pr, 'failed'); }
   await f.check(); await router.route(); assert.deepEqual(r.agents(), ['-', '-']);
-  r.settings.auto = true; await router.route(); assert.deepEqual(r.agents(), ['session', 'session']);
+  const sends = () => [1, 2].map(task => router.sends(r.alert(task)!)); assert.deepEqual(sends(), [false, false]); r.settings.auto = 'judge'; assert.deepEqual(sends(), [true, false], 'The list says what the next look sends');
+  r.settings.auto = true; assert.deepEqual(sends(), [true, true]); await router.route(); assert.deepEqual(r.agents(), ['session', 'session']); assert.deepEqual(sends(), [false, false]);
+  // A reported fix waits for its check, which is planned.
+  const fixed = f.work('fixed'), pr = `repo#${fixed}`, notes = { id: r.id(fixed), agent_notes: { PRs: f.url(pr) } }; assert.equal(r.alert(fixed), undefined); assert.ok(f.automation.fixUnchecked(r.id(fixed)));
+  assert.deepEqual(f.automation.linkedPRs(notes).map(({ state, planned }) => [state, planned]), [['failed', true]]); f.set(pr, 'passing'); await f.check(); assert.ok(!f.automation.fixUnchecked(r.id(fixed)));
 });
 
 test('the end of a session file tells its size and when its cache was used last', t => {

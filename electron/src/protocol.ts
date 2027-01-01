@@ -30,6 +30,18 @@ export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerd
 /** A stopped agent that is judged now or next. `since`: when it stopped or, while it is judged, when that began. `id` is its try in the log, once there is one. */
 export type JudgeNow = { task: number; run: string; state: 'judging' | 'next' | 'waiting' | 'limit' | 'retry'; stopped: number; since: number; steps: JudgeStep[]; why?: string; until?: number; count?: number; of?: number;
   id?: number; model?: string; thinking?: string; session?: string; /** What the model has said so far. */ thought?: string; answer?: string };
+/** What only the main process knows about a task in progress, for its status. Without a Manager, only what has happened since the task was started. */
+export type TaskOutlook = { task: number;
+  /** Since when its agent works, or when it stopped. */ works?: number; stopped?: number;
+  /** A Pi session had a turn on it, or selected it. */ used?: true;
+  /** You typed or sent something since the stop. */ touched?: true;
+  /** Checks of its PRs run, or Pinote still has to check them. */ checks?: 'running' | 'due';
+  /** The alert session reported a fix that no check has confirmed yet. */ fixed?: true;
+  /** The judge reads the task after those checks. */ reads?: true;
+  /** What the judge or Pinote does next. */ next?: { why: string; until?: number };
+  /** Why the current verdict is left to you. */ left?: string;
+  /** The judge failed too often. */ gaveUp?: true;
+  /** The Manager's agent has reported, and the report waits for the merge of its PRs. */ reported?: true };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
@@ -260,7 +272,7 @@ export const MAX_LAYOUT_FIELDS = 128;
 export const ROW_STYLES = ['text', 'both', 'icon'] as const;
 export type TaskRowStyle = typeof ROW_STYLES[number];
 /** Styles of what task and Archive rows show, until chosen. Buttons are icons, and fields follow their definitions. */
-const DEFAULT_STYLES: Record<string, TaskRowStyle> = { 'task-tag': 'both', progress: 'text', 'task-id': 'text', 'more-lines': 'text', slash: 'both', 'run-state': 'both', 'agent-status': 'both',
+const DEFAULT_STYLES: Record<string, TaskRowStyle> = { 'task-tag': 'both', progress: 'text', 'task-id': 'text', 'more-lines': 'text', slash: 'both', status: 'both',
   'archived-at': 'text', summary: 'both', 'work-time': 'both', cost: 'text', children: 'both' };
 export const defaultStyle = (id: string): TaskRowStyle => DEFAULT_STYLES[id] ?? 'icon';
 /** What an Archive row can show: on its title line, and below it where the task has it. Saved fields go below. */
@@ -281,7 +293,9 @@ export function normalizeArchiveLayout(value: ArchiveLayout = defaultArchiveLayo
 }
 /** What a task row shows besides its action buttons and fields. Each keeps its place in every state, also hidden or where
  * that state cannot show it. `progress` is the number of started tasks with the tag, `slash` the command on the last line. */
-export const ROW_ITEMS = ['preset', 'task-id', 'task-tag', 'progress', 'task-text', 'run-state', 'slash', 'agent-status', 'origin', 'more-lines', 'judge', 'actions'] as const;
+export const ROW_ITEMS = ['preset', 'task-id', 'task-tag', 'progress', 'task-text', 'status', 'slash', 'origin', 'more-lines', 'judge', 'actions'] as const;
+/** Items of saved layouts that Status has replaced. */
+export const OLD_ROW_ITEMS = ['run-state', 'agent-status'] as const;
 export type RowItemId = typeof ROW_ITEMS[number] | LayoutFieldId;
 export const isRowItem = (id: string): id is RowItemId => isLayoutField(id) || (ROW_ITEMS as readonly string[]).includes(id);
 export type TaskRowElementId = TaskActionId | RowItemId;
@@ -303,7 +317,7 @@ export function showRowItem(preferences: TaskActionPreferences, id: RowItemId, s
   if (Object.keys(shown).length) preferences.shown = shown; else delete preferences.shown;
 }
 /** Whether rows in `state` can have the item. The others keep its place. */
-export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id === 'run-state' ? state === 'in_progress' : id !== 'origin' || state !== 'assigned';
+export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id === 'status' ? state !== 'active' : id !== 'origin' || state !== 'assigned';
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
@@ -380,17 +394,17 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
 }
 /** Gives each row item `row` lacks a place. In a layout from before every item had one, that is where the row showed it,
  * and its old settings become `shown` and `styles`. */
-function placeRowItems(row: TaskRowElementId[], state: TaskActionState, isAction: (id: string) => boolean, old: OldRowFlags): Pick<Required<TaskActionPreferences>, 'shown' | 'styles'> {
-  const before = [...row], shown: Partial<Record<RowItemId, boolean>> = {}, styles: Partial<Record<RowItemId, TaskRowStyle>> = {};
+function placeRowItems(saved: TaskRowElementId[], state: TaskActionState, isAction: (id: string) => boolean, old: OldRowFlags & Pick<TaskActionPreferences, 'shown' | 'styles'>): Pick<Required<TaskActionPreferences>, 'shown' | 'styles'> {
+  const row = saved as (TaskRowElementId | typeof OLD_ROW_ITEMS[number])[], before = [...row], merged = row.includes('status'), shown: Partial<Record<RowItemId, boolean>> = {}, styles: Partial<Record<RowItemId, TaskRowStyle>> = {};
   const add = (id: RowItemId, at: number) => { if (!row.includes(id)) row.splice(at, 0, id); };
   // Older layouts lack an indicator added since: it joins right after the title, before any fields.
   const title = row.indexOf('task-text') + 1;
-  row.splice(title, 0, ...(['run-state', 'agent-status', 'more-lines'] as const).filter(id => !row.includes(id)));
+  row.splice(title, 0, ...([...merged ? [] : OLD_ROW_ITEMS, 'more-lines'] as const).filter(id => !row.includes(id)));
   // The command came after the title, but after whose turn it is where that came next.
   let next = title;
   while (row[next] === 'more-lines' && old.hideBodyCount || row[next] === 'agent-status' && old.hideAgentOrigin) next++;
   add('slash', row[next] === 'run-state' && !old.hideRunState ? next + 1 : title);
-  add('origin', row.indexOf('agent-status') + 1);
+  add('origin', row.indexOf(merged ? 'status' : 'agent-status') + 1);
   add('progress', row.indexOf('task-tag') + 1);
   // The preset shared the first of these buttons. In a row without one it did not show.
   const host = row.findIndex(id => id === 'kitty' || state === 'in_progress' && id === 'done');
@@ -404,9 +418,15 @@ function placeRowItems(row: TaskRowElementId[], state: TaskActionState, isAction
     if (old.launchIcon && host >= 0) shown.preset = true;
     if (old.hideAgentOrigin) shown.origin = false;
     if (old.hideBodyCount) shown['more-lines'] = false;
-    if (old.hideRunState) shown['run-state'] = false;
     if (old.hideSlashCommand) shown.slash = false;
     if (old.slashCommand === 'icon') styles.slash = 'icon';
+  }
+  if (!merged) {
+    // Status stands where the first of those it replaces showed, in its style. It starts shown, as alerts and closed sessions always were.
+    const had: Record<string, boolean | undefined> = { 'run-state': !old.hideRunState, ...old.shown }, olds = row.filter(id => id === 'agent-status' || id === 'run-state' && (state === 'in_progress' || state === 'active'));
+    const from = olds.find(id => had[id] !== false) ?? olds[0], style = (old.styles as Record<string, TaskRowStyle | undefined> | undefined)?.[from];
+    row[row.indexOf(from)] = 'status'; if (style) styles.status = style;
+    row.splice(0, row.length, ...row.filter(id => !(OLD_ROW_ITEMS as readonly string[]).includes(id)));
   }
   return { shown, styles };
 }
@@ -440,7 +460,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     }
     const old = !row.includes('judge'), placed = placeRowItems(row, state, id => (order as string[]).includes(id), preferences);
     let at = row.indexOf('task-text') + 1;
-    while (['run-state', 'slash', 'agent-status', 'origin', 'more-lines'].includes(row[at])) at++;
+    while (['status', 'slash', 'origin', 'more-lines'].includes(row[at])) at++;
     row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
     row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
     const builtin = order.filter(id => !id.startsWith('custom:')), marked = builtin.includes('unmark');
@@ -735,6 +755,10 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
   agentBusy: boolean;
   /** The alert session has it, or the task's own agent ('own') until a check tells whether it is fixed. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
   session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved' | 'own'; position?: number; note?: string; /** 'own': its own agent did not fix it; 'limit': sent too often today. */ why?: 'own' | 'limit' };
+  /** Since when the alert session has it in this state. */
+  since?: number;
+  /** Pinote sends it to an agent by itself, also one that its own agent does not take. */
+  sends?: true;
   /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
   returned?: 'closed' | 'missing' | 'removed' | 'earlier';
   /** Numbers of the PRs that must be merged before 'send all' sends these conflicts. */
@@ -923,6 +947,8 @@ export type PinoteApi = BackendApi & {
   onNotice(callback: (text: string) => void): void;
   /** The stopped agents that are judged now or next. */
   judgeNow(): Promise<JudgeNow[]>;
+  /** Nothing while the watchers start, as what comes next is not known yet. */
+  taskOutlook(): Promise<TaskOutlook[] | null>;
   /** What is judged right now as it goes on; nothing when the log has to be read again. */
   onJudge(callback: (live: JudgeNow | null) => void): void;
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;

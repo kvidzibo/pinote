@@ -6,8 +6,8 @@ export type TaskSort = typeof TASK_SORTS[number];
 /** The order of the tasks in progress. */
 export const PROGRESS_SORTS = ['turn', 'started', 'changed', 'newest', 'oldest'] as const;
 export type ProgressSort = typeof PROGRESS_SORTS[number];
-/** What an agent does: it works, or it has stopped and waits for you. `checks`: it stopped, but checks of its linked pull requests still run. */
-export type Turn = { working: boolean; since: number; checks?: boolean };
+/** Where a task's status stands in "Your turn first", and since when it has it. */
+export type Turn = { rank: number; since: number };
 
 const tagOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
@@ -52,8 +52,8 @@ export function sortTasks<T extends Pick<Task, 'id' | 'tag' | 'updated_at'>>(tas
   if (sort === 'changed' || sort === 'started' || sort === 'turn') list.sort((a, b) => latest(a.updated_at, b.updated_at) || b.id - a.id);
   if (sort === 'started') list.sort((a, b) => latest(starts?.[a.id] ?? '', starts?.[b.id] ?? ''));
   if (sort === 'turn') {
-    const turns = new Map(list.map(task => [task, turn?.(task)])), rank = (state?: Turn) => state ? Number(state.working || !!state.checks) : 2;
-    list.sort((a, b) => { const x = turns.get(a), y = turns.get(b); return rank(x) - rank(y) || (y?.since ?? 0) - (x?.since ?? 0); });
+    const turns = new Map(list.map(task => [task, turn?.(task) ?? { rank: 99, since: 0 }]));
+    list.sort((a, b) => { const x = turns.get(a)!, y = turns.get(b)!; return x.rank - y.rank || y.since - x.since; });
   }
   // Sorting is stable: the chosen order stays within each tag.
   if (byTag) list.sort(({ tag: a }, { tag: b }) => {

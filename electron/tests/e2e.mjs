@@ -255,7 +255,7 @@ try {
     await doneRow.uncheck();
     await doneMenu.check();
     await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
-    for (let i=0;i<2;i++) await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft'); // Past the slash command, then the title.
+    await pane.getByRole('button',{name:'Reorder Status in row'}).press('ArrowLeft'); // Past the title.
     await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
     await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
@@ -265,12 +265,14 @@ try {
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     await resize(360);
     const row = id => page.locator(`.task-row[data-id="${id}"]`);
-    const checkBadge = async (id, status, icon, action = '') => {
+    const checkBadge = async (id, status, icon, why) => {
       const badge = row(id).locator('button.agent-status');
-      const name = (action ? action + ' — ' : '') + status + ': task ' + id;
-      assert.equal(await badge.getAttribute('aria-label'),name);
-      assert.equal(await badge.getAttribute('title'),name);
-      assert.equal(await badge.textContent(),action || (icon === 'bot' ? '' : status));
+      if (why) {
+        const title = await badge.getAttribute('title'); assert.ok(new RegExp(`^${status}( for \\S+)?: ${why}\n(.*\n)*Click: opens the task page$`).test(title),title);
+        assert.equal(await badge.getAttribute('aria-label'),`Task ${id}: ${title.replaceAll('\n','. ')}`); assert.match(await badge.textContent(),new RegExp(`^${status}( · \\S+)?$`));
+      } else {
+        assert.equal(await badge.getAttribute('aria-label'),`${status}: task ${id}`); assert.equal(await badge.getAttribute('title'),`${status}: task ${id}`); assert.equal(await badge.textContent(),'');
+      }
       assert.equal(await badge.getAttribute('aria-haspopup'),'dialog');
       // Look up and measure in one step: a refresh can replace the row in between, and a detached badge has no styles.
       const mask = await page.evaluate(id => {
@@ -302,7 +304,7 @@ try {
     assert.equal(task(review).agent_status,'assigned');
     assert.equal(task(review).agent_origin,null);
     assert.equal(task(follow).agent_status,null);
-    await checkBadge(review,'Assigned','clock');
+    await checkBadge(review,'Waiting','clock','it waits for the Manager');
     const copy = id => row(id).locator('[data-row-element="copy"]');
     const checkManagerRow = async id => {
       assert.ok(await row(id).locator('.agent-status + .task-title').isVisible());
@@ -344,11 +346,11 @@ try {
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
     assert.ok(await showOrigin.isChecked());
     await showOrigin.uncheck();
-    assert.equal(await shownRow.locator('.agent-status:not(.run-state)').count(),0);
+    assert.equal(await shownRow.locator('.agent-status:not(.task-status)').count(),0);
     await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
     await showOrigin.uncheck();
-    for (let i=0;i<2;i++) await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft'); // Past the slash command, then the title.
-    assert.ok(await shownRow.locator('.agent-status.assigned + .task-title').isVisible());
+    await pane.getByRole('button',{name:'Reorder Status in row'}).press('ArrowLeft'); // Past the title.
+    assert.ok(await shownRow.locator('.task-status + .task-title').isVisible());
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await row(suggested).locator('.task-title').click({modifiers:['Control']});
@@ -367,10 +369,10 @@ try {
     assert.equal(await row(review).count(),0);
     await selectTaskAction(page,suggested,'Assign to agent');
     await row(suggested).waitFor({state:'detached'});
-    await filter('assigned');
+    await filter('wait');
     await row(review).waitFor();
     await copy(suggested).waitFor();
-    await checkBadge(suggested,'Assigned','clock');
+    await checkBadge(suggested,'Waiting','clock','it waits for the Manager');
     await selectTaskAction(page,suggested,'Unassign');
     await row(suggested).waitFor({state:'detached'});
     const unassigned = task(suggested);
@@ -400,20 +402,20 @@ try {
     await filter('agent');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     assert.deepEqual(await page.locator('#pinned .task-row').evaluateAll(rows => rows.map(r => Number(r.dataset.id))),[follow]);
-    await checkBadge(follow,'Working','orbit');
+    await checkBadge(follow,'Working','orbit','its agent works on it');
     await page.screenshot({path:join(root,'agent-queue.png')});
     await row(follow).locator('.task-title').click({modifiers:['Control']});
-    const bulkStatus = row(follow).getByRole('img',{name:'Working'});
+    const bulkStatus = row(follow).getByRole('img',{name:/^Task \d+: Working/});
     await bulkStatus.waitFor();
-    assert.equal(await bulkStatus.textContent(),'Working');
+    assert.match(await bulkStatus.textContent(),/^Working · /);
     await page.keyboard.press('Escape');
-    await filter('working');
+    await filter('work');
     assert.equal(await row(review).count(),0);
     await row(follow).waitFor();
     worker(follow,'needs-input','Which build target?');
     await row(follow).waitFor({state:'detached'});
-    await filter('needs_input');
-    await checkBadge(follow,'Needs input','message-square','Reply');
+    await filter('turn');
+    await checkBadge(follow,'Your turn','message-square','its agent needs your answer');
     await checkManagerRow(follow);
     await checkManagerMenu(follow,true);
     await selectTaskAction(page,follow,'Force complete');
@@ -468,7 +470,7 @@ try {
     await back.click(); await details.waitFor({state:'detached'});
     assert.ok(await draft.evaluate(n=>n===document.activeElement));
     // Finishing a task from its page offers Undo even when the filter hides its row.
-    await filter('assigned');
+    await filter('wait');
     await openPlain.click();
     reassign('unassign');
     await details.getByRole('button',{name:'Assign to agent',exact:true}).waitFor();
@@ -504,7 +506,7 @@ try {
     inbox.recordUsage(key,{...usage,review:'none',rounds:0});
     const children = usd => LocalStore.recordChildren(database,review,'run',[1,2].map(child=>({child,usd,partial:true})));
     children(null);
-    await filter('working');
+    await filter('agent');
     await row(review).locator('.task-title').click();
     const metrics = details.locator('.review-metrics');
     await metrics.getByRole('img',{name:'Pi Child tasks: 2'}).waitFor();
@@ -534,7 +536,7 @@ try {
     const afterTable = 'Ran **tests** | tee log | build | all passed\n\n```\nA | B\n---|---\n1 | 2\n```';
     worker(review,'complete','Patch verified on Linux. **Results**\n\n'+reportTable+'\n'+afterTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example')+'\n\n- Nested\n\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n  | 3 | 4 | extra cell |\n\n> | C | D |\n> |---|---|\n> 5 | 6 | quoted cell');
-    await checkBadge(review,'Working','orbit');
+    await row(review).locator('.task-status.wait').waitFor(); await checkBadge(review,'Waiting','clock','its agent has reported, and the report comes once its PRs are merged');
     await row(review).locator('.agent-status').click();
     // FieldAutomation backs off for 30s after a failed read. Allow one retry
     // plus the usual 15s for both providers to publish their initial results.
@@ -568,10 +570,10 @@ try {
         workerStore.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
         const first = manager === 'original';
         if (first) {
-          await target.locator('.agent-status.working').waitFor();
+          await target.locator('.agent-status.work').waitFor();
           await target.locator('.task-title').click();
         }
-        await details.getByText('Working', { exact: true }).waitFor();
+        await details.locator('.task-status.work').waitFor();
         await checkCost(first ? '—' : '≥$1.000');
         const revision = rev();
         if (first) {
@@ -599,7 +601,7 @@ try {
         assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
         workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
-        await details.getByText('Agent complete', { exact: true }).waitFor();
+        await details.locator('.task-status.review').waitFor();
         await checkCost(total);
         if (!first) {
           await resize(Math.min(997,await page.evaluate(()=>screen.width)));
@@ -623,7 +625,7 @@ try {
           await accept.waitFor();
           await checkCost(total);
           workerStore.agentAction(id, 'changes', rev(), 'Try again');
-          await details.getByText('Assigned', { exact: true }).waitFor();
+          await details.locator('.task-status.wait').waitFor();
           await checkCost(total); // Queued changes still belong to the original worker.
           workerInbox.finish(key, 'exited');
           workerStore.executions(undefined, workerInbox);
@@ -640,7 +642,7 @@ try {
       const forced = workerStore.add('Keep the report',{assign:true}), id = Number(forced);
       const working = workerStore.agentAction(forced,'work',workerStore.get(forced).updated_at);
       workerStore.agentAction(forced,'complete',working.updated_at,'Ready to ship');
-      await row(id).locator('.agent-status.complete').waitFor();
+      await row(id).locator('.agent-status.review').waitFor();
       await selectTaskAction(page,id,'Force complete');
       await prompt(id).getByRole('button',{name:'Force complete',exact:true}).click();
       await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).click();
@@ -660,9 +662,9 @@ try {
       await row(id).waitFor({state:'detached'});
       await checkWorkerEstimate();
     } finally { workerInbox.close(); workerStore.close(); }
-    await filter('complete');
+    await filter('review');
     await row(review).waitFor({timeout:30000});
-    await checkBadge(review,'Agent complete','eye','Review');
+    await checkBadge(review,'Review','eye','its agent reports it as finished');
     await checkManagerRow(review);
     await checkManagerMenu(review,true);
     await selectTaskAction(page,review,'Force complete');
@@ -775,7 +777,7 @@ try {
     assert.equal(await changes.inputValue(),'Also verify macOS');
     await sendChanges.click();
     await row(review).waitFor({state:'detached'});
-    await filter('assigned');
+    await filter('wait');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     await copy(review).waitFor();
     assert.equal(task(review).agent_feedback,'Also verify macOS');
@@ -788,7 +790,7 @@ try {
     assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
     assert.equal(await copy(follow).count(),0);
     worker(review,'work');
-    await row(review).locator('.agent-status.working').waitFor();
+    await row(review).locator('.agent-status.work').waitFor();
     await selectTaskAction(page,review,'Force complete');
     await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
     await undo.waitFor(); await skipUndo(page);
@@ -1249,9 +1251,9 @@ try {
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
     const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
-    const fields = ['field:Worktrees','field:PRs'], defaultRow = primary => [primary,'preset','task-id','task-tag','progress','task-text','run-state','slash','agent-status','origin','more-lines',...fields,'preview','pin','judge','actions'], when = {pin:'active'};
+    const fields = ['field:Worktrees','field:PRs'], defaultRow = primary => [primary,'preset','task-id','task-tag','progress','task-text','status','slash','origin','more-lines',...fields,'preview','pin','judge','actions'], when = {pin:'active'};
     // A preview leaves out what is switched off, and what its state or its sample task does not have.
-    const absent = {active:['run-state','agent-status'],assigned:['start','run-state','origin','judge'],in_progress:['agent-status'],marked:['run-state','judge']};
+    const absent = {active:['status'],assigned:['start','origin','judge'],in_progress:[],marked:['judge']};
     const previewRow = (primary, state='active') => defaultRow(primary).filter(id=>!['preset','task-id',...fields,...absent[state]].includes(id)), idle = row => row.filter(id=>!['preset','task-id',...fields,...absent.active].includes(id));
     // A new button joins before what ends the row.
     const joined = (row, id) => row.toSpliced(row.indexOf(row.includes('judge') ? 'judge' : 'actions'),0,id);
@@ -1306,8 +1308,10 @@ try {
     assert.deepEqual(await rowOrder(),previewRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),previewRow('start','assigned'));
-    assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
+    // Before Status, these had their badge after the command.
+    const badgeLast = row => row.toSpliced(row.indexOf('status'),2,'slash','status');
+    assert.deepEqual(await rowOrder(),badgeLast(previewRow('start','assigned')));
+    assert.ok(await settings.locator('.layout-preview .agent-status.wait').isVisible());
     assert.equal(await inRow('Unassign').count(),1);
     assert.equal(await inRow('Start').count(),0);
     await page.keyboard.press('ArrowRight');
@@ -1315,7 +1319,7 @@ try {
     assert.deepEqual(await rowOrder(),previewRow('done','in_progress'));
     await tab('In progress').click(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','A chosen state keeps the focus');
-    assert.deepEqual(await rowOrder(),previewRow('unmark','marked'));
+    assert.deepEqual(await rowOrder(),badgeLast(previewRow('unmark','marked')));
     await tab('Tasks').click();
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','Tasks chosen again keeps the state');
     await page.keyboard.press('End');
