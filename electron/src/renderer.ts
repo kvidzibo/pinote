@@ -3185,7 +3185,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
 /** The rows lined up last, with their moved items. */
 const movedItems = new Map<HTMLElement, HTMLElement[]>();
 /** What a row shows, as columns know it: a marked task has Cancel deletion mark where the others have Complete. */
-const columnId = (node: HTMLElement) => node.matches('.preset-gap') ? 'preset' : node.dataset.rowElement === 'unmark' ? 'done' : node.dataset.rowElement;
+const columnId = (node: HTMLElement) => node.matches('.preset-gap') ? 'preset' : node.matches('[data-overflow-menu]') ? 'actions' : node.dataset.rowElement === 'unmark' ? 'done' : node.dataset.rowElement;
 /** What at least one started task shows before its title keeps its place in the others, so their titles begin in one column. What none of them shows takes no space. */
 function lineUpTitles(): void {
   // A row that leaves keeps its places until it is gone.
@@ -3278,22 +3278,29 @@ function fitTaskRows(): void {
   lineUpTitles();
   const full = (content: HTMLElement) => content.scrollWidth > content.clientWidth;
   const hide = ({ overflow }: { overflow: HTMLElement | null }, item: HTMLElement) => { item.hidden = true; if (overflow && item.classList.contains('row-action')) overflow.hidden = false; };
-  for (const one of rows) {
-    const { content, goes } = one;
-    while (goes.length && full(content)) {
-      const item = goes.shift()!;
-      if (item.hidden) continue;
-      hide(one, item);
-      // What stands before the title goes in every row lined up with this one, and its column with it.
-      const front = (content: HTMLElement) => { const shown = [...content.children] as HTMLElement[]; return shown.slice(0, shown.findIndex(node => node.matches('.task-title'))); };
-      const place = movedItems.has(content) && front(content).find(node => node.contains(item)); if (!place) continue;
-      const part = item === place ? undefined : ['.command-args', '.status-time', '.spare'].find(part => item.matches(part));
-      for (const other of rows) if (other !== one && movedItems.has(other.content)) for (const node of front(other.content)) if (columnId(node) === columnId(place)) for (const same of part ? node.querySelectorAll<HTMLElement>(part) : [node]) hide(other, same);
-      lineUpTitles();
+  // Columns that change can fill a row that had room.
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const one of rows) {
+      const { content, overflow, goes } = one;
+      while (goes.length && full(content)) {
+        const item = goes.shift()!;
+        if (item.hidden) continue;
+        const opens = overflow?.hidden; hide(one, item);
+        // What stands before the title goes in every row lined up with this one, and its column with it.
+        const front = (content: HTMLElement) => { const shown = [...content.children] as HTMLElement[]; return shown.slice(0, shown.findIndex(node => node.matches('.task-title'))); };
+        if (!movedItems.has(content)) continue;
+        const before = front(content), place = before.find(node => node.contains(item));
+        // The Actions button that comes with the first hidden action may stand there too.
+        if (!place) { if (opens && !overflow!.hidden && before.includes(overflow!)) { lineUpTitles(); moved = true; } continue; }
+        const part = item === place ? undefined : ['.command-args', '.status-time', '.spare'].find(part => item.matches(part));
+        for (const other of rows) if (other !== one && movedItems.has(other.content)) for (const node of front(other.content)) if (columnId(node) === columnId(place)) for (const same of part ? node.querySelectorAll<HTMLElement>(part) : [node]) hide(other, same);
+        lineUpTitles(); moved = true;
+      }
     }
   }
   for (const { content, row } of rows) {
-    // A row that still has no room shortens its title beyond the usual least width, and only then gives its places up.
+    // A row that still has no room shortens its title beyond the usual least width, and only then gives its places up, or its buttons would be cut off.
     const moved = movedItems.get(content);
     if (moved?.length && full(content)) { content.querySelector<HTMLElement>('.task-title')!.style.minWidth = '12px'; if (full(content)) for (const node of moved) node.style.marginLeft = ''; }
     // Inset the separator to the task content, regardless of action order.

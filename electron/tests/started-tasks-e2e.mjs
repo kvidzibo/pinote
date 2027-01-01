@@ -78,8 +78,8 @@ try {
   assert.deepEqual(await Promise.all([plain,works].map(id=>line(id).count())),[0,0]);
   const [tall,low] = await Promise.all([failed,works].map(async id=>(await row(id).boundingBox()).height)); assert.ok(tall-low>=5 && tall-low<=10,`The row grows by ${tall-low}px`);
   assert.ok(await line(asks).evaluate(node=>node.scrollWidth>node.clientWidth && getComputedStyle(node).textOverflow==='ellipsis'),'A long reason is cut');
-  // An agent that goes on takes the line away, in the same row.
-  await row(asks).evaluate(node=>{ node.dataset.same = 'yes'; }); run(asks,null,'again'); await line(asks).waitFor({state:'detached',timeout:20_000}); await aligned('.task-title',5);
+  // An agent that goes on takes the line away.
+  run(asks,null,'again'); await line(asks).waitFor({state:'detached',timeout:20_000}); await aligned('.task-title',5);
   // Settings has it for In progress only. Off, the rows keep one height.
   const settings = () => page.locator('#settings-pane-actions'), item = () => settings().locator('.row-items-list [data-element="reason"]');
   const open = async () => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click(); await item().waitFor(); }, leave = async () => { await settingsSaved(page,'Actions'); await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'}); };
@@ -91,11 +91,13 @@ try {
   await closeApp(app); app = undefined;
   // The line stays out where the text of the status has the reason. Without a preset in any of them, none has a place for it.
   const statuses = defaultStatuses(), { taskLaunch, ...rest } = await load(); statuses[0].text = '{name}: {reason}'; rest.taskActions.in_progress.row.push('kitty','edit','copy','start','tag','schedule'); rest.taskActions.in_progress.styles = {kitty:'both'};
+  // The Actions button is off and has its place in front: it only comes to the rows that hide a button.
+  rest.taskActions.in_progress.row = ['actions',...rest.taskActions.in_progress.row.filter(id=>id!=='actions')]; rest.taskActions.in_progress.shown = {preset:true,actions:false};
   await writeFile(stateFile,JSON.stringify({...rest,statuses}),{mode:0o600});
   app = await launchApp({ env }); page = await app.firstWindow(); await row(done).locator('.task-status',{hasText:'Your turn: decision'}).waitFor({timeout:45_000}); assert.equal(await page.locator('.task-reason').count(),0); await aligned('.task-title',5); await shot('reason-in-status');
   assert.deepEqual(await places('.preset, .preset-gap'),[]);
   // Too narrow for every button, all rows keep the same column and lose what stands after the titles.
-  for (let width=880;width>=340;width-=30) { await resize(width,860); await aligned('.task-title',5); assert.ok(await page.locator('#checklist .task-content').evaluateAll(rows=>rows.every(row=>row.scrollWidth<=row.clientWidth)),`The rows fit at ${width}px`); if (width===460 || width===340) await shot('crowded-'+width); }
+  for (let width=900;width>=340;width-=14) { await resize(width,860); await aligned('.task-title',5); assert.ok(await page.locator('#checklist .task-content').evaluateAll(rows=>rows.every(row=>row.scrollWidth<=row.clientWidth)),`The rows fit at ${width}px`); if (width===460 || width===340) await shot('crowded-'+width); }
   await resize(880,860); await open(); assert.equal(await settings().locator('.layout-preview .task-reason').count(),0); await leave();
   assert.deepEqual(errors,[]); passed = true;
   console.log('Started tasks e2e passed');

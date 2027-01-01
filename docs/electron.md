@@ -846,7 +846,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - Titles of started tasks begin in one column: what one of them shows before its title, such as the status, **PRs**
     or the gavel, keeps its place in the others. What none shows takes no space. Assigned and marked tasks share the
     columns where their layout has the same order, and otherwise only the place of the title. In a narrow
-    window, what has to go before the titles goes from all of these rows.
+    window, what has to go before the titles goes from all of these rows. Only a title that still has no room
+    begins earlier.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu.
