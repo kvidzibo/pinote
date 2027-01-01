@@ -743,7 +743,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   that has the task selected to the front. It needs Kitty remote control, and
   Pinote 0.106.0+ if you use an external backend. On macOS, it can go to a task
   with the same ID from another Pinote database.
-  While a running Pi has the task open, the top of its page has this button too (Pinote 0.128.0+ with an external backend).
+  While a running Pi has the task open, the top of its page has this button too (Pinote 0.129.0+ with an external backend).
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields, pictures and launch options. It has
   its own history and no reminders or Pi sessions. Older action menus get
@@ -1601,8 +1601,8 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
-| Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.128.0+. |
-| Accept suggested tasks | Off by default; needs a judge model. Has an agent that asks whether to save follow-up tasks [save them](#judge) instead of waiting for you. Needs Pinote 0.128.0+ with an external backend. |
+| Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.129.0+. |
+| Accept suggested tasks | Off by default; needs a judge model. Has an agent that asks whether to save follow-up tasks [save them](#judge) instead of waiting for you. Needs Pinote 0.129.0+ with an external backend. |
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. See [the difference](#when-everything-is-merged). |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |

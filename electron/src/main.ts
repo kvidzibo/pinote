@@ -731,7 +731,7 @@ async function boot() {
   const judgeSettings: JudgeRunner['settings'] = () => {
     const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
-    return { model: model ?? '', launchThinking, mergesSince, marksDone, ...(supportsBackend(identity.version, 128) && { length, acceptsTasks }), on: task => !!judgeSource(durableState, task) };
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }), on: task => !!judgeSource(durableState, task) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
