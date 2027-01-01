@@ -275,6 +275,7 @@ export class FieldAutomation {
     db.exec('BEGIN IMMEDIATE');
     try {
       const migrate = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fw_pr_notices'").get();
+      const adopt = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fw_alert_conflicts'").get();
       db.exec(`
       CREATE TABLE IF NOT EXISTS fw_scheduler (id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT, lease_until INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS fw_watchers (id TEXT PRIMARY KEY, path TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, config TEXT NOT NULL DEFAULT '');
@@ -284,6 +285,7 @@ export class FieldAutomation {
       CREATE TABLE IF NOT EXISTS fw_releases (task_id INTEGER NOT NULL, id TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,id));
       INSERT OR IGNORE INTO fw_scheduler(id) VALUES (1);${AlertQueue.schema}`);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('fw_watchers') WHERE name='config'").get()) db.exec("ALTER TABLE fw_watchers ADD COLUMN config TEXT NOT NULL DEFAULT ''");
+      if (adopt) this.queue.adoptConflicts();
       if (migrate) {
         const builtins = new Map(configuration().watchers.filter(builtinPR).map((watcher) => [watcher.id, watcher]));
         for (const row of db.prepare("SELECT job FROM fw_jobs WHERE field='PR'").all() as Row[]) {
@@ -691,6 +693,8 @@ export class FieldAutomation {
       const { taskId, url, id, waits } = entry, task = tasks.get(taskId), pr = task && this.pullRequest(task, url, id), job = this.queue.job(taskId);
       const current = task && this.conflicts(task).find((open) => open.url === url), had = job?.ids.includes(id) ? job.state : undefined;
       const alert = task && this.openNotices(task, (open) => open === id)[0]; // Of several PRs in one turn, some may be fixed.
+      // After an earlier turn, a later alert that is gone by itself leaves the PR on its way to the merge.
+      const givenUp = !!had && ['unsolved', 'closed', 'missing', 'removed'].includes(had) && !!(alert || current || had !== 'unsolved' && !entry.again);
       let reason: string | undefined;
       if (!task) reason = 'its task is no longer in progress';
       else if (!['PRs', 'PR'].some((name) => watcherPullRequests(noteText(task, name)).some((link) => link.url === url))) reason = 'it is no longer linked';
@@ -701,13 +705,13 @@ export class FieldAutomation {
         // Pending or failed checks can hide that a new commit still has the conflict.
         else if (pr!.state === 'passing') reason = 'it has no conflict';
         else if (manual && !entry.asked) reason = 'send all is off';
-      } else if (had === 'unsolved' ? alert || current : had && ['closed', 'missing', 'removed'].includes(had)) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
+      } else if (givenUp) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
       else if (alert && entry.fixed && this.savedStatuses(task).some(({ watcherId, field, checkedAt }) => field === alert.field && watcherId === this.noticeRow(id)?.watcher_id && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
       if (!reason) continue;
       this.queue.forget(entry);
       if (!waits) this.overlaps.clear();
       // Closing the session stops what waited for it too, or that would open it again at once.
-      if (!waits && (had === 'closed' || had === 'missing')) this.giveBackWaiting(url, had);
+      if (!waits && givenUp && (had === 'closed' || had === 'missing')) this.giveBackWaiting(url, had);
       this.decided(`task ${taskId} PR ${prNumber(url)} ${waits ? 'waits no longer' : 'is no longer waited for'}: ${reason}`);
     }
   }

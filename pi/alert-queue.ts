@@ -69,6 +69,16 @@ export class AlertQueue {
     this.untouched(job.taskId, job.ids.filter(id => !ids.includes(id)));
     this.db.prepare("UPDATE fw_alert_jobs SET state='working',note=NULL,ids=?,messages=?,changed=? WHERE task_id=?").run(JSON.stringify(ids), JSON.stringify(messages), Date.now(), job.taskId);
   }
+  /** Once, for what the session had before conflicts were recorded: others wait for those too. */
+  adoptConflicts(): void {
+    this.db.exec(`INSERT OR IGNORE INTO fw_alert_conflicts(task_id,url,id,since)
+      SELECT notice.task_id,notice.url,notice.id,notice.rowid FROM fw_alert_jobs AS job, json_each(job.ids) AS sent
+      JOIN fw_pr_notices AS notice ON notice.task_id=job.task_id AND notice.id=sent.value
+      JOIN fw_jobs AS saved ON saved.task_id=notice.task_id AND saved.watcher_id=notice.watcher_id
+      WHERE job.state IN ('queued','working','needs_you','fixed') AND (json_extract(saved.job,'$.result.state')='conflict' OR EXISTS
+        (SELECT 1 FROM json_each(saved.job,'$.result.items') AS item WHERE json_extract(item.value,'$.url')=notice.url AND json_extract(item.value,'$.state')='conflict'))
+      ORDER BY job.seq,notice.rowid`);
+  }
   /** In the order they were first sent or held. */
   conflicts(): AlertConflict[] {
     return (this.db.prepare('SELECT * FROM fw_alert_conflicts ORDER BY rowid').all() as Row[]).map(row => ({ taskId: Number(row.task_id), url: String(row.url), id: String(row.id),

@@ -277,3 +277,25 @@ test('a push that did not solve the conflict holds nothing back once the fix is 
   assert.deepEqual(await f.route(false), []); f.automation.sessionResult(f.ids[0], 'unsolved');
   assert.deepEqual(await f.route(false), ['repo#2']);
 });
+
+test('closing the session before a later alert’s turn leaves a finished fix waited for', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1'], ['repo#2']]);
+  for (const pr of ['repo#1', 'repo#2']) { f.open(pr, { version: pr }); f.set(pr, 'passing'); }
+  f.main('repo', { version: '2' });
+  for (const pr of ['repo#1', 'repo#2']) { f.set(pr, 'conflict'); await f.check(); }
+  assert.deepEqual(await f.route(), ['repo#1']); f.work('fixed'); f.fix('repo#1'); await f.check();
+  f.set('repo#1', 'failed'); await f.check(); await f.route(); assert.equal(f.automation.queue.job(f.ids[0])!.state, 'queued');
+  f.set('repo#1', 'passing'); await f.check(); f.closeSession();
+  assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 2: '1' });
+  f.set('repo#1', 'merged'); await f.check(); assert.deepEqual(await f.route(), ['repo#2']);
+});
+
+test('after an upgrade others wait for a conflict the session already had', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, [['repo#1'], ['repo#2']]);
+  for (const pr of ['repo#1', 'repo#2']) { f.open(pr, { version: pr }); f.set(pr, 'passing'); }
+  f.main('repo', { version: '2' }); f.set('repo#1', 'conflict'); await f.check();
+  assert.deepEqual(await f.route(), ['repo#1']);
+  f.sql('DROP TABLE fw_alert_conflicts'); await f.restart();
+  f.set('repo#2', 'conflict'); await f.check();
+  assert.deepEqual(await f.route(), []); assert.deepEqual(f.waits(), { 2: '1' });
+});
