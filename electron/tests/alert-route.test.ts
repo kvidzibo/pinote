@@ -138,12 +138,20 @@ test('what its own agent has is followed through other failed checks, unreadable
   const urls = f.automation.queue.own(r.id(1)).filter(({ failed }) => !failed), taken = urls.find(({ url }) => url!.endsWith('/1'))!.id, left = urls.find(({ url }) => url!.endsWith('/2'))!.id;
   // What a Pi still shows under an old ID is taken once.
   set('repo#1', 'conflict', 'lint'); await f.check(); r.alert(1); const now = r.given(1).find(id => id !== left)!;
-  assert.ok(now !== taken && !f.automation.accept(r.id(1), [taken]) && f.automation.accept(r.id(1), [now])); r.ran(1, Date.now() - MINUTE, Date.now());
+  assert.ok(now !== taken && !f.automation.accept(r.id(1), [taken]) && f.automation.accept(r.id(1), [now]));
+  // Nor is one lost that it could not pass on.
+  set('repo#1', 'conflict', 'tests'); await f.check(); r.alert(1); assert.ok(f.automation.accept(r.id(1), [now], true)); assert.equal(r.alert(1)!.ids.length, 2);
+  assert.ok(f.automation.accept(r.id(1), r.given(1).filter(id => id !== left))); r.ran(1, Date.now() - MINUTE, Date.now());
   r.ago(8 * MINUTE, 1); await router.route(); assert.equal(r.job(1), undefined, 'Its turn just ended');
   r.local('UPDATE task_runs SET finished=finished-? WHERE task_id=?', 6 * MINUTE, r.id(1)); await router.route(); assert.deepEqual([r.job(1)!.state, r.job(1)!.ids], ['queued', [left]]);
   assert.ok(f.automation.queue.conflicts().some(({ taskId }) => taskId === r.id(1))); await f.check(); await router.route(); await router.route();
   assert.ok(!f.automation.queue.conflicts().some(({ taskId }) => taskId === r.id(1))); f.automation.queue.drop(r.id(1)); await router.route();
   assert.equal(r.alert(1)!.ids.length, 2); assert.deepEqual([r.job(1), r.given(1)], [undefined, []], 'None of them is sent again');
+  // A conflict after failed checks is another problem. Nothing waits for one that cleared before its agent took it.
+  set('repo#4', 'passing'); f.heads['repo#3'] = '8'.repeat(40); set('repo#3', 'failed'); await f.check(); await router.route(); const [check] = r.given(2);
+  set('repo#3', 'conflict'); await f.check(); r.session(2, 5); await router.route(); assert.ok(r.given(2).length === 1 && !f.automation.accept(r.id(2), [check]));
+  assert.ok(f.automation.queue.conflicts().some(({ taskId }) => taskId === r.id(2))); set('repo#3', 'passing'); await f.check(); await router.route();
+  assert.ok(!f.automation.queue.conflicts().some(({ taskId }) => taskId === r.id(2))); assert.deepEqual(r.given(2), []);
 });
 
 test('the daily tries count for both agents together', { timeout: 120_000 }, async t => {

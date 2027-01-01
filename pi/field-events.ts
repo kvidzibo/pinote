@@ -699,16 +699,17 @@ export class FieldAutomation {
   private ownAlerts(task: Task): (OwnAlert & { notice?: FieldNotice; waiting: boolean; inHand: boolean })[] {
     const rows = this.queue.own(task.id);
     if (!rows.length) return [];
-    const current = this.db.prepare('SELECT url,id FROM fw_pr_notices WHERE task_id=?').all(task.id) as { url: string; id: string }[];
+    const current = this.db.prepare('SELECT url,id,message FROM fw_pr_notices WHERE task_id=?').all(task.id) as { url: string; id: string; message: string }[];
     return rows.flatMap((row) => {
-      const { url, head } = row, pr = url ? this.pullRequest(task, url, row.id) : undefined, ids = current.flatMap((found) => found.url === url ? [found.id] : []);
-      // Other failed checks give a PR's alert a new ID. On a commit the agent had, it is the same problem.
-      const same = !!head && (!pr?.head || pr.head === head), next = ids.find((id) => !rows.some((other) => other.id === id));
-      if (pr && (['merged', 'closed'].includes(pr.state ?? '') || head && !same || !ids.includes(row.id) && next && !head)) { this.queue.unfollow(task.id, row.id); return []; }
-      if (!ids.includes(row.id) && next && pr?.head) row = this.reissue(row, next);
+      const { url, head } = row, pr = url ? this.pullRequest(task, url, row.id) : undefined, waits = this.releases(task.id).get(row.id) === false;
+      const found = current.filter((notice) => notice.url === url), there = found.some(({ id }) => id === row.id), next = there ? undefined : found.find(({ id }) => !rows.some((other) => other.id === id));
+      // Other failed checks give a PR's alert a new ID. On a commit the agent had, it is the same problem. A conflict after failed checks is another.
+      const over = !!pr && (['merged', 'closed'].includes(pr.state ?? '') || !!head && !!pr.head && pr.head !== head || !!next && (!head || next.message !== row.problem) || waits && !found.length && pr.state === 'passing');
+      if (over) { this.queue.withdraw(task.id, row.id); return []; }
+      if (next && pr?.head) row = this.reissue({ ...row, prior: row.id }, next.id);
       const notice = this.openNotices(task, (id) => id === row.id)[0], released = this.releases(task.id).get(row.id), waiting = released === false;
       // Only PR alerts clear by themselves, so others end once the agent took them.
-      if (!pr && !(notice && waiting)) { this.queue.unfollow(task.id, row.id); return []; }
+      if (!pr && !(notice && waiting)) { this.queue.withdraw(task.id, row.id); return []; }
       const ended = row.failed || waiting || !notice ? undefined : this.ownEnded(task.id, row.given);
       if (ended !== undefined && this.checkedSince(task, notice, ended)) {
         // Sessions never take an alert twice. A new ID lets the user choose the same agent again.
@@ -723,15 +724,15 @@ export class FieldAutomation {
   /** The same alert under another ID, wherever it is known. */
   private reissue(row: OwnAlert, id: string): OwnAlert {
     for (const table of ['fw_pr_notices', 'fw_alert_conflicts', 'fw_releases']) this.db.prepare(`UPDATE OR REPLACE ${table} SET id=? WHERE task_id=? AND id=?`).run(id, row.taskId, row.id);
-    this.queue.unfollow(row.taskId, row.id); this.queue.give({ ...row, id });
+    this.queue.unfollow(row.taskId, row.id); this.queue.give({ ...row, id }); // Under its old ID, no Pi can take it any more.
     return { ...row, id };
   }
   /** Leaves these alerts for the task's own agent, and follows what becomes of them. */
   private giveOwn(task: Task, notices: readonly FieldNotice[], asked: boolean): void {
     for (const { id } of notices) {
-      const url = this.noticeRow(id)?.url;
+      const url = this.noticeRow(id)?.url, problem = url && String(this.db.prepare('SELECT message FROM fw_pr_notices WHERE id=?').get(id)?.message);
       for (const row of this.queue.own(task.id)) if (url && row.url === url) this.queue.unfollow(task.id, row.id);
-      this.queue.give({ taskId: task.id, id, url, head: url && this.pullRequest(task, url, id).head, given: Date.now(), asked, failed: false });
+      this.queue.give({ taskId: task.id, id, url, head: url && this.pullRequest(task, url, id).head, problem, given: Date.now(), asked, failed: false });
     }
   }
   /** Whether an agent has alerts of this task, or a check has yet to tell how that ended. Run in a transaction. */
@@ -1018,6 +1019,8 @@ if (follow) this.giveOwn(task, found, true);
     const take = this.db.prepare('UPDATE fw_releases SET delivered=? WHERE task_id=? AND id=? AND delivered=?');
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      // Followed under another ID since it was taken.
+      if (undo) { const own = this.queue.own(taskId); ids = ids.map((id) => own.find(({ prior }) => prior === id)?.id ?? id); }
       const taken = (undo || this.queue.job(taskId)?.state !== 'working') && ids.every((id) => take.run(undo ? 0 : 1, taskId, id, undo ? 1 : 0).changes > 0);
       this.db.exec(taken ? 'COMMIT' : 'ROLLBACK');
       return taken;

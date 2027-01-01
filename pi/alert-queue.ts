@@ -12,9 +12,9 @@ export type AlertState = 'queued' | 'working' | 'needs_you' | 'unsolved' | 'fixe
 export type AlertOutcome = 'needs_you' | 'unsolved' | 'fixed';
 /** `why`: for 'unsolved', that agents tried too often and this one was not sent. */
 export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; why?: 'limit'; changed: number };
-/** An alert that the task's own agent was given. A PR's is followed until the PR gets another commit, also through a new alert about the same one. `asked`: the user
+/** An alert that the task's own agent was given. A PR's is followed until the PR gets another commit, also through a new alert about the same `problem`; `prior` is the ID before that. `asked`: the user
  * chose that agent. `failed`: it stopped, and a later check found the problem again. Only the desktop changes these. */
-export type OwnAlert = { taskId: number; id: string; url?: string; head?: string; given: number; asked: boolean; failed: boolean };
+export type OwnAlert = { taskId: number; id: string; url?: string; head?: string; problem?: string; prior?: string; given: number; asked: boolean; failed: boolean };
 /** How the session's last turn on a task ended. 'unreported': it was closed or reloaded before that. */
 export type AlertAttempt = { at: string; outcome: AlertOutcome | 'unreported'; note?: string; transcript?: string };
 /** A pull request with a conflict that was sent to an agent, until it is merged or given up. `waits`: it is held instead,
@@ -34,7 +34,7 @@ export class AlertQueue {
   constructor(db: DatabaseSync) { this.db = db; }
   static schema = `
     CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL, why TEXT);
-    CREATE TABLE IF NOT EXISTS fw_alert_own (task_id INTEGER NOT NULL, id TEXT NOT NULL, url TEXT, head TEXT, given INTEGER NOT NULL, asked INTEGER NOT NULL, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,id));
+    CREATE TABLE IF NOT EXISTS fw_alert_own (task_id INTEGER NOT NULL, id TEXT NOT NULL, url TEXT, head TEXT, problem TEXT, prior TEXT, given INTEGER NOT NULL, asked INTEGER NOT NULL, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, fixed INTEGER, since INTEGER, again INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,url));
@@ -51,13 +51,18 @@ export class AlertQueue {
       ids: JSON.parse(String(row.ids)), messages: JSON.parse(String(row.messages)), ...(row.note ? { note: String(row.note) } : {}), ...(row.why ? { why: row.why as AlertJob['why'] } : {}), changed: Number(row.changed) }));
   }
   own(taskId: number): OwnAlert[] {
-    return (this.db.prepare('SELECT * FROM fw_alert_own WHERE task_id=? ORDER BY given').all(taskId) as Row[]).map(row => ({ taskId, id: String(row.id), ...(row.url ? { url: String(row.url) } : {}), ...(row.head ? { head: String(row.head) } : {}),
+    return (this.db.prepare('SELECT * FROM fw_alert_own WHERE task_id=? ORDER BY given').all(taskId) as Row[]).map(row => ({ taskId, id: String(row.id), ...(row.url ? { url: String(row.url) } : {}), ...(row.head ? { head: String(row.head) } : {}), ...(row.problem ? { problem: String(row.problem) } : {}), ...(row.prior ? { prior: String(row.prior) } : {}),
       given: Number(row.given), asked: !!row.asked, failed: !!row.failed }));
   }
   /** Follows an alert that the own agent is given. */
-  give({ taskId, id, url, head, given, asked, failed }: OwnAlert): void {
-    this.db.prepare('INSERT OR REPLACE INTO fw_alert_own VALUES (?,?,?,?,?,?,?)').run(taskId, id, url ?? null, head ?? null, given, Number(asked), Number(failed));
+  give({ taskId, id, url, head, problem, prior, given, asked, failed }: OwnAlert): void {
+    this.db.prepare('INSERT OR REPLACE INTO fw_alert_own VALUES (?,?,?,?,?,?,?,?,?)').run(taskId, id, url ?? null, head ?? null, problem ?? null, prior ?? null, given, Number(asked), Number(failed));
     this.db.prepare('INSERT OR IGNORE INTO fw_alert_sent VALUES (?,?)').run(taskId, id);
+  }
+  /** Before the own agent took it, nobody worked on it either. */
+  withdraw(taskId: number, id: string): void {
+    if (this.db.prepare('DELETE FROM fw_releases WHERE task_id=? AND id=? AND delivered=0').run(taskId, id).changes) this.untouched(taskId, [id]);
+    this.unfollow(taskId, id);
   }
   unfollow(taskId: number, id: string): void { this.db.prepare('DELETE FROM fw_alert_own WHERE task_id=? AND id=?').run(taskId, id); }
   /** Differs once anybody did something about a task's alerts. */
