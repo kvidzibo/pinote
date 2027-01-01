@@ -785,7 +785,8 @@ export default function pinote(pi: ExtensionAPI): void {
   const singleLine = (rule: string) => rule.replace(/\n/g, ' ');
   const path = fileURLToPath(import.meta.url);
   let taskTokens = '200k';
-  /** Tasks may fill the context up to where Pi compacts it for this model. Without a threshold, 200k. */
+  /** Tasks may fill the context up to where Pi compacts it for this model. Without a threshold, 200k.
+   *  Not updated before each run: another extension may already have frozen the rule into the prompt. */
   function sizeTasks(ctx: ExtensionContext) {
     taskTokens = '200k';
     const window = ctx.model?.contextWindow;
@@ -793,8 +794,7 @@ export default function pinote(pi: ExtensionAPI): void {
     try {
       const { compaction } = pi.getSettings();
       const { enabled, reserveTokens } = SettingsManager.inMemory({ compaction }).getCompactionSettings(ctx.model);
-      const limit = Math.floor((window - reserveTokens) / 1000);
-      if (enabled && limit > 0) taskTokens = `${limit}k`;
+      if (enabled && window > reserveTokens) taskTokens = `${Math.ceil((window - reserveTokens) / 1000)}k`;
     } catch (error) { logLine(`task size stays ${taskTokens} tokens, compaction settings not read: ${(error as Error).message}`); }
   }
   /** The same whether or not a task is selected. */
@@ -866,7 +866,6 @@ export default function pinote(pi: ExtensionAPI): void {
     if (session?.startCommand && !session.startCommand.sent) session.startCommand = undefined;
     try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
     catch { latestContextOnly = false; } // Append-only for unreadable or invalid settings.
-    sizeTasks(ctx); // Compaction settings can change between runs.
     const options = event.systemPromptOptions;
     const { rules, sections } = guidance(tools ? pi.getActiveTools() : [], local.managerRule);
     cliExplained = !!cli && 'pinote_cli' in sections;

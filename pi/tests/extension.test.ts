@@ -873,9 +873,11 @@ test('the task size follows the compaction threshold of the current model', asyn
   assert.equal(size(), '500k');
   ctx.model = { provider: 'a', id: 'small', contextWindow: 128_000 };
   await h.emit('model_select');
-  assert.equal(size(), '111k', "Pi's default reserve");
+  assert.equal(size(), '112k', "Pi's default reserve");
   h.state.settings = { compaction: { ...overrides, enabled: false } };
   await h.emit('before_agent_start', { systemPromptOptions: {} });
+  assert.equal(size(), '112k', 'Stable until the model or session changes');
+  await h.emit('model_select');
   assert.equal(size(), '200k', 'Without auto-compaction');
 });
 
