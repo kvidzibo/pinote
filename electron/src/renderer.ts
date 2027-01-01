@@ -1723,6 +1723,9 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
       else if (now - since.get(entry)! >= 1000) saw(entry, true);
     }
   }, 250) : undefined;
+  // A break can be too short for the timer to notice.
+  const restart = (event: Event) => { if (event.type === 'blur' || (event.target as Element).closest('[role="tab"]')) since.clear(); };
+  window.addEventListener('blur', restart); for (const type of ['click', 'keydown']) page.panel.addEventListener(type, restart, { capture: true });
   function select(id: SettingsTab): void {
     const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , , build] = settingsTabs[index];
     let pane = panes.get(chosen), built = () => {}; const first = !pane;
@@ -1837,7 +1840,7 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
     event.preventDefault(); save.click();
   });
   const close = page.close, leave = () => {
-    observer.disconnect(); redrawn.disconnect(); clearInterval(looking); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
+    observer.disconnect(); redrawn.disconnect(); clearInterval(looking); window.removeEventListener('blur', restart); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
     for (const done of settled.splice(0)) done();
   };
   page.close = () => {
