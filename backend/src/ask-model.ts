@@ -1,6 +1,7 @@
-// Ask one Pi model a single question, without tools, a session or project context.
+// Ask one Pi model a single question, without tools or project context, and without a session unless a caller wants a record.
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +11,11 @@ import { getAgentDir } from '../../pi/config-path.js';
 import { cancellationSignal, findExecutable, jsonStringify } from './runtime.ts';
 
 const PROBE_MS = 2000;
-const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** What happens while a model answers: it was `sent` the text with this thinking level, its `session` has this ID, or more of its `thinking` or `text` arrived. `again`: it starts over after an error. */
+export type AskProgress = { sent?: string; session?: string; again?: true; thinking?: string; text?: string };
+/** Tells how a request goes, and keeps it as a Pi session in `directory`, if there is one. */
+export type AskRecord = { directory?: string; progress: (part: AskProgress) => void };
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** The endpoint models.json sets for a model; undefined for Pi's built-in hosted ones. */
 function configuredUrl(model: string): string | undefined {
   let raw: string;
@@ -24,11 +29,11 @@ function configuredUrl(model: string): string | undefined {
       .replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (part, tail) => tail ?? (part[0] === '"' ? part : '')));
   } catch { throw new Error('Invalid models.json.'); } // The parser's message can quote an API key.
   const slash = model.indexOf('/'), id = model.slice(slash + 1);
-  const providers = record(config) && record(config.providers) ? config.providers : {}, provider = providers[model.slice(0, slash)];
-  if (!record(provider)) return undefined;
-  const entry = Array.isArray(provider.models) ? provider.models.find(item => record(item) && item.id === id && (item.type ?? 'chat') === 'chat') : undefined;
-  const override = record(provider.modelOverrides) ? provider.modelOverrides[id] : undefined;
-  const url = [entry, override, provider].map(item => record(item) ? item.baseUrl : undefined).find(item => item !== undefined);
+  const providers = isRecord(config) && isRecord(config.providers) ? config.providers : {}, provider = providers[model.slice(0, slash)];
+  if (!isRecord(provider)) return undefined;
+  const entry = Array.isArray(provider.models) ? provider.models.find(item => isRecord(item) && item.id === id && (item.type ?? 'chat') === 'chat') : undefined;
+  const override = isRecord(provider.modelOverrides) ? provider.modelOverrides[id] : undefined;
+  const url = [entry, override, provider].map(item => isRecord(item) ? item.baseUrl : undefined).find(item => item !== undefined);
   if (url !== undefined && typeof url !== 'string') throw new Error('Invalid baseUrl in models.json.');
   return url;
 }
@@ -51,24 +56,63 @@ async function read(url: string, signal: AbortSignal, body?: object): Promise<un
 /** Whether llama.cpp already has the model in memory. Its model list and properties never load or wake one.
  * Other servers list models they would load on demand, so they never count as loaded. */
 async function loaded(root: string, id: string, signal: AbortSignal): Promise<boolean> {
-  const list = await read(`${root}/v1/models`, signal), models: unknown[] = record(list) && Array.isArray(list.data) ? list.data : [];
-  const item = models.find(entry => record(entry) && entry.id === id);
-  if (!record(item) || item.owned_by !== 'llamacpp') return false;
+  const list = await read(`${root}/v1/models`, signal), models: unknown[] = isRecord(list) && Array.isArray(list.data) ? list.data : [];
+  const item = models.find(entry => isRecord(entry) && entry.id === id);
+  if (!isRecord(item) || item.owned_by !== 'llamacpp') return false;
   // Only a router reports a status; a single-model server lists just the model it runs.
-  if (item.status === undefined ? models.length !== 1 : !record(item.status) || item.status.value !== 'loaded') return false;
+  if (item.status === undefined ? models.length !== 1 : !isRecord(item.status) || item.status.value !== 'loaded') return false;
   const props = await read(`${root}/props?${new URLSearchParams({ model: id, autoload: 'false' })}`, signal);
-  return record(props) && props.is_sleeping === false;
+  return isRecord(props) && props.is_sleeping === false;
 }
 /** Asks llama.cpp directly: Pi cannot send autoload=false, which rejects the request if the model was unloaded meanwhile. */
-async function askLocal(base: string, id: string, prompt: string, input: string, maxTokens: number, signal: AbortSignal): Promise<string> {
+async function askLocal(base: string, provider: string, id: string, prompt: string, input: string, maxTokens: number, signal: AbortSignal, record?: AskRecord): Promise<string> {
   const root = base.replace(/\/+$/, '').replace(/\/v1$/, '');
   if (!await loaded(root, id, signal)) throw new Error('The local model is not loaded.');
+  record?.progress({ sent: 'off' });
+  const answered = record?.directory ? writeSession(record.directory, record.progress, provider, id, prompt, input) : undefined;
   const reply = await read(`${root}/v1/chat/completions?autoload=false`, signal, { model: id, temperature: 0, max_tokens: maxTokens,
     reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
     messages: [{ role: 'system', content: prompt }, { role: 'user', content: input }] });
-  const choice: unknown = record(reply) && Array.isArray(reply.choices) ? reply.choices[0] : undefined;
-  if (!record(choice) || !record(choice.message) || typeof choice.message.content !== 'string') throw new Error('Invalid answer.');
+  const choice: unknown = isRecord(reply) && Array.isArray(reply.choices) ? reply.choices[0] : undefined;
+  if (!isRecord(choice) || !isRecord(choice.message) || typeof choice.message.content !== 'string') throw new Error('Invalid answer.');
+  answered?.(choice.message.content, isRecord(reply) ? reply.usage : undefined);
   return choice.message.content;
+}
+/** Writes the session Pi would for a request it does not see. The result adds the answer. */
+function writeSession(directory: string, progress: AskRecord['progress'], provider: string, model: string, prompt: string, input: string): (text: string, usage: unknown) => void {
+  const session = randomUUID(), started = new Date(), file = join(directory, `${started.toISOString().replace(/[:.]/g, '-')}_${session}.jsonl`);
+  let parentId: string | null = null;
+  const write = (entry: object) => { try { appendFileSync(file, JSON.stringify(entry) + '\n', { mode: 0o600 }); } catch { /* The answer matters more than its record. */ } };
+  const add = (entry: object) => { const id = randomBytes(4).toString('hex'); write({ ...entry, id, parentId, timestamp: new Date().toISOString() }); parentId = id; };
+  const message = (role: string, content: unknown, more = {}) => add({ type: 'message', message: { role, content, ...more, timestamp: Date.now() } });
+  write({ type: 'session', version: 3, id: session, timestamp: started.toISOString(), cwd: '/' });
+  add({ type: 'model_change', provider, modelId: model }); add({ type: 'thinking_level_change', thinkingLevel: 'off' });
+  message('system', prompt); message('user', [{ type: 'text', text: input }]);
+  progress({ session });
+  return (text, usage) => {
+    const tokens = (name: string) => { const value = isRecord(usage) ? usage[name] : undefined; return typeof value === 'number' && value >= 0 ? value : 0; }, inTokens = tokens('prompt_tokens'), outTokens = tokens('completion_tokens');
+    message('assistant', [{ type: 'text', text }], { api: 'openai-completions', provider, model, stopReason: 'stop',
+      usage: { input: inTokens, output: outTokens, cacheRead: 0, cacheWrite: 0, totalTokens: inTokens + outTokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+  };
+}
+/** Reads Pi's events as they are printed. */
+function follow(stdout: NodeJS.ReadableStream, progress: AskRecord['progress']): void {
+  let rest: string[] = [], answers = 0;
+  stdout.on('data', chunk => {
+    const lines = String(chunk).split('\n');
+    if (lines.length === 1) { rest.push(lines[0]); return; } // The input comes back in one long line.
+    lines[0] = rest.join('') + lines[0]; rest = [lines.pop()!];
+    for (const line of lines) {
+      let event: any;
+      try { event = JSON.parse(line); } catch { continue; }
+      if (event?.type === 'session' && typeof event.id === 'string') progress({ session: event.id });
+      else if (event?.type === 'message_start' && event.message?.role === 'assistant') { if (answers++) progress({ again: true }); }
+      else if (event?.type === 'message_update') {
+        const { type, delta = '' } = event.assistantMessageEvent ?? {}, kind = /^(thinking|text)_(?:start|delta)$/.exec(type)?.[1];
+        if (kind && typeof delta === 'string') progress({ [kind]: delta });
+      }
+    }
+  });
 }
 /** Why a model did not answer. The provider's own message can quote the input, so only `reason` may be shown or logged. */
 export class ModelError extends Error {
@@ -105,20 +149,21 @@ export async function providerExtension(model: string): Promise<string | undefin
   return typeof found === 'string' ? found : undefined;
 }
 /** One isolated request to a Pi model, with its price in USD if known and the thinking level asked for. Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
-export async function askPriced(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension }: { timeout: number; maxTokens: number; thinking?: string; extension?: string }): Promise<{ text: string; usd: number | null; thinking: string }> {
+export async function askPriced(model: string, prompt: string, input: string, { timeout, maxTokens, thinking = 'low', extension, record }: { timeout: number; maxTokens: number; thinking?: string; extension?: string; record?: AskRecord }): Promise<{ text: string; usd: number | null; thinking: string }> {
   const url = configuredUrl(model), slash = model.indexOf('/'), id = model.slice(slash + 1);
   // One deadline for the lookup, the probes and the answer.
   const signal = AbortSignal.any([cancellationSignal, AbortSignal.timeout(timeout)]);
-  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return { text: await askLocal(url, id, prompt, input, maxTokens, signal), usd: 0, thinking: 'off' };
+  if (url !== undefined && await isLocal(new URL(url).hostname, signal)) return { text: await askLocal(url, model.slice(0, slash), id, prompt, input, maxTokens, signal, record), usd: 0, thinking: 'off' };
   const pi = findExecutable('pi');
   if (!pi) throw new ModelError('Pi is not on PATH.');
   // A single request never reads the prompt cache, but Claude Code pays extra to write one.
   const env = piEnvironment(); env.DISABLE_PROMPT_CACHING ??= '1';
-  // One request from an empty Pi: no tools, session, project settings or context, and no other extensions. The text goes through stdin, not the process list.
+  // One request from an empty Pi: no tools, project settings or context, and no other extensions. The text goes through stdin, not the process list.
   // Name the provider apart: "provider/id" could match another provider's model once this one is gone, and send it the text.
-  const run = promisify(execFile)(pi, ['--mode', 'json', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, '--no-session', '--no-tools', '--no-extensions', ...extension ? ['-e', extension] : [], '--no-mcp',
+  const run = promisify(execFile)(pi, ['--mode', 'json', '--provider', model.slice(0, slash), '--model', id, '--thinking', thinking, ...record?.directory ? ['--session-dir', record.directory] : ['--no-session'], '--no-tools', '--no-extensions', ...extension ? ['-e', extension] : [], '--no-mcp',
     '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--system-prompt', prompt, '--append-system-prompt', ''],
   { cwd: '/', env, killSignal: 'SIGKILL', signal, maxBuffer: 16 * 1024 * 1024 });
+  if (record) { record.progress({ sent: thinking }); follow(run.child.stdout!, record.progress); }
   let stdout: string;
   try { [{ stdout }] = await Promise.all([run, pipeline([input], run.child.stdin!)]); }
   catch (error) {

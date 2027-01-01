@@ -3,14 +3,14 @@ import { execFile } from 'node:child_process';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { judgedContent, LocalStore, type MergedPR, type Verdict } from '../../pi/extension/local-store.ts';
+import { judgedContent, judgeSessions, LocalStore, type JudgeStep, type MergedPR, type Verdict } from '../../pi/extension/local-store.ts';
 import { fieldItems, type FieldValue } from '../../pi/field-values.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
-import { ModelError, providerExtension } from './ask-model.ts';
+import { ModelError, providerExtension, type AskProgress } from './ask-model.ts';
 import { imageHashes, MARKDOWN } from './images.ts';
 import { judge, type Spec, type Work } from './judge.ts';
 import { diffDigest, mergePull, readPull, type MergeResult, type PullRequest } from './pull-request.ts';
-import { cancellationSignal, expandHome, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
+import { cancellationSignal, expandHome, log, privateDirectory, resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 import { NoteError, Store, type Id, type Note } from './store.ts';
 
 /** A linked pull request, with checks only while it is open. */
@@ -18,7 +18,9 @@ export interface JudgedPR { url: string; state: 'open' | 'merged' | 'closed'; ch
 /** `content` names the task text and fields that are judged. `merges`: Pinote may merge what is approved now; nothing else can be merged later. */
 export interface JudgeRequest { id: number; revision: string; run: string; content: string; model: string; launchThinking?: string; merges?: true; prs: JudgedPR[] }
 /** Nothing is saved when the task changed or its agent went on meanwhile, a pull request was `moved` from its judged commit or state, or with a `failure`, whose text is safe to log. */
-export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; model?: string | null; thinking?: string | null; usd?: number | null; moved?: true; failure?: string; retryAt?: number };
+export type JudgeResult = { changed: boolean; verdict?: Verdict['verdict']; reason?: string; model?: string | null; thinking?: string | null; usd?: number | null; moved?: true; failure?: string; retryAt?: number };
+/** How a judgement goes. `checked`: what the app itself found, before the model is asked. */
+export type JudgeProgress = AskProgress & { checked?: Required<Pick<JudgeStep, 'prs' | 'worktrees'>> };
 /** Merges one pull request of a task the judge found finished, at the commit it judged. */
 export interface MergeRequest { id: number; revision: string; run: string; url: string; head: string }
 
@@ -180,7 +182,13 @@ function specs(store: Store, { text }: Note, folder: string | null, room: number
   return found;
 }
 
-export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, prs }: JudgeRequest): Promise<JudgeResult> {
+/** Without a folder for it, a judgement is only not saved as a session. */
+function sessions(database: string): string | undefined {
+  const directory = judgeSessions(database);
+  try { privateDirectory(directory); return directory; }
+  catch (error) { log('warning', `Judge sessions are not saved: ${(error as NodeJS.ErrnoException).code}`); }
+}
+export async function judgeTask(database: string, { id, revision, run, content, model, launchThinking, merges, prs }: JudgeRequest, progress: (part: JudgeProgress) => void = () => {}): Promise<JudgeResult> {
   if (!LocalStore.stops(database, [id]).some(stop => stop.run === run)) return { changed: false };
   // Which tasks and pull requests to judge was decided for this revision.
   const read = <T>(use: (store: Store, note: Note, folder: string | null) => T): T | undefined => {
@@ -190,7 +198,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   };
   if (!read(() => true)) return { changed: false };
   const commits = Object.fromEntries(prs.flatMap(({ url, state, head }) => state !== 'merged' && head ? [[url, head]] : []));
-  const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
+  const save = (verdict: Omit<Verdict, 'commits'>): JudgeResult => ({ changed: !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content), verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd });
   try {
     const pulls: (JudgedPR & { now?: PullRequest })[] = []; let size = 0;
     // One after the other, so that many long ones are not all kept.
@@ -209,13 +217,14 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     }
     const { runs } = LocalStore.settledRuns(database, id);
     const work: Work = { pull_requests: pulls.map(({ url, state, checks, now }) => ({ url, state, checks, ...(now && { ...(now.draft && { draft: true as const }), title: now.title, description: now.description, diff: now.diff }) })), worktrees: await worktrees(found.note.agent_notes.Worktrees, prs) };
-    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, runs }, { thinking: launchThinking, extension: await providerExtension(model) });
+    progress({ checked: { prs: work.pull_requests.map(({ url, state, checks, draft }) => ({ url, state, ...(checks && { checks }), ...(draft && { draft }) })), worktrees: work.worktrees } });
+    const verdict = await judge(model, { task: found.note.text, specs: found.specs, fields: found.note.agent_notes, work, runs }, { thinking: launchThinking, extension: await providerExtension(model), record: { directory: sessions(database), progress } });
     return save({ ...verdict, model, ...(merges && { diffs: Object.fromEntries(pulls.flatMap(({ url, now }) => now?.diff === undefined ? [] : [[url, diffDigest(now.diff)]])) }) });
   } catch (error) {
     if (cancellationSignal.aborted) throw error;
     const { cause } = error as Error;
-    if (cause instanceof ModelError) return { changed: false, failure: `${(error as Error).message} ${cause.reason}.`, retryAt: cause.retryAt };
-    if (error instanceof ModelError) return { changed: false, failure: `The judge model did not answer. ${error.reason}.` };
+    if (cause instanceof ModelError) return { changed: false, failure: `The judge model did not answer: ${cause.reason}.`, retryAt: cause.retryAt };
+    if (error instanceof ModelError) return { changed: false, failure: `The judge model did not answer: ${error.reason}.` };
     if ((error as Error).name === 'AbortError' || (error as { killed?: boolean }).killed) return { changed: false, failure: 'The judge model did not answer in time.' };
     if (error instanceof NoteError) return { changed: false, failure: error.message };
     throw error;

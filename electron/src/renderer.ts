@@ -8,7 +8,7 @@ import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
+import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
 import { rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, LAUNCH_ICON_STATES, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ARCHIVE_REQUIRED, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowCondition, TaskRowStyle, SlashCommandStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -24,6 +24,7 @@ import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShare
 import { APP_EVENTS, DEFAULT_ALERT_TAB_TITLE, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
+import { sentBack } from '../../pi/extension/judge.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 import { watcherPullRequests } from '../../pi/pull-requests.js';
@@ -461,7 +462,7 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  const sent = submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history' && name !== 'focus_kitty', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  const sent = submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage' && name !== 'command_history' && name !== 'judge_log' && name !== 'judge_try' && name !== 'focus_kitty', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
   if (name === 'edit') return sent;
   const { id, revision } = params as { id?: number; revision?: string };
   return sent.then(result => {
@@ -773,7 +774,7 @@ const inDock = (item: Layer) => docked() && item.overlay === dock!.page.overlay;
 /** Whether something other than a task above the list is open. */
 const covered = () => layers.some(item => !inDock(item));
 /** The kinds that cover the list but not the new-task editor, which stays usable. Other layers are dialogs and menus: they are answered first. */
-const PAGES = ['review', 'edit', 'file', 'settings', 'archive', 'later', 'usage', 'commands'];
+const PAGES = ['review', 'edit', 'file', 'settings', 'archive', 'later', 'usage', 'commands', 'judge-log'];
 const isPage = (item: Layer) => PAGES.includes(item.kind ?? '');
 const pageOpen = () => layers.some(item => isPage(item) && !inDock(item));
 /** Whether the new-task editor can be used: no dialog or menu is open. */
@@ -904,7 +905,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
       if (!prior?.isConnected || lost) { if (parent) parent.panel.focus(); else composer.focus(); }
     }
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'archive' || kind === 'commands' || kind === 'judge-log' || kind === 'usage' || kind === 'later' || kind === 'schedule') fitWindow();
     if (kind === 'usage') usage.sync();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); (kind === 'review' && !layers.length ? $('dock') : popupRoot).append(overlay); layers.push(item);
@@ -1248,6 +1249,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
   commands: { icon: historyIcon, label: 'Command history', node: button(historyIcon, 'Command history', () => commandHistory()) },
   find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
+  judgeLog: { icon: { src: 'icons/lucide-scroll.svg' }, label: 'Judge log', node: button({ src: 'icons/lucide-scroll.svg' }, 'Judge log', () => judgeLog()) },
   rowItems: { icon: rowItemsIcon, label: 'Row items', node: rowItemsControl },
 };
 // Items that draw something else than an icon, such as the usage gauge, have none to change.
@@ -1583,6 +1585,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
     case 'later': auxiliary('later'); break;
     case 'archive': auxiliary('archive'); break;
     case 'commands': commandHistory(); break;
+    case 'judgeLog': await judgeLog(); break;
     case 'usage': usage.open(); break;
     case 'drafts': recoverDrafts(); break;
     case 'close': window.close(); break;
@@ -2141,7 +2144,7 @@ function configurePi(modal: Pane, select?: string): void {
     ruleRow,
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions don’t work here.'),
-    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and approves them, sends the agent back or leaves the task to you. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, and the state of its PRs and worktrees. Models added by Pi extensions work here. None: no task is judged.'),
+    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and approves them, sends the agent back or leaves the task to you. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, and the state of its PRs and worktrees. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Done: Pinote completes it and starts the next one in its chain.')),
   settingSection('Footer layout',
@@ -2745,12 +2748,12 @@ function judgeBadge(plan: string): HTMLElement {
   badge.title = plan; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', plan);
   return badge;
 }
-function verdictLine(judged: TaskVerdict): HTMLElement {
+function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
   badge.removeAttribute('title'); badge.removeAttribute('role'); badge.removeAttribute('aria-label'); badge.setAttribute('aria-hidden', 'true');
   text.append(el('strong', `Judge${outdated ? ' (outdated)' : ''}: ${verdictLabels[verdict]}. `), reason);
   line.title = [model ? `${model} · ${thinking} thinking` : 'From the PR checks, without a model', usd === null ? '' : '$' + usd.toFixed(3), new Date(at).toLocaleString()].filter(Boolean).join(' · ');
-  line.append(badge, text);
+  line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
 }
 type RunState = { working: boolean; since: number };
@@ -3699,7 +3702,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], complete = judgedComplete(task), judgedKey = JSON.stringify([judged, complete]);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById)] : judged ? [verdictLine(judged)] : [])); }
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById)] : judged ? [verdictLine(judged, id)] : [])); }
     const plan = judgePlan(task, actionSettings()[taskActionState(task)]) ?? '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
@@ -8121,7 +8124,7 @@ const checksText = { passed: 'checks passed', failed: 'checks failed', pending: 
 function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown): HTMLElement {
   const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
   card.setAttribute('aria-label', 'Judge'); badge.setAttribute('aria-hidden', 'true');
-  text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text);
+  text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text, showInJudgeLog({ task: task.id, run: done.run }));
   const fact = (name: string, lines: (Node | string)[][]) => {
     if (!lines.length) return;
     const value = el('dd'); for (const parts of lines) { const row = el('div'); row.append(...parts); value.append(row); }
@@ -8323,6 +8326,263 @@ function commandHistory(): void {
   };
   modal.update = unchanged => { void track(update(unchanged)); };
   fitWindow(); void track(update());
+}
+const scrollIcon = { src: 'icons/lucide-scroll.svg' };
+/** Where a verdict is in the judge log: by its run, or by when it was given. */
+type JudgeTarget = { task: number; run?: string; at?: number };
+const showInJudgeLog = (target: JudgeTarget) => button(scrollIcon, 'Show in Judge log', () => judgeLog(target));
+/** A time span in its largest units. */
+const span = (ms: number) => { const seconds = Math.max(0, Math.round(ms / 1000)), minutes = Math.floor(seconds / 60); return seconds < 60 ? `${seconds} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`; };
+const sentence = (text: string) => { const parts = linkedText(text), [first] = parts; return typeof first === 'string' ? [first.charAt(0).toUpperCase() + first.slice(1), ...parts.slice(1)] : parts; };
+const prNames = (urls: string[]) => urls.map(url => /\/pulls?\/(\d+)$/.exec(url)?.[1].replace(/^/, '#') ?? url).join(', ');
+/** What became of a verdict, or that there is none. */
+function judgeOutcome({ task, outcome, prs, verdict, failure, ended }: JudgeEntry): string {
+  if (!verdict) return failure || ended !== null ? 'Not judged' : 'Cut off';
+  if (outcome === 'merges' || outcome === 'waits') {
+    const note = active?.notes.find(({ id }) => id === task), left = prs.filter(url => prStates.get(task)?.[url] !== 'merged');
+    const own = outcome === 'merges' && state.judgeMergesSince !== undefined && ended! >= state.judgeMergesSince && note && judgeSource(state, note);
+    return left.length ? `${own ? 'Pinote merges' : 'Waits until you merge'} ${prNames(left)}` : '';
+  }
+  return outcome ? { done: 'Marked Done', complete: 'Agent complete', taken: 'Agent went on', outdated: 'Outdated', sent: 'Sent back' }[outcome] : '';
+}
+/** Hears the main process while the judge log is open. */
+let judgeLive: ((live: JudgeNow | null) => void) | undefined;
+/** Every judgement: those going on and waiting, then the tries by day, each with what the judge got and said. `show` is a verdict to open. */
+async function judgeLog(show?: JudgeTarget): Promise<void> {
+  const existing = layers.find(l => l.kind === 'judge-log');
+  if (existing) { if (!show) return showPage(existing); if (!await uncover(existing)) return; await closeLayer(existing); }
+  const modal = layer('Judge log', 'judge-log'); modal.overlay.classList.add('aux-page');
+  const header = modal.panel.querySelector('header')!;
+  header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!, button('settings', 'Choose the judge model…', openJudgeSettings));
+  const bar = el('div', undefined, 'aux-tools'), search = el('input'), filter = el('select'), list = el('div', undefined, 'aux-list scroll');
+  search.type = 'search'; search.placeholder = 'Find in judge log…'; search.setAttribute('aria-label', 'Find in judge log');
+  filter.title = 'Verdict'; filter.setAttribute('aria-label', 'Verdict');
+  filter.append(new Option('All verdicts', ''), ...Object.entries(verdictLabels).map(([value, label]) => new Option(label, value)), new Option('No verdict', 'none'));
+  bar.append(search, filter); modal.panel.append(bar, list);
+  type Row = { key: string; task: number; now?: JudgeNow; entry?: JudgeEntry };
+  type Step = Omit<JudgeStep, 'step'> & { step: JudgeStep['step'] | 'stopped' | 'waiting' | 'answering' };
+  const page = 100, opened = new Set<string>(), parts = new Set<string>(), details = new Map<number, { key: string; data?: JudgeDetails }>();
+  let entries: JudgeEntry[] | null = null, now: JudgeNow[] = [], limit = page, stale = true, loading = false, failed = false, signature = '', followed = '';
+  /** What changes without a redraw: the clocks, and the text the model is writing. */
+  let clocks: [HTMLElement, () => string][] = [], writing: HTMLElement | undefined;
+  const time = (at: number, seconds = false) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(seconds && { second: '2-digit' }), hour12: false });
+  const taskOf = ({ task, entry }: Row) => { const note = active?.notes.find(note => note.id === task); return { title: note ? compactTitle(note.text) : compactTitle(entry?.title ?? ''), tag: note ? note.tag : entry?.tag ?? null, state: note?.state ?? entry?.state ?? 'done' }; };
+  const stage = ({ state: at, since, until = 0, count, of }: JudgeNow) => at === 'judging' ? `Judging · ${span(Date.now() - since)}` : at === 'next' ? 'Next' : at === 'limit' ? `Waiting until ${time(until)}`
+    : at === 'retry' ? `Try ${count} of ${of} in ${span(until - Date.now())}` : `Waiting · ${span(Date.now() - since)}`;
+  const reason = ({ now, entry }: Row): (Node | string)[] => now?.state === 'waiting' ? linkedText('Waits for ' + now.why) : now?.state === 'limit' ? ['The usage limit of the judge model is reached.']
+    : now?.state === 'judging' || now?.state === 'next' ? [] : linkedText(entry?.reason ?? entry?.failure ?? (entry?.ended === null ? 'Pinote was closed before the judge answered.' : 'The task changed or its agent went on meanwhile.'));
+  /** The rows of the page: a failed try stands above while the next one is planned. */
+  const rows = (): { now: Row[]; past: Row[] } => {
+    const query = folded(search.value.trim()), wanted = filter.value;
+    const current = now.map(row => { const last = entries?.find(({ run }) => run === row.run); return { key: 'run:' + row.run, task: row.task, now: row, entry: row.state === 'judging' ? last?.id === row.id ? last : undefined : last?.failure ? last : undefined }; });
+    // Without that part of the page, a failed try is with the others.
+    const above = new Set(current.map(({ now, entry }) => now.id ?? (wanted ? undefined : entry?.id)));
+    const past = (entries ?? []).filter(({ id }) => !above.has(id)).map(entry => ({ key: 'try:' + entry.id, task: entry.task, entry }));
+    const found = (row: Row) => {
+      if (!query) return true;
+      const { title, tag } = taskOf(row), { entry } = row;
+      return folded([`#${row.task}`, title, tag ?? '', ...reason(row).map(part => typeof part === 'string' ? part : (part as HTMLElement).title + ' ' + part.textContent), ...entry && !row.now ? [judgeOutcome(entry), entry.verdict ? verdictLabels[entry.verdict] : ''] : []].join('\n')).includes(query);
+    };
+    return { now: wanted ? [] : current.filter(found), past: past.filter(row => (!wanted || (row.entry.verdict ?? 'none') === wanted) && found(row)) };
+  };
+  const mark = (kind: string, faded = false) => { const badge = el('span', undefined, 'verdict ' + kind); badge.classList.toggle('outdated', faded); badge.setAttribute('aria-hidden', 'true'); return badge; };
+  const part = (text: string, more = '') => { const node = el('pre', text, more); node.tabIndex = 0; return node; };
+  /** Buttons that each open a text below them. */
+  const disclosures = (row: Row, choices: [string, () => (Node | string)[]][]) => {
+    const line = el('div', undefined, 'judge-parts'), bodies: HTMLElement[] = [];
+    for (const [name, content] of choices) {
+      const key = `${row.key}:${name}`, open = parts.has(key), control = textButton(name, () => { if (open) parts.delete(key); else parts.add(key); draw(); });
+      control.setAttribute('aria-expanded', String(open)); line.append(control);
+      if (open) { const body = el('div', undefined, 'judge-part'); body.dataset.part = key; body.setAttribute('role', 'region'); body.setAttribute('aria-label', name); body.tabIndex = 0; body.append(...content()); bodies.push(body); }
+    }
+    return [line, ...bodies];
+  };
+  const prLine = ({ url, state: at, checks, draft }: NonNullable<JudgeStep['prs']>[number]) => { const line = el('p'); line.append(...linkedText(url), ` ${draft ? 'draft' : at}${checks ? ' · ' + (checksText[checks as keyof typeof checksText] ?? checks) : ''}`); return line; };
+  const treeLine = ({ path, merged }: { path: string; merged: boolean }) => el('p', `${path} · ${merged ? 'on main' : 'not on main yet'}`);
+  const inputParts = (row: Row, { prompt, input }: JudgeDetails) => disclosures(row, [
+    ...prompt ? [['Instructions', () => [part(prompt)]] as [string, () => Node[]]] : [],
+    ...input ? [
+      ['Task', () => [part(input.task), ...input.specs.flatMap(({ name, text }) => [el('h4', name), text === undefined ? el('p', 'Too long: the judge got only its name.') : part(text)])]],
+      ['Saved fields', () => Object.keys(input.fields).length ? Object.entries(input.fields).map(([name, value]) => { const line = el('p'); line.append(el('strong', name + ' '), ...linkedText(fieldText(value))); return line; }) : ['None.']],
+      ['PRs and worktrees', () => input.prs.length + input.worktrees.length ? [...input.prs.flatMap(pr => [prLine(pr as Parameters<typeof prLine>[0]), ...pr.title ? [el('h4', pr.title)] : [], ...pr.description ? [part(pr.description)] : [], ...pr.diff ? [part(pr.diff, 'judge-diff')] : []]), ...input.worktrees.map(treeLine)] : ['None.']],
+      [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text, interrupted }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', (from === 'person' ? 'You' : 'Agent') + (interrupted ? ' (cut off)' : '')), text); return line; }),
+        el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
+    ] as [string, () => (Node | string)[]][] : []]);
+  /** One step on the timeline: its icon, title, what stands beside that, and what is below. Nothing for one that says nothing. */
+  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
+    const icon = (source: IconSource) => iconImage(source), own = (name: string) => icon({ src: customIconUrl(name) }), live = row.now?.state === 'judging' ? row.now : undefined, pi = () => icon({ src: 'icons/pi.svg' });
+    const line = (text: string) => { const node = el('p'); node.append(...sentence(text)); return [node]; };
+    switch (step) {
+      case 'stopped': return [pi(), 'Agent stopped', '', line('No background job can wake it.')];
+      case 'waited': return why.startsWith('the checks of') && all.some(({ step }) => step === 'checked') ? undefined : [own('clock'), 'Waited', '', line('for ' + why)];
+      case 'try': return [own('refresh-cw'), 'Tried again', `${count} of ${of}`];
+      case 'checked': { const wait = all.some(({ step, why }) => step === 'waited' && why?.startsWith('the checks of')) ? at - all[0].at : 0;
+        return [own('list-checks'), 'Pinote checked its work', wait >= 1000 ? `waited ${span(wait)} for checks` : '', prs.length + worktrees.length ? [...prs.map(prLine), ...worktrees.map(treeLine)] : line('No PRs or worktrees.')]; }
+      case 'sent': { const model = live?.model ?? data?.model, thinking = live?.thinking ?? data?.thinking;
+        return [own('send'), 'Sent to the judge', [model && shortModel(model), thinking && `${thinking} thinking`].filter(Boolean).join(' · '), data?.input || data?.prompt ? inputParts(row, data) : live ? [] : line(data?.path === null ? 'Its session file is gone.' : 'No session was saved.')]; }
+      case 'thought': { const text = live ? live.thought : data?.thought; if (!live && !text) return;
+        const quote = el('div', text ?? '', 'judge-thought'); if (live && live.answer === undefined) { writing = quote; quote.classList.add('writing'); }
+        return [own('brain'), live && live.answer === undefined ? 'Judge is thinking' : 'Judge thought', '', [quote]]; }
+      case 'waiting': return [own('brain'), 'Waiting for the answer'];
+      case 'answering': writing = part(live?.answer ?? '', 'judge-answer writing'); return [own('gavel'), 'Judge is answering', '', [writing]];
+      case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', data?.answer ? [part(data.answer, 'judge-answer')] : line(why)];
+      case 'dropped': return [icon('information'), 'Verdict not used', '', line('The task changed or its agent went on meanwhile.')];
+      case 'failed': return [icon('warning'), 'Not judged', '', [...line(why), ...data?.answer ? [part(data.answer, 'judge-answer')] : []]];
+      case 'limit': return [own('timer'), 'Usage limit reached', `waits until ${time(until!)}`];
+      case 'retry': return [own('timer'), 'Pinote tries again', `${count} of ${of} at ${time(until!, true)}`];
+      case 'gave_up': return [icon('warning'), 'Pinote gave up', `after ${count} tries`, line('It judges the task again once its agent stops again.')];
+      case 'outdated': return [icon('information'), 'Verdict outdated', '', line(why)];
+      case 'changed': return [mark(verdict!), `Pinote changed the verdict: ${verdictLabels[verdict!]}`, '', line(why)];
+      case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
+      case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
+      case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
+        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said))]]])]; }
+      case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
+        const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
+        const body = el('p'); if (again) body.append('Stopped and judged again at ', again);
+        return [pi(), 'Agent went on', how === 'open' ? 'in its open Pi session' : how ? 'in its Pi session, resumed in Kitty' : 'in its Pi session', again ? [body] : []]; }
+      case 'withdrawn': return [icon('undo'), 'Pinote took that back', '', line(why)];
+      case 'complete': return [icon(badgeIcons.complete), 'Pinote marked the task Agent complete'];
+      case 'done': return [icon('done'), 'Pinote marked the task Done'];
+      case 'not_started': case 'started': { const link = textButton(`#${task}`, () => openById(task!, 'in_progress')); link.className = 'task-link'; link.setAttribute('aria-label', `Open task #${task}`); return step === 'started' ? [icon('start'), ['Pinote started ', link], 'the next step of its chain'] : [icon('warning'), [link, ' did not start'], 'the next step of its chain']; }
+    }
+  }
+  function timeline(row: Row): HTMLElement {
+    const box = el('div', undefined, 'judge-details'), { now: live, entry } = row, judging = live?.state === 'judging', id = live?.id ?? entry?.id, data = id === undefined ? undefined : details.get(id)?.data;
+    if (!judging && entry && !data) { box.append(el('p', 'Loading…', 'judge-note')); return box; }
+    // Between two tries, what happened since the last one follows its steps.
+    const steps: Step[] = [{ at: entry?.stopped ?? live!.stopped, step: 'stopped' }, ...judging ? live.steps : [...data?.steps ?? [], ...live?.steps ?? []]];
+    if (judging && live.model && live.thought === undefined) steps.push({ at: Date.now(), step: live.answer === undefined ? 'waiting' : 'answering' });
+    else if (judging && live.answer !== undefined) steps.push({ at: Date.now(), step: 'answering' });
+    if (entry && entry.id < 0) box.append(el('p', 'Judged before sessions were saved', 'judge-note'));
+    const lines = el('ol');
+    for (const step of steps) {
+      const found = describe(row, step, steps, data); if (!found) continue;
+      const [icon, title, beside, below = []] = found, item = el('li'), at = el('time', step.step === 'waiting' || step.step === 'answering' ? '' : time(step.at, true)), body = el('div'), heading = el('div', undefined, 'judge-step'), name = el('strong');
+      at.title = at.textContent && new Date(step.at).toLocaleString(); name.append(...typeof title === 'string' ? [title] : title); heading.append(name, ...beside ? [el('span', ' · ' + beside)] : []); body.append(heading, ...below);
+      const rail = el('span', undefined, 'judge-rail'); rail.append(icon); item.append(at, rail, body); lines.append(item);
+    }
+    box.append(lines);
+    if (data?.session && !judging) {
+      const { session, path, tokens, usd } = data, foot = el('footer');
+      foot.append(el('span', [`Pi session ${session.split('-').slice(0, 3).join('-')}`, tokens && `${tokens.input.toLocaleString('en')} tokens in, ${tokens.output.toLocaleString('en')} out`, usd !== null && costAmount(usd)].filter(Boolean).join(' · ')),
+        button('copy', 'Copy session path', () => api.copy(path!), !path));
+      box.append(foot);
+    }
+    return box;
+  }
+  function drawRow(row: Row): HTMLElement {
+    const { now: live, entry, key } = row, { title, tag, state: at } = taskOf(row), open = opened.has(key), node = el('article', undefined, 'aux-row archive-row judge-row'), heading = el('div', undefined, 'aux-heading'), query = folded(search.value.trim());
+    const toggle = () => { if (opened.has(key)) opened.delete(key); else opened.add(key); if (followed === key) followed = ''; draw(); load(); };
+    node.dataset.key = key;
+    const badge = live ? mark(live.state === 'judging' ? 'planned judging' : 'planned') : mark(entry!.verdict ?? 'failed', entry!.outcome === 'outdated'), label = live ? stage(live) : [entry!.verdict && verdictLabels[entry!.verdict], judgeOutcome(entry!)].filter(Boolean).join(', ');
+    badge.removeAttribute('aria-hidden'); badge.setAttribute('role', 'img'); badge.title = label; badge.setAttribute('aria-label', label);
+    const text = matched(title, query, 'task-title'), when = el('span', live ? stage(live) : `${entry!.usd === null ? '' : costAmount(entry!.usd) + ' '}${time(entry!.ended ?? entry!.started)}`, 'judge-when');
+    text.title = title; if (live) { when.classList.toggle('judging', live.state === 'judging'); clocks.push([when, () => stage(live)]); } else when.title = new Date(entry!.ended ?? entry!.started).toLocaleString();
+    const expand = button(open ? archiveIcons.hide : archiveIcons.details, open ? 'Hide details' : 'Show details', toggle); expand.setAttribute('aria-expanded', String(open)); expand.dataset.act = 'details';
+    const show = button('preview', 'Open task', () => openById(row.task, at)); show.dataset.act = 'open';
+    heading.append(badge, ...tag === null ? [] : [tagBadge(tag)], el('span', `#${row.task}`, 'task-id'), text, when, show, expand);
+    heading.addEventListener('click', event => { const selection = getSelection(); if (event.detail > 1 || (event.target as HTMLElement).closest('button, a') || selection && !selection.isCollapsed && heading.contains(selection.anchorNode)) return; toggle(); });
+    node.append(heading);
+    const why = reason(row), outcome = live ? '' : judgeOutcome(entry!);
+    // Open, its steps tell the rest.
+    if (open && outcome && ['merges', 'waits', 'outdated'].includes(entry?.outcome ?? '')) node.append(el('p', outcome, 'judge-reason'));
+    if (why.length && !open) { const line = el('p', undefined, 'judge-reason'); line.classList.toggle('failed', !!live && live.state !== 'waiting'); if (outcome) line.append(el('strong', outcome), ' · '); line.append(...why); node.append(line); }
+    if (open) node.append(timeline(row));
+    return node;
+  }
+  function draw(): void {
+    if (!layers.includes(modal)) return;
+    const { now: current, past } = rows(), shown = past.slice(0, limit), days = new Map<string, number>();
+    const dayOf = (entry: JudgeEntry) => archiveDay(new Date(entry.ended ?? entry.started));
+    for (const { entry } of past) days.set(dayOf(entry!), (days.get(dayOf(entry!)) ?? 0) + 1);
+    const liveKey = ({ thought, answer, ...row }: JudgeNow) => [row, thought === undefined, answer === undefined];
+    const next = JSON.stringify([current.map(row => [liveKey(row.now!), row.entry, taskOf(row)]), shown.map(row => [row.entry, taskOf(row), judgeOutcome(row.entry!)]), [...days], [...opened], [...parts], [...details].map(([id, { key, data }]) => [id, key, !!data?.input]), entries === null, failed, search.value]);
+    if (next === signature) { for (const [node, text] of clocks) put(node, { textContent: text() }); return; }
+    signature = next; clocks = []; writing = undefined;
+    const held = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, focus = held && { row: held.closest<HTMLElement>('[data-key]')?.dataset.key, act: held.dataset.act, part: held.dataset.part, text: held.textContent };
+    const edge = list.getBoundingClientRect().top, anchor = list.scrollTop ? [...list.querySelectorAll<HTMLElement>('[data-key]')].find(node => node.getBoundingClientRect().bottom > edge) : undefined, offset = anchor && anchor.getBoundingClientRect().top - edge;
+    const inner = new Map([...list.querySelectorAll<HTMLElement>('[data-part]')].map(node => [node.dataset.part, node.scrollTop]));
+    list.replaceChildren();
+    if (current.length) list.append(el('h3', `Now · ${current.length}`, 'archive-day'), ...current.map(drawRow));
+    let day = '';
+    for (const row of shown) { const name = dayOf(row.entry!); if (name !== day) { day = name; list.append(el('h3', `${day} · ${days.get(day)}`, 'archive-day')); } list.append(drawRow(row)); }
+    if (past.length > shown.length) { const more = textButton(`Show ${Math.min(page, past.length - shown.length)} more`, () => { limit += page; draw(); }); more.classList.add('archive-more'); list.append(more); }
+    if (!current.length && !past.length) {
+      const status = el('p', failed && !entries ? 'The judge log could not be read. Trying again…' : !entries ? 'Loading judge log…' : search.value.trim() || filter.value ? 'No judgements match.' : 'Nothing was judged yet. With Judge on in Launch options, tasks appear here once their agent stops.', 'empty'); status.setAttribute('role', 'status'); list.append(status);
+    }
+    for (const node of list.querySelectorAll<HTMLElement>('[data-part]')) node.scrollTop = inner.get(node.dataset.part) ?? 0;
+    const find = (key?: string) => key === undefined ? undefined : list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`), kept = find(anchor?.dataset.key);
+    if (kept) list.scrollTop += kept.getBoundingClientRect().top - edge - offset!;
+    if (focus) {
+      const own = find(focus.row), same = focus.act ? own?.querySelector<HTMLElement>(`[data-act="${focus.act}"]`) : focus.part ? own?.querySelector<HTMLElement>(`[data-part="${CSS.escape(focus.part)}"]`) : [...own?.querySelectorAll<HTMLElement>('button, a') ?? []].find(node => node.textContent === focus.text);
+      (same ?? modal.panel).focus({ preventScroll: true });
+    }
+  }
+  /** Opens a try where it is, among those of now or by day, and goes to it. */
+  const reveal = (id: number) => {
+    const find = () => { const { now: current, past } = rows(); return [...current, ...past].find(({ now, entry }) => (now?.id ?? entry?.id) === id)?.key; };
+    let key = find(); if (!key) { search.value = filter.value = ''; key = find(); } if (!key) return;
+    opened.add(key);
+    limit = Math.max(limit, rows().past.findIndex(row => row.key === key) + 1); draw(); load();
+    const node = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`); node?.scrollIntoView({ block: 'start' }); node?.querySelector<HTMLElement>('[data-act="details"]')?.focus({ preventScroll: true });
+  };
+  /** Reads what the open rows show. While a judgement goes on, its session appears a moment after its ID. */
+  let reading = false;
+  const load = () => { if (!reading) void track(read()); };
+  const read = async () => {
+    reading = true;
+    try {
+      for (;;) {
+        const { now: current, past } = rows(), open = [...current, ...past].filter(row => opened.has(row.key)).flatMap(({ now: live, entry }) => {
+          const id = live?.id ?? entry?.id, key = live?.state === 'judging' ? 'live' : JSON.stringify(entry), known = id === undefined ? undefined : details.get(id);
+          return id === undefined || known?.key === key ? [] : live?.state === 'judging' && !live.session ? [] : [{ id, key }];
+        });
+        if (!open.length) return;
+        const [{ id, key }] = open, data = await call('judge_try', { try: id }, false, true);
+        if (!layers.includes(modal) || !data) return;
+        details.set(id, { key: key === 'live' && !data.input ? '' : key, data }); draw();
+        if (key === 'live' && !data.input) return; // Looked at again with the next update.
+      }
+    } finally { reading = false; }
+  };
+  /** A judged row stays open where it goes. The one going on is open by itself, until the next one is. */
+  const follow = () => {
+    for (const key of [...opened]) if (key.startsWith('run:') && !now.some(({ run }) => 'run:' + run === key)) {
+      const entry = entries?.find(({ run }) => 'run:' + run === key); if (!entry || stale) continue;
+      opened.delete(key); opened.add('try:' + entry.id); if (followed === key) followed = 'try:' + entry.id;
+      for (const name of [...parts]) if (name.startsWith(key + ':')) { parts.delete(name); parts.add(`try:${entry.id}${name.slice(key.length)}`); }
+    }
+    const judged = now.find(({ state }) => state === 'judging'), key = judged && 'run:' + judged.run;
+    if (key && !seen.has(key + judged.since)) { seen.add(key + judged.since); if (!opened.has(key)) { opened.delete(followed); opened.add(key); followed = key; } }
+  };
+  const seen = new Set<string>();
+  const update = async (unchanged = false) => {
+    if (!unchanged) stale = true;
+    now = await api.judgeNow().catch(() => now);
+    if (!layers.includes(modal)) return;
+    if (stale && !loading) {
+      loading = true; stale = false;
+      try { const result = await call('judge_log', {}, false, true); if (!layers.includes(modal)) return; if (result) { entries = result; failed = false; } else stale = failed = true; }
+      finally { loading = false; }
+      if (entries && show) {
+        const { task, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
+        follow(); draw(); if (entry) { reveal(entry.id); return; }
+      }
+    }
+    follow(); draw(); load();
+  };
+  search.addEventListener('input', () => { limit = page; list.scrollTop = 0; draw(); }); filter.addEventListener('change', () => { limit = page; list.scrollTop = 0; draw(); });
+  judgeLive = live => {
+    if (!live) { void track(update()); return; }
+    const known = now.find(({ run, state }) => run === live.run && state === 'judging');
+    now = [live, ...now.filter(({ run }) => run !== live.run)]; follow(); draw(); if (!known || !known.session) load();
+    const text = live.answer ?? live.thought; if (writing && text !== undefined && writing.textContent !== text) writing.textContent = text;
+  };
+  const heard = judgeLive, close = modal.close; modal.close = () => { if (judgeLive === heard) judgeLive = undefined; close(); };
+  modal.update = unchanged => { void track(update(unchanged)); };
+  if (!show) search.focus();
+  fitWindow(); draw(); void track(update());
 }
 /** `show` is a task to open and scroll to. */
 async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number): Promise<void> {
@@ -8595,7 +8855,7 @@ async function readAlerts(): Promise<void> {
 }
 /** A failed read keeps the last known states. */
 async function readPRStates(tasks: Task[]): Promise<void> {
-  if (!rowFields.has(layoutFieldId('PRs'))) return;
+  if (!rowFields.has(layoutFieldId('PRs')) && !judgeLive) return;
   const linked = tasks.map(({ id, agent_notes }) => ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }))
     .filter(task => Object.keys(task.agent_notes).length);
   const read = linked.length ? await api.prStates(linked).catch(() => undefined) : [];
@@ -8704,7 +8964,7 @@ document.addEventListener('keydown', e => {
   }
   if (!nativeMenuOpen && !covered() && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
-  if (!nativeMenuOpen && layers.at(-1)?.kind === 'archive' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+  if (!nativeMenuOpen && ['archive', 'judge-log'].includes(layers.at(-1)?.kind ?? '') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
     e.preventDefault(); const search = layers.at(-1)!.panel.querySelector<HTMLInputElement>('input[type="search"]'); search?.focus(); search?.select(); return;
   }
   if (nativeMenuOpen || e.isComposing || e.key !== 'Escape') return;
@@ -8922,6 +9182,7 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onNotice(text => report(text));
+api.onJudge(live => judgeLive?.(live));
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;

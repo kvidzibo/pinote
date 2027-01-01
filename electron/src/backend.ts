@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { backendEnvironment } from './backend-command.ts';
 import { PROTOCOL, type Operation, type Result } from './protocol.ts';
-import { mutating, validEnvelope, validManagerParams, validParams } from './security.ts';
+import { mutating, validEnvelope, validJudgeProgress, validManagerParams, validParams } from './security.ts';
+import type { JudgeProgress } from '../../backend/src/judge-task.ts';
 
 const TIMED_OUT = 'Backend response timed out.', OVERSIZED = 'Backend response exceeded the size limit.';
 
@@ -25,8 +26,8 @@ export class Backend {
   constructor(readonly executable: string, private env: NodeJS.ProcessEnv = process.env, private args: string[] = [], private timed?: (timing: CallTiming) => void) {}
   idle() { return this.tail; }
   /** A function supplies the parameters once the calls queued before this one have finished, or none to drop the call.
-   * `priorWaitMs` accounts for time the caller spent in a separate queue. `signal` ends the call, also under way. */
-  call(operation: Operation, params: unknown, priorWaitMs = 0, signal?: AbortSignal): Promise<Result<unknown>> {
+   * `priorWaitMs` accounts for time the caller spent in a separate queue. `signal` ends the call, also under way. `progress` hears how a judgement goes. */
+  call(operation: Operation, params: unknown, priorWaitMs = 0, signal?: AbortSignal, progress?: (part: JudgeProgress) => void): Promise<Result<unknown>> {
     const invalid: Result<unknown> = { protocol: PROTOCOL, ok: false, error: { code: 'invalid', message: 'Invalid backend request.' } };
     if (typeof params !== 'function' && !validParams(operation, params)) return Promise.resolve(invalid);
     const queued = performance.now();
@@ -34,18 +35,18 @@ export class Backend {
       const queueMs = priorWaitMs + performance.now() - queued;
       const current = signal?.aborted ? undefined : typeof params === 'function' ? params() : params;
       if (current === undefined) return { protocol: PROTOCOL, ok: false, error: { code: 'conflict', message: 'This is no longer wanted.' } };
-      return current === params || validParams(operation, current) ? this.run(operation, current, queueMs, signal) : invalid;
+      return current === params || validParams(operation, current) ? this.run(operation, current, queueMs, signal, progress) : invalid;
     });
     this.tail = run.catch(() => {});
     return run;
   }
-  private run(operation: Operation, params: unknown, queueMs: number, signal?: AbortSignal): Promise<Result<unknown>> {
+  private run(operation: Operation, params: unknown, queueMs: number, signal?: AbortSignal, progress?: (part: JudgeProgress) => void): Promise<Result<unknown>> {
     return new Promise(resolve => {
       const write = mutating(operation, params);
       const chunks: Buffer[] = []; let bytes = 0; let done = false; let stopping = '';
       let killTimer: ReturnType<typeof setTimeout> | undefined;
       const call = ++calls, started = performance.now(), startedAt = Date.now();
-      let spawnMs = 0, parsing: number | undefined, diagnostics = '';
+      let spawnMs = 0, parsing: number | undefined, diagnostics = '', partial = '';
       const report = (result: Result<unknown>) => {
         const now = performance.now(), runMs = now - started, parseMs = parsing === undefined ? 0 : now - parsing, own = backendTiming(diagnostics, call);
         const parts = own && { startupMs: Math.max(0, own.readyAt - startedAt), lockMs: own.lockMs, dispatchMs: own.dispatchMs, writeMs: own.writeMs };
@@ -55,8 +56,12 @@ export class Backend {
       };
       const finish = (result: Result<unknown>) => { if (!done) { done = true; clearTimeout(timer); clearTimeout(killTimer); try { if (this.timed) report(result); } catch { /* Diagnostics cannot strand the queue. */ } resolve(result); } };
       const failed = (message: string) => finish({ protocol: 1, ok: false, error: { code: write ? 'unknown' : 'internal', message: write ? `${message} The operation may have succeeded; check saved state before retrying.` : message } });
-      const child = spawn(this.executable, this.args, { env: { ...backendEnvironment(this.env), ...(this.timed && { PINOTE_TIMING: String(call) }) }, stdio: ['pipe','pipe','pipe'], shell: false });
+      const child = spawn(this.executable, this.args, { env: { ...backendEnvironment(this.env), ...(this.timed && { PINOTE_TIMING: String(call) }), ...(progress && { PINOTE_PROGRESS: '1' }) }, stdio: ['pipe','pipe','pipe'], shell: false });
       spawnMs = performance.now() - started;
+      const hear = (line: string) => {
+        try { const part: unknown = JSON.parse(line); if (!done && !stopping && validJudgeProgress(part)) progress!(part); }
+        catch { /* A judgement does not depend on being watched. */ }
+      };
       const closePipes = () => { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); };
       const stop = (message: string) => {
         if (done || stopping) return;
@@ -74,8 +79,13 @@ export class Backend {
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });
       child.on('exit', () => { if (stopping) closePipes(); });
       child.stdin.on('error', () => {});
-      // Never send backend diagnostics or private paths into the renderer. Only the numbers of its timing line are used.
-      if (this.timed) child.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-4096); }); else child.stderr.resume();
+      // Never send backend diagnostics or private paths into the renderer. Only the numbers of its timing line and the progress of a judgement are used.
+      if (this.timed || progress) child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        diagnostics = (diagnostics + chunk).slice(-4096);
+        if (!progress) return;
+        const lines = (partial + chunk).split('\n'); partial = lines.pop()!;
+        for (const line of lines) if (line.startsWith('pinote-progress ')) hear(line.slice(16));
+      }); else child.stderr.resume();
       child.stdout.on('data', chunk => {
         if (stopping || done) return;
         bytes += Buffer.byteLength(chunk);

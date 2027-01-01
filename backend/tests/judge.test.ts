@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { judgeSessions, LocalStore } from '../../pi/extension/local-store.ts';
+import { judgeDetails } from '../src/judge-log.ts';
 import { parseVerdict } from '../src/judge.ts';
+
+test('the judge log reads from a session what the judge got, and its last answer', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-log-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
+  LocalStore.recordRun(database, { id: 'run', task: 1, file: 'x', started: 1, finished: 2, usd: null });
+  const id = LocalStore.saveTry(database, { run: 'run', task: 1, stopped: 2, started: 3, ended: 4, model: 'x/large', thinking: 'low', usd: null, session: 'abc', verdict: null, reason: null, failure: 'Unusable.', steps: [] });
+  assert.equal(judgeDetails(database, id)!.path, null, 'Its file is gone'); mkdirSync(judgeSessions(database));
+  const input = { task: 'Fix', fields: { PRs: ['#1'] }, work: { pull_requests: [{ url: 'https://example.com/pull/1', state: 'open', checks: 'none', draft: true, title: 'Fix', diff: '+x' }], worktrees: [] }, conversation: [{ from: 'agent', text: 'So far', interrupted: true }] };
+  const answer = (text: string, usage: object) => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm ' + text }, { type: 'text', text }], usage });
+  const messages = [{ role: 'system', content: '', sections: { preamble: 'Judge', cwd: '/' } }, { role: 'user', content: [{ type: 'text', text: JSON.stringify(input) }] }, answer('', { input: 5, output: 1 }), answer('Sure.', { input: 5, cacheRead: 2, output: 3 })];
+  writeFileSync(join(judgeSessions(database), 'then_abc.jsonl'), messages.map(message => JSON.stringify({ type: 'message', message })).join('\n') + '\n{"type"');
+  const { prompt, input: got, thought, answer: said, tokens } = judgeDetails(database, id)!;
+  assert.deepEqual([prompt, thought, said, tokens], ['Judge\n\n/', 'Hm Sure.', 'Sure.', { input: 12, output: 4 }]);
+  assert.deepEqual(got, { task: 'Fix', specs: [], fields: input.fields, prs: input.work.pull_requests, worktrees: [], conversation: input.conversation });
+});
 
 test('only a complete verdict is accepted', () => {
   const verdict = { verdict: 'send_back', reason: 'The tests still run.' };

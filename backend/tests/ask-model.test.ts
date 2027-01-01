@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askModel, askPriced, ModelError } from '../src/ask-model.ts';
+import { askModel, askPriced, ModelError, type AskProgress } from '../src/ask-model.ts';
 import { piSays, restoreEnv } from './environment.ts';
 
 /** A pi that records its request and prints an answer, and a models.json to fill in. */
@@ -29,6 +29,21 @@ test('a hosted model is asked outside the project and session, without tools or 
   assert.ok(!request.includes('\n-e\n'));
   await ask('bridge/large', '/opt/bridge/index.ts');
   assert.ok(readFileSync(f.asked, 'utf8').includes('\n--no-extensions\n-e\n/opt/bridge/index.ts\n'), 'Only the extension that provides the model');
+});
+test('a recorded request keeps its session and tells how it goes, also without Pi', async t => {
+  const f = modelFixture(t), directory = join(f.root, 'sessions'), parts: AskProgress[] = []; mkdirSync(directory);
+  const recorded = (model: string) => askPriced(model, 'Prompt', 'Private input', { timeout: 30_000, maxTokens: 200, record: { directory, progress: part => parts.push(part) } });
+  const update = (type: string, delta?: string) => JSON.stringify({ type: 'message_update', assistantMessageEvent: { type, delta } }), begin = JSON.stringify({ type: 'message_start', message: { role: 'assistant' } });
+  writeFileSync(join(f.root, 'pi'), `#!/bin/sh\necho "$*" > '${f.asked}'; cat > /dev/null\ncat <<'END'\n${[JSON.stringify({ type: 'session', id: 'one' }), begin, update('thinking_start'), update('thinking_delta', 'Über'), begin, update('text_delta', 'ans')].join('\n')}\nEND\n${piSays('answer', { usd: 0.5 })}\n`, { mode: 0o700 });
+  assert.equal((await recorded('hosted/small')).text, 'answer'); assert.match(readFileSync(f.asked, 'utf8'), new RegExp(`--session-dir ${directory} --no-tools`));
+  assert.deepEqual(parts.splice(0), [{ sent: 'low' }, { session: 'one' }, { thinking: '' }, { thinking: 'Über' }, { again: true }, { text: 'ans' }]);
+  const server = createServer((request, response) => response.end(JSON.stringify(request.method === 'POST' ? { choices: [{ message: { content: 'local answer' } }], usage: { prompt_tokens: 7, completion_tokens: 2 } } : request.url!.startsWith('/props') ? { is_sleeping: false } : { data: [{ id: 'small', owned_by: 'llamacpp' }] })));
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done)); t.after(() => server.close());
+  writeFileSync(join(f.root, 'models.json'), JSON.stringify({ providers: { local: { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: 'small' }] } } }));
+  assert.equal((await recorded('local/small')).text, 'local answer'); const [file] = readdirSync(directory), [sent, { session }] = parts;
+  assert.deepEqual(sent, { sent: 'off' }); assert.ok(file.endsWith(`_${session}.jsonl`));
+  const messages = readFileSync(join(directory, file), 'utf8').trim().split('\n').flatMap(line => JSON.parse(line).message ?? []);
+  assert.deepEqual(messages.map(({ role, content }) => [role, typeof content === 'string' ? content : content[0].text]), [['system', 'Prompt'], ['user', 'Private input'], ['assistant', 'local answer']]); assert.deepEqual([messages[2].usage.input, messages[2].usage.output], [7, 2]);
 });
 test('a price comes with the answer, and a failure says why without quoting the input', async t => {
   const f = modelFixture(t), answer = (script: string) => writeFileSync(join(f.root, 'pi'), `#!/bin/sh\ncat > /dev/null\n${script}\n`, { mode: 0o700 });

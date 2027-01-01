@@ -140,7 +140,7 @@ The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**,
 **Filter by tag…**, **Later and reminders**, [Archive](#archive) (grouped by day, with a search, a time range and
 **Duplicate task without its fields**, which adds a new task with the same text and
 tag, keeping its launch options; an external backend needs 0.96.0+),
-[Command history](#command-history), [Usage](#usage),
+[Command history](#command-history), [Judge log](#judge-log), [Usage](#usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Task order:** **Settings → Window → Task list** sorts the checklist: **Oldest
@@ -246,8 +246,8 @@ last tabs. Settings reopens on the tab used last.
 - **Enter** adds a task; **Shift+Enter** inserts a newline. The field clears at once
   for the next task. If the task cannot be added, its text returns above
   anything typed since.
-- The editor and its toolbar stay usable on every page (a task, an attached file, Settings, Archive, Later, Usage and
-  Command history) and while you select tasks. Adding from a page keeps it open and shows **Added** with the
+- The editor and its toolbar stay usable on every page (a task, an attached file, Settings, Archive, Later, Usage,
+  Command history and Judge log) and while you select tasks. Adding from a page keeps it open and shows **Added** with the
   task's number until you type. In a window up to 360 px high, a page covers the editor too.
 - **F6** moves between the page and the editor, and **Tab** goes on from one to the other. Closing
   a page while you type leaves the caret in the editor. A page opened over another returns to it with **Back**;
@@ -1223,7 +1223,8 @@ Pinote 0.94.0+. Earlier work is not measured.
 
 When the agent of a task with **Judge** on stops and its PRs are green, a separate model compares them
 with the task and decides whether it is finished. Pinote acts on the verdict. An icon in the task's row
-shows it, with the reason on hover, and so does a line on the task page.
+shows it, with the reason on hover, and so does a line on the task page. The [judge log](#judge-log) shows
+how each verdict came about.
 
 | Verdict | Meaning | What Pinote does |
 | --- | --- | --- |
@@ -1265,8 +1266,9 @@ When it decides:
 - A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
   to an agent are never judged.
 - When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
-  three times. The desktop's `app.log` says what was judged, what it waits for and why it failed.
-- Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked.
+  three times. The [judge log](#judge-log) and the desktop's `app.log` say what was judged, what it waits for and why it failed.
+- Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked. So are
+  the steps in the judge log.
 
 What Pinote does by itself:
 
@@ -1283,6 +1285,30 @@ What Pinote does by itself:
 
 Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.125.0+. With an
 older pi-note, verdicts are only shown.
+
+#### Judge log
+
+**Menu → Judge log** shows every judgement, live. The menu item is hidden while no judge model is set and nothing
+was judged. **Show in Judge log** on the task page's verdict line and in the Archive's details goes straight to
+one, and **Settings → Editor** can add a toolbar button.
+
+- **Now** lists the agents that stopped and are being judged, come next, wait (with the reason) or are tried again. The
+  judgement going on opens by itself and shows what the model thinks as it writes. Some models don't show their
+  thoughts, or answer easy cases without any: then it says **Waiting for the answer**.
+- Below are the earlier ones by day, newest first. Each try has its own entry, also failed ones and those of a
+  verdict that was replaced later. The outcome stands before the reason, such as **Waits until you merge #415**,
+  **Marked Done** or **Outdated**.
+- **Show details** lists the steps with their times: when the agent stopped, what Pinote found out about its PRs and
+  worktrees, what the judge got, thought and answered, and what Pinote did then.
+- **Instructions**, **Task**, **Saved fields**, **PRs and worktrees** and **Messages** are exactly what the judge got. So
+  the messages are without tool calls and progress notes, long ones are cut and old ones may be missing.
+- The search covers tasks, tags, reasons and outcomes, not the texts the judge got. The list next to it shows one verdict only.
+- The gear leads to the judge model.
+
+Each try is saved as a Pi session of its own in `~/.local/share/pinote/judge-sessions/`, readable only by you, also
+for local models that Pinote asks without Pi. **Copy session path** copies its path, for example for `pi --session`. The files hold
+the task, messages and diffs in full and are never deleted by Pinote; deleting them leaves the entries without those texts.
+Verdicts from before this show **Judged before sessions were saved**. An external backend needs Pinote 0.127.0+.
 
 #### Merging approved PRs
 
@@ -1651,6 +1677,7 @@ tiling window manager may still place the window itself.
 | Working state and drafts | `electron/state.json` beside `notes.db` |
 | Window geometry | `electron/window.json` beside `notes.db` |
 | Runtime profile, single-instance lock | `electron/profile/` beside `notes.db` |
+| Pi sessions of the [judge](#judge-log) | `judge-sessions/` beside `notes.db` |
 | Session data and `app.log` | `<state>/pinote/electron/<databasehash>/` |
 | Early startup errors | `<state>/pinote/electron/app.log` |
 

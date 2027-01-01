@@ -1,5 +1,5 @@
 // Decide whether a task's agent is really finished, from the messages a summary would use and what its pull requests change.
-import { askPriced } from './ask-model.ts';
+import { askPriced, type AskRecord } from './ask-model.ts';
 import { jsonStringify } from './runtime.ts';
 import { NoteError } from './store.ts';
 import { conversation, type Run } from './task-summary.ts';
@@ -55,7 +55,7 @@ export function parseVerdict(answer: string): Verdict {
 
 /** Any failure throws. `extension` is the path of the one that provides the model, if Pi does not. */
 export async function judge(model: string, { task, specs, fields, work, runs }: { task: string; specs?: Spec[]; fields: Record<string, unknown>; work: Work; runs: Run[] },
-  options: { thinking?: string; extension?: string } = {}): Promise<Verdict & { usd: number | null; thinking: string }> {
+  options: { thinking?: string; extension?: string; record?: AskRecord } = {}): Promise<Verdict & { usd: number | null; thinking: string }> {
   // Without a reply in the newest run, an earlier one would pass for the outcome. A crash leaves only progress, or a note in the agent's name.
   const newest = runs.toSorted((a, b) => a.finished - b.finished).slice(-1), last = (await conversation(newest)).at(-1);
   if (last?.from !== 'agent' || last.interrupted) throw new NoteError('The agent has not replied yet.');

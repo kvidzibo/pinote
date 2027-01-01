@@ -1487,6 +1487,51 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 .judge-reply p { margin: 5px 0 0; }
 .judge-reply .failed { color: #ffb4b4; }
 @media (width < 420px) { .judge-facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .judge-facts dd { margin-bottom: 7px; } .judge-card { padding-inline: 9px; } }
+/* Judge log */
+.verdict-line > button { flex: none; margin: -4px 0 -4px auto; }
+.verdict.judging { color: #8adafa; }
+.verdict.failed { --verdict-icon: url(icons/notice-warning-symbolic.svg); color: #ffd399; }
+.judge-row .aux-heading .verdict { margin: 0; }
+.judge-row .task-id { min-width: 0; margin-left: 0; }
+.judge-row:has(> .judge-details):hover { background: none; }
+.judge-when { flex: none; color: #b6bfce; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.judge-when.judging { color: #8adafa; }
+.judge-row > .judge-reason { margin: 0 0 5px 22px; color: #b6bfce; font-size: 11px; overflow-wrap: anywhere; }
+.judge-reason strong { color: #f3f5f8; }
+.judge-reason.failed { color: #ffd399; }
+.judge-details { margin: 3px 0 9px 22px; padding: 10px 12px; border: 1px solid #4b5563; border-radius: 4px; background: #2a303c; }
+.judge-details ol { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.judge-details li { display: grid; grid-template-columns: 58px 16px minmax(0, 1fr); gap: 0 10px; }
+.judge-details time { color: #b6bfce; font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.judge-rail { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.judge-row .judge-rail > * { flex: none; width: 14px; height: 14px; margin: 2px 0 0; }
+.judge-details li:not(:last-child) > .judge-rail::after { content: ''; flex: 1; width: 1px; min-height: 6px; background: #5b6678; }
+.judge-details li > div { min-width: 0; padding-bottom: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.judge-details li:last-child > div { padding-bottom: 0; }
+.judge-details p { margin: 2px 0 0; color: #d3dae5; }
+.judge-step > span { color: #b6bfce; }
+.judge-row a { color: #9ec5ff; }
+.judge-details .task-link { display: inline; min-height: 0; margin: 0; padding: 0; border: 0; color: #9ec5ff; text-decoration: underline; }
+.judge-details .task-link:hover { background: none; color: #c9e0ff; }
+.judge-details pre { margin: 5px 0 0; padding: 6px 9px; border-radius: 3px; background: #1c212a; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.judge-parts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.judge-parts button { min-height: 24px; padding: 2px 9px; border: 1px solid #66758b; font-size: 11px; }
+.judge-parts button::before { content: ''; margin-right: 7px; border: 4px solid transparent; border-right-width: 0; border-left: 5px solid; }
+.judge-parts button[aria-expanded="true"] { background: #354c6b; border-color: #89b4fa; }
+.judge-parts button[aria-expanded="true"]::before { border: 4px solid transparent; border-bottom-width: 0; border-top: 5px solid; }
+.judge-part { max-height: min(420px, 60vh); margin-top: 5px; padding: 6px 9px; overflow: auto; border-radius: 3px; background: #1c212a; }
+.judge-part > pre { margin: 0; padding: 0; background: none; }
+.judge-part > pre.judge-diff { margin-top: 6px; padding-top: 6px; border-top: 1px solid #3b4454; color: #b6bfce; }
+.judge-part h4 { margin: 8px 0 2px; }
+.judge-message { white-space: pre-wrap; }
+.judge-message strong { margin-right: 1ch; color: #a0efda; }
+.judge-message.from-person strong { color: #9ec5ff; }
+.judge-details .judge-note { color: #b6bfce; font-size: 11px; }
+.judge-thought { margin-top: 5px; padding-left: 9px; border-left: 2px solid #5b6678; color: #c0c9da; white-space: pre-wrap; }
+.judge-thought.writing { border-color: #8adafa; }
+.writing::after { content: ''; display: inline-block; width: 7px; height: 13px; margin-left: 1px; background: #8adafa; vertical-align: -2px; }
+.judge-details footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 0 94px; padding-top: 6px; border-top: 1px solid #4b5563; color: #b6bfce; font-size: 11px; }
+@media (width < 420px) { .judge-details { margin-left: 0; padding-inline: 8px; } .judge-details li { grid-template-columns: 16px minmax(0, 1fr); } .judge-details time { grid-column: 2; } .judge-rail { grid-row: 1 / 3; } .judge-details footer { margin-left: 26px; } }
 .archive-time { color: #bac4d3; font-size: 11px; white-space: nowrap; flex: none; }
 .archive-below { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 0 6px 5px 22px; color: #bac4d3; font-size: 11px; }
 .archive-below img { width: 14px; height: 14px; flex: none; margin: 0; }
