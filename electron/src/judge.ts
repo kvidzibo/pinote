@@ -14,7 +14,7 @@ export type JudgeRunner = {
    * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, and how often without a message from the user.
    * `expired`: what to do before that with a session of `expiredTokens` or more that was not used for `cacheMinutes`; it is compacted first without this. `length`: of the reasons. `links`: suggested follow-ups become a chain. */
   settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; links?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
-  /** Started tasks that no Manager handles. */
+  /** Started tasks. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
   /** Asks for another check of the task's pull requests. */

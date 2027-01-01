@@ -4,9 +4,8 @@ import { privateDirectory, privateFile, resolvePath, checkCancelled, log } from 
 import { NoteError, strip, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import { timestamp } from './time.ts';
 import { lockStarted, lockEnded } from './timings.ts';
-import { reviewLinks } from '../../pi/pull-requests.js';
 import { taskTitle } from '../../pi/task-title.ts';
-import { capacitySQL, judgedContent, LAST_START, LocalStore } from '../../pi/extension/local-store.ts';
+import { judgedContent, LAST_START, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
@@ -15,17 +14,10 @@ import type { Preview } from './preview.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
-type AgentStatus = 'assigned'|'working'|'needs_input'|'complete'|null;
 type Origin = {session?:string|null; related?:Id|null};
-type Review = {status:AgentStatus; report?:string|null; feedback?:string|null; accepted?:boolean};
-const delegated = 'Unassign this task before using ordinary task actions.';
-const reviewing = 'Return this task for changes or unassign it before editing.';
 export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
-  worker_launch_id?:string;
-  review_launch_id?:string;
-  unassigned_worker?:{launch:string;session:string};
-  waiting_for_prs?:boolean;
-  agent_status:AgentStatus; agent_report:string|null; agent_feedback:string|null;
+  /** From assigned agents, in older versions: the status is always null now, feedback only old. Electron checks that both are there. */
+  agent_status:null; agent_feedback:string|null; agent_report:string|null;
   agent_origin:'agent'|null; creator_session:string|null; related_task_id:Id|null;
 }
 export interface ImportSummary { notes:number; tags:number }
@@ -102,14 +94,23 @@ export class Store {
           migrateChains(this.connection);
         });
       }
+      if(!options.readOnly) this.clearAssignments();
       this.append=eventWriter(this.connection);
     } catch(e) { this.connection.close(); throw e; }
+  }
+  /** Tasks that an older version assigned to agents become ordinary ones, with their state and report. Nothing the user or an agent wrote changes, so they keep their revision. */
+  private clearAssignments():void {
+    if(!this.row('SELECT 1 FROM notes WHERE agent_status IS NOT NULL LIMIT 1')) return;
+    // A report held back until its pull requests were merged is in its own table.
+    const cleared=this.transaction(()=>this.query(`UPDATE notes SET agent_status=NULL,agent_report=COALESCE((SELECT report FROM pending_reviews WHERE note_id=notes.id),agent_report)
+      WHERE agent_status IS NOT NULL RETURNING id`));
+    log('info',`No longer assigned to an agent: tasks ${cleared.map(r=>r.id).join(', ')||'(cleared elsewhere)'}.`);
   }
   close():void { this.connection.close(); }
   query(sql:string,...params:SQLInputValue[]):Row[] { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.all(...params); }
   row(sql:string,...params:SQLInputValue[]):Row|undefined { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.get(...params); }
   private run(sql:string,...params:SQLInputValue[]) { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.run(...params); }
-  private transaction<T>(action:()=>T, fence?:{inbox:LocalStore;launch:string}):T {
+  private transaction<T>(action:()=>T):T {
     checkCancelled();
     // Acquire reader exclusion before work, so COMMIT cannot wait on another
     // reader and then succeed after cancellation. Journal mode stays unchanged.
@@ -118,15 +119,9 @@ export class Store {
     try {
       checkCancelled();
       const result=action();
-      const commit=()=>{
-        if(fence?.inbox.pendingActivity(fence.launch))
-          throw new NoteError('Worker activity changed. Wait for the next notification.');
-        // The main thread records signals even during synchronous SQLite/import work.
-        checkCancelled();
-        this.connection.exec('COMMIT');
-      };
-      if(fence) fence.inbox.withActivityLock(commit);
-      else commit();
+      // The main thread records signals even during synchronous SQLite/import work.
+      checkCancelled();
+      this.connection.exec('COMMIT');
       return result;
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
@@ -142,26 +137,25 @@ export class Store {
     log('info',`Tasks end at #${last} but local history at #${this.lastUsed}; skipping the used IDs`);
     return this.lastUsed+1;
   }
-  private insert(text:string,state:string,action:string,when:string,tag:string|null,agent_notes='{}',options:{assign?:boolean;origin?:Origin}={}):Id {
-    const {assign,origin}=options;
-    const id=this.run(`INSERT INTO notes(id,text,state,created_at,updated_at,tag,agent_notes,agent_status,agent_origin,creator_session,related_task_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,this.unusedId(),text,state,when,when,tag,agent_notes,assign?'assigned':null,origin?'agent':null,validatePiSession(origin?.session),origin?.related??null).lastInsertRowid as bigint;
+  private insert(text:string,state:string,action:string,when:string,tag:string|null,agent_notes='{}',origin?:Origin):Id {
+    const id=this.run(`INSERT INTO notes(id,text,state,created_at,updated_at,tag,agent_notes,agent_origin,creator_session,related_task_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`,this.unusedId(),text,state,when,when,tag,agent_notes,origin?'agent':null,validatePiSession(origin?.session),origin?.related??null).lastInsertRowid as bigint;
     this.append({note_id:id,action,previous_state:null,state,occurred_at:when,text,tag,agent_notes,previous_agent_notes:'{}'});
     return id;
   }
-  add(text:string, options:{tag?:string|null;assign?:boolean}={}):Id { return this.addEach(text,[options.tag??null],options)[0]; }
+  add(text:string, options:{tag?:string|null}={}):Id { return this.addEach(text,[options.tag??null])[0]; }
   /** Adds the text once per tag: all of them, or none. `link` chains them in that order. */
-  addEach(text:string, tags:(string|null)[], options:{assign?:boolean;link?:boolean}={}):Id[] {
+  addEach(text:string, tags:(string|null)[], options:{link?:boolean}={}):Id[] {
     text=validate_text(text); const names=tags.map(tag=>validate_tag(tag));
     return this.transaction(()=>{
-      const ids=[...new Set(names.map(name=>this.registerTag(name)))].map(tag=>this.insert(text,'active','add',timestamp(),tag,'{}',options));
+      const ids=[...new Set(names.map(name=>this.registerTag(name)))].map(tag=>this.insert(text,'active','add',timestamp(),tag));
       if(options.link) this.planChain(ids.map(id=>[id]))();
       return ids;
     });
   }
-  addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string;after?:Id[]}={}):Note {
+  addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;preview?:Preview;requestId?:string;after?:Id[]}={}):Note {
     text=validate_text(text);
-    const {creator,launch,preview,requestId,after}=options, session=validatePiSession(creator);
+    const {creator,preview,requestId,after}=options, session=validatePiSession(creator);
     return this.transaction(()=>{
       // Recover a committed request, not a match against mutable task contents.
       // Like images, this optional table needs no migration for older readers.
@@ -170,7 +164,8 @@ export class Store {
         this.connection.exec(`CREATE TABLE IF NOT EXISTS follow_up_requests (
           request_id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, note_id INTEGER NOT NULL REFERENCES notes(id)
         )`);
-        const hash=createHash('sha256').update(JSON.stringify([String(parent),session,launch,text,tag,preview?.alt,...(after?[after.map(String)]:[])]));
+        // Third, a launch ID that is no longer given: requests saved before keep their fingerprint.
+        const hash=createHash('sha256').update(JSON.stringify([String(parent),session,null,text,tag,preview?.alt,...(after?[after.map(String)]:[])]));
         if(preview) hash.update(preview.bytes);
         fingerprint=hash.digest('hex');
         const prior=this.row('SELECT fingerprint,note_id FROM follow_up_requests WHERE request_id=?',requestId);
@@ -179,16 +174,11 @@ export class Store {
           return this.get(prior.note_id);
         }
       }
-      // Only the attached worker can follow up on a delegated task. A stale worker
-      // must not fall back to ordinary selection after unassignment.
-      const row=this.row(`SELECT n.state,n.agent_status,d.launch_id,d.pi_session_id
-        FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id WHERE n.id=?`,parent);
-      if(!row||!live(row.state)||(launch===undefined ? row.agent_status!==null :
-        !session||row.pi_session_id!==session||row.launch_id!==launch||!['working','needs_input'].includes(row.agent_status)))
-        throw new CreationConflict('parent_changed');
+      const row=this.row('SELECT state FROM notes WHERE id=?',parent);
+      if(!row||!live(row.state)) throw new CreationConflict('parent_changed');
       this.requireSavedTag(tag);
       const link=after&&this.planAfter(after);
-      const id=this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}});
+      const id=this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{session,related:parent});
       link?.(id);
       if(requestId!==undefined) this.run('INSERT INTO follow_up_requests VALUES (?,?,?)',requestId,fingerprint!,id);
       return this.get(id);
@@ -201,7 +191,6 @@ export class Store {
       const archived=source.state==='done'||source.state==='removed';
       if(!live(source.state)&&!archived||source.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its actions before duplicating it.');
       // A copy would inherit cleanup fields such as Worktrees without its sign-off gate.
-      if(source.agent_status) throw new NoteError(delegated);
       // The text already references the stored images by hash.
       const fields=archived ? {} : keepFields ? Object.fromEntries(Object.entries(source.agent_notes).filter(([name])=>keepFields.includes(name))) : source.agent_notes;
       return this.get(this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(fields)));
@@ -217,7 +206,7 @@ export class Store {
       // Checked first: a new tag may create a folder, which a rollback would leave behind.
       const link=options.after&&this.planAfter(options.after);
       const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),
-        options.requireSavedTag ? this.requireSavedTag(options.tag) : this.registerTag(tag),'{}',{origin:options.origin});
+        options.requireSavedTag ? this.requireSavedTag(options.tag) : this.registerTag(tag),'{}',options.origin);
       link?.(id);
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }
       return this.get(id);
@@ -303,7 +292,6 @@ export class Store {
   }
   private updateLocked(id:Id,action:'edit'|'tag',value:string|null|Preview,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
     const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
-    if(action==='edit'&&r.agent_status==='complete') throw new NoteError(reviewing);
     if(value!==null&&typeof value==='object') value=this.withPreview(r.text,value);
     const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
     if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
@@ -316,33 +304,19 @@ export class Store {
       tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
     return [true,when];
   }
-  /** A generated summary of ordinary work. It keeps the revision: nothing the user or an agent wrote changes. Only the summary it replaces may be there, never a worker's report. */
+  /** A generated summary of ordinary work. It keeps the revision: nothing the user or an agent wrote changes. Only the summary it replaces may be there, never a report of the agent itself. */
   setSummary(id:Id,report:string,previous:string|null):boolean {
-    return this.transaction(()=>this.run('UPDATE notes SET agent_report=? WHERE id=? AND agent_status IS NULL AND agent_report IS ?',report,id,previous).changes>0);
+    return this.transaction(()=>this.run('UPDATE notes SET agent_report=? WHERE id=? AND agent_report IS ?',report,id,previous).changes>0);
   }
-  private changeState(id:Id,action:string|null,previous:string,target:string,remind_at:string|null=null,review?:Review):string {
+  private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
-    if(r.agent_status&&!review) throw new NoteError(delegated);
-    // Ordinary transitions retain a forced completion's handoff, not an accepted review.
-    if(!review&&!r.agent_accepted) review={status:null,report:r.agent_report,feedback:r.agent_feedback};
     this.flushPending(id);
-    this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
-      target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);
-    if(r.agent_status==='working') this.run('DELETE FROM pending_reviews WHERE note_id=?',id);
-    // The archived report keeps its launch for the estimate even if forced
-    // Done, but changes, unassignment and ordinary restore drop the binding.
-    if((r.agent_status==='complete'||previous==='done')&&target!=='done'&&review?.status!=='complete')
-      this.run('DELETE FROM agent_reviews WHERE note_id=?',id);
-    // Only real task transitions go to watchers. Status-only changes invalidate
-    // the revision, not the user's handoff fields or their unread marker.
-    if(action) {
-      const completion_kind=action==='done'&&target==='done'
-        ? review?.accepted?'accepted':r.agent_status?'forced':'normal'
-        : null;
-      this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
-        remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes,completion_kind});
-    }
-    if(!live(target)||review?.status==='assigned') this.run('DELETE FROM agent_selections WHERE note_id=?',id);
+    // A report the user accepted from an assigned agent, in an older version, does not outlast that completion.
+    this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_report=IIF(agent_accepted,NULL,agent_report),
+      agent_feedback=IIF(agent_accepted,NULL,agent_feedback),agent_accepted=0 WHERE id=?`,target,when,remind_at,id);
+    this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
+      remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes,completion_kind:action==='done'&&target==='done'?'normal':null});
+    if(!live(target)) this.run('DELETE FROM agent_selections WHERE note_id=?',id);
     this.advanceChain(id,target);
     return when;
   }
@@ -359,7 +333,7 @@ export class Store {
     if(target!=='done'||this.row("SELECT 1 FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.chain_id=? AND c.step=? AND n.state<>'done'",task.chain_id,task.step)) return;
     this.run(`UPDATE chain_tasks SET status='ready',error=NULL WHERE chain_id=?
       AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?) AND status IN ('waiting','failed')
-      AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.chain_id,task.step);
+      AND note_id IN (SELECT id FROM notes WHERE state='active')`,task.chain_id,task.chain_id,task.step);
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
   /** Compare the editor's original step membership and progress inside the write transaction. */
@@ -407,7 +381,7 @@ export class Store {
     }
     const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
       if(id===null) return {id,step,status:'waiting',error:null};
-      const note=this.row('SELECT state,agent_status FROM notes WHERE id=?',id), kept=saved.get(id);
+      const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
       if(!note) throw new NoteError(`No note with ID ${id}.`);
       if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
       if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
@@ -415,7 +389,7 @@ export class Store {
       // Removal can leave a pending launch first. Otherwise its predecessor must still be done.
       if(status==='ready'&&!(step===0?samePredecessor(id,step):completedBefore(step))) status='waiting';
       // No completion is left to make it ready where the editor moved it.
-      else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&!samePredecessor(id,step)&&note.state==='active'&&!note.agent_status) status='ready';
+      else if(status==='waiting'&&!keepStarted&&completedBefore(step)&&!samePredecessor(id,step)&&note.state==='active') status='ready';
       return {id,step,status,error:kept?.error??null};
     }));
     return created=>{
@@ -490,12 +464,12 @@ export class Store {
   ready_task(later:Deferral[],only?:Id[]):Note|null {
     const deferred=new Map(later.map(entry=>[BigInt(entry.id),entry]));
     return this.transaction(()=>{
-      for(const r of this.query(`SELECT c.*,n.state,n.agent_status,n.created_at,
+      for(const r of this.query(`SELECT c.*,n.state,n.created_at,
         (SELECT occurred_at FROM events WHERE note_id=n.id AND action IN ('schedule','remind','done','rm') ORDER BY id DESC LIMIT 1) AS event
         FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.status='ready' ORDER BY c.chain_id,c.step,c.note_id`)) {
         if(only&&!only.includes(r.note_id)) continue;
         const entry=deferred.get(r.note_id);
-        if(r.state==='active'&&!r.agent_status&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
+        if(r.state==='active'&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
         this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=?",r.note_id);
       }
       return null;
@@ -505,11 +479,6 @@ export class Store {
   last_start(id:Id):string { return this.row(`SELECT ${LAST_START} AS started FROM notes WHERE id=?`,id)!.started; }
   /** When each task in progress was started last; '' without a recorded start. */
   starts():Record<string,string> { return Object.fromEntries(this.query(`SELECT id,${LAST_START} AS started FROM notes WHERE state='in_progress'`).map(r=>[String(r.id),r.started])); }
-  /** When each open question of an assigned agent was asked; those from before 0.128.0 are missing. */
-  questions():Record<string,number> {
-    if(!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_questions'")) return {};
-    return Object.fromEntries(this.query("SELECT q.note_id,q.asked FROM agent_questions q JOIN notes n ON n.id=q.note_id WHERE n.agent_status='needs_input'").map(r=>[String(r.note_id),Date.parse(r.asked)]));
-  }
   /** The tasks of the next step that can start now that this one is done. */
   ready_after(id:Id):{id:Id;created_at:string}[] {
     return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
@@ -522,248 +491,10 @@ export class Store {
     this.connection.exec('PRAGMA busy_timeout = 5000');
     this.transaction(()=>{
       const note=this.get(id);
-      if(note.agent_status||!['active','in_progress'].includes(note.state)) return;
+      if(!['active','in_progress'].includes(note.state)) return;
       if(note.state==='in_progress') this.changeState(id,'reset',note.state,'active');
       this.run("UPDATE chain_tasks SET status='failed',error=? WHERE note_id=?",error,id);
     });
-  }
-  private capacity() {
-    // Count reservations before Pi attaches, and include work started manually
-    // or before migration. Waiting for a human still owns the worker.
-    const counts=this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
-    counts.occupied-=BigInt(LocalStore.releasedSlots(this.connection,this.database));
-    return counts;
-  }
-  managerCounts() {
-    // Status is also read outside the display lock. Count reservations and
-    // identify the exact dispatches eligible for exit credit in one snapshot.
-    this.connection.exec('BEGIN');
-    try {
-      const {occupied,max_parallel,waiting}=this.capacity();
-      return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
-    } finally { this.connection.exec('ROLLBACK'); }
-  }
-  private requireCapacity() {
-    const {occupied,max_parallel}=this.capacity();
-    if(occupied>=max_parallel) throw new NoteError('Parallel task limit reached. Check pinote agent executions.');
-  }
-  executions(maxParallel?:number, inbox?:LocalStore) {
-    return this.transaction(()=>{
-      if(maxParallel!==undefined) {
-        if(!Number.isSafeInteger(maxParallel)||maxParallel<1) throw new NoteError('Maximum parallel tasks must be a positive safe integer.');
-        this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+(max_parallel<?),max_parallel=?',maxParallel,maxParallel);
-      }
-      // A change request can outlive the tab (including while at capacity).
-      // Only a durable exit for this dispatch can make it a fresh assignment.
-      if(inbox) for(const d of this.query(`SELECT d.* FROM agent_dispatches d JOIN notes n ON n.id=d.note_id
-        WHERE n.agent_status='assigned' AND d.pi_session_id IS NOT NULL`)) {
-        if(inbox.exited(Number(d.note_id),d.launch_id,d.manager_session,d.pi_session_id))
-          this.run('DELETE FROM agent_dispatches WHERE launch_id=?',d.launch_id);
-      }
-      const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
-        EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=n.id) AS waiting_for_prs,
-        d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,d.reply_revision,
-        CASE WHEN d.pi_session_id IS NULL THEN d.outcome ELSE 'attached' END AS launch_state
-        FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
-        WHERE n.agent_status IS NOT NULL ORDER BY n.id`);
-      for(const task of tasks) {
-        if(task.waiting_for_prs) task.waiting_for_prs=true;
-        else delete task.waiting_for_prs;
-      }
-      const {occupied,max_parallel}=this.capacity();
-      return {max_parallel,occupied,tasks};
-    });
-  }
-  replyRevision(launch:string):string|null {
-    return this.row('SELECT reply_revision FROM agent_dispatches WHERE launch_id=?',launch)?.reply_revision ?? null;
-  }
-  reserveDispatch(id:Id,revision:string,launchId:string,manager:string|null=null) {
-    this.transaction(()=>{
-      const note=this.get(id);
-      if(note.updated_at!==revision||note.agent_status!=='assigned') throw new NoteError('Dispatch requires the current assigned revision.');
-      if(this.row('SELECT 1 FROM agent_dispatches WHERE note_id=?',id))
-        throw new NoteError('Dispatch already reserved. Check pinote agent executions and Kitty before retrying.');
-      this.requireCapacity();
-      this.run("INSERT INTO agent_dispatches(note_id,launch_id,revision,manager_session,outcome) VALUES (?,?,?,?,'launching')",id,launchId,revision,manager);
-    });
-  }
-  finishDispatch(launchId:string,outcome:'failed'|'launched'|'uncertain') {
-    this.transaction(()=>{
-      // A late launcher result cannot release a worker or overwrite a replacement.
-      if(outcome==='failed') {
-        if(this.run('DELETE FROM agent_dispatches WHERE launch_id=? AND pi_session_id IS NULL',launchId).changes)
-          this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
-      }
-      else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
-    });
-  }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[];worker?:string;inbox?:LocalStore;desktop?:boolean}={}):Note {
-    const {launchId,manager,merged}=owner;
-    const session=validatePiSession(owner.piSessionId);
-    if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
-    let retireLaunch:string|undefined;
-    const note=this.transaction(()=>{
-      const r=this.row('SELECT * FROM notes WHERE id=?',id);
-      if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
-      const status:AgentStatus=r.agent_status;
-      const dispatch=this.row('SELECT * FROM agent_dispatches WHERE note_id=?',id);
-      if(dispatch?.manager_session&&['needs_input','complete','release','resume'].includes(action)&&dispatch.manager_session!==manager)
-        throw new NoteError('Resume the dispatching Pi manager session to manage this execution.');
-      const change=(event:string|null,state:NoteState,review:Review)=>this.changeState(id,event,r.state,state,null,review);
-      const feedback=r.agent_feedback, report=r.agent_report;
-      const invalid=()=>new NoteError('This action is not available for the current agent status.');
-      if(message!==undefined&&!['needs_input','complete','reply','changes'].includes(action)) throw invalid();
-      const text=message===undefined?null:validate_text(message);
-      switch(action) {
-        case 'assign':
-          if(status||!live(r.state)) throw invalid();
-          change(r.state==='active'?null:'reset','active',{status:'assigned'}); break;
-        case 'unassign': {
-          if(!status) throw invalid();
-          // Standalone and older workers can have a review without a dispatch.
-          const worker=dispatch??(status==='complete'&&this.row('SELECT * FROM agent_reviews WHERE note_id=?',id));
-          change(null,r.state,{status:null});
-          if(worker) {
-            retireLaunch=worker.launch_id;
-            if(worker.pi_session_id) {
-              // Keep the selection across ordinary Start/Reset, but expire it on
-              // delegation or leaving the live list, even from an older client.
-              this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_handoffs (
-                note_id INTEGER PRIMARY KEY REFERENCES notes(id), launch TEXT NOT NULL, session TEXT NOT NULL
-              );
-              CREATE TRIGGER IF NOT EXISTS expire_agent_handoff AFTER UPDATE OF state,agent_status ON notes
-              WHEN NEW.agent_status IS NOT NULL OR NEW.state NOT IN ('active','in_progress')
-              BEGIN DELETE FROM agent_handoffs WHERE note_id=NEW.id; END`);
-              this.run('INSERT INTO agent_handoffs VALUES (?,?,?)',id,worker.launch_id,worker.pi_session_id);
-            }
-          }
-          break;
-        }
-        case 'release':
-          if(status!=='assigned'||!launchId||!this.run('DELETE FROM agent_dispatches WHERE note_id=? AND launch_id=? AND pi_session_id IS NULL',id,launchId).changes)
-            throw new NoteError('This launch is no longer awaiting pickup.');
-          // Fence even a delayed handoff using the old revision.
-          change(null,'active',{status:'assigned',feedback}); break;
-        case 'work': {
-          if(status!=='assigned') throw invalid();
-          if(dispatch||launchId!==undefined) {
-            if(!session||!dispatch||dispatch.launch_id!==launchId||dispatch.revision!==revision||dispatch.pi_session_id||session===dispatch.manager_session)
-              throw new NoteError('This launch does not own the current dispatch.');
-            if(dispatch.manager_session&&dispatch.manager_session!==owner.boundManager)
-              throw new NoteError('This worker is not bound to the dispatching manager.');
-            if(this.row('SELECT 1 FROM agent_dispatches WHERE pi_session_id=?',session)) throw new NoteError('Pi session already owns a task.');
-            this.run('UPDATE agent_dispatches SET pi_session_id=? WHERE note_id=?',session,id);
-          } else this.requireCapacity();
-          change('start','in_progress',{status:'working',feedback});
-          if(session!==null) this.recordSession(id,r.pi_sessions,session);
-          break;
-        }
-        case 'clarify':
-          if(status!=='working'||!manager||!owner.inbox||dispatch?.manager_session!==manager||
-              dispatch.launch_id!==launchId||dispatch.pi_session_id!==owner.worker||
-              !this.row('SELECT 1 FROM pending_reviews WHERE note_id=?',id)) throw invalid();
-          // Invalidate the saved report and any in-flight release without
-          // releasing the dispatch, its slot or recording human feedback.
-          change(null,'in_progress',{status:'working',feedback}); break;
-        case 'needs_input':
-          if(status!=='working'||!text) throw invalid();
-          // Like a completion below, a question is not an event, and later edits move updated_at.
-          this.connection.exec('CREATE TABLE IF NOT EXISTS agent_questions (note_id INTEGER PRIMARY KEY REFERENCES notes(id), asked TEXT NOT NULL)');
-          this.run('INSERT OR REPLACE INTO agent_questions VALUES (?,?)',id,change(null,'in_progress',{status:action,report:text,feedback})); break;
-        case 'complete':
-        case 'publish_review': {
-          if(status!=='working') throw invalid();
-          const links=reviewLinks(JSON.parse(r.agent_notes));
-          let summary=text;
-          if(action==='publish_review') {
-            // Only the desktop watcher can release a previously submitted report.
-            const pending=this.row('SELECT report FROM pending_reviews WHERE note_id=?',id);
-            if(!pending||!merged||!links||!links.every(url=>merged.includes(url))) throw invalid();
-            summary=pending.report;
-            action='complete';
-          } else if(!links||links.length) {
-            change(null,'in_progress',{status:'working',feedback});
-            this.run('INSERT INTO pending_reviews(note_id,report) VALUES (?,?)',id,text);
-            this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
-            return this.get(id);
-          }
-          const finished=change(null,'in_progress',{status:'complete',report:summary,feedback});
-          // Completion is status-only, not a watcher event. Retain its exact
-          // time through retagging and undo, keyed to this pickup, not the task.
-          this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_finishes (
-            start_id INTEGER PRIMARY KEY REFERENCES events(id), finished TEXT NOT NULL
-          )`);
-          this.run(`INSERT INTO agent_finishes SELECT id,? FROM events
-            WHERE note_id=? AND action='start' ORDER BY id DESC LIMIT 1`,finished,id);
-          break;
-        }
-        case 'reply':
-        case 'changes': {
-          if(!text) throw invalid();
-          if(manager!==undefined&&(!dispatch||dispatch.manager_session!==manager||dispatch.launch_id!==launchId||
-              dispatch.pi_session_id!==owner.worker)) throw invalid();
-          // Manager chat and Electron compete for the same review revision.
-          // Keep the worker attached while waiting for a new slot.
-          const correction=status==='complete'&&(action==='changes'||manager!==undefined);
-          if(!correction&&(action!=='reply'||status!=='needs_input')) throw invalid();
-          const pending=correction ? change('reset','active',{status:'assigned',feedback:text})
-            : change(null,'in_progress',{status:'working',feedback:text});
-          this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',pending,id);
-          break;
-        }
-        case 'resume':
-          if(status!=='assigned'||!dispatch?.reply_revision||dispatch.launch_id!==launchId||
-              dispatch.pi_session_id!==owner.worker||!owner.inbox) throw invalid();
-          this.requireCapacity();
-          change('start','in_progress',{status:'working',feedback});
-          break;
-        case 'requeue':
-          if(!status||status==='assigned') throw invalid();
-          change('reset','active',{status:'assigned'}); break;
-        case 'force_done':
-          if(!status) throw invalid();
-          // Desktop can end any managed task. Pi must own the running dispatch.
-          if(!owner.desktop) {
-            if(status!=='working'&&status!=='needs_input') throw invalid();
-            if(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session) throw invalid();
-          }
-          retireLaunch=dispatch?.launch_id;
-          change('done','done',{status:null,report,feedback}); break;
-        case 'accept':
-          if(status!=='complete') throw invalid();
-          // Desktop reviews the task directly. The Pi footer belongs to one launch only.
-          if((launchId!==undefined||session!==null)&&!this.row(
-            'SELECT 1 FROM agent_reviews WHERE note_id=? AND launch_id=? AND pi_session_id=?',id,launchId??null,session)) throw invalid();
-          change('done','done',{status:null,accepted:true,report,feedback}); break;
-        case 'undo_accept':
-          if(!r.agent_accepted) throw invalid();
-          change('restore','in_progress',{status:'complete',report,feedback}); break;
-        default: throw invalid();
-      }
-      if(action==='complete'&&dispatch?.pi_session_id)
-        this.run('INSERT INTO agent_reviews(note_id,launch_id,pi_session_id) VALUES (?,?,?)',id,dispatch.launch_id,dispatch.pi_session_id);
-      if(action==='complete'&&dispatch?.manager_session&&(!owner.inbox||owner.inbox.supportsReview(dispatch.launch_id)))
-        this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
-      else if(['unassign','requeue','accept','complete','force_done'].includes(action)) {
-        if(status==='complete'||status==='assigned'&&dispatch?.pi_session_id) retireLaunch??=dispatch?.launch_id;
-        this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
-      }
-      // A slot can be filled and freed while the manager is busy or offline.
-      if((dispatch&&!dispatch.pi_session_id||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
-        this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
-      return this.get(id);
-    },owner.inbox && launchId ? {inbox:owner.inbox,launch:launchId} : undefined);
-    // Only retire the captured inbox after the task and dispatch have committed.
-    if(retireLaunch) {
-      try {
-        const local=LocalStore.open(this.connection.location()!);
-        try {
-          if(action==='unassign') local?.unassign(retireLaunch);
-          else local?.retire(retireLaunch);
-        } finally { local?.close(); }
-      } catch { log('warning','Could not retire the task’s worker inbox.'); }
-    }
-    return note;
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/.test(due)) throw new NoteError('Reminder time must include a timezone.');
@@ -796,11 +527,10 @@ export class Store {
     if(!target) throw new NoteError(`Unknown action ${action}.`);
     let created:CreatedFollowUps|undefined;
     const saved=this.transaction(()=>{
-      const r=this.row('SELECT state,updated_at,pi_sessions,agent_status FROM notes WHERE id=?',note_id);
+      const r=this.row('SELECT state,updated_at,pi_sessions FROM notes WHERE id=?',note_id);
       if(options.expected_states!=null&&(!r||!options.expected_states.has(r.state))) return null;
       if(!r) throw new NoteError(`No note with ID ${note_id}.`);
       if(options.expected_updated_at!=null&&r.updated_at!==options.expected_updated_at) return null;
-      if(r.agent_status) throw new NoteError(delegated);
       if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);
       if(target==='done'&&r.state==='in_progress') created=this.createFollowUps(note_id,options.judged);
@@ -849,7 +579,7 @@ export class Store {
     if(!ticked.length) return;
     const tasks=ticked.map(({id:suggestion,title,text})=>{
       const body=[...(text.includes('\n')?[]:[title]),...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(note.text))}`].join('\n\n');
-      const created=this.insert(validate_text(body),'active','add',timestamp(),note.tag,'{}',{origin:{related:id}});
+      const created=this.insert(validate_text(body),'active','add',timestamp(),note.tag,'{}',{related:id});
       this.run('UPDATE suggested_tasks SET created_id=? WHERE id=?',created,suggestion);
       return {id:Number(created),title};
     });
@@ -928,20 +658,9 @@ export class Store {
   }
   get(note_id:Id):Note {
     const row=this.row(`SELECT notes.*,
-      (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
-      EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting_for_prs,
-      (SELECT launch_id FROM agent_reviews WHERE note_id=notes.id AND notes.agent_status='complete') AS review_launch_id,
       COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id
       FROM notes WHERE id=?`,note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`);
-    if(!row.agent_status && live(row.state) && this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_handoffs'")) {
-      const worker=this.row('SELECT launch,session FROM agent_handoffs WHERE note_id=?',note_id);
-      if(worker) row.unassigned_worker=worker;
-    }
-    if(!row.worker_launch_id) delete row.worker_launch_id;
-    if(!row.review_launch_id) delete row.review_launch_id;
-    if(row.waiting_for_prs) row.waiting_for_prs=true;
-    else delete row.waiting_for_prs;
     return noteFromRow(row);
   }
   // Read the task and its project in one SQLite snapshot, including for untagged tasks.
@@ -954,13 +673,12 @@ export class Store {
   private saveSelection(id:Id,cwd:string):void { this.run('INSERT INTO agent_selections(cwd,note_id) VALUES (?,?) ON CONFLICT(cwd) DO UPDATE SET note_id=excluded.note_id',resolvePath(cwd),id); }
   selected(cwd:string):Note|null { const r=this.row("SELECT notes.* FROM agent_selections JOIN notes ON notes.id=note_id WHERE cwd=? AND state IN ('active','in_progress')",resolvePath(cwd)); return r?noteFromRow(r):null; }
   select(note_id:Id,cwd:string):Note {
-    return this.transaction(()=>{ const note=this.get(note_id); if(!live(note.state)) throw new NoteError(`Note ${note_id} is ${note.state}; restore it first.`); if(note.agent_status) throw new NoteError(delegated); if(note.state==='active') this.changeState(note_id,'start',note.state,'in_progress'); this.saveSelection(note_id,cwd); return this.get(note_id); });
+    return this.transaction(()=>{ const note=this.get(note_id); if(!live(note.state)) throw new NoteError(`Note ${note_id} is ${note.state}; restore it first.`); if(note.state==='active') this.changeState(note_id,'start',note.state,'in_progress'); this.saveSelection(note_id,cwd); return this.get(note_id); });
   }
   update_agent(note_id:Id,fields:AgentNotes,remove:string[],options:Revision):Note {
     const {patch,deleted}=validateAgentPatch(fields,remove);
     return this.transaction(()=>{
       const note=this.get(note_id); if(!live(note.state)||note.updated_at!==options.expected_updated_at) throw new NoteError('This task changed elsewhere. Read it again before updating.');
-      if(note.agent_status==='complete') throw new NoteError(reviewing);
       const updated=Object.fromEntries([...Object.entries(note.agent_notes).filter(([k])=>!deleted.has(k)),...patch]);
       const encoded=agentJSON(updated), previous=agentJSON(note.agent_notes);
       if(Object.keys(updated).length>64||Buffer.byteLength(encoded,'utf8')>32768) throw new NoteError('Agent notes cannot exceed 64 fields or 32 KiB of JSON.');

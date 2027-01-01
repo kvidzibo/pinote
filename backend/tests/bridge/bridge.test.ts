@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { decode, validate, respond } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
 import { readMarkdown } from '../../src/preview.ts';
-import { judgedContent, LocalStore, workerReview } from '../../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore } from '../../../pi/extension/local-store.ts';
 import { MAX_REQUEST, discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
 let root: string, paths: Paths, saved: NodeJS.ProcessEnv;
 beforeEach(() => {
@@ -27,138 +27,23 @@ function processRequest(data: Buffer | string, args: string[] = []) {
   const [node, ...flags] = bridgeCommand;
   return spawnSync(node, [...flags, ...args], { input: data, env: process.env, encoding: 'utf8', timeout: 10000 });
 }
-for (const managed of [true, false]) test(`merged PRs wait for a resumed ${managed ? 'managed' : 'standalone'} worker`, async t => {
-  const store = new Store(paths.database);
-  const id = store.add('Wait for merge', { assign: true });
-  const local = LocalStore.open(paths.database, true)!;
-  t.after(() => { local.close(); store.close(); });
-  const key = { launch_id: 'launch', worker_session: 'worker' }, manager = managed ? 'manager' : undefined;
-  const rev = () => store.get(id).updated_at;
-  store.reserveDispatch(id, rev(), key.launch_id, manager);
-  local.reserve(key.launch_id, Number(id), rev(), manager ?? '', managed);
-  const costs = async () => (await call('snapshot', { view: 'active' })).workerCosts;
-  assert.equal(await costs(), undefined, 'no worker yet');
-  assert.ok(local.bind(key, Number(id), rev()));
-  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
-  const merged = ['https://github.com/org/repo/pull/353'];
-  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
-  assert.deepEqual(await costs(), managed ? { [String(id)]: null } : undefined);
-  local.finish(key, 'response', 'First response', rev(), 0.25);
-  assert.deepEqual(await costs(), managed ? { [String(id)]: 0.25 } : undefined);
-  store.agentAction(id, 'complete', rev(), 'Saved report', { manager });
-  const params = { ...target(id), database: paths.database, merged };
-  assert.ok(local.beginWatcher(key));
-  assert.deepEqual(await costs(), managed ? { [String(id)]: null } : undefined);
-  const blocked = await respond(request('pr_review', params), paths);
-  assert.equal(blocked.error.code, 'busy');
-  assert.equal(store.get(id).agent_report, null);
-  assert.equal(store.get(id).worker_launch_id, key.launch_id);
-  local.finish(key, 'response', 'Follow-up', rev(), 0.75);
-  assert.deepEqual(await costs(), managed ? { [String(id)]: 0.75 } : undefined);
-  assert.equal((await respond(request('pr_review', { ...params, merged: [] }), paths)).ok, false);
-  assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
-  await call('pr_review', params);
-  assert.equal(store.get(id).agent_report, 'Saved report');
-  assert.deepEqual(await costs(), managed ? { [String(id)]: 0.75 } : undefined);
-  const result = local.response(Number(id), manager ?? '')!;
-  assert.equal(result.status, managed ? 'review' : 'closed');
-  assert.equal(store.managerCounts().occupied, 0);
-  assert.deepEqual(result.events.map(event => event.text), managed ? ['First response', 'Follow-up'] : []);
-  assert.equal(local.beginWatcher(key), false);
-});
-
-test('preview follows the bound worker through acceptance, changes and replacement', async t => {
+test('the archive tells which tasks a Manager’s agent had and which reports a model wrote', async t => {
   const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
   t.after(() => { local.close(); store.close(); });
-  const id = store.add('Preview', { assign: true }), rev = () => store.get(id).updated_at;
-  const cost = async (view = 'active') => (await call('snapshot', { view })).workerCosts?.[String(id)];
-  const costs = async () => (await call('snapshot', { view: 'active' })).taskCosts?.[String(id)];
-  const children = async () => (await call('snapshot', { view: 'active' })).taskChildren?.[String(id)];
-  const price = (usd: number | null, partial = false) => ({ usd, partial });
-  local.recordManagerCost(Number(id) + 1, 'other', 99);
-  assert.equal(await costs(), undefined);
-  local.recordManagerCost(Number(id), 'free', 0);
-  assert.deepEqual((await costs()).total, price(0));
-  for (const [manager, usd] of [['first', 0.125], ['second', null], ['third', 0]] as const) {
-    assert.equal(await cost(), undefined);
-    const key = { launch_id: 'launch-' + manager, worker_session: 'worker-' + manager };
-    store.reserveDispatch(id, rev(), key.launch_id, manager);
-    local.reserve(key.launch_id, Number(id), rev(), manager, true);
-    assert.ok(local.bind(key, Number(id), rev()));
-    store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
-    assert.equal(await cost(), null);
-    if (manager === 'first') {
-      local.recordUsage(key, { light: 1, standard: 0, cost: 0.0625, partial: false, review: 'none', rounds: 0 });
-      local.recordManagerCost(Number(id), 'wake', 0.25);
-      local.recordManagerCost(Number(id), 'wake', 0.25);
-      assert.deepEqual((await costs()).total, price(0.25, true), 'no worker estimate');
-      local.finish(key, 'response', 'First attempt', rev(), 0.1);
-      assert.ok(local.beginWatcher(key));
-    }
-    local.finish(key, 'response', 'Not a price: $999', rev(), usd);
-    const partial = manager !== 'first';
-    assert.deepEqual(await costs(), {
-      manager: price(0.25), earlier: price(partial ? 0.125 : null, manager === 'third'),
-      total: price(0.375, partial),
-    }, 'sum each settled worker session and Manager wake once, never child usage');
-    if (manager === 'first') {
-      assert.deepEqual(await children(), { count: 0, usd: null, partial: false }, 'every launch records its Pi Child tasks');
-      LocalStore.recordChildren(paths.database, Number(id), 'run', [{ child: 1, usd: 0.5, partial: false }]);
-      assert.deepEqual(await children(), { count: 1, usd: 0.5, partial: false });
-    }
-    if (manager === 'second') {
-      const db = new DatabaseSync(paths.database + '.local.db');
-      try { db.prepare('DELETE FROM child_launches WHERE launch_id=?').run(key.launch_id); } finally { db.close(); }
-      assert.deepEqual(await children(), { count: 1, usd: 0.5, partial: true }, 'a launch from an older pi-note is not recorded');
-    }
-    if (manager === 'third') {
-      local.recordManagerCost(Number(id), 'shared', null);
-      assert.deepEqual((await costs()).manager, price(0.25, true));
-    }
-    assert.equal(await cost(), usd);
-    store.agentAction(id, 'complete', rev(), 'Reported', { manager });
-    assert.equal(await cost(), usd);
-    await call('agent_action', { ...target(id), action: 'accept' });
-    assert.equal(await cost('archive'), usd);
-    assert.equal(await cost(), undefined);
-    await call('agent_action', { ...target(id), action: 'undo_accept' });
-    assert.equal(await cost(), usd);
-    await call('agent_action', { ...target(id), action: 'changes', message: 'Try again' });
-  }
-});
-
-test('the archive tells how long workers took and which reports a model wrote', async t => {
-  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
-  t.after(() => { local.close(); store.close(); });
-  const managed = store.add('Managed', { assign: true }), written = store.add('Written'), own = store.add('Own report');
+  const managed = store.add('Managed'), written = store.add('Written'), own = store.add('Own report');
   const sql = (query: string, ...values: any[]) => { const db = new DatabaseSync(paths.database); try { db.prepare(query).run(...values); } finally { db.close(); } };
-  // Two attempts, of one and two minutes: both count.
-  for (const [index, minutes] of [1, 2].entries()) {
-    const key = { launch_id: 'launch-' + index, worker_session: 'worker-' + index }, manager = 'manager-' + index, rev = () => store.get(managed).updated_at;
-    store.reserveDispatch(managed, rev(), key.launch_id, manager);
-    local.reserve(key.launch_id, Number(managed), rev(), manager, true);
-    assert.ok(local.bind(key, Number(managed), rev()));
-    store.agentAction(managed, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
-    local.finish(key, 'response', 'Ready', rev(), 0.5);
-    store.agentAction(managed, 'complete', rev(), 'Reported', { manager });
-    sql("UPDATE agent_finishes SET finished=(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',occurred_at,?) FROM events WHERE id=start_id) WHERE start_id=(SELECT MAX(start_id) FROM agent_finishes)", '+' + minutes + ' minutes');
-    await call('agent_action', { ...target(managed), action: 'accept' });
-    if (index) continue;
-    await call('agent_action', { ...target(managed), action: 'undo_accept' });
-    await call('agent_action', { ...target(managed), action: 'changes', message: 'Again' });
-  }
+  const history = new DatabaseSync(paths.database + '.local.db');
+  history.prepare("INSERT INTO executions(launch_id,task_id,manager_session,worker_session,revision,status,started) VALUES('l',?,'m','w','r','closed',1)").run(managed); history.close();
   LocalStore.summarizing(paths.database, Number(written), 'Written by a model', null);
   sql('UPDATE notes SET agent_report=? WHERE id=?', 'Written by a model', written);
   // The agent replaced what the model had written.
   LocalStore.summarizing(paths.database, Number(own), 'Written by a model', null);
   sql('UPDATE notes SET agent_report=? WHERE id=?', 'Written by its agent', own);
-  for (const id of [written, own]) await call('transition', { ...target(id), state: 'active', action: 'done' });
-  const { workerTimes, generated, workerTasks } = await call('snapshot', { view: 'archive' });
-  assert.deepEqual(Object.keys(workerTimes), [String(managed)]);
-  assert.ok(Math.abs(workerTimes[String(managed)] - 180_000) < 10, String(workerTimes[String(managed)]));
+  for (const id of [managed, written, own]) await call('transition', { ...target(id), state: 'active', action: 'done' });
+  const { generated, workerTasks } = await call('snapshot', { view: 'archive' });
   assert.deepEqual([generated.map(Number), workerTasks.map(Number)], [[Number(written)], [Number(managed)]]);
   const active = await call('snapshot', { view: 'active' });
-  assert.deepEqual([active.workerTimes, active.generated, active.workerTasks], [undefined, undefined, undefined]);
+  assert.deepEqual([active.generated, active.workerTasks], [undefined, undefined]);
 });
 
 test('the active snapshot says when each task in progress was started last', async () => {
@@ -186,29 +71,9 @@ test('the archive lists a removed task as failed only if its last removal interr
   assert.deepEqual(await listed(), [Number(failed)]);
 });
 
-test('force completing a review retains its estimate, not acceptance or a binding after restore', async t => {
-  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
-  t.after(() => { local.close(); store.close(); });
-  const id = store.add('Reviewed', { assign: true }), rev = () => store.get(id).updated_at;
-  const key = { launch_id: 'launch', worker_session: 'worker' };
-  store.reserveDispatch(id, rev(), key.launch_id, 'manager');
-  local.reserve(key.launch_id, Number(id), rev(), 'manager', true);
-  assert.ok(local.bind(key, Number(id), rev()));
-  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: 'manager' });
-  local.finish(key, 'response', 'Ready', rev(), 0.75);
-  store.agentAction(id, 'complete', rev(), 'Reported', { manager: 'manager' });
-  await call('agent_action', { ...target(id), action: 'force_done' });
-  const archiveCost = async () => (await call('snapshot', { view: 'archive' })).workerCosts?.[String(id)];
-  assert.equal(await archiveCost(), 0.75);
-  assert.equal(workerReview(paths.database, Number(id), key), undefined);
-  assert.ok(store.transition(id, 'restore'));
-  assert.ok(store.transition(id, 'done'));
-  assert.equal(await archiveCost(), undefined);
-});
-
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.135.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.136.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -323,33 +188,13 @@ test('all routes, canonical tags, revision acknowledgements, schedules and metad
   await call('transition', { ...target(id), action: 'restore', state: 'scheduled' }); assert.deepEqual(await call('completions', { ids: [Number(id)] }), []);
   assert.equal((await call('snapshot', { view: 'active' })).notes[0].reminder_event_at, scheduled.reminder_event_at);
 });
-test('delegation rejects malformed messages, worker actions and assignment overrides before opening a profile', async () => {
-  const task = { id: 1, revision: 'rev' };
-  for (const action of ['assign','unassign','requeue','force_done','accept','undo_accept']) {
-    assert.doesNotThrow(() => validate(request('agent_action', { ...task, action })));
-    assert.throws(() => validate(request('agent_action', { ...task, action, message: 'unexpected' })));
-  }
-  for (const action of ['reply','changes']) {
-    assert.doesNotThrow(() => validate(request('agent_action', { ...task, action, message: '🌱'.repeat(32768) })));
-    assert.throws(() => validate(request('agent_action', { ...task, action })));
-    for (const message of [false, null, '', ' \t', 'a\0b', '\ud800', 'x'.repeat(32769)]) assert.throws(() => validate(request('agent_action', { ...task, action, message })));
-  }
-  for (const action of ['work','needs_input','needs-input','complete','bad',['assign']]) {
-    assert.equal((await respond(request('agent_action', { ...task, action }), paths)).error.code, 'invalid');
-  }
-  for (const patch of [{ id: 0 }, { revision: '' }, { agent_status: 'working' }]) assert.throws(() => validate(request('agent_action', { ...task, action: 'assign', ...patch })));
-  for (const assign of [1, 'true', null]) assert.throws(() => validate(request('add', { text: 'task', tag: null, assign })));
-  assert.throws(() => validate(request('edit', { ...task, text: 'task', assign: true })));
-  assert.equal(existsSync(paths.data), false);
-});
 
 test('add saves one task per tag, all or none', async () => {
   await call('create_tag', { name: 'Work', folder: null });
   const active = () => call('snapshot', { view: 'active' });
-  const { id, ids } = await call('add', { text: 'task', tags: ['work', 'Home', 'WORK'], assign: true });
+  const { id, ids } = await call('add', { text: 'task', tags: ['work', 'Home', 'WORK'] });
   assert.equal(id, ids[0]);
-  assert.deepEqual((await active()).notes.map((note: any) => [note.id, note.text, note.tag, note.agent_status]).sort(),
-    [[ids[0], 'task', 'Work', 'assigned'], [ids[1], 'task', 'Home', 'assigned']]);
+  assert.deepEqual((await active()).notes.map((note: any) => [note.id, note.text, note.tag]).sort(), [[ids[0], 'task', 'Work'], [ids[1], 'task', 'Home']]);
   const store = new Store(paths.database);
   store.connection.exec("CREATE TRIGGER fail_last BEFORE INSERT ON events WHEN NEW.tag='Last' BEGIN SELECT RAISE(ABORT,'failed event'); END"); store.close();
   assert.equal((await respond(request('add', { text: 'rollback', tags: ['New', 'Last'] }), paths)).ok, false);
@@ -357,88 +202,8 @@ test('add saves one task per tag, all or none', async () => {
   assert.deepEqual([after.notes.length, after.tags.map((tag: any) => tag.name).sort()], [2, ['Home', 'Work']]);
   const linked = await call('add', { text: 'linked', tags: ['Home', 'Work'], link: true });
   assert.deepEqual((await active()).chains.map((chain: any) => chain.steps.map((step: any[]) => step.map(task => [task.id, task.status]))), [linked.ids.map((task: bigint) => [[task, 'waiting']])]);
-  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tags: ['Work', 'Home'], link: true, assign: true }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
+  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tag: null, assign: true }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.throws(() => validate(request('add', { text: 'task', ...params })));
-});
-
-test('assigned tasks cannot bypass delegation through handoff or ordinary Start', async () => {
-  const { id } = await call('add', { text: 'task', tag: null, assign: true });
-  const first = target(id);
-  const run = { ...first, command: ['pi'], directory: root, handoff: true };
-  const task = (await call('snapshot', { view: 'active' })).notes[0];
-  assert.deepEqual([task.agent_status, task.state], ['assigned', 'active']);
-  for (const op of ['action_command','kitty']) {
-    const result = await respond(request(op, run), paths);
-    assert.equal(result.error.code, 'invalid');
-    assert.match(result.error.message, /Unassign/);
-  }
-  assert.equal((await call('action_command', { ...run, handoff: false })).launch, undefined);
-  assert.equal((await respond(request('transition', { ...first, state: 'active', action: 'start' }), paths)).ok, false);
-  assert.deepEqual(target(id), first);
-  await call('agent_action', { ...first, action: 'unassign' });
-  assert.equal((await respond(request('agent_action', { ...first, action: 'assign' }), paths)).error.code, 'conflict');
-  assert.ok((await call('action_command', { ...run, ...target(id) })).launch);
-});
-
-for (const status of ['assigned','complete']) test(`desktop can force complete a ${status} task without accepting a report`, async t => {
-  const store = new Store(paths.database);
-  t.after(() => store.close());
-  const id = store.add('Managed', { assign: true });
-  const owner = { launchId: 'launch', piSessionId: 'worker' };
-  const revision = () => store.get(id).updated_at;
-  store.reserveDispatch(id, revision(), owner.launchId);
-  if (status === 'complete') {
-    store.agentAction(id, 'work', revision(), undefined, owner);
-    store.agentAction(id, 'complete', revision(), 'Finished.');
-  }
-  assert.throws(() => store.agentAction(id, 'force_done', revision(), undefined, owner), /not available/);
-  await call('agent_action', { ...target(id), action: 'force_done' });
-  const note = store.get(id);
-  assert.deepEqual([note.state, note.agent_status, note.agent_report], ['done', null, status === 'complete' ? 'Finished.' : null]);
-  assert.equal(store.managerCounts().occupied, 0);
-  assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
-  assert.equal((await respond(request('agent_action', { ...target(id), action: 'undo_accept' }), paths)).error.code, 'invalid');
-  await call('transition', { ...target(id), state: 'done', action: 'restore' });
-  if (status === 'complete') await call('transition', { ...target(id), state: 'active', action: 'start' });
-  const restored = store.get(id);
-  assert.equal(restored.agent_report, note.agent_report);
-  assert.equal(restored.agent_status, null);
-  assert.equal(restored.worker_launch_id, undefined);
-  assert.equal(store.managerCounts().occupied, 0);
-});
-
-for (const status of ['working','needs_input']) test(`desktop force complete releases a ${status} worker only at the confirmed revision`, async t => {
-  const store = new Store(paths.database);
-  const local = LocalStore.open(paths.database, true)!;
-  t.after(() => { local.close(); store.close(); });
-  const id = store.add('Managed', { assign: true });
-  const revision = () => store.get(id).updated_at;
-  const force = (rev = revision()) => respond(request('agent_action', { id: Number(id), revision: rev, action: 'force_done' }), paths);
-  const key = { launch_id: 'launch', worker_session: 'worker' };
-  store.reserveDispatch(id, revision(), key.launch_id, 'manager');
-  local.reserve(key.launch_id, Number(id), revision(), 'manager');
-  assert.ok(local.bind(key, Number(id), revision()));
-  store.agentAction(id, 'work', revision(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: 'manager' });
-  const stale = revision();
-  if (status === 'needs_input') store.agentAction(id, 'needs_input', stale, 'Which one?', { manager: 'manager' });
-  else {
-    store.update_agent(id, { PRs: ['https://github.com/org/repo/pull/1'] }, [], { expected_updated_at: stale });
-    store.agentAction(id, 'complete', revision(), 'Pending report', { manager: 'manager' });
-    assert.ok(store.get(id).waiting_for_prs);
-  }
-  assert.equal((await force(stale)).error.code, 'conflict');
-  assert.equal(store.managerCounts().occupied, 1);
-  assert.notEqual(local.response(Number(id), 'manager')!.status, 'closed');
-  const result = await force();
-  assert.deepEqual(result.result, { changed: true, id, revision: revision() });
-  const note = store.get(id);
-  assert.deepEqual([note.state, note.agent_status, note.agent_report], ['done', null, status === 'needs_input' ? 'Which one?' : null]);
-  assert.equal(note.worker_launch_id, undefined);
-  assert.equal(note.waiting_for_prs, undefined);
-  assert.equal(store.managerCounts().occupied, 0);
-  assert.equal(local.response(Number(id), 'manager')!.status, 'closed');
-  assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
-  assert.equal((await force()).error.code, 'invalid');
 });
 
 test('a separate model summarizes settled ordinary work once, without tool output', async t => {
@@ -471,7 +236,7 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   rmSync(asked);
   assert.deepEqual((await summarize()).result, { changed: false });
   assert.ok(!existsSync(asked), 'Nothing new to summarize');
-  store.query('UPDATE notes SET agent_report=NULL WHERE id=?', id); // As assigning and unassigning does.
+  store.query('UPDATE notes SET agent_report=NULL WHERE id=?', id);
   // Work moves to another session and back; a missing file is never passed off as summarized.
   const second = join(root, 'second.jsonl');
   LocalStore.recordRun(paths.database, { ...run, id: 'two', file: second, started: 3000, finished: 4000 });
@@ -874,51 +639,7 @@ test('snapshot names the last Pi session of started tasks with no live one', asy
   assert.equal(await lost(), undefined);
 });
 
-test('review metrics follow the current launch, not edits, historical sessions or acceptance', async t => {
-  const store = new Store(paths.database);
-  const local = LocalStore.open(paths.database, true)!;
-  t.after(() => { local.close(); store.close(); });
-  const id = store.add('Measure the build', { assign: true });
-  const rev = () => store.get(id).updated_at;
-  const run = async () => (await call('snapshot', { view: 'active' })).agentRuns?.[String(id)];
-  const key = { launch_id: 'launch', worker_session: 'worker' };
-  store.reserveDispatch(id, rev(), key.launch_id);
-  local.reserve(key.launch_id, Number(id), rev(), '');
-  assert.ok(local.bind(key, Number(id), rev()));
-  assert.equal(await run(), undefined);
-  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session });
-  const started = Date.parse(rev());
-  const usage = { light: 5, standard: 2, cost: 0.3896, partial: true, review: 'running', rounds: 2 } as const;
-  local.recordUsage({ ...key, worker_session: 'other' }, usage);
-  assert.deepEqual(await run(), { started, finished: null, usage: null });
-  local.recordUsage(key, usage);
-  assert.deepEqual(await run(), { started, finished: null, usage });
-  const final = { ...usage, light: 6, cost: 0.4178, partial: false, review: 'clean' } as const;
-  local.recordUsage(key, final);
-  local.finish(key, 'response', 'Done', rev());
-  store.agentAction(id, 'complete', rev(), 'Submitted');
-  const finished = Date.parse(rev());
-  const expected = { started, finished, usage: final };
-  assert.deepEqual(await run(), expected);
-  store.agentAction(id, 'accept', rev(), undefined, { desktop: true });
-  store.agentAction(id, 'undo_accept', rev());
-  assert.deepEqual(await run(), expected);
-  store.agentAction(id, 'changes', rev(), 'Retry');
-  assert.equal(await run(), undefined);
-  store.agentAction(id, 'work', rev());
-  const second = Date.parse(rev());
-  store.agentAction(id, 'needs_input', rev(), 'Which target?');
-  assert.deepEqual(await run(), { started: second, finished: null, usage: null });
-  const asked = Date.parse(rev()), questions = async () => (await call('snapshot', { view: 'active' })).questions;
-  store.edit(id, 'Measure the build twice', { expected_updated_at: rev() }); assert.notEqual(Date.parse(rev()), asked);
-  assert.deepEqual(await questions(), { [String(id)]: asked }, 'A later change does not move the question');
-  store.agentAction(id, 'reply', rev(), 'Linux');
-  assert.deepEqual(await questions(), {});
-  store.agentAction(id, 'complete', rev(), 'New report');
-  assert.deepEqual(await run(), { started: second, finished: Date.parse(rev()), usage: null });
-});
-
-test('snapshots carry agent creation metadata independently of assignment', async () => {
+test('snapshots carry agent creation metadata', async () => {
   const store = new Store(paths.database);
   try {
     const related = store.add('Original');
@@ -926,38 +647,6 @@ test('snapshots carry agent creation metadata independently of assignment', asyn
     const snapshot = await call('snapshot', { view: 'active' });
     const note = snapshot.notes.find((n: { id: bigint }) => n.id === created.id);
     assert.deepEqual([note.agent_status, note.agent_origin, note.creator_session, note.related_task_id], [null, 'agent', 'session-1', related]);
-  } finally { store.close(); }
-});
-
-test('human actions return committed revisions including accept and undo, and expose only public task data', async () => {
-  const { id } = await call('add', { text: 'task', tag: null, assign: false });
-  const store = new Store(paths.database);
-  try {
-    const human = async (action: string, message?: string) => {
-      const revision = store.get(id).updated_at;
-      const result = await call('agent_action', { id: Number(id), revision, action, ...(message && { message }) });
-      assert.deepEqual(result, { id, changed: true, revision: store.get(id).updated_at });
-      assert.notEqual(result.revision, revision);
-    };
-    const snapshot = async (view = 'active') => (await call('snapshot', { view })).notes[0];
-    await human('assign');
-    store.agentAction(id, 'work', store.get(id).updated_at);
-    store.agentAction(id, 'needs_input', store.get(id).updated_at, 'Which one?');
-    assert.equal((await snapshot()).agent_report, 'Which one?');
-    await human('reply', 'The second.');
-    assert.equal((await snapshot()).agent_feedback, 'The second.');
-    await human('requeue');
-    assert.equal((await snapshot()).agent_status, 'assigned');
-    store.agentAction(id, 'work', store.get(id).updated_at);
-    store.agentAction(id, 'complete', store.get(id).updated_at, 'Finished.');
-    await human('accept');
-    const accepted = await snapshot('archive');
-    assert.equal(accepted.state, 'done');
-    assert.equal(Object.hasOwn(accepted, 'agent_accepted'), false);
-    await human('undo_accept');
-    assert.equal((await snapshot()).agent_status, 'complete');
-    await human('changes', 'One more.');
-    assert.equal((await snapshot()).agent_feedback, 'One more.');
   } finally { store.close(); }
 });
 
@@ -1202,7 +891,6 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
   // Later also carries the latest scheduling/completion/removal event (event 6 for note 3).
   for (const task of expected.active.result.notes) task.reminder_event_at = null;
   // Since then the list also says when its task in progress was started.
-  expected.active.result.questions = {};
   expected.active.result.starts = { 1: '2026-11-22T00:28:57.235337+00:00' };
   expected.scheduled.result.notes[0].reminder_event_at = '2026-11-22T00:28:57.236337+00:00';
   for (const view of ['active', 'archive', 'scheduled']) {

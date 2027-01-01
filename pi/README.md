@@ -383,9 +383,6 @@ In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
 
 Tasks entered in **New task** are always ordinary tasks. With note 0.52.0+, use
 pi-note 0.89.0+ for this form.
-Assigning a task to an agent in Electron makes it unavailable for ordinary
-Pi selection and completion, including if it was already selected. It does
-not stop Pi.
 
 If the task text or launch command arguments reference a
 [stored image](../docs/usage.md#attach-the-selected-design), the task message

@@ -598,7 +598,7 @@ the same button in the task editor exports the text as edited, saved or not.
 
 ### Agent tasks
 
-Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-tasks).
+Agents can [add tasks and report on them](usage.md#agent-created-tasks).
 
 - A grey robot marks a task an agent created. Its [page](#task-page) shows the creator session and the
   related task number when known. Tasks a Pi agent adds stay unstarted and unselected.
@@ -609,9 +609,8 @@ Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-t
   neutral for closed or unavailable. The enabled PR watcher supplies added and
   deleted line counts (for example, `+128 −43`); stale or missing checks show
   no counts.
-- Electron no longer assigns tasks to agents or runs a queue manager. If a task is still assigned,
-  `pinote agent unassign ID --expected-updated-at REVISION` frees it, with the `updated_at` that
-  `pinote show ID` prints.
+- Tasks can no longer be assigned to agents. With backend 0.136.0+, one that still was is an
+  ordinary task.
 
 ### Task actions
 
@@ -1653,7 +1652,7 @@ the task unless another Pi pane in the tab already holds it.
 | Most send-backs | 3 by default, 1–100. How often an agent is sent back without a message from you. |
 | Expired cache, From size | **Compact first** (default), **Ask me** or **Continue anyway**, for a session of 100 thousand tokens or more that was unused for longer than **Cache lifetime**. Need **Send agent back**. See [expired cache](#expired-cache). |
 | Cache lifetime | 60 minutes by default. A session unused for longer no longer counts as cached: **Expired cache** goes by it, and **Judge decides** under **Agent tasks** does not wake it. Needs a judge model. Pi's cache warming counts as use. |
-| Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select and assign; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
+| Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

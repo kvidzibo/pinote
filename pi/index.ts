@@ -501,7 +501,7 @@ export default function pinote(pi: ExtensionAPI): void {
         // offered as a launch handoff of its current revision, so it is selected the same way, without
         // the previous conversation's selection state.
         const id = await kitty.tabTask(session.signal);
-        const task = id === undefined ? null : await session.tool('get_task', { task_id: id }).catch(() => null) as { updated_at?: unknown; state?: unknown; agent_status?: unknown } | null;
+        const task = id === undefined ? null : await session.tool('get_task', { task_id: id }).catch(() => null) as { updated_at?: unknown; state?: unknown } | null;
         const saved = session.snapshot();
         if (saved && typeof task?.updated_at === 'string' && selectable(task)) {
           launch = { task_id: id!, updated_at: task.updated_at }; unselected = saved;
