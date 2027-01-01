@@ -1301,9 +1301,10 @@ update. With an external backend, sending back needs Pinote 0.131.0+.
 
 #### Suggested follow-ups
 
-With **Finished**, the judge also lists up to five tasks that are worth doing next: what the task wants checked later,
+With **Finished**, the judge also lists up to five tasks that are worth doing next: what the task wants done later,
 risks and defects left behind, and what the agent suggested. It ticks the important ones, which are those the
-task itself asks for and what was left behind, but not ideas.
+task itself asks for and what was left behind, but not ideas. It leaves out checking, measuring or trying something
+later, unless you asked for that in the conversation or it is what the task is about.
 
 - The list stands in the judge's card on the page of a task that is [Agent complete](#when-everything-is-merged).
   Tick what you want. Your choice is saved at once, and stays when the judge suggests the same title again later.
