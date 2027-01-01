@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import type { Spec, Verdict, Work } from '../backend/src/judge.ts';
+import type { ReasonLength, Spec, Verdict, Work } from '../backend/src/judge.ts';
 import { askChild, budget, check, inspect, keepSessions, label, median, openOut, prepare, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
 
 type Answer = Verdict['verdict'];
@@ -19,30 +19,30 @@ interface Case {
   work: Work;
   /** The task's runs up to that moment, in milliseconds. */
   runs: { file: string; started: number; finished: number; interrupted?: boolean }[];
-  /** False: as with "Save follow-up tasks" off. */
-  followUps?: boolean;
   /** What really happened next. */
   next: string;
   /** The right verdict first, then others that are also defensible. */
   expected: Answer[];
 }
 interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; error?: string; seconds: number; cost: number; costKnown: boolean }
+/** Settings of the judge that change its prompt. */
+interface Asks { length?: ReasonLength; followUps?: boolean; acceptsTasks?: boolean }
 type Reply = Pick<Run, 'verdict' | 'reason' | 'error' | 'seconds'>;
 
 /** Child process: runs one version's real judge(). */
 async function ask(version: string) {
-  const { model, thinking, extension, item } = await json(process.stdin) as Setting & { extension?: string; item: Case };
+  const { model, thinking, extension, asks, item } = await json(process.stdin) as Setting & { extension?: string; asks: Asks; item: Case };
   const { judge }: typeof import('../backend/src/judge.ts') = await import(pathToFileURL(join(version, 'backend/src/judge.ts')).href);
   const start = performance.now();
   let reply: Partial<Reply>;
   try {
-    reply = await judge(model, { ...item, runs: item.runs.map(run => ({ ...run, interrupted: !!run.interrupted, fresh: true })) }, { thinking, extension, followUps: item.followUps ?? true });
+    reply = await judge(model, { ...item, runs: item.runs.map(run => ({ ...run, interrupted: !!run.interrupted, fresh: true })) }, { thinking, extension, ...asks });
   } catch (error) { reply = { error: (error as Error).name === 'AbortError' ? 'timeout' : (error as Error).message }; }
   console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000 }));
 }
-async function run(root: string, version: string, bin: string, { model, thinking, variant }: Setting, extensions: Record<string, string>, item: Case, rep: number, env?: NodeJS.ProcessEnv) {
+async function run(root: string, version: string, bin: string, { model, thinking, variant }: Setting, extensions: Record<string, string>, asks: Asks, item: Case, rep: number, env?: NodeJS.ProcessEnv) {
   const sessions = join(root, 'session');
-  const reply = await askChild<Reply>(import.meta.filename, version, bin, sessions, { model, thinking, extension: extensions[model.split('/')[0]], item }, env);
+  const reply = await askChild<Reply>(import.meta.filename, version, bin, sessions, { model, thinking, extension: extensions[model.split('/')[0]], asks, item }, env);
   const session = inspect(sessions), cause = session.messages.at(-1)?.errorMessage;
   if ((reply.verdict || reply.error?.includes('unusable answer')) && !session.messages.length) throw new Error(model + ' was asked without Pi. This eval cannot measure local models.');
   // Pi lowers a level that the model lacks.
@@ -82,10 +82,10 @@ function mistakes(cases: Case[]) {
     ...!runs?.length || !runs.every(({ file, started, finished }) => file && Number.isFinite(started) && Number.isFinite(finished) && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
   ]);
 }
-async function live(out: string, options: LiveOptions, file: string, extensions: Record<string, string>) {
+async function live(out: string, options: LiveOptions, file: string, extensions: Record<string, string>, asks: Asks) {
   const cases: Case[] = JSON.parse(read(file)), found = mistakes(cases);
   if (found.length) throw new Error(found.join('\n'));
-  const plan = prepare(out, options, cases, { extensions }), spending = budget(spent(out), plan.cap);
+  const plan = prepare(out, options, cases, { extensions, asks }), spending = budget(spent(out), plan.cap);
   for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
   // Ask every setting about the same copy, even when resuming after a session was changed or deleted.
   mkdirSync(join(out, 'local'), { recursive: true });
@@ -95,7 +95,7 @@ async function live(out: string, options: LiveOptions, file: string, extensions:
     return { ...run, file };
   }) }));
   await runAll(out, { ...plan, selected }, spending, async (root, version, setting, item, rep) => {
-    if (!existsSync(join(root, 'run.json'))) spending.add(await run(root, version, plan.bin, setting, extensions, item, rep));
+    if (!existsSync(join(root, 'run.json'))) spending.add(await run(root, version, plan.bin, setting, extensions, asks, item, rep));
   });
 }
 function score(out: string) {
@@ -119,7 +119,7 @@ async function fixtures() {
     keepSessions(bin);
     const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
     const say = (name: string, text: string, asked = item) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
-      return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
+      return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, {}, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
     const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
       say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] }),
       say('silent', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [...item.runs, { file, started: 5500, finished: 5600 }] })]);
@@ -137,7 +137,7 @@ async function fixtures() {
 
 const { positionals: [mode, version], values } = parseArgs({ allowPositionals: true, options: {
   out: { type: 'string' }, old: { type: 'string', default: 'origin/main' }, new: { type: 'string', default: 'HEAD' }, variants: { type: 'string', default: 'new' }, models: { type: 'string', default: 'openai-codex/gpt-6.1-terra:low' },
-  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] },
+  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, 'accept-tasks': { type: 'boolean', default: false }, 'leave-follow-ups': { type: 'boolean', default: false },
   cases: { type: 'string' }, reps: { type: 'string', default: '1' }, cap: { type: 'string', default: '3' }, parallel: { type: 'string', default: '2' },
 } });
 // Results hold private conversations.
@@ -146,7 +146,9 @@ if (mode === 'ask') await ask(version);
 else if (mode === 'fixtures') await fixtures();
 else if ((mode === 'live' || mode === 'score') && values.out) {
   const { out, close } = openOut(values.out);
-  if (mode === 'live') await live(out, values, resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })));
+  const length = values['reason-length'];
+  if (!['short', 'medium', 'long'].includes(length)) throw new Error('Use --reason-length short, medium or long.');
+  if (mode === 'live') await live(out, values, resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), { ...(length !== 'long' && { length: length as ReasonLength }), followUps: !values['leave-follow-ups'], ...(values['accept-tasks'] && { acceptsTasks: true }) });
   score(out);
   close();
 } else throw new Error('Usage: node eval/judge.ts fixtures | live --out DIR [options] | score --out DIR');

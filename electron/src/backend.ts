@@ -74,7 +74,7 @@ export class Backend {
       const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'request_changes' || operation === 'duplicate_open' || operation === 'focus_kitty' || operation === 'alert_session' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
         operation === 'add' && (params as { assign?: boolean }).assign ||
         operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
-      const timer = setTimeout(() => stop(TIMED_OUT), operation === 'judge' ? 160000 : operation === 'judge_merge' ? 120000 : operation === 'judge_done' ? 30000 : operation === 'summarize' || operation === 'claude_usage' || operation === 'codex_usage' ? 75000 : kitty ? 30000 : 10000);
+      const timer = setTimeout(() => stop(TIMED_OUT), operation === 'judge' ? 160000 : operation === 'judge_merge' ? 120000 : operation === 'judge_done' ? 30000 : operation === 'summarize' ? 90000 : operation === 'claude_usage' || operation === 'codex_usage' ? 75000 : kitty ? 30000 : 10000);
       signal?.addEventListener('abort', () => stop('This is no longer wanted.'), { once: true });
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });
       child.on('exit', () => { if (stopping) closePipes(); });

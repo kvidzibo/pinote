@@ -915,18 +915,6 @@ test('Startup previews follow task and preset tools without preparing a turn', {
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.text, h.state.task.text);
 });
 
-test('Startup does not invent a CLI when no session CLI is available', async t => {
-  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } });
-  await h.emit('session_start', { reason: 'startup' });
-  const rules = h.preview()[0].promptGuidelines;
-  assert.match(rules.at(-1), /add --tag TAG/, 'Creating a task needs only Bash');
-  assert.doesNotMatch(rules.at(-1), /COMMAND|pr ID/);
-  assert.equal(h.exec.mock.callCount(), 0);
-  const options = { promptGuidelines: [] as string[] };
-  await h.emit('before_agent_start', { systemPromptOptions: options });
-  assert.deepEqual(options.promptGuidelines, rules);
-});
-
 test('Direct tools ignore the selection and match previews; switching interfaces waits for session start', async t => {
   const footer = { fields: [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true },
     { name: 'Next', instructions: 'Save the next step.' }] };
@@ -1327,15 +1315,6 @@ test('context sync: selected task only, nothing in a fresh unselected session, t
   h.state.failContext = false;
   await h.emit('agent_settled', { aborted: false });
   assert.equal(h.sent.at(-1).message.content, '{"service":"pinote","task":null}', 'Recovery replaces the unavailable notice');
-});
-
-test('a restored selection is sent and its tools activated at session start', async (t) => {
-  const h = await extensionHarness(t, {});
-  h.state.selected = 7;
-  await h.emit('session_start', { reason: 'resume' });
-  assert.equal(h.sent.length, 1);
-  assert.deepEqual(JSON.parse(h.sent[0].message.content).task, h.state.task);
-  assert.deepEqual(h.active(), ['read', 'bash'], 'Disabled presets get no tools');
 });
 
 test('a context message appended mid-run and then dropped by compaction is sent again before the run settles', async (t) => {

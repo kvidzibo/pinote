@@ -110,6 +110,21 @@ temperature 0, so repeats are nearly identical.
 Pinote always uses `low` thinking for summaries. Other levels work only with
 commits that include this eval.
 
+## Results
+
+26 cases, 3 runs each at `low`, 2027-01-01. Higher `clean` is better. **GPT-6.1 Terra
+at low is the recommended summary model.**
+
+| Model | Clean | Bad checks | Format | Median / slowest | Cost per summary |
+|---|---:|---:|---:|---:|---:|
+| **GPT-6.1 Terra** | **78/78** | **0** | **0** | **5.3 / 8.0 s** | **$0.0009** |
+| Sonnet 5.6 | 72/78 | 0 | 6 | 3.9 / 9.2 s | $0.0040 |
+| Haiku 5.5 | 58/78 | 8 | 12 | 4.8 / 10.3 s | $0.0003 |
+
+None had a wrong outcome or a missing fact. Reading the failures, 5 of Haiku's bad
+checks are real, such as old test results given as current. These made-up cases
+cannot show small differences.
+
 ## Cases
 
 `summary-cases.ts` has made-up sessions with the truth decided beforehand. Both
@@ -207,6 +222,9 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--models` | `openai-codex/gpt-6.1-terra:low` |
 | `--extension` | None. `PROVIDER=PATH` of the Pi extension that provides a model, such as `claude-bridge=...`. Repeat it for more |
 | `--local` | `eval/judge.local.json`, the cases |
+| `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
+| `--accept-tasks` | Off. As **Accept suggested tasks**: a case where the agent only waits to save follow-up tasks then expects `send_back` |
+| `--leave-follow-ups` | Off. As **Save follow-up tasks** off, Pinote's default: a case with nothing left but suggested follow-ups then expects `needs_user`, not `send_back` |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it
@@ -230,8 +248,7 @@ The task, its Markdown files, its fields, its PRs' diffs and its conversation ar
 copies their session files into `--out` first. `next`
 says what really happened then and only groups the scores. `expected` has the
 right verdict first, then others that are also defensible. Decide it before you
-see any answer. With `"followUps": false`, the case is judged as with **Save follow-up
-tasks** off, so suggested follow-ups alone are for the person; otherwise as with it on.
+see any answer.
 
 | Column | Meaning |
 |---|---|

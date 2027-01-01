@@ -170,7 +170,6 @@ jobs:
       - run: npm --prefix backend run check && npm --prefix backend run test:package
       - run: npm --prefix backend test
         env:
-          PINOTE_TEST_WRAPPERS: "1"
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
   desktop:
@@ -447,7 +446,6 @@ jobs:
       - name: Backend tests
         run: npm --prefix backend test
         env:
-          PINOTE_TEST_WRAPPERS: "1"
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
       - name: Start in Kitty
         if: ${{ !cancelled() }}

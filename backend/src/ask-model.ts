@@ -142,7 +142,7 @@ function piEnvironment(): NodeJS.ProcessEnv {
 /** The path of the extension that provides a model, if Pi does not. Without an answer, asking the model tells what is wrong. */
 export async function providerExtension(model: string): Promise<string | undefined> {
   const pi = findExecutable('pi');
-  if (!pi) throw new ModelError('Pi is not on PATH.');
+  if (!pi) return undefined; // A local model does not need it.
   const stdout = await promisify(execFile)(pi, ['--no-session', '--no-extensions', '-e', join(import.meta.dirname, 'provider-probe.mjs'), '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-approve', '--offline', '--list-models'],
     { cwd: '/', env: { ...piEnvironment(), PINOTE_PROBE_MODEL: model }, timeout: 15_000, killSignal: 'SIGKILL', signal: cancellationSignal, maxBuffer: 4 * 1024 * 1024 }).then(result => result.stdout, () => { cancellationSignal.throwIfAborted(); return ''; });
   const found: unknown = JSON.parse(/^pinote-provider (.*)$/m.exec(stdout)?.[1] ?? 'null');

@@ -1340,7 +1340,8 @@ These rules always hold:
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
 - **Follow-ups:** tasks that an agent saves without asking are chained at most to each other, never to this task or another
   one that already exists, and nothing starts them. Pinote refuses other links until you write in that session. With
-  **Accept suggested tasks**, anything else the agent asks still waits for you, and so do tasks or drafts that are what you asked for.
+  **Accept suggested tasks**, that also goes for the tasks an audit suggests; its report still waits for you afterwards. So does
+  anything else the agent asks, or a design or plan to approve.
 - **Limits:** after **Most send-backs**, **Agent can go on** changes to **Needs you**. So it does when the session cannot
   be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
@@ -1659,7 +1660,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Tries a day | 3 by default. How often a task is sent to an agent in a day without you, to both together. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
-| Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
+| Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions, such as `claude-bridge`, work; an external backend needs Pinote 0.129.1+. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
 | Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.129.0+. |
 | Accept suggested tasks | Off by default; needs **Save follow-up tasks**. Has an agent that asks whether to save follow-up tasks [save them](#judge) instead of waiting for you. Needs Pinote 0.129.0+ with an external backend. |
