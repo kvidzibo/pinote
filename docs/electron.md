@@ -1201,7 +1201,8 @@ To use it, choose a **Judge model** in [Settings → Pi → Judge](#configuratio
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 To stop judging altogether, turn off **Judge** in **Settings → Pi → Judge**. No task is judged then, whatever its own
 choice, Pinote does nothing about earlier verdicts, and [Judge decides](#judge-decides) only marks alerts. The model
-and all other choices stay for when you turn it on again.
+and all other choices stay for when you turn it on again. Until then the other judge settings, **Judge decides** and
+**Judge** in the toolbar and Launch options are disabled, and their tooltips say why.
 
 A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
 task page, with **(default)** in its tooltip if the task only follows Default. In the list it goes once the agent stops,

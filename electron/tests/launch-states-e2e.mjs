@@ -147,6 +147,11 @@ try {
   await judge().dblclick(); await cat().dblclick(); await astra().dblclick(); await opus().click(); await are({judge:'on',cat:'on',astra:'on',opus:'next'});
   await until(async()=>{ const state = await saved(); return state.launchJudge && state.enterStarts && state.pinnedPreset===strong; },'What is on is saved');
   assert.ok(await closeApp(app)); await launch(); await are({judge:'on',cat:'on',astra:'on'},'On survives a restart, Next only does not'); await page.mouse.move(400,20); await shot('restarted');
+  // Off for all tasks: a click changes nothing, the tooltip says why, and a right-click leads to the switch. The choice comes back with it.
+  assert.ok(await closeApp(app)); await writeFile(stateFile,JSON.stringify({...await saved(),judgeModel:'example/large',judgeOff:true})); await launch(); await are({cat:'on',astra:'on'});
+  assert.equal(await judge().getAttribute('title'),'Judge: Off for all tasks · Turn Judge back on in Settings → Pi → Judge to use this'); assert.equal(await judge().getAttribute('aria-disabled'),'true'); await judge().click({force:true}); await are({cat:'on',astra:'on'}); await shot('judge-off');
+  await judge().click({button:'right',force:true}); const all = page.getByRole('checkbox',{name:'Judge',exact:true}); await until(()=>all.evaluate(node=>node===document.activeElement),'The switch has the focus'); assert.equal(await all.isChecked(),false); await shot('judge-off-settings');
+  await all.press('Space'); await page.keyboard.press('Control+s'); await until(async()=>!('judgeOff' in await saved()),'Judge is on again'); await page.keyboard.press('Escape'); await are({judge:'on',cat:'on',astra:'on'});
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
   for (const [mode, step] of [['adds','off'],['starts','on']]) assert.equal(await page.locator(`.composer-preview.${mode} #add-start`).getAttribute('data-step'),step);
   await page.locator('.toolbar-modes').scrollIntoViewIfNeeded(); await shot('settings-preview');

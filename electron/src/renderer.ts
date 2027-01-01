@@ -65,6 +65,8 @@ const stepTips = { off: ['Off', 'Click for the next task only'], next: ['Next ta
 const stepWords = { off: 'Off', next: 'Next only', on: 'On' } as const;
 /** Why Judge does nothing although a task or the toolbar has it on. */
 const judgeBarred = () => !state.judgeModel ? ' · no judge model' : state.judgeOff ? ' · off in Settings' : '';
+/** The tooltip of what needs the judge, while Settings have it off for all tasks. */
+const NEEDS_JUDGE = 'Turn Judge back on in Settings → Pi → Judge to use this';
 const judgeStep = (): Step => state.launchJudge ? 'on' : judgeNext ? 'next' : 'off';
 const startStep = (): Step => state.enterStarts ? 'on' : startNext ? 'next' : 'off';
 const presetStep = (id: NextActionId): Step => nextAction === id ? 'next' : state.pinnedPreset === id ? 'on' : 'off';
@@ -2033,7 +2035,7 @@ function configurePi(modal: Pane, select?: string): void {
       : 'New alerts wait until you choose an agent; queued ones still run. Judge decides needs a judge model too, under Judge.';
     ownRow.hidden = mode !== 'judge'; cacheRow.hidden = ownRow.hidden && !usesExpired(); triesRow.hidden = mode === 'mark' || !mode;
     // Don't leave a wrong number out of sight.
-    for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if ((row.hidden || row === cacheRow && !judge) && limit.problem()) limit.show();
+    for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if ((row.hidden || row === cacheRow && !judge || row !== triesRow && judgeOff) && limit.problem()) limit.show();
   };
   const alertRow = button({ src: 'icons/lucide-cpu.svg' }, 'Alert session model', () =>
     settingsModel('Alert session', alertChoice, alertLevel, picks, picked => { alertChoice = picked; showAlertChoice(); update(); modal.edited(true); }));
@@ -2285,12 +2287,19 @@ function configurePi(modal: Pane, select?: string): void {
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
-    for (const input of alertModes.inputs) input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
+    const off = !!judge && judgeOff; judgeOn.disabled = judgeRow.disabled || !judge;
+    for (const input of alertModes.inputs) {
+      input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && (!judge || off)) && !input.checked;
+      if (input.value === 'judge') input.parentElement!.title = off ? NEEDS_JUDGE : '';
+    }
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
-    showAlertMode(); judgeMerges.disabled ||= !judge; judgeOn.disabled = judgeMerges.disabled; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
+    ownLimit.input.disabled ||= off; judgeRow.disabled ||= off; judgeLevel.disabled ||= off; ownRow.title = off ? NEEDS_JUDGE : '';
+    for (const row of judgeOn.closest('section')!.querySelectorAll<HTMLElement>('.setting-row')) if (!row.contains(judgeOn)) row.title = off ? NEEDS_JUDGE : '';
+    judgeRow.title = off ? NEEDS_JUDGE : judgeRow.ariaLabel!;
+    showAlertMode(); judgeMerges.disabled ||= !judge || off; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
     startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; expiredRow.hidden = !usesExpired();
-    if ((sendRows[0].hidden || !judge) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
-    if ((expiredRow.hidden || !judge) && !expiredTokens.validity.valid) showExpiredTokens();
+    if ((sendRows[0].hidden || !judge || off) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
+    if ((expiredRow.hidden || !judge || off) && !expiredTokens.validity.valid) showExpiredTokens();
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
     const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
@@ -2396,7 +2405,7 @@ function configurePi(modal: Pane, select?: string): void {
   }, true);
   modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return reload(); }), reload);
   fill();
-  if (select === JUDGE_MODEL) judgeRow.focus();
+  if (select === JUDGE_MODEL) (judgeRow.disabled ? judgeOn : judgeRow).focus();
   void load();
 }
 function configureWindow(modal: Pane): void {
@@ -7119,7 +7128,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     if (isSwitch) return label;
     return typeof value === 'string' && key.endsWith('Model') ? shortModel(value) : display(value);
   };
-  const effective = (used?: TaskLaunch) => used?.[key] === undefined ? state[key] : used[key] ?? undefined;
+  const isOff = () => isSwitch && !!state.judgeModel && !!state.judgeOff;
+  const effective = (used?: TaskLaunch) => isOff() ? undefined : used?.[key] === undefined ? state[key] : used[key] ?? undefined;
   function drawBadge(badge: HTMLElement, used?: TaskLaunch, differs = false) {
     const next = effective(used);
     badge.classList.toggle('unset', !next && !differs); badge.classList.toggle('replaced', differs || used?.[key] !== undefined);
@@ -7129,7 +7139,9 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   const sample = () => { const badge = makeBadge(); drawBadge(badge); return badge; };
   function render(next: NextLaunch) {
     node.disabled = readonly; drawBadge(badge, next.options, next.differs(key));
-    if (isSwitch) {
+    if (isSwitch) node.setAttribute('aria-disabled', String(isOff())); // Not disabled: a right-click still leads to Settings.
+    if (isOff()) { pressStep(node, 'off'); caption.textContent = ''; node.title = `${label}: Off for all tasks · ${NEEDS_JUDGE}`; }
+    else if (isSwitch) {
       const step = judgeStep(), [name, click] = stepTips[step];
       pressStep(node, step); caption.textContent = step === 'off' ? '' : label;
       node.title = `${label}: ${name}${step === 'off' ? '' : judgeBarred()} · ${click} · Right-click for the judge model`;
@@ -7154,7 +7166,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   /** Its line in Launch options. */
   function row(own?: OwnLaunch) {
     const line = button(icon, label, () => open(own)), value = el('span', undefined, 'launch-value');
-    line.className = 'launch-row'; if (!isSwitch) line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); choose(own); } : toggle);
+    line.className = 'launch-row'; if (!isSwitch) line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', e => { if (!own || isOff()) { toggle(e); return; } e.preventDefault(); choose(own); });
     line.append(el('span', name));
     line.append(value, ...isSwitch ? [] : [el('span', '▾', 'tag-chevron')]);
     const drawOwn = (own: OwnLaunch) => {
@@ -7166,6 +7178,11 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       value.textContent = differs ? 'Differs' : picked === undefined ? `${base.source}: ${base.differs ? 'Differs' : base.value && !isSwitch ? short(base.value) : display(base.value)}` : display(picked ?? undefined);
     };
     const draw = () => {
+      if (isSwitch) line.setAttribute('aria-disabled', String(isOff()));
+      if (isOff()) {
+        line.disabled = readonly; line.classList.remove('chosen'); value.textContent = 'Off for all tasks';
+        line.title = `${label}: Off for all tasks · ${NEEDS_JUDGE}`; line.setAttribute('aria-label', line.title); return;
+      }
       if (own) { drawOwn(own); return; }
       line.disabled = node.disabled; line.title = node.title; line.setAttribute('aria-label', node.title);
       line.classList.toggle('chosen', isSwitch ? judgeStep() !== 'off' : !!state[key]);
@@ -7174,6 +7191,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     return { line, draw };
   }
   async function open(own?: OwnLaunch) {
+    if (isOff()) return;
     if (isSwitch && !own) {
       if (readonly || closing) return;
       const step = afterStep[judgeStep()];
