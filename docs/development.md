@@ -102,7 +102,7 @@ runs each on its own Xvfb server and D-Bus session. Add a new suite there: CI
 runs the same list, each suite once, on the screen named beside it. The
 smaller screen exercises window bounds and viewer fit. Keep a suite below about
 45 seconds and split longer ones by `--part=`, as `tests/e2e.mjs` is: `rows`,
-`settings`, `queue` (the agent queue), `tasks`, `editor`, `tags` and `recovery`
+`settings`, `review`, `tasks`, `editor`, `tags` and `recovery`
 (lifecycle and recovery). The parts of `tests/custom-actions-e2e.mjs` are `actions`
 (custom actions, an edited Start in Kitty and resuming), `composer` (global launch
 options, presets, and adding tasks that start at once) and `launch` (launch options

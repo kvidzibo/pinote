@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { backendEnvironment } from './backend-command.ts';
 import { PROTOCOL, type Operation, type Result } from './protocol.ts';
-import { mutating, validEnvelope, validJudgeProgress, validManagerParams, validParams } from './security.ts';
+import { mutating, validEnvelope, validJudgeProgress, validParams } from './security.ts';
 import type { JudgeProgress } from '../../backend/src/judge-task.ts';
 
 const TIMED_OUT = 'Backend response timed out.', OVERSIZED = 'Backend response exceeded the size limit.';
@@ -42,7 +42,7 @@ export class Backend {
   }
   private run(operation: Operation, params: unknown, queueMs: number, signal?: AbortSignal, progress?: (part: JudgeProgress) => void): Promise<Result<unknown>> {
     return new Promise(resolve => {
-      const write = mutating(operation, params);
+      const write = mutating(operation);
       const chunks: Buffer[] = []; let bytes = 0; let done = false; let stopping = '';
       let killTimer: ReturnType<typeof setTimeout> | undefined;
       const call = ++calls, started = performance.now(), startedAt = Date.now();
@@ -70,10 +70,7 @@ export class Backend {
         if (child.exitCode !== null || child.signalCode !== null) { closePipes(); return; }
         child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
       };
-      // Queuing an assignment can also reconnect the manager in Kitty.
-      const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'request_changes' || operation === 'duplicate_open' || operation === 'focus_kitty' || operation === 'alert_session' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
-        operation === 'add' && (params as { assign?: boolean }).assign ||
-        operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
+      const kitty = operation === 'kitty' || operation === 'chain_start' || operation === 'request_changes' || operation === 'duplicate_open' || operation === 'focus_kitty' || operation === 'alert_session';
       const timer = setTimeout(() => stop(TIMED_OUT), operation === 'judge' ? 160000 : operation === 'judge_merge' ? 120000 : operation === 'judge_done' ? 30000 : operation === 'summarize' ? 90000 : operation === 'claude_usage' || operation === 'codex_usage' ? 75000 : kitty ? 30000 : 10000);
       signal?.addEventListener('abort', () => stop('This is no longer wanted.'), { once: true });
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });

@@ -10,8 +10,7 @@ import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest }
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { SuggestedTask } from '../../backend/src/store.ts';
-import type { ChildUsage, FinishedTask, JudgeStep, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
-import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
+import type { ChildUsage, FinishedTask, JudgeStep, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
 import type { TaskStatus } from './task-status.ts';
@@ -32,7 +31,7 @@ export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerd
 /** A stopped agent that is judged now or next. `since`: when it stopped or, while it is judged, when that began. `id` is its try in the log, once there is one. */
 export type JudgeNow = { task: number; run: string; state: 'judging' | 'next' | 'waiting' | 'limit' | 'retry'; stopped: number; since: number; steps: JudgeStep[]; why?: string; until?: number; count?: number; of?: number;
   id?: number; model?: string; thinking?: string; session?: string; /** What the model has said so far. */ thought?: string; answer?: string };
-/** What only the main process knows about a task in progress, for its status. Without a Manager, only what has happened since the task was started. */
+/** What only the main process knows about a task in progress, for its status: only what has happened since the task was started. */
 export type TaskOutlook = { task: number;
   /** Since when its agent works, or when it stopped. */ works?: number; stopped?: number;
   /** A Pi session had a turn on it, or selected it. */ used?: true;
@@ -42,9 +41,7 @@ export type TaskOutlook = { task: number;
   /** The judge reads the task after those checks. */ reads?: true;
   /** What the judge or Pinote does next. */ next?: { why: string; until?: number };
   /** Why the current verdict is left to you. */ left?: string;
-  /** The judge failed too often. */ gaveUp?: true;
-  /** The Manager's agent has reported, and the report waits for the merge of its PRs. */ reported?: true };
-export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
+  /** The judge failed too often. */ gaveUp?: true };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
 export type Chain = { id: number; steps: ChainTask[][] };
@@ -52,29 +49,25 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; /** When each task in progress was started last. */ starts?: Record<number, string>; /** When an assigned agent asked its open question. */ questions?: Record<number, number>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; /** When each task in progress was started last. */ starts?: Record<number, string>; taskRuns?: Record<number, TaskRun>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 /** A task the judge suggests to create once the task it is about is done. */
 export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created'>;
 export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
-export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
+export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
 type ActionParams = Target & LaunchOptions & {
   tag?: string | null; folder?: string | null; directory: string;
   prompt?: string; command: string[]; handoff: boolean; piLaunch?: boolean;
 };
-export type ManagerAction = 'status' | 'start' | 'stop' | 'focus';
-export type ManagerStatus = { state: 'stopped' | 'starting' | 'running' | 'disconnected'; occupied: number; max_parallel: number; waiting: number };
 export type Operations = {
-  manager: { params: { action: ManagerAction }; result: ManagerStatus };
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   /** `tags` adds the text once per tag, all or none; `ids` has these tasks. `link` chains them in that order. */
-  add: { params: { text: string; assign?: boolean } & ({ tag: string | null } | { tags: string[]; link?: boolean }); result: Mutation & { ids?: number[] } };
+  add: { params: { text: string } & ({ tag: string | null } | { tags: string[]; link?: boolean }); result: Mutation & { ids?: number[] } };
   pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
-  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string; closePi?: true }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
   duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
@@ -152,7 +145,7 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 /** A timing measured by the page, for perf.log. `time` is when it ended. */
 export type PerfRecord = { event: 'first-list' | 'refresh' | 'draw' | 'longtask' | 'input'; time: number; name?: string; fields: Record<string, number | boolean | undefined> };
-export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string; /** What Kitty said of a start it did not confirm, '' for nothing. */ reason?: string } };
+export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string; /** What Kitty said of a start it did not confirm, '' for nothing. Of a summary: why its model did not answer. */ reason?: string } };
 /** Locks Pinote after a start that may not have happened: names the task, and why as far as known. */
 export function unconfirmedStart(id: number, task: { title: string; tag: string | null } | undefined, { message, reason }: { message: string; reason?: string }): string {
   const title = Array.from(task?.title ?? ''), name = `#${id}${task ? ` “${title.length > 80 ? title.slice(0, 79).join('').trimEnd() + '…' : title.join('')}”${task.tag ? ` in ${task.tag}` : ''}` : ''}`;
@@ -161,7 +154,7 @@ export function unconfirmedStart(id: number, task: { title: string; tag: string 
 /** The task such a warning names. Read from the text, which is all that is saved: older builds refuse a state file with a key they do not know. */
 export const unconfirmedTask = (warning: string): number | undefined => Number(/^#(\d+)(?: “.*)? may not have started\. /.exec(warning)?.[1]) || undefined;
 // The default menu order: edit, run and copy actions, then Archive.
-export const TASK_ACTION_IDS = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
+export const TASK_ACTION_IDS = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -307,7 +300,7 @@ export const ROW_REASON = 'reason';
 export type RowItemId = typeof ROW_ITEMS[number] | typeof ROW_REASON | LayoutFieldId;
 export const isRowItem = (id: string): id is RowItemId => isLayoutField(id) || id === ROW_REASON || (ROW_ITEMS as readonly string[]).includes(id);
 export type TaskRowElementId = TaskActionId | RowItemId;
-export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
+export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 /** Shows a row icon only while its action is active, or only while it is not. */
 export type TaskRowCondition = 'active' | 'inactive';
@@ -325,16 +318,16 @@ export function showRowItem(preferences: TaskActionPreferences, id: RowItemId, s
   if (Object.keys(shown).length) preferences.shown = shown; else delete preferences.shown;
 }
 /** Whether rows in `state` can have the item. The others keep its place. */
-export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id === ROW_REASON ? state === 'in_progress' : id === 'status' ? state !== 'active' : id !== 'origin' || state !== 'assigned';
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
+export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id === ROW_REASON ? state === 'in_progress' : id !== 'status' || state !== 'active';
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
-export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
+export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
-type SavedPerStateActions = Omit<Record<TaskActionState, TaskActionPreferences & OldRowFlags>, 'assigned'> & { assigned?: TaskActionPreferences & OldRowFlags };
+type SavedPerStateActions = Record<TaskActionState, TaskActionPreferences & OldRowFlags>;
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
-const UNGROUPED_ORDER = ['kitty','focus','launch','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
+const UNGROUPED_ORDER = ['kitty','focus','launch','link','resume','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview'];
 export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
 const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', pin: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
 export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
@@ -343,53 +336,28 @@ const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 
 const oldTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', 'preview', 'actions'];
 /** Pin to top marks pinned rows only, until the user chooses otherwise. */
 const defaultConditions = (): TaskActionPreferences['when'] => ({ pin: 'active' });
-/** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
-const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
+const PRIMARY_ACTIONS = { active: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
   active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active), when: defaultConditions() },
-  assigned: { order: taskActionIds('assigned'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.assigned), when: defaultConditions() },
   in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress), when: defaultConditions() },
   marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked), when: defaultConditions() },
 });
 export const findCustomAction = (id: string, actions?: readonly CustomAction[]) =>
   actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
-export function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
-  const custom = findCustomAction(id, actions);
-  return id === 'start' && status === 'assigned' || ['duplicate', 'archive', 'schedule', 'launch'].includes(id) || id === 'edit' && status === 'complete'
-    || !!(custom?.start || custom?.handoff);
-}
-// Force complete is always in the menu, never a configurable row action.
-export function unavailableInAssignedLayout(id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
-  return id === 'done' || unavailableForAgent('assigned', id, actions);
-}
 /** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
  * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task, and the two
  * change places when `from` shows both. */
-export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState, custom?: readonly CustomAction[]): void {
+export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState): void {
   const source = settings[from], shared = (id: string) => (source.order as string[]).includes(id);
-  // Queued tasks have no primary button. Copy only what the tab can show, keeping other actions in their target slots.
-  function copyAssigned<T extends TaskRowElementId>(items: T[], target: T[]): T[] {
-    const keep = (id: T) => id === 'unmark' || unavailableInAssignedLayout(id, custom);
-    const result = items.filter(id => !keep(id));
-    target.forEach((id, index) => { if (keep(id)) result.splice(index, 0, id); });
-    return result;
-  }
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
-    // Conditions of actions the Assigned tab cannot show stay as they were.
-    const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
-    const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
+    const when = Object.fromEntries(Object.entries(source.when ?? {}).filter(([id]) => valid(id)));
     // Shown items and styles are copied where both states have the item. Each first button keeps its own style.
-    const keeps = (id: string) => isRowItem(id) ? !rowItemIn(from, id) || !rowItemIn(state, id) : id === PRIMARY_ACTIONS[from] || id === PRIMARY_ACTIONS[state] || own(id) || !shared(id) || !valid(id);
+    const keeps = (id: string) => isRowItem(id) ? !rowItemIn(from, id) || !rowItemIn(state, id) : id === PRIMARY_ACTIONS[from] || id === PRIMARY_ACTIONS[state] || !shared(id) || !valid(id);
     const merged = <T>(copied: Record<string, T> = {}, kept: Record<string, T> = {}) => Object.fromEntries([...Object.entries(copied).filter(([id]) => !keeps(id)), ...Object.entries(kept).filter(([id]) => keeps(id))]);
     const shown = merged(source.shown, target.shown), styles = merged(source.styles, target.styles);
     const appearance = { ...(Object.keys(when).length && { when }), ...(Object.keys(shown).length && { shown }), ...(Object.keys(styles).length && { styles }) };
-    if (from === 'assigned') {
-      settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
-        row: copyAssigned(source.row, target.row), ...appearance };
-      continue;
-    }
     const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
     const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : both && id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
     // An action only this state has stays in its row, where it was.
@@ -451,7 +419,6 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     if (!order.includes('focus')) order.splice(order.indexOf('kitty') + 1, 0, 'focus');
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
-    if (!order.includes('delegate')) order.splice(order.indexOf('start') + 1, 0, 'delegate');
     // New fields join the last visible field, initially just after the title. Keep disabled
     // fields in their saved slots, including when the definitions are temporarily unreadable.
     const keep = new Set(fields);
@@ -482,9 +449,8 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     const styles = Object.fromEntries(Object.entries({ ...placed.styles, ...preferences.styles }).filter(([id]) => has(id) && !(old && (iconless as string[]).includes(id))));
     return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }), ...(Object.keys(shown).length && { shown }), ...(Object.keys(styles).length && { styles }) };
   };
-  // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
-  const all = ({ active, assigned = active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>
-    ({ active: current(active, 'active'), assigned: current(assigned, 'assigned'), in_progress: current(in_progress, 'in_progress'), marked: current(marked, 'marked') });
+  const all = ({ active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>
+    ({ active: current(active, 'active'), in_progress: current(in_progress, 'in_progress'), marked: current(marked, 'marked') });
   if (!value) return all(defaultTaskActions());
   if ('order' in value) return all({
     active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: oldTaskRow(value.primary) },
@@ -494,7 +460,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
   const clone = <T extends TaskActionPreferences>(preferences: T | LegacyTaskActionPreferences): T | TaskActionPreferences => 'row' in preferences ? preferences : {
     order: [...preferences.order, 'preview'], hidden: preferences.hidden, row: oldTaskRow(preferences.primary),
   };
-  return all({ active: clone(value.active), assigned: 'assigned' in value ? value.assigned : undefined, in_progress: clone(value.in_progress), marked: clone(value.marked) });
+  return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
 export const BULK_ACTIONS = ['link', 'edit', 'later', 'done', 'archive', 'phone'] as const;
 export type BulkActionId = typeof BULK_ACTIONS[number];
@@ -506,7 +472,7 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'] as const;
 export type LaunchItemId = typeof LAUNCH_ITEMS[number];
 // The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
-export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'recentTags', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'] as const;
+export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'addStart', 'launch', 'recentTags', 'space', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -526,7 +492,7 @@ export type ToolbarShow = 'always' | 'starts' | 'adds' | 'hidden';
 type SavedToolbar = Omit<ToolbarSettings<ToolbarId | LayoutFieldId | 'fields'>, 'corner'> & { corner?: ToolbarId[] };
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], corner: [...LAUNCH_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
 // The default before Launch options.
-const PREVIOUS_TOOLBAR: Omit<ToolbarSettings, 'corner'> = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
+const PREVIOUS_TOOLBAR: Omit<ToolbarSettings, 'corner'> = { order: ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'],
   hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'], compact: [] };
 /** Where a new toolbar preset goes: after the cat and the presets already there. */
 export function presetSlot(order: ToolbarId[]): number {
@@ -541,14 +507,13 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   // Built-ins added since this layout was saved follow the saved ones, shown or hidden as when they were added.
   const { order: previous, hidden: hiddenBefore } = PREVIOUS_TOOLBAR;
   for (const [index, id] of previous.entries()) if (!order.includes(id)) {
-    // Keep the manager, launch controls and phone switch beside their predecessor, even on a reordered toolbar.
-    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'phone'].includes(id))
+    // Keep launch controls and the phone switch beside their predecessor, even on a reordered toolbar.
+    if (['startCommand', 'launchModel', 'launchThinking', 'addStart', 'phone'].includes(id))
       order.splice(order.indexOf(previous[index - 1]) + 1, 0, id);
     else order.push(id);
     if (hiddenBefore.includes(id)) hidden.add(id);
   }
-  // Usage follows the manager.
-  const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('manager') + 1, 0, 'usage');
+  const withUsage = [...order]; if (!order.includes('usage')) withUsage.splice(order.indexOf('template') + 1, 0, 'usage');
   // A saved copy of the previous default is not a custom toolbar.
   if (order.join() === previous.join() && !compact.length &&
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
@@ -613,6 +578,7 @@ export type EditDraft = { text: string; revision: string; pendingTag?: string | 
 /** `about` is a checksum of the question or report it was written for. */
 /** `about`: the report it answers, or CHANGES for a completed task. */
 export const CHANGES = -1;
+/** Older versions also saved answers to an assigned agent, as `reply`. */
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
@@ -633,8 +599,8 @@ export function judgeSource({ judgeModel, launchJudge, taskLaunch }: Pick<UIStat
   const own = taskLaunch?.[task.id], choice = own?.created === task.created_at ? own.options.launchJudge : undefined;
   return choice === undefined ? launchJudge && 'default' : choice ? 'own' : undefined;
 }
-/** Tasks assigned to an agent are never judged, nor those that ask for an answer on a line of their own or in front of the title. */
-export const judgeable = ({ text, agent_status }: { text: string; agent_status?: Task['agent_status'] }) => !agent_status && !/^[ \t>#*_-]*READ[ -]ONLY\b/m.test(text);
+/** Tasks that ask for an answer on a line of their own or in front of the title are never judged. */
+export const judgeable = ({ text }: { text: string }) => !/^[ \t>#*_-]*READ[ -]ONLY\b/m.test(text);
 export const TASK_LAUNCH_LIMIT = 5000;
 /** Tags one add can take, as in the backend. */
 export const MAX_ADD_TAGS = 32;
@@ -726,7 +692,7 @@ export const summaryModel = (state: UIState): string | undefined => state.taskSu
 /** Set when state.json cannot be read: Pinote stays read-only until it is repaired, so this cannot be acknowledged. */
 export const UNREADABLE_STATE = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.';
 export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review' | 'summarize' | 'judge' | 'judge_merge' | 'judge_done' | 'request_changes'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'claude_usage' | 'codex_usage' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'pr_review' | 'summarize' | 'judge' | 'judge_merge' | 'judge_done' | 'request_changes'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 /** `unchecked`: how many tasks finished by the agent wait for a check. */
@@ -878,7 +844,6 @@ export type BackupInfo = {
 export type PiPrompt = { name: string; hint: string };
 
 export type PinoteApi = BackendApi & {
-  manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
   piPrompts(): Promise<PiPrompt[]>;
   usage(provider: 'Claude' | 'Codex'): Promise<Result<ClaudeUsage | Usage>>;

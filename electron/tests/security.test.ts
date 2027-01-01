@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { addNextAction, removeNextAction, resetToolbar, actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, unconfirmedStart, unconfirmedTask, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { ArchiveLayout, CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
-import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
+import { dropAssignment, MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
 import { ARCHIVE_SORTS } from '../src/task-order.ts';
+import { defaultStatuses } from '../src/task-status.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
   for (const endings of [['?', '!'], ['at once?', '?!'], Array(100).fill('😀'.repeat(100))]) assert.ok(validKittyEndings(endings));
@@ -16,56 +17,34 @@ test('Kitty autostart command settings enforce prefix limits', () => {
   for (const prefix of ['', 'a', '/ ', '/\n', '/'.repeat(11)]) assert.ok(!validKittyCommandPrefix(prefix));
 });
 
-test('delegation accepts only human actions with the appropriate message and a committed revision', () => {
-  const target = { id: 1, revision: 'rev' }, add = { text: 'do this', tag: null };
-  for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
-  for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
-  assert.ok(validParams('add', { text: 'do this', tags: ['Work', 'Home'], assign: true }) && validParams('add', { text: 'do this', tags: ['Work', 'Home'], link: true }));
-  for (const params of [{}, { tag: null, link: true }, { tags: ['Work', 'Home'], link: 1 }, { tags: ['Work', 'Home'], link: true, assign: true }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
+test('adding tasks and releasing a review accept only their own parameters', () => {
+  const target = { id: 1, revision: 'rev' };
+  assert.ok(validParams('add', { text: 'do this', tag: null }) && validParams('add', { text: 'do this', tags: ['Work', 'Home'], link: true }));
+  for (const params of [{}, { tag: null, link: true }, { tag: null, assign: true }, { tags: ['Work', 'Home'], link: 1 }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.ok(!validParams('add', { text: 'do this', ...params }));
-  assert.ok(mutating('agent_action'));
   const merged = Array.from({ length: 512 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`);
   assert.ok(validParams('pr_review', { ...target, database: '/notes.db', merged }));
   assert.ok(!validParams('pr_review', { ...target, database: '/notes.db', merged: [...merged, merged[0]] }));
-  for (const action of ['assign','unassign','requeue','force_done','accept','undo_accept']) {
-    assert.ok(validParams('agent_action', { ...target, action }));
-    assert.ok(!validParams('agent_action', { ...target, action, message: 'unexpected' }));
-  }
-  for (const action of ['reply','changes']) {
-    assert.ok(validParams('agent_action', { ...target, action, message: '🌱'.repeat(32768) }));
-    assert.ok(!validParams('agent_action', { ...target, action }));
-    for (const message of [1, null, '', ' \t', 'a\0b', '\ud800', 'a'.repeat(32769)]) assert.ok(!validParams('agent_action', { ...target, action, message }));
-  }
-  for (const action of ['work','needs_input','complete','unknown',['assign']]) assert.ok(!validParams('agent_action', { ...target, action }));
-  for (const patch of [{ id: 0 }, { revision: '' }, { agent_status: 'complete' }]) assert.ok(!validParams('agent_action', { ...target, action: 'assign', ...patch }));
-  const valid = (result: unknown) => validEnvelope('agent_action', { protocol: 1, ok: true, result });
-  assert.ok(valid({ ...target, changed: true }));
-  for (const managerWake of ['started', 'failed', 'uncertain']) assert.ok(valid({ ...target, changed: true, managerWake }));
-  assert.ok(!valid({ ...target, changed: true, managerWake: 'other' }));
-  assert.ok(!valid({ ...target, changed: true, managerWake: 'started', token: 'secret' }));
-  for (const result of [{ ...target, changed: false }, { id: 1, changed: true }, { revision: 'rev', changed: true }]) assert.ok(!valid(result));
 });
 
-test('manager IPC accepts only a fixed profile action and only returns status counters', () => {
-  for (const action of ['status', 'start', 'stop', 'focus']) {
-    assert.ok(validParams('manager', { action }));
-    assert.equal(mutating('manager', { action }), action === 'start' || action === 'stop');
-    for (const key of ['command', 'argv', 'session', 'directory', 'profile', 'socket', 'env', 'prompt']) {
-      assert.ok(!validParams('manager', { action, [key]: '/override' }));
-    }
-  }
-  for (const params of [null, {}, { action: ['start'] }, { action: 'resume' }, Object.create({ action: 'start' })]) {
-    assert.ok(!validParams('manager', params));
-  }
-  const valid = (result: unknown) => validEnvelope('manager', { protocol: 1, ok: true, result });
-  const running = { state: 'running', occupied: 2, max_parallel: 3, waiting: 1 };
-  for (const state of ['stopped', 'starting', 'running', 'disconnected']) assert.ok(valid({ ...running, state }));
-  assert.ok(valid({ state: 'stopped', occupied: 0, max_parallel: 0, waiting: 0 }));
-  for (const patch of [{ state: 'idle' }, { occupied: true }, { occupied: -1 }, { max_parallel: '3' },
-    { waiting: 1.5 }, { waiting: Number.MAX_SAFE_INTEGER + 1 }, { session: 'private' }, { changed: true }]) {
-    assert.ok(!valid({ ...running, ...patch }));
-  }
-  assert.ok(!valid({ state: 'running', occupied: 0, waiting: 0 }));
+test('a state saved with controls for assigning tasks loads without them, and keeps its other settings', () => {
+  const was = { ...initialState(), draft: 'Unsent', customActions: [{ ...KITTY_ACTION, id: 'a1' }], toolbar: defaultToolbar(), taskActions: normalizeTaskActions(undefined, [{ ...KITTY_ACTION, id: 'a1' }]), statuses: defaultStatuses().map(status => ({ ...status, name: status.name + '!' })),
+    icons: { 'toolbar-filter': 'rocket' }, rowToggles: { last: 'copy', was: { copy: { active: ['start', 'task-text'] } } } };
+  was.toolbar.hidden.push('usage'); was.taskActions.active.order.reverse(); was.taskActions.marked.hidden = ['tag'];
+  const old = structuredClone(was) as any, { toolbar, taskActions, statuses, rowToggles } = old;
+  toolbar.order.splice(6, 0, 'assign', 'manager'); toolbar.hidden.push('manager'); toolbar.starts = ['assign']; toolbar.adds = [];
+  for (const layout of [taskActions.active, taskActions.marked]) { layout.order.splice(5, 0, 'delegate'); layout.hidden.push('delegate'); layout.row.push('delegate'); layout.styles = { delegate: 'both' }; layout.when.delegate = 'active'; }
+  taskActions.assigned = structuredClone(taskActions.active); statuses[2].on.push('assigned');
+  old.icons['toolbar-assign'] = old.icons['action-delegate'] = 'cat';
+  rowToggles.last = 'delegate'; rowToggles.was.copy.active.push('delegate'); rowToggles.was.copy.assigned = ['copy']; rowToggles.was.delegate = { active: ['start'] };
+  old.replies = { 1: { action: 'reply', text: 'An answer', about: 1 } };
+  assert.ok(!validState(old)); assert.ok(dropAssignment(old)); assert.ok(validState(old));
+  const { replies, ...rest } = old as any; assert.equal(replies[1].text, 'An answer');
+  assert.deepEqual([rest.toolbar.starts, rest.toolbar.adds, rest.taskActions.active.styles, rest.taskActions.marked.styles], [[], [], {}, {}]);
+  delete rest.toolbar.starts; delete rest.toolbar.adds; delete rest.taskActions.active.styles; delete rest.taskActions.marked.styles; delete (was.rowToggles as { last?: string }).last;
+  assert.deepEqual(rest, was);
+  assert.ok(!dropAssignment(old), 'Once only');
+  for (const broken of [null, 5, [], { toolbar: null, taskActions: [1], statuses: [null, { on: 'assigned' }], rowToggles: { was: { copy: null } }, icons: [] }]) assert.ok(!dropAssignment(broken));
 });
 
 const delegation = { agent_status: null, agent_report: null, agent_feedback: null, agent_origin: null, creator_session: null, related_task_id: null };
@@ -101,14 +80,6 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, lostSessions } }), valid);
   }
-  for (const workerCost of [null, 0, 0.123, -1, Infinity, NaN, '$4', {}]) {
-    const valid = workerCost === null || workerCost === 0 || workerCost === 0.123;
-    const envelope = snapshot([]);
-    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, workerCosts: { 1: workerCost } } }), valid);
-    const price = { usd: workerCost, partial: false };
-    const taskCosts = { 1: { manager: price, earlier: price, total: price } };
-    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, taskCosts } }), valid);
-  }
   const checkTask = (note: object, expected: boolean) => {
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes: [note] } }), expected);
@@ -118,21 +89,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   checkTask({ ...task, agent_notes: { PRs: [1] } }, false);
   for (const patch of [{ id: true }, { agent_event_id: -1 }]) checkTask({ ...task, ...patch }, false);
   for (const key of Object.keys(delegation)) checkTask(Object.fromEntries(Object.entries(task).filter(([k]) => k !== key)), false);
+  // Electron shows no assignments, but the backend still sends them.
   checkTask({ ...task, agent_status: 'assigned' }, true);
-  const usage = { light: 2, standard: 0, cost: 0.043, partial: false, review: 'none', rounds: 0 };
-  const checkRun = (patch: object, expected: boolean, agent_status = 'working') => {
-    const envelope = snapshot([]);
-    const notes = [{ ...task, state: 'in_progress', agent_status }];
-    const agentRuns = { [task.id]: { started: 100, finished: null, usage, ...patch } };
-    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes, agentRuns } }), expected);
-  };
-  checkRun({}, true);
-  checkRun({ finished: 220 }, true, 'complete');
-  checkRun({}, false, 'complete');
-  for (const patch of [{ started: NaN }, { finished: 150 }, { launch_id: 'secret' }]) checkRun(patch, false);
-  for (const patch of [{ light: -1 }, { standard: 1.5 }, { cost: Infinity }, { review: 'bad' }, { rounds: 2 }, { prompt: 'private' }]) {
-    checkRun({ usage: { ...usage, ...patch } }, false);
-  }
   checkTask({ ...task, agent_origin: 'agent', creator_session: 's-1', related_task_id: 2 }, true);
   for (const agent_status of ['working','needs_input','complete']) {
     checkTask({ ...task, state: 'in_progress', agent_status, agent_report: 'Line 1\nLine 2', agent_feedback: 'feedback' }, true);
@@ -259,8 +217,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'schedule' ? ['schedule', 'pin'] : id === 'kitty' ? ['kitty', 'focus', 'launch', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'schedule' ? ['schedule', 'pin'] : id === 'kitty' ? ['kitty', 'focus', 'launch', 'link', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -343,10 +301,10 @@ test('task row validation requires unique tag and text and allows optional reord
 // What layouts saved before every row item had a place of its own looked like.
 const oldLayout = (row: string[], settings: object = {}) => ({ order: defaultTaskActions().active.order, hidden: [], row, when: { pin: 'active' }, ...settings });
 const defaultRow = (primary: string) => [primary, 'preset', 'task-id', 'task-tag', 'progress', 'task-text', 'status', 'slash', 'origin', 'more-lines', 'preview', 'pin', 'judge', 'actions'];
-/** The same from before Status: the badge of assigned and marked tasks came after the command. */
-const movedRow = (state: string, primary: string) => { const row = defaultRow(primary), at = row.indexOf('status'); if (state === 'assigned' || state === 'marked') row.splice(at, 2, 'slash', 'status'); return row; };
+/** The same from before Status: the badge of marked tasks came after the command. */
+const movedRow = (state: string, primary: string) => { const row = defaultRow(primary), at = row.indexOf('status'); if (state === 'marked') row.splice(at, 2, 'slash', 'status'); return row; };
 const migrate = (active: object, in_progress = active, iconless: string[] = []) => {
-  const taskActions = { active, assigned: active, in_progress, marked: { ...active, order: defaultTaskActions().marked.order } } as unknown as Parameters<typeof normalizeTaskActions>[0];
+  const taskActions = { active, in_progress, marked: { ...active, order: defaultTaskActions().marked.order } } as unknown as Parameters<typeof normalizeTaskActions>[0];
   assert.ok(validState({ ...initialState(), taskActions }), 'An old layout loads');
   const settings = normalizeTaskActions(taskActions, [], ['field:Notes'], iconless as never);
   assert.ok(validState({ ...initialState(), taskActions: settings }));
@@ -372,7 +330,7 @@ test('an old layout gives every row item the place where the row showed it', () 
 test('Status takes the place and style of the first of the items it replaces that showed', () => {
   const row = ['task-tag', 'run-state', 'task-text', 'agent-status', 'slash', 'origin', 'more-lines', 'preset', 'task-id', 'progress', 'field:Notes', 'judge', 'actions', 'pin'], styles = { 'run-state': 'icon', 'agent-status': 'text' };
   const both = migrate(oldLayout(row, { styles })); // Only In progress had Your turn.
-  assert.deepEqual([both.in_progress.row.indexOf('status'), both.in_progress.styles], [1, { status: 'icon' }]); assert.deepEqual([both.assigned.row.indexOf('status'), both.assigned.styles], [2, { status: 'text' }]); assert.equal(both.in_progress.row.length, row.length - 1);
+  assert.deepEqual([both.in_progress.row.indexOf('status'), both.in_progress.styles], [1, { status: 'icon' }]); assert.deepEqual([both.marked.row.indexOf('status'), both.marked.styles], [2, { status: 'text' }]); assert.equal(both.in_progress.row.length, row.length - 1);
   const hidden = migrate(oldLayout(row, { styles, shown: { 'run-state': false } })).in_progress; assert.deepEqual([hidden.row.indexOf('status'), hidden.styles, hidden.shown], [2, { status: 'text' }, undefined]);
   const none = migrate(oldLayout(row, { shown: { 'run-state': false, 'agent-status': false } })).in_progress; assert.deepEqual([none.row.indexOf('status'), none.shown], [1, undefined], 'It starts visible');
 });
@@ -395,7 +353,7 @@ test('what rows show and how is validated, kept and copied between the states th
   assert.ok(accepts({})); assert.deepEqual(normalizeTaskActions(settings), settings);
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.in_progress.shown, { origin: false, preset: true, 'task-tag': false, status: false });
-  assert.deepEqual(settings.assigned.shown, { 'task-tag': false }, 'Assigned has no robot or preset');
+  assert.deepEqual(settings.marked.shown, { origin: false, 'task-tag': false }, 'Marked has no preset');
   // The first button of each state keeps its own style.
   assert.deepEqual(settings.in_progress.styles, { slash: 'icon', judge: 'text', copy: 'both', done: 'text' });
   assert.deepEqual(settings.marked.styles, { slash: 'icon', copy: 'both', unmark: 'both' });
@@ -417,10 +375,6 @@ test('row icon conditions are validated, kept and copied to other states', () =>
   assert.equal(normalizeTaskActions(deleted).active.when, undefined);
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.in_progress.when, settings.active.when);
-  // Assigned rows never show Launch options, so its condition elsewhere stays.
-  settings.assigned.when = { link: 'active' };
-  applyTaskActions(settings, 'assigned');
-  assert.deepEqual(settings.active.when, { link: 'active', launch: 'active' });
   // Only Marked has Cancel deletion mark, so its condition is not copied.
   settings.marked.when = { unmark: 'active' };
   applyTaskActions(settings, 'marked');
@@ -453,27 +407,9 @@ test('row fields are bounded, independently placed and styled, and never become 
   assert.notStrictEqual(updated.active.styles, active.styles);
 });
 
-test('queued tasks inherit the old active layout once, including styles and hidden actions', () => {
-  const { active, in_progress, marked } = defaultTaskActions();
-  active.order.reverse();
-  active.row.push('copy');
-  active.hidden.push('tag');
-  active.styles = { 'task-tag': 'icon' };
-  const previous = { active, in_progress, marked };
-  assert.ok(validState({ ...initialState(), taskActions: previous }));
-  const settings = normalizeTaskActions(previous);
-  assert.deepEqual(settings.assigned, settings.active);
-  settings.assigned.styles!['task-tag'] = 'both';
-  settings.assigned.row.pop();
-  settings.assigned.order.reverse();
-  settings.assigned.hidden.push('copy');
-  assert.deepEqual(settings.active, active);
-  assert.deepEqual(normalizeTaskActions(settings), settings);
-});
-
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive']);
-  assert.deepEqual(TASK_ACTION_STATES, ['active','assigned','in_progress','marked']);
+  assert.deepEqual(TASK_ACTION_IDS, ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','copy','duplicate','export','preview','archive']);
+  assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
     const ids: TaskActionId[] = [...(state === 'marked' ? ['unmark'] as const : []), ...TASK_ACTION_IDS];
@@ -496,7 +432,7 @@ test('task action defaults and normalization migrate both legacy formats without
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
   }
   // The order shipped before actions were grouped is no custom order: it takes the grouped one, before custom actions.
-  const ungrouped = (state: string): TaskActionId[] => ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag',...(state === 'marked' ? ['unmark'] as const : []),'preview','custom:a1'];
+  const ungrouped = (state: string): TaskActionId[] => ['kitty','resume','copy','duplicate','export','start','done','archive','edit','schedule','tag',...(state === 'marked' ? ['unmark'] as const : []),'preview','custom:a1'];
   const shipped = defaultTaskActions(), moved = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) { shipped[state].order = ungrouped(state); moved[state].order = ungrouped(state); moved[state].order.splice(0, 2, 'resume', 'kitty'); }
   const unpinned = structuredClone(shipped);
@@ -511,7 +447,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
-    const source = old[state === 'assigned' ? 'active' : state];
+    const source = old[state];
     assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: movedRow(state, source.primary), when: { pin: 'active' } });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
@@ -657,35 +593,11 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.equal(shownCommand(['ls', 'a b', 'x\u202ey']), 'ls "a b" "x\\u202ey"');
   assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} {title|no title} {a b}'), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}', '{title|no title}', '{a', 'b}']);
 });
-test('applying the queued layout preserves actions unavailable to the manager in their original slots', () => {
-  const custom = [{ ...KITTY_ACTION, id: 'a1', start: false }];
-  const settings = normalizeTaskActions(undefined, custom);
-  const { assigned, active, in_progress, marked } = settings;
-  assigned.row = ['start', 'task-text', 'copy', 'task-tag', 'archive'];
-  assigned.hidden = ['copy', 'done'];
-  assigned.order.reverse();
-  active.order.reverse();
-  active.hidden = ['duplicate'];
-  active.row = ['archive', 'start', 'task-tag', 'task-text', 'custom:a1'];
-  in_progress.row = ['task-tag', 'schedule', 'task-text', 'done'];
-  marked.row = ['task-tag', 'task-text'];
-  applyTaskActions(settings, 'assigned', custom);
-  assert.deepEqual(settings.active.row, ['archive', 'start', 'task-text', 'copy', 'custom:a1', 'task-tag']);
-  assert.deepEqual(settings.in_progress.row, ['task-text', 'schedule', 'copy', 'done', 'task-tag']);
-  assert.deepEqual(settings.marked.row, ['task-text', 'copy', 'task-tag']);
-  assert.deepEqual(settings.active.hidden, ['duplicate', 'copy']);
-  assert.deepEqual(settings.in_progress.hidden, ['copy']);
-  assert.equal(settings.in_progress.order.indexOf('duplicate'), in_progress.order.indexOf('duplicate'));
-  assert.ok(settings.in_progress.order.indexOf('preview') < settings.in_progress.order.indexOf('copy'));
-  assert.ok(validState({ ...initialState(), customActions: custom, taskActions: settings }));
-});
-
 test('one state\'s row and menu apply to the others, which keep their own first button and actions', () => {
   const settings = normalizeTaskActions(undefined, [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }]);
   settings.active = { order: ['custom:a1', ...settings.active.order.filter(id => id !== 'custom:a1')], hidden: ['copy'], row: ['task-text', 'start', 'custom:a1', 'task-tag'] };
   settings.marked.hidden = ['unmark'];
   applyTaskActions(settings, 'active');
-  assert.deepEqual(settings.assigned, settings.active);
   assert.deepEqual(settings.in_progress, { ...settings.active, row: ['task-text', 'done', 'custom:a1', 'task-tag'] });
   assert.deepEqual(settings.marked, { order: ['unmark', ...settings.active.order], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
   assert.ok(validState({ ...initialState(), customActions: [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }], taskActions: settings }));
@@ -745,9 +657,9 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge', 'settings', 'recentTags', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'], corner: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge', 'settings', 'recentTags', 'space', 'phone', 'tag', 'filter', 'template', 'usage', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'], corner: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
-  const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
+  const order = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
@@ -861,13 +773,12 @@ test('Snapshots may say when tasks were started last', () => {
   const accepts = (starts: unknown) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, starts } });
   for (const starts of [undefined, {}, { 1: '2026-01-01T00:00:00Z', 2: '' }]) assert.ok(accepts(starts));
   for (const starts of [null, [], { x: '' }, { 1: 5 }, { 1: null }]) assert.ok(!accepts(starts), JSON.stringify(starts));
-  assert.ok(!validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, questions: { 1: 'now' } } }));
 });
 
-test('Archive snapshots check who worked on tasks and for how long', () => {
+test('Archive snapshots check what they say of summaries and failures', () => {
   const accepts = (extra: object) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, ...extra } });
-  assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [], failed: [1] }));
-  for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { workerTasks: [0] }, { failed: ['1'] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
+  assert.ok(accepts({ generated: [1], outdated: [1], failed: [1] }));
+  for (const invalid of [{ generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { failed: ['1'] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
 });
 
 test('a lock after an unconfirmed start names the task, and its number is read back from the saved text', () => {
