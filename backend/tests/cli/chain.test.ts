@@ -65,10 +65,11 @@ test('an agent the judge sent back links new tasks only to each other, until the
   ok('add', '--tag=Docs', '--after=2', '--checked', 'Before');
   LocalStore.recordVerdict(db, 1, 'run', verdict, judgedContent({ started: store.last_start(1n), tag, text, agent_notes })); LocalStore.sendBack(db, 'run');
   assert.ok(LocalStore.takeSentBack(db, 1, file));
-  rejects(/only be linked to each other, not to note 1/, 'add', '--tag=Docs', '--json', '--after=1', 'X');
+  rejects(/only be linked to each other, not to note 1\./, 'add', '--tag=Docs', '--json', '--after=1', 'X');
   rejects(/not to note 2/, 'agent', 'create', '--text=X', '--tag=Docs', '--after=2');
   const { id } = json('add', '--tag=Docs', '--checked', 'First'); ok('add', '--tag=Docs', `--after=${id}`, '--checked', 'Second');
   rejects(/not to note 1/, 'chain', 'create', '1', String(id + 1), '--json');
+  const other = Number(store.add('Another session’s')); rejects(new RegExp(`not to note ${other}`), 'add', '--tag=Docs', '--json', `--after=${other}`, 'X');
   LocalStore.openTask(db, 'own', file, null); ok('add', '--tag=Docs', '--after=2', '--checked', 'Without the task'); LocalStore.openTask(db, 'own', file, 1);
   LocalStore.recordInput(db, 1, Date.now() + 1, true); ok('add', '--tag=Docs', '--after=1', '--checked', 'The user asked');
 });
