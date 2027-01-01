@@ -76,6 +76,8 @@ export function prObservation(fieldStatuses: readonly FieldStatus[], url: string
   const status = candidates.find((item) => !item.stale && observation(item) && usable(observation(item)!)) ?? candidates[0];
   return { status, result: status && observation(status) };
 }
+/** What a pending PR waits for other than its checks, from the summary of a bundled watcher. */
+const PR_WAIT = /^PR #\d+ (?:is a )?(draft|checking mergeability)(?: \(head \w+\))?$/;
 const PR_COLORS = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
 /** Display data only; don't expose watcher results or show counts for unavailable checks. */
 export function prDisplay(fieldStatuses: readonly FieldStatus[], url: string) {
@@ -534,11 +536,11 @@ export class FieldAutomation {
       const statuses = this.savedStatuses(task).filter(({ field }) => field === 'PRs' || field === 'PR').sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''));
       for (const { value, result, stale } of statuses) {
         const links = result.items ? [] : watcherPullRequests(value);
-        for (const { url, state } of result.items ?? (links.length === 1 ? [{ url: links[0].url, state: result.state }] : [])) {
+        for (const { url, state, summary } of result.items ?? (links.length === 1 ? [{ url: links[0].url, state: result.state, summary: result.summary }] : [])) {
           // Another watcher's summary of the field is no PR state.
           if (!state || !Object.hasOwn(PR_COLORS, state)) continue;
           if (!stale && state !== 'error') usable.add(url); else if (usable.has(url)) continue;
-          states.set(url, stale ? 'stale' : state);
+          states.set(url, stale ? 'stale' : state === 'pending' && PR_WAIT.exec(summary ?? '')?.[1] || state);
         }
       }
       return { id: task.id, states: Object.fromEntries(states) };

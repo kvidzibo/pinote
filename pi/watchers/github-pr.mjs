@@ -206,8 +206,8 @@ async function checkPullRequest({ url, number, item }, signal, event) {
     const confirmed = [`${summary} awaiting checks ${head}`, `${summary} has no checks ${head}`].includes(previous?.summary);
     return confirmed ? result(false, `has no checks ${head}`) : result(true, `awaiting checks ${head}`);
   }
-  const pending = pr.mergeable === 'UNKNOWN' || checks.some((check) => check.pending);
-  return result(pending, pending ? 'checks pending' : 'checks passing');
+  if (!checks.length || checks.some((check) => check.pending)) return result(true, 'checks pending');
+  return pr.mergeable === 'UNKNOWN' ? result(true, 'checking mergeability') : result(false, 'checks passing');
 }
 
 await runPRWatcher(import.meta, handleFieldEvent, errorResult, 'PR field handler failed');
