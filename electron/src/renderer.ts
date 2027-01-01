@@ -22,7 +22,7 @@ import { defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, s
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeFooter, mergeKitty, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
-import type { AutostartMode, AlertSession, TaskOutlook, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, AlertSession, UsageProvider, UsageSettings, TaskOutlook, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_ALERT_TAB_TITLE, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
@@ -145,7 +145,7 @@ function placeComposer(): void {
   if (top) { bulkBar.before($('composer')); checklist.prepend(filterBar, alertBar, kept, pinned); } else { checklist.after($('composer')); checklist.append(pinned, alertBar); }
   restoreScroll(); placeDock();
 }
-function applyWindowSettings({ pinPlace, limitStrip, limitContent }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); usage.showStrip(limitStrip, limitContent); }
+function applyWindowSettings({ pinPlace }: WindowSettings): void { $('app').classList.toggle('pins-top', pinPlace === 'top'); }
 function restoreScroll(): void {
   ordinary.scrollTop = state.scroll?.ordinary ?? 0;
   pinned.scrollTop = state.scroll?.pinned ?? 0;
@@ -1205,7 +1205,7 @@ const usage = usageDashboard({ request: api.usage, button,
   page: () => {
     const open = layers.find(l => l.kind === 'usage'); if (open) { void showPage(open); return null; }
     const modal = layer('Usage', 'usage'), header = modal.panel.querySelector('header')!; modal.overlay.classList.add('aux-page');
-    header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!);
+    header.replaceChildren(button('back', backLabel(), () => modal.close()), header.querySelector('h2')!, button('settings', 'Usage settings…', () => openSettings('usage')));
     fitWindow();
     return { panel: modal.panel, isOpen: () => layers.includes(modal) };
   },
@@ -1614,7 +1614,7 @@ type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean
 const piIcon = { src: 'icons/pi.svg' };
 const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: string, create?: boolean) => void][] = [
   ['tags', 'Tags', 'tag', manageTags], ['templates', 'Templates', 'template', manageTemplates], ['fields', 'Fields', 'list', configureFields], ['actions', 'Actions', { src: customIconUrl('zap') }, configureTaskActions],
-  ['editor', 'Editor', 'edit', configureComposer], ['window', 'Window', { src: customIconUrl('app-window') }, configureWindow], ['data', 'Data', { src: customIconUrl('database') }, configureData],
+  ['editor', 'Editor', 'edit', configureComposer], ['window', 'Window', { src: customIconUrl('app-window') }, configureWindow], ['usage', 'Usage', usageIcon, configureUsage], ['data', 'Data', { src: customIconUrl('database') }, configureData],
   // Saved states name this tab `kitty`, its first label.
   ['kitty', 'Pi', piIcon, configurePi], ['watchers', 'Watchers', 'reveal', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
 ];
@@ -2438,21 +2438,7 @@ function configureWindow(modal: Pane): void {
     ['Kept on screen. Positions are desktop coordinates. Your window manager may still tile or move the window.']);
   const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
   const places = segmented<PinPlace>('Pinned tasks position', 'pin-place', [['above', 'Above tasks'], ['top', 'Top of window']]);
-  const strips = segmented<LimitStrip>('Usage limit at the top of the window', 'limit-strip', [['always', 'Always'], ['red', 'When red'], ['never', 'Never']]);
-  const parts = ([['pace', 'Pace'], ['safe', 'Safe pace'], ['forecast', 'Forecast and reset'], ['agents', 'Active agents'], ['models', 'Models']] as [LimitPart, string][]).map(([part, text]) => {
-    const input = settingCheckbox(), label = el('label', undefined, 'setting-toggle'); input.value = part; label.append(input, el('span', text)); return { input, label };
-  });
-  const partBox = el('div', undefined, 'watcher-events'); partBox.setAttribute('role', 'group'); partBox.setAttribute('aria-label', 'Usage limit shows'); partBox.append(...parts.map(part => part.label));
-  const partInputs = parts.map(part => part.input);
-  const amount = (text: string, [min, max]: readonly [number, number]) => {
-    const input = el('input'), label = el('label'); input.type = 'number'; input.step = '1'; input.min = String(min); input.max = String(max); input.required = true;
-    label.append(el('span', text), input); return { input, label };
-  };
-  const modelCount = amount('Models named', LIMIT_RANGES.models), minutes = amount('Minutes counted', LIMIT_RANGES.minutes), amounts = [modelCount.input, minutes.input];
-  const amountBox = el('div', undefined, 'window-fields'); amountBox.append(modelCount.label, minutes.label);
-  const content = (): LimitContent => ({ show: partInputs.filter(input => input.checked).map(input => input.value as LimitPart), models: Number(modelCount.input.value), minutes: Number(minutes.input.value) });
-  const contentValid = () => amounts.every(input => input.checkValidity());
-  for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  for (const input of [...views.inputs, ...places.inputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const sortNames: Record<ProgressSort, string> = { turn: 'By status', started: 'Last started first', changed: 'Last changed first', newest: 'Newest first', oldest: 'Oldest first' };
   const order = (text: string, sorts: readonly ProgressSort[]) => {
     const select = el('select'), label = el('label'); select.append(...sorts.map(sort => new Option(sortNames[sort], sort)));
@@ -2483,18 +2469,14 @@ function configureWindow(modal: Pane): void {
   };
   const placeHint = el('p', 'Where pinned tasks go when the list leaves empty space. With Editor at top, they always stay above the other tasks.', 'tag-hint');
   placeHint.id = 'pin-place-hint'; places.box.setAttribute('aria-describedby', placeHint.id);
-  const stripHint = el('p', 'The shortest available limit for the provider selected in Usage. Red: the limit is reached or runs out before its reset.', 'tag-hint');
-  stripHint.id = 'limit-strip-hint'; strips.box.setAttribute('aria-describedby', stripHint.id);
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
-  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
+  const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace);
   modal.panel.append(
     settingSection('Task list',
       settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. By status: in the order of Actions → Status, then the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tags A to Z in every list, each tag sorted as above. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
-      settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
-      settingRow('Usage limit', strips.box, stripHint),
-      settingRow('Usage limit shows', partBox, amountBox, 'Short-window pace, models and the agents\' shares count these last minutes, also on the Usage page. Active agents are those not idle now. Models, then agents, are left out where they do not fit.')),
+      settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.')),
     settingSection('At startup', position.row, size.row),
     settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
@@ -2502,12 +2484,11 @@ function configureWindow(modal: Pane): void {
     const off = !settings || saving && !autosave() || readonly;
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
-    for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs, ...amounts]) input.disabled = off;
+    for (const input of [...views.inputs, ...places.inputs]) input.disabled = off;
     for (const input of [open.select, progress.select, byTag, above]) input.disabled = readonly || saving && !autosave();
     lastStarted.disabled = !!active && !active.starts; lastStarted.title = lastStarted.disabled ? 'Needs a newer backend' : '';
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
-      : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.'
-      : !contentValid() ? `Not saved: the usage limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.` : '';
+      : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = readonly || saving || !listChanged() && (off || !!problem);
     modal.busy(saving);
@@ -2515,8 +2496,7 @@ function configureWindow(modal: Pane): void {
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
-    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; for (const input of strips.inputs) input.checked = input.value === settings.limitStrip;
-      for (const input of partInputs) input.checked = settings.limitContent.show.includes(input.value as LimitPart); modelCount.input.value = String(settings.limitContent.models); minutes.input.value = String(settings.limitContent.minutes); }
+    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; for (const input of places.inputs) input.checked = input.value === settings.pinPlace; }
     update();
   };
   // After an autosave the inputs are kept: they hold what was saved, or newer edits.
@@ -2531,19 +2511,81 @@ function configureWindow(modal: Pane): void {
       if (aboveChanged()) await saveAbove();
       // Window settings may have finished loading during the order save.
       if (!settings) { await load(); return; }
-      if (!windowChanged() || !position.valid() || !size.valid() || !contentValid()) return;
+      if (!windowChanged() || !position.valid() || !size.valid()) return;
       const startup: WindowStartup = {};
       const fixedPosition = position.value(), fixedSize = size.value();
       if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
       if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!, strips.chosen()!, content());
+      await api.saveWindowSettings(startup, views.chosen()!, places.chosen()!);
       await load(quiet || autosave());
     } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
-  for (const input of [...position.inputs, ...size.inputs, ...amounts]) input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
   modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fillList(); fill(); } }));
   fillList(); void load();
+}
+function configureUsage(modal: Pane): void {
+  let settings: UsageSettings | undefined, saving = false, failure = '';
+  const claude = settingSwitch(), codex = settingSwitch(); claude.value = 'Claude'; codex.value = 'Codex';
+  const providers = [claude, codex];
+  const strips = segmented<LimitStrip>('Usage limit at the top of the window', 'limit-strip', [['always', 'Always'], ['red', 'When red'], ['never', 'Never']]);
+  const parts = ([['pace', 'Pace'], ['safe', 'Safe pace'], ['forecast', 'Forecast and reset'], ['agents', 'Active agents'], ['models', 'Models']] as [LimitPart, string][]).map(([part, text]) => {
+    const input = settingCheckbox(), label = el('label', undefined, 'setting-toggle'); input.value = part; label.append(input, el('span', text)); return { input, label };
+  });
+  const partBox = el('div', undefined, 'watcher-events'); partBox.setAttribute('role', 'group'); partBox.setAttribute('aria-label', 'Usage limit shows'); partBox.append(...parts.map(part => part.label));
+  const partInputs = parts.map(part => part.input);
+  const amount = (text: string, [min, max]: readonly [number, number]) => {
+    const input = el('input'), label = el('label'); input.type = 'number'; input.step = '1'; input.min = String(min); input.max = String(max); input.required = true;
+    label.append(el('span', text), input); return { input, label };
+  };
+  const modelCount = amount('Models named', LIMIT_RANGES.models), minutes = amount('Minutes counted', LIMIT_RANGES.minutes), amounts = [modelCount.input, minutes.input];
+  const amountBox = el('div', undefined, 'window-fields'); amountBox.append(modelCount.label, minutes.label);
+  const content = (): LimitContent => ({ show: partInputs.filter(input => input.checked).map(input => input.value as LimitPart), models: Number(modelCount.input.value), minutes: Number(minutes.input.value) });
+  const contentValid = () => amounts.every(input => input.checkValidity());
+  const stripHint = el('p', 'The shortest available limit for the provider selected in Usage. Red: the limit is reached or runs out before its reset.', 'tag-hint');
+  stripHint.id = 'limit-strip-hint'; strips.box.setAttribute('aria-describedby', stripHint.id);
+  const chosen = (): UsageSettings => ({ usageProviders: providers.filter(input => input.checked).map(input => input.value as UsageProvider), limitStrip: strips.chosen()!, limitContent: content() });
+  const changed = () => !!settings && (!contentValid() || JSON.stringify(chosen()) !== JSON.stringify(settings));
+  modal.panel.append(
+    settingSection('Providers',
+      settingRow('Claude', claude, 'Account limits and local activity, from pi-review and the Claude and Pi sessions on this computer.'),
+      settingRow('Codex', codex, 'Account limits Codex reports to Pi, and local activity from Pi sessions. With neither on, nothing is read and the toolbar has no gauge.')),
+    settingSection('Top of window',
+      settingRow('Usage limit', strips.box, stripHint),
+      settingRow('Usage limit shows', partBox, amountBox, 'Short-window pace, models and the agents\' shares count these last minutes, also on the Usage page. Active agents are those not idle now. Models, then agents, are left out where they do not fit.')));
+  const inputs = [...providers, ...strips.inputs, ...partInputs];
+  const update = () => {
+    // With Autosave, saving never disables what is being edited.
+    const off = !settings || saving && !autosave() || readonly;
+    for (const input of [...inputs, ...amounts]) input.disabled = off;
+    const problem = !settings || contentValid() ? '' : `Not saved: the usage limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.`;
+    modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
+    save.disabled = off || saving || !!problem || !changed();
+    modal.busy(saving); modal.dirty(changed());
+  };
+  const fill = () => {
+    if (settings) {
+      const { usageProviders, limitStrip, limitContent } = settings;
+      for (const input of providers) input.checked = usageProviders.includes(input.value as UsageProvider);
+      for (const input of strips.inputs) input.checked = input.value === limitStrip;
+      for (const input of partInputs) input.checked = limitContent.show.includes(input.value as LimitPart);
+      modelCount.input.value = String(limitContent.models); minutes.input.value = String(limitContent.minutes);
+    }
+    update();
+  };
+  const save = button('save', 'Save usage settings', async () => {
+    if (saving || stopped() || !changed() || !contentValid()) return;
+    // Edits made during an autosave stay in the inputs.
+    const next = chosen(); saving = true; failure = ''; update();
+    try { await api.saveUsageSettings(next); settings = next; usage.configure(next); }
+    catch (error) { failure = ipcMessage(error); }
+    finally { saving = false; update(); }
+  }, true);
+  for (const input of inputs) input.addEventListener('change', () => { update(); modal.edited(true); });
+  for (const input of amounts) input.addEventListener('input', () => { update(); modal.edited(); });
+  modal.saveWith(save, false, button('undo', 'Discard unsaved usage changes', () => { if (!saving) { failure = ''; fill(); } }));
+  update(); void api.usageSettings().then(loaded => { settings = loaded; fill(); }, error => { failure = `Could not load usage settings: ${ipcMessage(error)}`; update(); });
 }
 // Phone settings take effect without a separate Save step.
 function configurePhone(modal: Pane): void {
@@ -9648,6 +9690,7 @@ async function init(): Promise<void> {
   if (state.warning) recoveryWarning(state.warning); else showLock();
   fitWindow(); renderToolbar();
   void api.windowSettings().then(applyWindowSettings, () => undefined);
+  void api.usageSettings().then(usage.configure, () => undefined);
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
   // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.

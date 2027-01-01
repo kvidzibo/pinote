@@ -35,8 +35,8 @@ import { imageViewer } from './image-window.ts';
 import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
 import { adoptStatusIcons } from './task-status.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, unconfirmedStart, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, DEFAULT_USAGE_SETTINGS, limitContent, usageProviders, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, unconfirmedStart, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup, UsageSettings } from './protocol.ts';
 import { dropAssignment, MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 /** Set by build.mjs from Git. */
@@ -90,8 +90,7 @@ let startup: WindowStartup = {};
 let imageView: ImageView = 'window';
 // Window settings: where pinned tasks go in a list with empty space.
 let pinPlace: PinPlace = 'above';
-let limitStrip: LimitStrip = 'red';
-let stripContent = DEFAULT_LIMIT_CONTENT;
+let usageSettings = DEFAULT_USAGE_SETTINGS;
 // A fixed start-up position keeps its requested top edge through the first content fit.
 let fixedTop: number | undefined;
 const warning = 'A previous operation may have succeeded without confirmation. Check saved tasks or any new Kitty tab before retrying; drafts were preserved.';
@@ -248,13 +247,13 @@ function geometry() {
   return { ...fullSize, x: current.x, y: current.y, manualSize };
 }
 // Settings are added when the write runs, so queued geometry keeps only saved settings.
-const writeGeometry = (content: ReturnType<typeof geometry>, settings: WindowStartup, view: ImageView, place: PinPlace, strip: LimitStrip, shows: LimitContent) =>
-  atomic(join(dataDir, 'window.json'), { ...content, ...(settings.position || settings.size ? { startup: settings } : {}), ...(view === 'window' ? {} : { imageView: view }), ...(place === 'above' ? {} : { pinPlace: place }), ...(strip === 'red' ? {} : { limitStrip: strip }), ...(isDeepStrictEqual(shows, DEFAULT_LIMIT_CONTENT) ? {} : { limitContent: shows }) });
+const writeGeometry = (content: ReturnType<typeof geometry>, settings: WindowStartup, view: ImageView, place: PinPlace, { usageProviders, limitStrip, limitContent }: UsageSettings) =>
+  atomic(join(dataDir, 'window.json'), { ...content, ...(settings.position || settings.size ? { startup: settings } : {}), ...(view === 'window' ? {} : { imageView: view }), ...(place === 'above' ? {} : { pinPlace: place }), ...(usageProviders.length ? { usageProviders } : {}), ...(limitStrip === 'red' ? {} : { limitStrip }), ...(isDeepStrictEqual(limitContent, DEFAULT_LIMIT_CONTENT) ? {} : { limitContent }) });
 function saveGeometry() {
   if (!window || !geometryReady) return;
   const content = geometry();
   // Geometry is best-effort; it must not poison draft writes or trap a read-only window.
-  geometryWrites = geometryWrites.then(() => writeGeometry(content, startup, imageView, pinPlace, limitStrip, stripContent))
+  geometryWrites = geometryWrites.then(() => writeGeometry(content, startup, imageView, pinPlace, usageSettings))
     .catch(() => log('Cannot save Electron window geometry.'));
   return geometryWrites;
 }
@@ -467,10 +466,14 @@ async function boot() {
     if (validWindowStartup(saved.startup)) startup = saved.startup;
     if (IMAGE_VIEWS.includes(saved.imageView)) imageView = saved.imageView;
     if (PIN_PLACES.includes(saved.pinPlace)) pinPlace = saved.pinPlace;
-    if (LIMIT_STRIPS.includes(saved.limitStrip)) limitStrip = saved.limitStrip;
+    if (LIMIT_STRIPS.includes(saved.limitStrip)) usageSettings = { ...usageSettings, limitStrip: saved.limitStrip };
+    if (saved.usageProviders !== undefined) {
+      const providers = usageProviders(saved.usageProviders);
+      if (providers) usageSettings = { ...usageSettings, usageProviders: providers }; else log('Ignored invalid usageProviders in window.json; none is on.');
+    }
     if (saved.limitContent !== undefined) {
       const content = limitContent(saved.limitContent);
-      if (content) stripContent = content; else log('Ignored invalid limitContent in window.json; using the defaults.');
+      if (content) usageSettings = { ...usageSettings, limitContent: content }; else log('Ignored invalid limitContent in window.json; using the defaults.');
     }
     const at = startup.position ?? (Number.isSafeInteger(saved.x) && Number.isSafeInteger(saved.y) ? { x: saved.x, y: saved.y } : undefined);
     if (at) { position = { ...at }; area = screen.getDisplayNearestPoint(position).workArea; fixedTop = startup.position?.y; }
@@ -1026,7 +1029,8 @@ async function boot() {
     // The default stays unsent: external backends before 0.110.0 refuse it.
     usage: (_event, provider: unknown) => {
       if (provider !== 'Claude' && provider !== 'Codex') throw new Error('Invalid usage provider.');
-      return usage.call(provider === 'Codex' ? 'codex_usage' : 'claude_usage', stripContent.minutes === DEFAULT_LIMIT_CONTENT.minutes ? {} : { minutes: stripContent.minutes });
+      const { minutes } = usageSettings.limitContent;
+      return usage.call(provider === 'Codex' ? 'codex_usage' : 'claude_usage', minutes === DEFAULT_LIMIT_CONTENT.minutes ? {} : { minutes });
     },
     // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
     summarize: (_event, id: unknown) => {
@@ -1321,19 +1325,30 @@ async function boot() {
     },
     'window-settings': () => {
       const current = window!.getBounds();
-      return { startup: structuredClone(startup), imageView, pinPlace, limitStrip, limitContent: stripContent, current: { x: current.x, y: current.y, width: current.width, height: collapsed ? fullSize.height : !manualSize && contentHeight !== undefined ? contentHeight : current.height } };
+      return { startup: structuredClone(startup), imageView, pinPlace, current: { x: current.x, y: current.y, width: current.width, height: collapsed ? fullSize.height : !manualSize && contentHeight !== undefined ? contentHeight : current.height } };
     },
     // Unlike best-effort geometry, a settings save reports failure and keeps the previous settings.
-    'save-window-settings': async (_event, value: unknown, view: unknown, place: unknown, strip: unknown, shows: unknown) => {
-      const chosen = limitContent(shows);
+    'save-window-settings': async (_event, value: unknown, view: unknown, place: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing window settings.');
-      if (exiting || !validWindowStartup(value) || !IMAGE_VIEWS.includes(view as ImageView) || !PIN_PLACES.includes(place as PinPlace) || !LIMIT_STRIPS.includes(strip as LimitStrip) || !chosen) throw new Error('Invalid window settings');
+      if (exiting || !validWindowStartup(value) || !IMAGE_VIEWS.includes(view as ImageView) || !PIN_PLACES.includes(place as PinPlace)) throw new Error('Invalid window settings');
       if (!geometryReady) throw new Error('Pinote is still placing its window; try again.');
       const next = structuredClone(value), content = geometry();
       // Committed only once written; later queued geometry then keeps the new settings.
-      const write = geometryWrites.then(async () => { await writeGeometry(content, next, view as ImageView, place as PinPlace, strip as LimitStrip, chosen); startup = next; imageView = view as ImageView; pinPlace = place as PinPlace; limitStrip = strip as LimitStrip; stripContent = chosen; });
+      const write = geometryWrites.then(async () => { await writeGeometry(content, next, view as ImageView, place as PinPlace, usageSettings); startup = next; imageView = view as ImageView; pinPlace = place as PinPlace; });
       geometryWrites = write.catch(() => {});
       try { await write; } catch { throw new Error('Cannot save window settings.'); }
+    },
+    'usage-settings': () => usageSettings,
+    'save-usage-settings': async (_event, value: unknown) => {
+      const saved = (value ?? {}) as Partial<UsageSettings>, providers = usageProviders(saved.usageProviders), shows = limitContent(saved.limitContent);
+      if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing usage settings.');
+      if (exiting || !providers || !LIMIT_STRIPS.includes(saved.limitStrip!) || !shows) throw new Error('Invalid usage settings');
+      if (!geometryReady) throw new Error('Pinote is still placing its window; try again.');
+      const next: UsageSettings = { usageProviders: providers, limitStrip: saved.limitStrip!, limitContent: shows }, content = geometry();
+      const write = geometryWrites.then(async () => { await writeGeometry(content, startup, imageView, pinPlace, next); usageSettings = next; });
+      geometryWrites = write.catch(() => {});
+      try { await write; } catch { throw new Error('Cannot save usage settings.'); }
+      log(`Usage settings saved. Providers on: ${providers.join(', ') || 'none'}.`);
     },
     'tag-folder-status': async (_event, tag: unknown, path: unknown): Promise<TagFolderStatus> => {
       // Only inspect a directory from the picker or the exact candidate under the saved base.

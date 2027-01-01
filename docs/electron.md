@@ -217,7 +217,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
-**Editor**, **Window** and **Data** for the app, and **Pi**, **Watchers**
+**Editor**, **Window**, **Usage** and **Data** for the app, and **Pi**, **Watchers**
 and **Phone** for what Pinote connects to. In narrow windows the sidebar
 shows icons with tooltips instead of names. Scroll the sidebar or focus a
 tab and use ↑ / ↓ to switch sections. Home and End go to the first and
@@ -1036,12 +1036,15 @@ on the task's last line or set as Start command:
 
 ### Usage
 
-Click the toolbar gauge or **Menu → Usage** and select **Claude** or **Codex**. Electron remembers
+Turn on **Claude**, **Codex** or both in **Settings → Usage**. Both are off at first, also after an
+update: then Pinote reads no usage, and the toolbar gauge and the limit at the top of the window are hidden.
+
+Click the toolbar gauge or **Menu → Usage**. With both on, select one there. Electron remembers
 the selection. Each available limit has a tank, shortest first. Solid is used, faint is the forecast
 at reset. Yellow means close to the limit, red with `!` that it runs out before reset, red with a bar
 that it is reached. A dashed outline means a reading is missing or stale.
 
-**Settings → Window → Usage limit** shows the shortest available limit at the top of the window:
+**Settings → Usage → Usage limit** shows the shortest available limit at the top of the window:
 always, when red (default) or never. Collapsed windows and those under 160 pixels high (190 with
 a filter) leave it out. **Usage limit shows** sets what follows the used share:
 
@@ -1053,7 +1056,7 @@ a filter) leave it out. **Usage limit shows** sets what follows the used share:
   and on the Usage page. 5 to 300, 30 by default. Another value needs backend 0.110.0+
   if you use an external one, as do the models.
 
-These options are saved as `limitContent` in `window.json` in Electron's data directory.
+Usage settings are saved in `window.json` in Electron's data directory.
 
 **Account limits** come from the provider. The forecast projects the current pace until reset.
 The safe pace would use exactly the remaining allowance. Use on other devices can count against

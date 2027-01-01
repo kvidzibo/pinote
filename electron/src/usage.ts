@@ -1,6 +1,6 @@
 // The toolbar's usage gauge, the limit at the top of the window and the page they open.
 import type { UsageAgent, UsageLimit, UsageShare } from '../../backend/src/usage.ts';
-import { DEFAULT_LIMIT_CONTENT, type LimitContent, type LimitStrip, type PinoteApi } from './protocol.ts';
+import { DEFAULT_LIMIT_CONTENT, DEFAULT_USAGE_SETTINGS, type PinoteApi, type UsageProvider, type UsageSettings } from './protocol.ts';
 import { el } from './preview-content';
 import { compactTitle } from './image-refs';
 import { shortAge } from './reminder-times.ts';
@@ -122,7 +122,7 @@ const recentMinutes = (usage: Dashboard) => usage.recent?.minutes ?? DEFAULT_LIM
 export type UsagePage = { panel: HTMLElement; isOpen: () => boolean };
 export function usageDashboard({ request, selector, button, resized, enabled, page, openTask }: {
   request: PinoteApi['usage'];
-  selector: { box: HTMLElement; inputs: HTMLInputElement[]; chosen: () => 'Claude' | 'Codex' | undefined };
+  selector: { box: HTMLElement; inputs: HTMLInputElement[]; chosen: () => UsageProvider | undefined };
   button: (icon: { src: string } | null, label: string, action: () => unknown) => HTMLButtonElement;
   /** Called after the limit at the top of the window appears or goes. */
   resized: () => void;
@@ -131,21 +131,21 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
   page: () => UsagePage | null;
   openTask: (id: number) => void;
 }) {
-  let provider: 'Claude' | 'Codex' = localStorage.getItem('usage-provider') === 'Codex' ? 'Codex' : 'Claude';
-  for (const input of selector.inputs) input.checked = input.value === provider;
+  const remembered = (): UsageProvider => localStorage.getItem('usage-provider') === 'Codex' ? 'Codex' : 'Claude';
+  let provider = remembered();
+  const choose = (next: UsageProvider) => { provider = next; usage = null; failed = false; readAt = 0; body.scrollTop = 0; };
   selector.box.addEventListener('change', () => {
-    provider = selector.chosen()!;
+    choose(selector.chosen()!);
     localStorage.setItem('usage-provider', provider);
-    usage = null; failed = false; readAt = 0; body.scrollTop = 0;
     draw(); void read();
   });
   let usage: Dashboard | null = null, failed = false, loading = false, readAt = 0, timer: ReturnType<typeof setTimeout> | undefined;
   let shown: UsagePage | null = null;
   const body = el('div', undefined, 'usage-body scroll'), updated = el('span', undefined, 'usage-quiet usage-age');
   const control = button(null, usageSummary(null), open); control.className = 'usage-control';
-  // Hidden until the settings are read.
   const strip = button(null, '', open); strip.className = 'limit-strip'; strip.hidden = true;
-  let stripWhen: LimitStrip = 'never', content = DEFAULT_LIMIT_CONTENT;
+  // Nothing shows until the settings are read.
+  let { usageProviders: providers, limitStrip: stripWhen, limitContent: content } = DEFAULT_USAGE_SETTINGS;
 
   function agentRow(agent: UsageAgent): HTMLElement {
     const title = agent.title === null ? 'Session without a task' : compactTitle(agent.title), state = agent.state === 'needs_input' ? 'Needs input' : agent.state === 'working' ? 'Working' : 'Idle';
@@ -217,13 +217,20 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
     const extras = [...strip.querySelectorAll<HTMLElement>('.extra')]; for (const extra of extras) extra.hidden = false;
     for (const extra of extras.reverse()) { const words = extra.parentElement!; if (words.scrollWidth <= words.clientWidth) break; extra.hidden = true; }
   }
-  function showStrip(when: LimitStrip, next: LimitContent): void {
+  function configure(next: UsageSettings): void {
     // The shown reading counts other minutes.
-    if (next.minutes !== content.minutes) readAt = 0;
-    stripWhen = when; content = next; drawStrip(); sync();
+    if (next.limitContent.minutes !== content.minutes) readAt = 0;
+    ({ usageProviders: providers, limitStrip: stripWhen, limitContent: content } = next);
+    const wanted = remembered(), allowed = providers.includes(wanted) ? wanted : providers[0];
+    // Without a reading, one is due now: a provider that was off has none.
+    if (!allowed || allowed !== provider || !usage) choose(allowed ?? wanted);
+    for (const input of selector.inputs) { input.checked = input.value === provider; input.parentElement!.hidden = !providers.includes(input.value as UsageProvider); }
+    selector.box.hidden = !providers.length;
+    draw(); sync();
   }
   function draw(): void {
     drawStrip();
+    control.hidden = !providers.length;
     const text = failed ? provider + ' usage: unavailable' : usageSummary(usage, provider);
     control.classList.toggle('codex', provider === 'Codex');
     control.title = text; control.setAttribute('aria-label', text); control.replaceChildren(gauge(usage));
@@ -231,6 +238,7 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
     const top = body.scrollTop, focused = document.activeElement instanceof HTMLElement && body.contains(document.activeElement) ? document.activeElement.dataset.task : undefined;
     const seen = Math.max(0, ...windows(usage).map(row => row.limit.seen));
     updated.textContent = seen ? 'Updated ' + shortAge(new Date(), new Date(seen)) : '';
+    if (!providers.length) { body.replaceChildren(el('p', 'No provider is on. Turn on Claude or Codex in Settings → Usage.', 'empty')); return; }
     if (!usage) { body.replaceChildren(el('p', failed ? `Could not read ${provider} usage. ${provider === 'Codex' ? 'Requires backend 0.112.0 or newer. ' : ''}It is tried again every minute.` : `Reading ${provider} session files… The first time can take a minute.`, 'empty')); return; }
     const { status, title, detail } = usageVerdict(usage), verdict = el('div', undefined, 'usage-verdict'); verdict.setAttribute('role', 'status'); verdict.style.setProperty('--usage', statusColor(status));
     verdict.append(statusIcon(status), el('b', title), el('span', detail));
@@ -243,17 +251,17 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
     body.scrollTop = top;
     if (focused) (body.querySelector<HTMLElement>(`[data-task="${focused}"]`) ?? shown.panel).focus({ preventScroll: true });
   }
-  const visible = () => enabled() && !document.hidden && (!!shown?.isOpen() || stripWhen !== 'never' || control.getClientRects().length > 0);
+  const visible = () => enabled() && providers.length > 0 && !document.hidden && (!!shown?.isOpen() || stripWhen !== 'never' || control.getClientRects().length > 0);
   async function read(): Promise<void> {
     clearTimeout(timer);
     if (loading || !visible()) return;
     loading = true; const { minutes } = content, requested = provider;
     try {
       const result = await request(requested);
-      if (requested !== provider) return;
+      if (requested !== provider || !providers.includes(provider)) return;
       // Old limits would pass for current ones, so a failed reading shows none.
       failed = !result.ok; usage = result.ok ? result.result : null;
-    } catch { if (requested === provider) { failed = true; usage = null; } }
+    } catch { if (requested === provider && providers.includes(provider)) { failed = true; usage = null; } }
     finally {
       loading = false;
       readAt = requested === provider && minutes === content.minutes ? Date.now() : 0;
@@ -267,7 +275,7 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
   }
   function open(): void {
     const next = page(); if (!next) return;
-    shown = next; shown.panel.classList.add('usage-page'); shown.panel.querySelector('header')!.append(selector.box, updated); shown.panel.append(body);
+    shown = next; shown.panel.classList.add('usage-page'); shown.panel.querySelector('header h2')!.after(selector.box, updated); shown.panel.append(body);
     draw(); body.scrollTop = 0;
     if (Date.now() - readAt > 10_000) void read(); else sync();
   }
@@ -277,5 +285,5 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
   window.addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (shown?.isOpen()) draw(); } });
   document.addEventListener('visibilitychange', sync);
   draw();
-  return { control, strip, showStrip, open, sync };
+  return { control, strip, configure, open, sync };
 }
