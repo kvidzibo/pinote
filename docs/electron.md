@@ -748,7 +748,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
 ### Task actions
 
-- Right-click task text, use its Actions button, or press **Shift+F10** or the
+- Right-click task text or its status, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
   **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
@@ -1620,6 +1620,7 @@ wins over the tag's options and Default; the button is highlighted while there i
 
 Turn on **Preset** in **Settings → Actions** to see these options in the task list, by default as an
 icon beside the button that starts or completes the task: that of the preset the task matches, or the launch icon if none does.
+It stands close to whichever icon is right before it, so move **Preset** in the row to place it, such as after **Status** with **Icon only**.
 Click it to change them. A preset matches
 when every field it sets equals what the task launches with; of several, the one that sets
 the most fields wins. Options that come only from the task's [tag](#launch-options-for-a-tag) show the

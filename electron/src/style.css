@@ -408,7 +408,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 /* Complete shows that the task is started until it is pointed at or focused, when its checkmark says what a click does. */
 .task-row.progress .in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) { background: transparent; }
 .in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) img:first-child { content: var(--icon-action-started, url(icons/task-ring-symbolic.svg)); }
-/* The preset's icon stands close to the button that starts or completes the task. Tasks on Default keep its place, so titles line up. */
+/* The preset's icon stands close to an icon right before it. Tasks on Default keep its place, so titles line up. */
 .preset.beside { width: 18px; min-width: 18px; margin: 0 5px 0 -5px; padding: 0; }
 .preset-gap { flex: none; width: 18px; }
 .task-row.marked { background: #4a2e35; }
