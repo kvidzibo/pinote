@@ -738,7 +738,7 @@ test('work cut off by a crash keeps its time, marks the cost partial and can be 
   assert.deepEqual((await work())[String(id)], { worked: 2000, running: [], finished: 3000, usd: null, partial: true, pending: true });
 
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
-  writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\n" + piSays('Interrupted after finding the cause.') + '\n', { mode: 0o700 });
+  writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncase \" $* \" in *' --list-models '*) exit;; esac\ncat > '" + asked + "'\n" + piSays('Interrupted after finding the cause.') + '\n', { mode: 0o700 });
   assert.deepEqual((await respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths)).result, { changed: true });
   assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')).conversation,
     [{ from: 'person', text: 'Please fix it', interrupted: true }, { from: 'agent', text: 'Found the cause', interrupted: true }]);
