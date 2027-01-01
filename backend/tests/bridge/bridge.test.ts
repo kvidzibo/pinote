@@ -208,7 +208,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.128.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.129.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -546,9 +546,10 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
+  const asksFirst = () => /only the person can allow that/.test(readFileSync(asked, 'utf8')); assert.ok(asksFirst(), 'Follow-up tasks are left to the user');
   // Only what is approved while Pinote may merge can be merged.
   const read = () => Object.keys(LocalStore.openVerdicts(paths.database, [id])[0].diffs); assert.deepEqual(read(), []);
-  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true })).changed); assert.deepEqual(read(), [url]);
+  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true, followUps: true })).changed); assert.deepEqual(read(), [url]); assert.ok(!asksFirst());
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
@@ -636,7 +637,7 @@ test('a task the judge completed waits for a check, and changes reopen it only w
     LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   // One that another commit outdated still counts.
-  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one');
+  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one', true);
   assert.ok(LocalStore.takeSentBack(paths.database, number, file)); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
   store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];

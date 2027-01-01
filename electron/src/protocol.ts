@@ -617,6 +617,11 @@ export type UIState = LaunchSelection & {
   judgeMergesSince?: number;
   /** Finished tasks are Done. Without this they are Agent complete until the user accepts them. */
   judgeMarksDone?: boolean;
+  /** What else Pinote may do about a verdict. Without these it is only shown. Completing a task may start the next step of its chain. */
+  judgeStartsNext?: boolean;
+  /** When Pinote was allowed to send back agents that can go on, in milliseconds. Earlier verdicts send nobody back. The rest is about that: resuming its closed Pi session, letting it save follow-up tasks without asking,
+   * and how often without a message from the user. */
+  judgeSendsSince?: number; judgeResumes?: boolean; judgeFollowUps?: boolean; judgeSends?: number;
   /** Accept & mark Done also closes the Pi that has the task. */
   acceptClosesPi?: boolean;
   /** Slash commands saved in tasks, latest first. */
@@ -725,6 +730,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
  * The task's own agent gets one while its session has fewer than `ownTokens` and was used in the last `cacheMinutes`. `tries`: how often a task is sent in a day without a click. */
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
+export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 export const ALERT_LIMITS = { ownTokens: [1000, 10_000_000], cacheMinutes: [1, 1440], tries: [1, 100] } as const;
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };

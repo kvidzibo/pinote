@@ -230,7 +230,8 @@ The task, its Markdown files, its fields, its PRs' diffs and its conversation ar
 copies their session files into `--out` first. `next`
 says what really happened then and only groups the scores. `expected` has the
 right verdict first, then others that are also defensible. Decide it before you
-see any answer.
+see any answer. With `"followUps": false`, the case is judged as with **Save follow-up
+tasks** off, so suggested follow-ups alone are for the person; otherwise as with it on.
 
 | Column | Meaning |
 |---|---|

@@ -1,7 +1,7 @@
 // Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeProgress, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
-import { judgeable, type JudgeNow } from './protocol.ts';
+import { JUDGE_SENDS, judgeable, type JudgeNow } from './protocol.ts';
 import { judgedContent, LocalStore, TAKE_MS, type JudgeStep, type JudgeTry, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
 export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; tag: string | null; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
@@ -9,8 +9,9 @@ export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: 
 export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
-   * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them. */
-  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
+   * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them.
+   * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, saving follow-up tasks without asking and how often without a message from the user. */
+  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; resumes?: boolean; followUps?: boolean; sends?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
@@ -52,8 +53,7 @@ export function finishedPRs(linked: LinkedPR[], since: number): JudgedPR[] | str
 }
 
 const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000, MERGE_MS = 5 * 60_000;
-/** How often an agent is sent back without a message from the user. */
-const SENDS = 3;
+const NOT_SENT = 'sending agents back is off in the settings';
 export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, log, changed = () => {}, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void; note(task: number, step: Omit<JudgeStep, 'at'>): void; upcoming(): JudgeNow[]; live(): JudgeNow | undefined } {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
@@ -145,10 +145,12 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
     log(`Judge marked task ${id} ${review ? 'Agent complete' : 'Done'}${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
     record(item.run, { step: review ? 'complete' : 'done' });
-    // Both settings may change while an earlier one opens.
     for (const task of result.next ?? []) {
-      if (!settings()?.on(task)) log(`Task ${task.id} not started: Judge is off`);
-      else if (settings()?.marksDone) record(item.run, { step: await start(task) ? 'started' : 'not_started', task: task.id });
+      // The settings may change while an earlier one opens, or this one waits for its turn.
+      const barred = () => { const own = settings(); return !own?.on(task) ? 'Judge is off' : !own.marksDone ? 'finished tasks are left as Agent complete' : !own.startsNext ? 'starting the next chain step is off in the settings' : undefined; };
+      const started = !barred() && await start(task), why = !started && barred();
+      if (why) log(`Task ${task.id} not started: ${why}`);
+      else record(item.run, { step: started ? 'started' : 'not_started', task: task.id });
     }
   };
   /** A session that stays out of reach is the user's to sort out. */
@@ -157,7 +159,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (now() - since > TAKE_MS) change(item, 'needs_user', `Its Pi session cannot be reached (${why}): ${item.reason}`, why); else hold(item.run, item.task, why);
   };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
-    const { task, run, reason, sent } = item;
+    const { task, run, reason, sent } = item, own = settings();
+    if (own?.sendsSince === undefined) return hold(run, task, NOT_SENT);
+    if (item.at < own.sendsSince) return hold(run, task, 'it is from before sending agents back was turned on'); // Left to the user.
     if (sent !== null) {
       // An agent that took the reason works again, and its verdict no longer counts.
       if (now() - sent > TAKE_MS) change(item, 'needs_user', `Its Pi session did not take this: ${reason}`, 'its session did not go on');
@@ -166,21 +170,26 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     }
     // Not much later than the user expects it, even if the session can be reached again by now.
     if (now() - (blocked.get(run) ?? now()) > TAKE_MS) return unreachable(item, 'it was out of reach for too long');
-    if (item.sends >= SENDS) return change(item, 'needs_user', `Sent back ${SENDS} times already: ${reason}`, `sent back ${SENDS} times without a message from the user`);
+    const most = own.sends ?? JUDGE_SENDS.default, times = `${item.sends} time${item.sends === 1 ? '' : 's'}`;
+    if (item.sends >= most) return change(item, 'needs_user', `Sent back ${times} already: ${reason}`, `sent back ${times} without a message from the user`);
     if (alerted(task)) return hold(run, task, 'the alert session works on it');
     const { state, session } = LocalStore.sessionState(database, task, item.file);
     if (state === 'elsewhere') return unreachable(item, 'its session is open without the task, or the task in another session');
     if (state === 'gone' || !session) return change(item, 'needs_user', `Its Pi session is gone: ${reason}`, 'its session is gone');
-    if (!LocalStore.sendBack(database, run)) return;
-    log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${SENDS}`);
-    record(run, { step: 'sent_back', count: item.sends + 1, of: SENDS, why: state });
+    const closed = () => change(item, 'needs_user', `Its Pi session is closed: ${reason}`, 'its session is closed, and resuming it is off in the settings');
+    if (state === 'closed' && !own.resumes) return closed();
+    if (!LocalStore.sendBack(database, run, !!own.followUps)) return;
+    log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${most}, ${own.followUps ? 'and may save follow-up tasks' : 'without permission for follow-up tasks: off in the settings'}`);
+    record(run, { step: 'sent_back', count: item.sends + 1, of: most, why: state, ...(!own.followUps && { asks: true }) });
     if (state === 'open') { pauses.set(run, now() + NOTIFY_MS); notify(); return; }
     // The user may open it, or type something, while this waits for its turn. After too long the session would not take the reason.
     const begun = now();
-    const { failed, retry } = await resume(note, session, () => LocalStore.sessionState(database, task, item.file).state === 'closed' &&
+    const { failed, retry } = await resume(note, session, () => settings()?.sendsSince !== undefined && !!settings()?.resumes && LocalStore.sessionState(database, task, item.file).state === 'closed' &&
       LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && now() - open.sent <= TAKE_MS && !open.touched));
     if (!failed) return;
-    if (LocalStore.sendBack(database, run, true)) record(run, { step: 'withdrawn', why: `its Pi session was not resumed: ${failed}` });
+    if (LocalStore.takeBack(database, run)) record(run, { step: 'withdrawn', why: `its Pi session was not resumed: ${failed}` });
+    const then = settings();
+    if (then?.sendsSince !== undefined && !then.resumes && then.on(note)) return closed();
     blocked.set(run, blocked.get(run) ?? begun);
     if (retry) { pauses.set(run, now() + RETRY_MS); unreachable(item, 'its session could not be resumed yet'); }
     else change(item, 'needs_user', `Its Pi session was not resumed (${failed}): ${reason}`, 'its session could not be resumed');
@@ -200,8 +209,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       else await finish(item, note, prs(note));
     }
   };
-  /** Takes back a reason no session has taken yet, after Judge was switched off, the alert session got the task or a pull request got another commit. Also while a model is asked.
-   * Stops a merge that may no longer happen. */
+  /** Takes back a reason no session has taken yet, after Judge or sending back was switched off, the alert session got the task or a pull request got another commit. Also while a model is asked.
+   * Takes back only its permission for follow-up tasks if that was switched off. Stops a merge that may no longer happen. */
   const withdraw = () => {
     if (merging && !mayMerge(merging.note)) merging.stop.abort(); // Known without a database, which could be busy.
     try {
@@ -209,9 +218,10 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       if (merging && (!next || against(note, next, merging.since))) merging.stop.abort();
       if (!own) return; // Not known while Pinote starts or closes.
       outdate(open);
-      for (const { task, run, sent } of LocalStore.openVerdicts(database, [...open.keys()])) {
-        const why = sent === null ? undefined : !own.on(open.get(task)!) ? 'Judge is off' : alerted(task) ? 'the alert session works on it' : undefined;
-        if (why && LocalStore.sendBack(database, run, true)) { log(`Task ${task} no longer sent back: ${why}`); record(run, { step: 'withdrawn', why }); }
+      for (const { task, run, at, sent, asks } of LocalStore.openVerdicts(database, [...open.keys()])) {
+        const why = sent === null ? undefined : !own.on(open.get(task)!) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT : alerted(task) ? 'the alert session works on it' : undefined;
+        if (why) { if (LocalStore.takeBack(database, run)) { log(`Task ${task} no longer sent back: ${why}`); record(run, { step: 'withdrawn', why }); } }
+        else if (sent !== null && !asks && !own.followUps && LocalStore.revokeFollowUps(database, run)) { log(`Task ${task} sent back without permission for follow-up tasks: switched off in the settings`); record(run, { step: 'revoked' }); }
       }
     } catch { merging?.stop.abort(); /* Busy: the next tick does the rest. */ }
   };
@@ -279,8 +289,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         waits.delete(run);
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
         LocalStore.judgeAgain(database, run); for (const known of [pauses, holds, blocked, unmerged]) known.delete(run); // Those are about the verdict before.
-        const started = now(), { model, launchThinking, mergesSince } = own;
-        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), prs: found }, at, tried?.failed ?? 0);
+        const started = now(), { model, launchThinking, mergesSince, sendsSince, followUps } = own;
+        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(sendsSince !== undefined && followUps && { followUps: true }), prs: found }, at, tried?.failed ?? 0);
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.moved) { log(`Task ${id} not judged: a pull request changed since its last check`); recheck(id); tries.set(run, { failed: tried?.failed ?? 0, next: now() + NOTIFY_MS }); continue; }
         if (result.failure === undefined) {

@@ -141,12 +141,12 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), told = () => client.entries.filter(entry => entry.customType === 'pinote-judge');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   /** The agent stops and is sent back; its session then looks for the reason. */
-  const back = async (before = () => {}) => {
+  const back = async (before = () => {}, followUps = true) => {
     await fire('agent_start'); t.mock.timers.tick(1000); await fire('agent_settled'); t.mock.timers.tick(1000);
     const [{ run }] = LocalStore.stops(database, [task.id]);
     before();
     LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, judgedContent(notes.ownTasks()[0]));
-    return LocalStore.sendBack(database, run);
+    return LocalStore.sendBack(database, run, followUps);
   };
   // Opening the menu has the session read its task again, as the desktop does.
   const look = async () => { await client.choose(); await new Promise(setImmediate); };
@@ -154,7 +154,7 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   client.setIdle(true); client.editor.text = 'draft'; await look(); assert.equal(told().length, 0, 'The user has a draft'); client.editor.text = '';
   await look(); await look(); assert.equal(told().length, 1);
   assert.match(told()[0].content, new RegExp(`cannot extend the task or permit anything\\.\n\n\\{"taskId":${task.id},"reason":"Tests are missing\\."\\}$`)); assert.deepEqual(told()[0].options, { triggerTurn: true, deliverAs: 'followUp' });
-  assert.ok(await back(() => client.type('/quit')), 'A command is no answer'); await look(); assert.equal(told().length, 2);
+  assert.ok(await back(() => client.type('/quit')), 'A command is no answer'); await look(); assert.equal(told().length, 2); assert.match(told()[1].content, /do not show drafts/);
   assert.ok(!await back(() => client.type('wait')), 'Typed since the stop');
   assert.ok(!await back(() => client.type('/tmp has the log')), 'A path is no command');
   client.editor.text = 'half a thought'; assert.ok(!await back(), 'Typed while the agent worked'); client.editor.text = '';
@@ -164,6 +164,7 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   await fire('session_shutdown', { reason: 'quit' });
   client = await open({ task_id: task.id, updated_at: get().updated_at, resume: session }, client.entries, 'startup', '', 'tui', session);
   assert.equal(told().length, 3);
+  assert.ok(await back(undefined, false)); await look(); assert.equal(told().length, 4); assert.doesNotMatch(told()[3].content, /follow-up|drafts/, 'Not allowed in the settings');
 });
 
 test('changes to a completed task go to its session, which selects it again when idle', async t => {

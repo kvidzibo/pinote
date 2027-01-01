@@ -111,11 +111,16 @@ try {
     const merges = kittyPane.getByRole('checkbox',{name:'Merge approved PRs',exact:true}), ends = name => kittyPane.getByRole('radio',{name,exact:true});
     await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
-    await merges.click({force:true}); await ends('Done').check({force:true}); await page.keyboard.press('Control+s');
-    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone } = await saved(); return judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    await merges.click({force:true});
+    // What needs another choice first is out of sight until then.
+    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session','Save follow-up tasks'];
+    for (const name of ['Start next chain step',...sends]) assert.equal(await act(name).count(),0,name); assert.equal(await act('Send agent back').isChecked(),false); await act('Send agent back').scrollIntoViewIfNeeded(); await shot('judge-actions-off');
+    await ends('Done').check({force:true}); for (const name of ['Start next chain step','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
+    assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeFollowUps && state.judgeSends===5 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
-    await merges.click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
-    await until(async()=>{ const state = await saved(); return !('judgeMergesSince' in state) && !('judgeMarksDone' in state); },'The defaults are not saved');
+    await merges.click({force:true}); await most.fill('3'); for (const name of ['Start next chain step',...sends,'Send agent back']) await act(name).click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
+    await until(async()=>{ const state = await saved(); return !Object.keys(state).some(key=>key.startsWith('judge') && !['judgeModel','judgeThinking'].includes(key)); },'The defaults are not saved');
     // A save that fails allows no merges, nor does another one that waited for it.
     await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
       await new Promise(done=>{ globalThis.failSave = done; }); throw new Error('Disk full'); }); });

@@ -19,6 +19,8 @@ interface Case {
   work: Work;
   /** The task's runs up to that moment, in milliseconds. */
   runs: { file: string; started: number; finished: number; interrupted?: boolean }[];
+  /** False: as with "Save follow-up tasks" off. */
+  followUps?: boolean;
   /** What really happened next. */
   next: string;
   /** The right verdict first, then others that are also defensible. */
@@ -34,7 +36,7 @@ async function ask(version: string) {
   const start = performance.now();
   let reply: Partial<Reply>;
   try {
-    reply = await judge(model, { ...item, runs: item.runs.map(run => ({ ...run, interrupted: !!run.interrupted, fresh: true })) }, { thinking, extension });
+    reply = await judge(model, { ...item, runs: item.runs.map(run => ({ ...run, interrupted: !!run.interrupted, fresh: true })) }, { thinking, extension, followUps: item.followUps ?? true });
   } catch (error) { reply = { error: (error as Error).name === 'AbortError' ? 'timeout' : (error as Error).message }; }
   console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000 }));
 }
