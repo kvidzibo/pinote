@@ -254,7 +254,7 @@ the creator session is unknown. This is separate from the sessions that work
 on the task. The task's `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
 immutable. Creation does not delegate work. A person can assign an active or
 in-progress task from the CLI. Electron no longer assigns tasks, starts a queue
-manager, or shows controls to answer and review assigned ones. Since pi-note 0.164.0,
+manager, or shows controls to answer and review assigned ones. Since pi-note 0.165.0,
 Pi no longer takes dispatched tasks either, and `--dispatch`, `response` and `message`
 need an older pi-note: unassign an assigned task, and it is an ordinary task again.
 
@@ -289,7 +289,7 @@ ordinary `pinote done` and `pinote agent done` cannot accept delegated work.
 Without linked PRs, `complete` returns the report for review immediately.
 With links in `PRs` or legacy `PR`, it saves the report privately. The task
 stays `working` and `in_progress`, with `waiting_for_prs: true` in `agent get`
-and `agent executions`. Since pi-note 0.164.0 the PR watchers no longer release
+and `agent executions`. Since pi-note 0.165.0 the PR watchers no longer release
 it once the PRs merge: unassign the task and review the work in its session, or
 remove the links before `complete`. Unassigning, requeuing, asking a new human
 question or [requesting worker clarification](#local-pi-responses) discards the pending report.
