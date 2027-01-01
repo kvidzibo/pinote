@@ -378,7 +378,7 @@ type StateChanges = {
   templates?: Template[];
   laterChange?: { tasks: Task[]; hide: boolean };
   phoneOnce?: boolean;
-  /** What Pinote may do about verdicts. */
+  /** The judge, and what Pinote may do about its verdicts. */
   judgeActs?: JudgeActs;
   alerts?: AlertSession;
   picks?: ModelPick[];
@@ -2037,7 +2037,7 @@ function configurePi(modal: Pane, select?: string): void {
   };
   const judgeDraft = (): JudgeActs => {
     const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeResumes, judgeFollowUps] = [startsNext, resumes, followUps].map(({ checked }) => checked || undefined);
-    return { judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeFollowUps,
+    return { judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeFollowUps,
       judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber };
   };
   const judgeActs = () => { const draft = judgeDraft(); return JUDGE_ACTS.some(key => draft[key] !== (state[key] || undefined)); };
@@ -2251,7 +2251,7 @@ function configurePi(modal: Pane, select?: string): void {
     modal.note(failed || (settings && footer ? '' : 'Loading…'), !!failed);
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || acceptCloses.checked !== !!state.acceptClosesPi || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || judgeActs() || !!picks.length || alertsChanged() || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || acceptCloses.checked !== !!state.acceptClosesPi || summaries.checked !== !!state.taskSummaries || summary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judgeActs() || !!picks.length || alertsChanged() || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -2313,16 +2313,15 @@ function configurePi(modal: Pane, select?: string): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
-    const nextEnter = enter.checked, nextSummaries = summaries.checked || undefined, nextSummary = summary, nextJudge = judge;
+    const nextEnter = enter.checked, nextSummaries = summaries.checked || undefined, nextSummary = summary;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || acceptCloses.checked !== !!state.acceptClosesPi || nextEnter !== !!state.enterStarts ||
-          nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || judgeActs() || picks.length || alertsChanged()) {
+          nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || judgeActs() || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking, acceptClosesPi: state.acceptClosesPi };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, acceptClosesPi: state.acceptClosesPi };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
-        state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
         state.acceptClosesPi = acceptCloses.checked || undefined;
         try { await persist({ judgeActs: judgeDraft(), alerts: alertsChanged() ? alertChange() : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
@@ -8614,7 +8613,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'alert': return [icon({ src: 'icons/bot-alert.svg' }), 'Watcher alert', '', line(why)];
       case 'complete': return [icon(badgeIcons.complete), 'Pinote marked the task Agent complete'];
       case 'done': return [icon('done'), 'Pinote marked the task Done'];
-      case 'not_started': case 'started': { const link = textButton(`#${task}`, () => openById(task!, 'in_progress')); link.className = 'task-link'; link.setAttribute('aria-label', `Open task #${task}`); return step === 'started' ? [icon('start'), ['Pinote started ', link], 'the next step of its chain'] : [icon('warning'), [link, ' did not start'], 'the next step of its chain']; }
+      case 'not_started': case 'started': { const link = textButton(`#${task}`, () => openById(task!, 'in_progress')); link.className = 'task-link'; link.setAttribute('aria-label', `Open task #${task}`); return step === 'started' ? [icon('start'), ['Pinote started ', link], 'the next step of its chain'] : [icon(why ? 'information' : 'warning'), [link, why ? ' was not started' : ' did not start'], 'the next step of its chain', why ? line(why) : []]; }
     }
   }
   function timeline(row: Row): HTMLElement {

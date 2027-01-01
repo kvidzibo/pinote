@@ -150,7 +150,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       const barred = () => { const own = settings(); return !own?.on(task) ? 'Judge is off' : !own.marksDone ? 'finished tasks are left as Agent complete' : !own.startsNext ? 'starting the next chain step is off in the settings' : undefined; };
       const started = !barred() && await start(task), why = !started && barred();
       if (why) log(`Task ${task.id} not started: ${why}`);
-      else record(item.run, { step: started ? 'started' : 'not_started', task: task.id });
+      record(item.run, { step: started ? 'started' : 'not_started', task: task.id, ...(why && { why }) });
     }
   };
   /** A session that stays out of reach is the user's to sort out. */
@@ -158,6 +158,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     const since = blocked.get(item.run) ?? now(); blocked.set(item.run, since);
     if (now() - since > TAKE_MS) change(item, 'needs_user', `Its Pi session cannot be reached (${why}): ${item.reason}`, why); else hold(item.run, item.task, why);
   };
+  /** Why a reason may not wait for its session any longer. */
+  const revoked = ({ task, at, sends, followUps }: OpenVerdict, own: NonNullable<ReturnType<typeof settings>>, note: JudgeTask) => !own.on(note) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT
+    : followUps && !own.followUps ? 'saving follow-up tasks is off in the settings' : sends > (own.sends ?? JUDGE_SENDS.default) ? 'it was sent back often enough' : alerted(task) ? 'the alert session works on it' : undefined;
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
     const { task, run, reason, sent, followUps } = item, own = settings();
     if (own?.sendsSince === undefined || own.sendsBarred) return hold(run, task, own?.sendsBarred ?? NOT_SENT);
@@ -190,8 +193,11 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (state === 'open') { pauses.set(run, now() + NOTIFY_MS); notify(); return; }
     // The user may open it, or type something, while this waits for its turn. After too long the session would not take the reason.
     const begun = now();
-    const { failed, retry } = await resume(note, session, () => settings()?.sendsSince !== undefined && !!settings()?.resumes && LocalStore.sessionState(database, task, item.file).state === 'closed' &&
-      LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && now() - open.sent <= TAKE_MS && !open.touched));
+    const { failed, retry } = await resume(note, session, () => {
+      const own = settings(); // The database may have been too busy to withdraw it.
+      return !!own?.resumes && LocalStore.sessionState(database, task, item.file).state === 'closed' &&
+        LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && now() - open.sent <= TAKE_MS && !open.touched && !revoked(open, own, note));
+    });
     if (!failed) return;
     if (LocalStore.takeBack(database, run)) record(run, { step: 'withdrawn', why: `its Pi session was not resumed: ${failed}` });
     const then = settings();
@@ -224,9 +230,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       if (merging && (!next || against(note, next, merging.since))) merging.stop.abort();
       if (!own) return; // Not known while Pinote starts or closes.
       outdate(open);
-      for (const { task, run, at, sent, sends, followUps } of LocalStore.openVerdicts(database, [...open.keys()])) {
-        const why = sent === null ? undefined : !own.on(open.get(task)!) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT : followUps && !own.followUps ? 'saving follow-up tasks is off in the settings'
-          : sends > (own.sends ?? JUDGE_SENDS.default) ? 'it was sent back often enough' : alerted(task) ? 'the alert session works on it' : undefined;
+      for (const item of LocalStore.openVerdicts(database, [...open.keys()])) {
+        const { task, run, sent } = item, why = sent === null ? undefined : revoked(item, own, open.get(task)!);
         if (why && LocalStore.takeBack(database, run)) { log(`Task ${task} no longer sent back: ${why}`); record(run, { step: 'withdrawn', why }); }
       }
     } catch { merging?.stop.abort(); /* Busy: the next tick does the rest. */ }

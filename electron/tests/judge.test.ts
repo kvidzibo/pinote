@@ -223,6 +223,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   await judged('send_back'); open(2); assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'send_back'); pass(300_001); open(undefined); assert.deepEqual(await acts(), []); assert.match(verdict()[1], /cannot be reached .*for too long/);
   // Each action has its own switch, asked again right before it. Without them a verdict is only shown.
   allowed.startsNext = false; done = { changed: true, id: 1, next: [{ id: 2, created_at: 'then' }] }; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.match(lines.at(-1)!, /^Task 2 not started: .*off in the settings$/);
+  { const { step, task, why } = LocalStore.tries(database)[0].steps.at(-1)!; assert.deepEqual([step, task], ['not_started', 2]); assert.match(why!, /off in the settings$/); }
   delete allowed.sendsSince; LocalStore.recordInput(database, 1, now, true); await judged('send_back'); assert.deepEqual(await acts(), []); const count = lines.length; assert.match(lines.at(-1)!, /not acted on: sending agents back is off/);
   assert.deepEqual(await acts(), []); assert.equal(lines.length, count, 'Logged once'); assert.equal(verdict()[0], 'send_back');
   allowed.sendsSince = now; open(1); assert.deepEqual(await acts(), [], 'A verdict from before that');
@@ -240,6 +241,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   await judged('send_back'); await acts(); assert.equal(permitted(), false); allowed.followUps = true; await judged('send_back'); await acts(); assert.equal(permitted(), true);
   LocalStore.recordInput(database, 1, now, true); open(undefined); await judged('send_back'); swap({ resume: async (_task, _session, wanted) => { allowed.resumes = false; assert.ok(!wanted()); return { failed: 'no longer wanted', retry: true }; } }); await acts(); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session is closed: Tests are missing.']); swap({});
   await judged('send_back'); assert.deepEqual(await acts(), []); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session is closed: Tests are missing.']);
+  allowed.resumes = true; await judged('send_back'); swap({ resume: async (_task, _session, wanted) => { assert.ok(wanted()); allowed.followUps = false; assert.ok(!wanted(), 'Before it is withdrawn'); return { failed: 'no longer wanted', retry: true }; } }); await acts(); assert.equal(take(), undefined); swap({});
   // A later turn cut off by a crash leaves work nobody judged.
   await judged('finished', [pr('passing', now + 2000)]); linked = [pr('merged')]; LocalStore.recordRun(database, { id: 'cut', task: 1, file, started: now, finished: null, usd: null });
   const local = new DatabaseSync(database + '.local.db'); local.exec("UPDATE task_runs SET pid=999999999 WHERE id='cut'"); local.close(); assert.deepEqual(await acts(), []);
