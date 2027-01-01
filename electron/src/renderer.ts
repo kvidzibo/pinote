@@ -677,11 +677,10 @@ const LOST_IMAGE = 'Not added: a picture could not be stored. Paste it again, or
 async function addTask(): Promise<void> {
   // Everything is taken when Enter is pressed. What is typed or picked while a pasted picture is still being stored is for the task after it.
   const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', chosen = chosenPreset();
-  if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (blankDraft(composerEditor.value) && !composerEditor.imagesPending || readonly || closing) return;
-  // Pressed again after this notice, Enter adds the text alone.
-  const lost = composerEditor.lostImage;
-  if (lost > toldLostImage) { toldLostImage = lost; report(LOST_IMAGE); return; }
+  // Pressed again after this notice, Enter adds the text alone. A picture still being stored may be the lost one, pasted again.
+  const told = toldLostImage, lostImage = (lost: number) => { if (lost <= told) return false; toldLostImage = Math.max(toldLostImage, lost); report(LOST_IMAGE); return true; };
+  if (!composerEditor.imagesPending && lostImage(composerEditor.lostImage)) return;
   const linked = !!state.creationLinked;
   // The queue manager would hand out every task at once.
   if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
@@ -703,7 +702,7 @@ async function addTask(): Promise<void> {
   pendingAdds.push(pending); assignNext = judgeNext = startNext = false; nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   // Its pictures go into the text taken. Until they have, the toolbar is for the next task.
-  await (addTurn = Promise.all([addTurn, taken.settled]));
+  await (addTurn = Promise.all([addTurn, taken.settled]).then(() => {}));
   const text = taken.text; adding++; renderToolbar();
   const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
@@ -712,7 +711,7 @@ async function addTask(): Promise<void> {
   try {
     try {
       // Not added, the text goes back above anything typed since.
-      if (taken.lost) { report(LOST_IMAGE); return; }
+      if (lostImage(taken.lostImage)) return;
       if (blankDraft(text) || readonly || closing) return;
       result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }), ...(assign && { assign: true }) });
     } finally {
@@ -4382,9 +4381,10 @@ function drawTasks(): void {
   // The tag filter and Find apply only to the checklist, never to Later.
   const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t) && !tucked(t));
   if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
-    const searched = findQuery && current.some(t => listed(t) && !found(t));
-    const empty = el('div', !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
-    if (searched) empty.append(labelled(button('remove', 'Search the archive', searchArchive), 'Search the archive'),
+    // A match can still be hidden by the filter.
+    const searched = findQuery && !current.some(t => found(t) && !listed(t));
+    const empty = el('div', searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
+    if (findQuery) empty.append(labelled(button('remove', 'Search the archive', searchArchive), 'Search the archive'),
       labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
     ordinary.append(empty);
   }

@@ -262,8 +262,8 @@ const EMPTY_ITEM = /^[ \t]*[-*+](?:[ \t]+\[[ xX]\])?[ \t]*$/;
 type Range = { from: number; to: number; item?: boolean };
 /** A document that can change: the editor, or a text taken out of it. */
 type Doc = { readonly state: EditorState; dispatch(spec: TransactionSpec): void };
-/** A text taken out of the editor. It still gets its pictures, until `settled`; `lost`: one of them could not be stored. */
-export type TakenText = { readonly text: string; readonly lost: boolean; readonly settled: Promise<unknown> };
+/** A text taken out of the editor. It still gets its pictures, until `settled`; `lostImage` is as in the editor. */
+export type TakenText = { readonly text: string; readonly lostImage: number; readonly settled: Promise<unknown> };
 /** Keeps the ranges that wait for an image in place while the text around them changes. */
 function moveTargets(targets: Iterable<Range>, changes: ChangeDesc): void {
   for (const target of targets) {
@@ -313,8 +313,8 @@ export class MarkdownEditor {
   private pasting = new Set<Promise<void>>();
   private targets = new Set<Range>();
   // Ranges that went with a text taken out.
-  private taken = new Map<Range, Doc & { lost: boolean }>();
-  // Images that could not be stored, by type and size, with the number of that failure.
+  private taken = new Map<Range, Doc & { lost: Map<string, number> }>();
+  // Images that could not be stored, by type and size, with the number of that failure. A text taken out takes its own along.
   private lost = new Map<string, number>();
   private losses = 0;
   /** The number of the last failure to store an image; 0 once each one was pasted again or the text was cleared. */
@@ -339,10 +339,10 @@ export class MarkdownEditor {
       const work: Promise<void> = (async () => {
         for (const [index, pending] of stored.entries()) {
           const ref = await pending, file = `${files[index].type}:${files[index].size}`;
-          const taken = this.taken.get(target);
-          if (taken) { if (ref) Object.assign(target, insertImage(taken, ref, target)); else taken.lost = true; continue; }
-          if (ref) this.lost.delete(file); else this.lost.set(file, ++this.losses);
-          if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
+          const taken = this.taken.get(target), lost = taken?.lost ?? this.lost;
+          if (ref) lost.delete(file); else lost.set(file, ++this.losses);
+          if (taken) { if (ref) Object.assign(target, insertImage(taken, ref, target)); }
+          else if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
         }
       })().finally(() => { this.targets.delete(target); this.taken.delete(target); this.pasting.delete(work); });
       this.pasting.add(work);
@@ -401,10 +401,11 @@ export class MarkdownEditor {
   /** Takes the text for a new task. Pictures still being stored go into it, not into what is typed next. */
   take(): TakenText {
     const targets = [...this.targets]; let state = this.view.state;
-    const doc = { lost: false, get state() { return state; }, dispatch: (spec: TransactionSpec) => { const tr = state.update(spec); state = tr.state; moveTargets(targets, tr.changes); } };
+    const doc = { lost: this.lost, get state() { return state; }, dispatch: (spec: TransactionSpec) => { const tr = state.update(spec); state = tr.state; moveTargets(targets, tr.changes); } };
+    this.lost = new Map();
     for (const target of targets) { this.taken.set(target, doc); this.targets.delete(target); }
     // Those of earlier texts are in there too, and are waited for anyway.
-    return { get text() { return state.doc.toString(); }, get lost() { return doc.lost; }, settled: Promise.allSettled([...this.pasting]) };
+    return { get text() { return state.doc.toString(); }, get lostImage() { return Math.max(0, ...doc.lost.values()); }, settled: Promise.allSettled([...this.pasting]) };
   }
   /** Resolves once pasted images have been stored and inserted (or failed). */
   async imagesSettled(): Promise<void> { while (this.pasting.size) await Promise.allSettled([...this.pasting]); }

@@ -564,8 +564,9 @@ once and shown on its own line; the text keeps a short
   removes it and **Undo** restores it while the editor stays open.
 - **Failures:** a new task whose image could not be stored stays in the editor when you
   press **Enter**, or returns there above anything typed since. Paste the image again, or press **Enter** once more to add the task without it.
-- **While an image is stored**, you can press **Enter** and go on: the task is added once its image is ready, and what you
-  type or choose in the toolbar meanwhile is for the next task.
+- **While an image is stored**, you can press **Enter** and go on: the task is added once its image is ready. What you
+  type meanwhile is for the next task, like the tags, presets and **Next only** choices you pick. A changed default, such
+  as the model, counts for both.
 - **Deletion:** an image is deleted from the database when no task, draft or
   template uses it. Archived tasks keep their images; task history does not, so older text may
   show **Image unavailable**.
