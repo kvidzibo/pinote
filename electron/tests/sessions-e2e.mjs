@@ -108,10 +108,10 @@ try {
     // A task with Judge on is judged once its agent stopped. What agents did before a start says nothing about it.
     const startedEarlier = () => { const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db')); db.exec('PRAGMA busy_timeout=5000'); db.prepare("UPDATE events SET occurred_at=? WHERE action='start'").run(new Date(Date.now()-3_600_000).toISOString()); db.close(); };
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
+    await kittyPane.getByRole('tab',{name:'Judge',exact:true}).click();
     const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
     const merges = kittyPane.getByRole('checkbox',{name:'Merge approved PRs',exact:true}), ends = name => kittyPane.getByRole('radio',{name,exact:true});
-    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
+    await until(async()=>!await judgeRow.isDisabled(),'Judge settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     await merges.click({force:true});
     // What needs another choice first is out of sight until then.
