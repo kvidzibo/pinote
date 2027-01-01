@@ -83,7 +83,7 @@ try {
 
   // Right clicks lead to what each button uses.
   assert.match(await judge().getAttribute('title'),/^Judge: Off · Click for the next task only · Right-click for the judge model$/);
-  await judge().click({button:'right'}); await page.waitForFunction(()=>document.activeElement?.title==='Judge model: None'); await shot('judge-settings');
+  await judge().click({button:'right'}); await page.waitForFunction(()=>document.activeElement?.title==='Judge model: None'); assert.equal(await page.getByRole('tab',{name:/^Judge\b/}).getAttribute('aria-selected'),'true'); await shot('judge-settings');
   await page.keyboard.press('Escape'); await dialog('Settings').waitFor({state:'detached'});
   await astra().focus(); await page.keyboard.press('Shift+F10'); const preset = dialog('Edit preset'); await preset.waitFor();
   const kitty = preset.getByRole('button',{name:/^Start in Kitty:/}); assert.equal(await kitty.locator('.launch-value').textContent(),'Default');
