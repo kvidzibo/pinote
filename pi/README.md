@@ -379,7 +379,10 @@ in Pi**) applies after you complete an ordinary task, or mark it as failed, from
   control to identify the pane; otherwise only Pi exits.
 - `keep-open`: keep the conversation and editor.
 
-Outside the dispatched worker acceptance described above, external completion
+**Settings → Pi → Sessions → Accept closes Pi** in Electron also closes Pi after **Accept & mark Done** there,
+with its pane for `close-pane`.
+
+Outside that setting and the dispatched worker acceptance described above, external completion
 and failed or uncertain completion never close Pi. Completion itself runs
 no Git commands, but an enabled watcher such as
 [Worktree cleanup](FIELD_EVENTS.md#worktree-cleanup) can.

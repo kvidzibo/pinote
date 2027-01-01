@@ -290,6 +290,7 @@ export class LocalStore {
       CREATE INDEX IF NOT EXISTS judge_log_run ON judge_log(run);
       CREATE TABLE IF NOT EXISTS requested_changes (
         task_id INTEGER PRIMARY KEY, file TEXT NOT NULL, text TEXT NOT NULL, started TEXT NOT NULL, taken INTEGER);
+      CREATE TABLE IF NOT EXISTS close_requests (pid INTEGER PRIMARY KEY, session TEXT NOT NULL, task_id INTEGER NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_input (task_id INTEGER PRIMARY KEY, typed INTEGER NOT NULL, sent INTEGER NOT NULL);`);
   }
 
@@ -596,6 +597,36 @@ export class LocalStore {
   }
   /** Whether text left for the session of this task still waits. */
   static changesWait(database: string, task: number): boolean { return LocalStore.waitingChanges(database).some(row => row.task === task); }
+  /** Asks the running Pis that have this task selected to close once it is done. The result takes that back, for a task that was not accepted. */
+  static requestClose(database: string, task: number): { sessions: number; undo: () => void } {
+    const store = LocalStore.open(database), at = Date.now();
+    try {
+      const sessions = store?.write(() => {
+        const open = store.db.prepare('SELECT * FROM task_sessions WHERE task_id=? AND open=1').all(task).filter(row => !dead(Number(row.pid), row.identity));
+        for (const row of open) store.db.prepare('INSERT OR REPLACE INTO close_requests VALUES(?,?,?,?)').run(row.pid!, row.session!, task, at);
+        return open.length;
+      }) ?? 0;
+      return { sessions, undo: () => {
+        const store = sessions ? LocalStore.open(database) : undefined;
+        try { store?.write(() => store.db.prepare('DELETE FROM close_requests WHERE task_id=? AND at=?').run(task, at)); } finally { store?.close(); }
+      } };
+    } finally { store?.close(); }
+  }
+  /** The accepted task this process was asked to close its session for, once it is done and no longer selected. Another selection, or a task that is not done, withdraws the request. */
+  static takeClose(database: string, session: string, selected?: number): number | undefined {
+    const asked = LocalStore.judged(database, db => db.prepare('SELECT * FROM close_requests WHERE pid=?').get(process.pid), 'close_requests');
+    if (!asked || asked.task_id === selected) return;
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    let after: number;
+    // Accepting completes the task right after asking. A later completion is another one, after an accept that failed or was undone.
+    try { after = Date.parse(String(notes.prepare("SELECT (SELECT MAX(occurred_at) FROM events WHERE note_id=notes.id AND action='done') AS at FROM notes WHERE id=? AND state='done'").get(asked.task_id!)?.at)) - Number(asked.at); }
+    finally { notes.close(); }
+    const store = LocalStore.open(database);
+    try {
+      const taken = store?.write(() => store.db.prepare('DELETE FROM close_requests WHERE pid=? AND task_id=? AND at=?').run(process.pid, asked.task_id!, asked.at!).changes);
+      return taken && after >= 0 && after <= 10_000 && selected === undefined && asked.session === session && Date.now() - Number(asked.at) <= TAKE_MS ? Number(asked.task_id) : undefined;
+    } finally { store?.close(); }
+  }
   /** The user typed, or sent, something in a session with this task selected. */
   static recordInput(database: string, task: number, at: number, sent: boolean) {
     // On every key: only the first since an agent stopped, in any session, needs a write.

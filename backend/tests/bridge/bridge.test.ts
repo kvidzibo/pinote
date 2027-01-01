@@ -194,7 +194,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.126.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.127.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -692,6 +692,17 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   // Accepted, it is the user's own completion.
   finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
   assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked], [undefined, undefined]);
+});
+
+test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {
+  const store = new Store(paths.database), id = store.add('First'), number = Number(id), session = 'a1234567-89ab-4cde-8fab-0123456789ab';
+  try {
+    LocalStore.open(paths.database, true)!.close(); store.transition(id, 'start'); LocalStore.openTask(paths.database, session, join(root, 'pi.jsonl'), number);
+    const done = (change = {}) => respond(request('transition', { id: number, revision: store.get(id).updated_at, state: 'in_progress', action: 'done', closePi: true, ...change }), paths);
+    assert.equal((await done({ revision: 'older' })).error.code, 'conflict'); assert.equal(LocalStore.takeClose(paths.database, session), undefined);
+    assert.equal((await done()).result.changed, true); assert.equal(LocalStore.takeClose(paths.database, session), number); assert.equal(LocalStore.takeClose(paths.database, session), undefined, 'Once');
+    assert.equal((await done({ state: 'done', action: 'restore' })).error.code, 'invalid');
+  } finally { store.close(); }
 });
 
 test('work cut off by a crash keeps its time, marks the cost partial and can be summarized', async t => {

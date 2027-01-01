@@ -98,6 +98,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
+  if ((op === 'transition' && p.action === 'done' || op === 'agent_action' && p.action === 'accept') && Object.hasOwn(p, 'closePi')) allowed = [...allowed, 'closePi'];
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
   if (op === 'judge' && Object.hasOwn(p, 'merges')) allowed = [...allowed, 'merges'];
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review'].filter(key => Object.hasOwn(p, key))];
@@ -129,7 +130,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'merges') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'merges' || key === 'closePi') { if (v !== true) invalid(); }
     else if (key === 'head') { if (typeof v !== 'string' || !/^[0-9a-f]{40,64}$/.test(v)) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
@@ -244,6 +245,17 @@ async function requestChanges(store: Store, p: Record<string, any>, database: st
     if (state === 'gone') await launchTask(note, directory, { command, launchModel, launchThinking, piLaunch, tabTitle, startCommand: { prompt }, ownStartCommand: true }, true);
   }, uncertain).catch(error => { if (!uncertain(error)) undo?.(); throw error; });
   return { changed: true, id: p.id, session: state, ...(state === 'closed' && { resumed: session }) };
+}
+
+/** Accepts a task and has the Pi sessions that hold it close. They look for that once the task is done, so they are asked first. */
+function closingPi<T>(p: Record<string, any>, database: string, accept: () => T): T {
+  let asked: ReturnType<typeof LocalStore.requestClose> | undefined;
+  if (p.closePi) try {
+    asked = LocalStore.requestClose(database, p.id);
+    log('info', `Task ${p.id} accepted: asked ${asked.sessions} Pi session(s) to close.`);
+  } catch (error) { log('warning', `Pi stays open after accepting task ${p.id}: ${(error as Error).message}`); }
+  try { return accept(); }
+  catch (error) { try { asked?.undo(); } catch { /* The request expires. */ } throw error; }
 }
 
 async function launchTask(note: Note, directory: string, p: Record<string, any>, handoff: boolean) {
@@ -423,7 +435,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
           saved = { changed: true, id: ids[0], ...(p.tags && { ids }) };
           if (!p.assign) return saved;
         } else {
-          const note = store.agentAction(id!, p.action, p.revision, p.message, { desktop: true });
+          const note = closingPi(p, paths.database, () => store.agentAction(id!, p.action, p.revision, p.message, { desktop: true }));
           saved = { changed: true, ...target, revision: note.updated_at };
           if (note.agent_status !== 'assigned') return saved;
         }
@@ -450,8 +462,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }
       if (op === 'transition') {
-        const revision = store.transition_with_revision(id!, p.action, { ...options, expected_states: new Set([p.state]) });
-        if (revision === null) conflict();
+        const revision = closingPi(p, paths.database, () => store.transition_with_revision(id!, p.action, { ...options, expected_states: new Set([p.state]) }) ?? conflict());
         return { changed: true, ...target, revision };
       }
       if (op === 'edit' || op === 'tag') { const [changed, revision] = op === 'edit' ? store.edit_with_revision(id!, p.text, options) : store.set_tag_with_revision(id!, p.tag, options); return { changed, ...target, revision }; }
