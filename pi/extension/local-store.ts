@@ -594,13 +594,17 @@ export class LocalStore {
       } };
     } finally { store?.close(); }
   }
-  /** The accepted task this process was asked to close its session for, once. It is told at its first view without the task, so an old request no longer counts. */
-  static takeClose(database: string, session: string): number | undefined {
-    if (!LocalStore.judged(database, db => db.prepare('SELECT 1 FROM close_requests WHERE pid=?').get(process.pid), 'close_requests')) return;
+  /** The accepted task this process was asked to close its session for, once it is done and no longer selected. Another selection, or a task that is not done, withdraws the request. */
+  static takeClose(database: string, session: string, selected?: number): number | undefined {
+    const asked = LocalStore.judged(database, db => db.prepare('SELECT * FROM close_requests WHERE pid=?').get(process.pid), 'close_requests');
+    if (!asked || asked.task_id === selected) return;
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    let done: boolean;
+    try { done = !!notes.prepare("SELECT 1 FROM notes WHERE id=? AND state='done'").get(asked.task_id!); } finally { notes.close(); }
     const store = LocalStore.open(database);
     try {
-      const row = store?.write(() => store.db.prepare('DELETE FROM close_requests WHERE pid=? RETURNING *').get(process.pid));
-      return row?.session === session && Date.now() - Number(row.at) <= TAKE_MS ? Number(row.task_id) : undefined;
+      const taken = store?.write(() => store.db.prepare('DELETE FROM close_requests WHERE pid=? AND task_id=? AND at=?').run(process.pid, asked.task_id!, asked.at!).changes);
+      return taken && done && selected === undefined && asked.session === session && Date.now() - Number(asked.at) <= TAKE_MS ? Number(asked.task_id) : undefined;
     } finally { store?.close(); }
   }
   /** The user typed, or sent, something in a session with this task selected. */

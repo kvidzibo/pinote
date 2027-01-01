@@ -324,12 +324,12 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   /** Closes Pi after the user accepted its task in the desktop and wants that. Only at rest: a Pi in use stays open. */
   const takeClose = async (ctx: ExtensionContext) => {
-    const owner = session;
-    if (!owner?.view || owner.view.state.selectedId != null || ctx.mode !== 'tui') return;
+    const owner = session, selected = owner?.view?.state.selectedId;
+    if (!owner?.view || ctx.mode !== 'tui') return;
     const busy = () => session !== owner || owner.view?.state.selectedId != null ? 'it went on with something else'
-      : running || local.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
+      : running || local.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ui?.inUse ? 'its Pinote menu is open' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
     let task: number | undefined;
-    try { task = LocalStore.takeClose(database(), ctx.sessionManager.getSessionId()); }
+    try { task = LocalStore.takeClose(database(), ctx.sessionManager.getSessionId(), typeof selected === 'number' ? selected : undefined); }
     catch (error) { logLine(`close request not read: ${(error as Error).message}`); }
     if (task === undefined) return;
     const arm = busy() ? undefined : await closePane();

@@ -197,18 +197,31 @@ test('changes to a completed task go to its session, which selects it again when
 test('accepting a task in the desktop closes its idle Pi, if asked, but never one in use', async t => {
   const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
   const plain = (action: string, id: number) => execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', action, String(id)], { env: { ...process.env, PI_SESSION_ID: undefined } });
-  const accept = async (ask = true, before = (_client: Awaited<ReturnType<typeof open>>) => {}) => {
-    const task = cli('agent', 'create', '--text=Accepted', '--tag=Project'), client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
-    const look = async () => { await client.choose(); await new Promise(resolve => setTimeout(resolve, 300)); };
+  const create = () => cli('agent', 'create', '--text=Accepted', '--tag=Project');
+  /** What Pi does after the desktop's request and a change to the task, made while it is used as `before` leaves it. */
+  const shutdowns = async (change = 'done', ask = true, before: (client: Awaited<ReturnType<typeof open>>) => unknown = () => {}) => {
+    const task = create(), client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+    const until = async (selected: unknown) => { for (let i = 0; i < 50 && client.selection().selectedId !== selected; i++) await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(client.selection().selectedId, selected); await new Promise(resolve => setTimeout(resolve, 200)); };
     if (ask) assert.equal(LocalStore.requestClose(database, task.id).sessions, 1);
-    before(client); await look(); assert.equal(client.shutdowns, 0, 'Not before it is done');
-    plain('done', task.id); await look(); assert.equal(client.selection().selectedId, null);
-    client.setIdle(true); client.editor.text = ''; await look();
+    const used = before(client);
+    if (change === 'done') plain('done', task.id); else await client.choose(change);
+    await until(null); client.setIdle(true); client.editor.text = ''; await client.choose();
+    client.ctx.ui.release?.(); await used;
     return client.shutdowns;
   };
-  assert.equal(await accept(false), 0, 'Completed otherwise'); assert.equal(await accept(), 1);
-  assert.equal(await accept(true, client => { client.setIdle(false); }), 0, 'Working');
-  assert.equal(await accept(true, client => { client.editor.text = 'draft'; }), 0, 'A draft');
+  assert.equal(await shutdowns('done', false), 0, 'Completed otherwise'); assert.equal(await shutdowns(), 1);
+  assert.equal(await shutdowns('done', true, client => { client.setIdle(false); }), 0, 'Working');
+  assert.equal(await shutdowns('done', true, client => { client.editor.text = 'draft'; }), 0, 'A draft');
+  assert.equal(await shutdowns('Clear'), 0, 'Not accepted after all');
+  // The menu can hold unsaved text.
+  assert.equal(await shutdowns('done', true, client => {
+    const { custom } = client.ctx.ui, held = new Promise<void>(resolve => { client.ctx.ui.release = resolve; });
+    client.ctx.ui.custom = async (...args: unknown[]) => { await held; client.ctx.ui.custom = custom; return custom(...args); };
+    return client.choose();
+  }), 0, 'The menu is open');
+  const first = create(), second = create();
+  LocalStore.openTask(database, 'session', 'file', first.id); LocalStore.requestClose(database, first.id); plain('done', first.id);
+  assert.equal(LocalStore.takeClose(database, 'session', second.id), undefined); assert.equal(LocalStore.takeClose(database, 'session'), undefined, 'Another task came first');
 });
 
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
