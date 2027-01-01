@@ -457,6 +457,8 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   const summarize = (launchThinking?: string) => respond(request('summarize', { id: Number(id), model: 'bridge/small', ...(launchThinking && { launchThinking }) }), paths), revision = store.get(id).updated_at;
   answer('echo "No models match: Please fix it" >&2; exit 1');
   assert.deepEqual((await summarize()).error, { code: 'invalid', message: 'The summary model did not answer: model not available.', reason: 'model not available' });
+  const models = join(root, 'models.json'); writeFileSync(models, JSON.stringify({ providers: { bridge: { baseUrl: 'http://127.0.0.1:1/v1' } } }));
+  assert.equal((await summarize()).error.reason, 'the request failed', 'A local server that is down'); rmSync(models);
   assert.ok(await pending(), 'A failure can be retried');
   assert.equal((await summarize('invalid')).error.code, 'invalid');
   answer("case \" $* \" in *' --thinking high '*' --no-extensions -e /opt/bridge.ts '*) ;; *) exit 1;; esac\n" + piSays('Build fixed.\n\nVerification: tests pass\n'));
