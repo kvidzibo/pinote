@@ -3,9 +3,8 @@ import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, PROGRESS_SORTS, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order.ts';
 import { STATUS_FILTERS, statusProblem, STATUS_LIMITS } from './task-status.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
-import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { JudgeProgress } from '../../backend/src/judge-task.ts';
-import type { ChangesRequest, MenuRequest, Operation, Operations, UIState, WindowStartup } from './protocol.ts';
+import type { ChangesRequest, MenuRequest, Operation, UIState, WindowStartup } from './protocol.ts';
 import { validLaunchModel, validLaunchThinking } from '../../backend/src/launch.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
@@ -57,16 +56,10 @@ const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Ob
 const actionOptions = {
   piLaunch: (v: unknown) => v === undefined || v === true, ...launchOptions,
   tag: (v: unknown) => v === undefined || nullable(v), folder: (v: unknown) => v === undefined || nullable(v) };
-export function validManagerParams(value: unknown): value is Operations['manager']['params'] {
-  return exact(value, ['action']) && ['status', 'start', 'stop', 'focus'].some(action => action === value.action);
-}
-const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) => boolean>> = {
+const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
-  add: { text: taskText, tag: v => v === undefined || nullable(v), tags: v => v === undefined || tagNames(v), link: v => v === undefined || typeof v === 'boolean', assign: v => v === undefined || typeof v === 'boolean' },
+  add: { text: taskText, tag: v => v === undefined || nullable(v), tags: v => v === undefined || tagNames(v), link: v => v === undefined || typeof v === 'boolean' },
   pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
-  agent_action: { id, revision,
-    action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
-    message: v => v === undefined || agentText(v), closePi: v => v === undefined || v === true },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   alert_session: { action: v => v === 'start' || v === 'focus', pid: v => v === undefined || id(v), session: v => v === undefined || absolute(v), ...launchOptions, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
   duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id },
@@ -104,13 +97,11 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
       id(task.id) && typeof task.text === 'string' && (task.tag === null || typeof task.tag === 'string') &&
       typeof task.state === 'string' && ['open', 'in_progress', 'done'].includes(task.state)) },
 };
-export const OPERATIONS = ['manager', ...Object.keys(specs)];
+export const OPERATIONS = Object.keys(specs);
 export function validParams(op: unknown, value: unknown): op is Operation {
-  if (op === 'manager') return validManagerParams(value);
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
-  if (op === 'agent_action' && (value.action === 'reply' || value.action === 'changes' ? value.message === undefined : Object.hasOwn(value, 'message'))) return false;
-  if (op === 'add' && ((value.tag === undefined) === (value.tags === undefined) || value.link !== undefined && value.tags === undefined || value.link && value.assign)) return false;
-  const spec = specs[op as Exclude<Operation, 'manager'>];
+  if (op === 'add' && ((value.tag === undefined) === (value.tags === undefined) || value.link !== undefined && value.tags === undefined)) return false;
+  const spec = specs[op as Operation];
   return Object.keys(value).every(k => Object.hasOwn(spec, k)) && Object.entries(spec).every(([k, check]) => check(value[k]));
 }
 export function validMenuRequest(value: unknown): value is MenuRequest {
@@ -131,8 +122,7 @@ const mergedPR = (v: unknown) => record(v) && Object.keys(v).every(key => ['url'
 /** What the page asks for: the main process adds how to open a new session. */
 export const validChangesRequest = (v: unknown): v is ChangesRequest => exact(v, ['id', 'revision', 'run', 'message']) && id(v.id) && revision(v.revision) && str(v.run, 128) && agentText(v.message);
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
-export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','tag_usage','command_history','judge_log','judge_try','focus_kitty','alert_session','claude_usage','codex_usage','image','stats','action_command'].includes(op);
+export const mutating = (op: string) => !['handshake','snapshot','completions','template_uses','tag_usage','command_history','judge_log','judge_try','focus_kitty','alert_session','claude_usage','codex_usage','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -152,9 +142,9 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   for (const key of ['hideAgentOrigin', 'hideSlashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
   if (Object.hasOwn(value, 'slashCommand') && value.slashCommand !== 'name' && value.slashCommand !== 'icon') return false;
   if (Object.hasOwn(value, 'when') && !(record(value.when) && Object.entries(value.when).every(([id, when]) => action(id) && (when === 'active' || when === 'inactive')))) return false;
-  // Older orders can predate Duplicate, Export, Delegate, Resume, Link tasks, Launch options, Go to Kitty tab and Pin to top.
+  // Older orders can predate Duplicate, Export, Resume, Link tasks, Launch options, Go to Kitty tab and Pin to top.
   const order = value.order;
-  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || id === 'focus' || id === 'pin' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'resume' || id === 'link' || id === 'launch' || id === 'focus' || id === 'pin' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
   const elements = [...ids, ...ROW_ITEMS, ...OLD_ROW_ITEMS];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
@@ -175,12 +165,11 @@ function validArchiveLayout(value: unknown): boolean {
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
-  const states = TASK_ACTION_STATES.filter(state => state !== 'assigned' || !legacy && Object.hasOwn(value, 'assigned'));
-  return exact(value, states) && states.every(state =>
-    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin'), legacy, legacy ? [] : custom));
+  return exact(value, [...TASK_ACTION_STATES]) && TASK_ACTION_STATES.every(state =>
+    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'resume' && id !== 'link' && id !== 'launch' && id !== 'focus' && id !== 'pin'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
@@ -230,6 +219,29 @@ function validStatuses(list: unknown): boolean {
   return [...list].every(one => exact(one, ['id','name','text','icon','color','on', ...(record(one) && Object.hasOwn(one, 'hidden') ? ['hidden'] : [])]) && named(one.id) && !STATUS_FILTERS.includes(one.id as string) && typeof one.name === 'string' && typeof one.text === 'string' &&
     !statusProblem({ name: one.name, text: one.text }) && typeof one.icon === 'string' && validActionIcon(one.icon) && named(one.color) && (one.hidden === undefined || one.hidden === true) && Array.isArray(one.on) && [...one.on].every(named)) &&
     unique(list.map(({ id }) => id)) && unique(list.flatMap(({ on }) => on));
+}
+/** Takes what older versions saved for assigning tasks to agents out of the layouts, before they are checked. True if there was any. */
+export function dropAssignment(state: unknown): boolean {
+  if (!record(state)) return false;
+  let dropped = false;
+  const gone = (key: string) => key === 'assign' || key === 'manager' || key === 'delegate' || key === 'assigned';
+  const strip = (owner: unknown, ...keys: string[]) => { if (record(owner)) for (const key of keys) {
+    const held = owner[key];
+    if (Array.isArray(held) && held.some(gone)) { owner[key] = held.filter(id => !gone(id)); dropped = true; }
+    else if (record(held)) for (const id of Object.keys(held).filter(gone)) { delete held[id]; dropped = true; }
+  } };
+  strip(state.toolbar, 'order', 'corner', 'hidden', 'compact', 'starts', 'adds');
+  strip(state, 'taskActions');
+  for (const layout of record(state.taskActions) ? [state.taskActions, ...Object.values(state.taskActions)] : []) strip(layout, 'order', 'hidden', 'row', 'when', 'styles');
+  if (Array.isArray(state.statuses)) for (const status of state.statuses) strip(status, 'on');
+  if (record(state.rowToggles)) {
+    const toggles = state.rowToggles;
+    if (gone(String(toggles.last))) { delete toggles.last; dropped = true; }
+    strip(toggles, 'was');
+    if (record(toggles.was)) for (const id of Object.keys(toggles.was)) { strip(toggles.was, id); if (record(toggles.was[id])) strip(toggles.was[id], ...Object.keys(toggles.was[id])); }
+  }
+  if (record(state.icons)) for (const slot of ['toolbar-assign', 'toolbar-manager', 'action-delegate', 'action-force_done']) if (Object.hasOwn(state.icons, slot)) { delete state.icons[slot]; dropped = true; }
+  return dropped;
 }
 export function validState(value: unknown, saving = false): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','statuses','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','progressSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','judgeStartsNext','judgeLinksFollowUps','judgeResumes','judgeReason','judgeSendsSince','judgeSends','judgeExpired','judgeExpiredTokens','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','seenSettings','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
@@ -411,9 +423,6 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'phone_transfer') return exact(result, ['report']) && (result.report === null ||
     exact(result.report, ['tags', 'added']) && Array.isArray(result.report.tags) && result.report.tags.every(tag => str(tag, 256)) &&
     Array.isArray(result.report.added) && result.report.added.every(entry => exact(entry, ['id', 'text']) && id(entry.id) && taskText(entry.text)));
-  if (operation === 'manager') return exact(result, ['state', 'occupied', 'max_parallel', 'waiting']) &&
-    ['stopped', 'starting', 'running', 'disconnected'].includes(result.state as string) &&
-    count(result.occupied) && count(result.max_parallel) && count(result.waiting);
   if (operation === 'handshake') return result.protocol === 1 && str(result.version,128) && absolute(result.database);
   if (operation === 'stats') {
     const { database, log, tasks, images, files } = result;
@@ -425,12 +434,6 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   }
   if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {
-    if (result.taskCosts !== undefined && (!record(result.taskCosts) ||
-      !Object.entries(result.taskCosts).every(([key, costs]) => id(Number(key)) && String(Number(key)) === key &&
-        exact(costs, ['manager','earlier','total']) && Object.values(costs).every(price =>
-          exact(price, ['usd','partial']) && workerCost(price.usd) && typeof price.partial === 'boolean')))) return false;
-    if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
-      !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
     if (result.chains !== undefined && (!Array.isArray(result.chains) || !result.chains.every(validChain))) return false;
     if (result.chainFinished !== undefined && (!record(result.chainFinished) ||
       !Object.entries(result.chainFinished).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && validFinished(value)))) return false;
@@ -438,8 +441,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
-    for (const ids of [result.generated, result.outdated, result.workerTasks, result.failed, result.unchecked, result.openTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
-    if (result.workerTimes !== undefined && (!record(result.workerTimes) || !Object.entries(result.workerTimes).every(([key, time]) => id(Number(key)) && String(Number(key)) === key && count(time)))) return false;
+    for (const ids of [result.generated, result.outdated, result.failed, result.unchecked, result.openTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
     if (result.taskChildren !== undefined && (!record(result.taskChildren) || !Object.entries(result.taskChildren).every(([key, children]) => id(Number(key)) && String(Number(key)) === key &&
       exact(children, ['count','usd','partial']) && count(children.count) && workerCost(children.usd) && typeof children.partial === 'boolean'))) return false;
     if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
@@ -449,8 +451,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
         workerCost(run.usd) && typeof run.partial === 'boolean' && typeof run.pending === 'boolean'))) return false;
     if (result.starts !== undefined && (!record(result.starts) ||
       !Object.entries(result.starts).every(([key, at]) => id(Number(key)) && String(Number(key)) === key && str(at, 128)))) return false;
-    for (const times of [result.unsummarized, result.questions]) if (times !== undefined && (!record(times) ||
-      !Object.entries(times).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && count(value)))) return false;
+    if (result.unsummarized !== undefined && (!record(result.unsummarized) ||
+      !Object.entries(result.unsummarized).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && count(value)))) return false;
     if (result.verdicts !== undefined && (!record(result.verdicts) ||
       !Object.entries(result.verdicts).every(([key, judged]) => id(Number(key)) && String(Number(key)) === key && exact(judged, ['verdict','reason','model','thinking','usd','at','outdated']) &&
         ['finished','send_back','needs_user'].includes(String(judged.verdict)) && str(judged.reason, 1000) && nullable(judged.model) && nullable(judged.thinking) &&
@@ -465,25 +467,11 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.followUps !== undefined && (!record(result.followUps) || !Object.entries(result.followUps).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, outcomeTask)))) return false;
     if (result.suggested !== undefined && (!record(result.suggested) || !Object.entries(result.suggested).every(([key, tasks]) => id(Number(key)) && String(Number(key)) === key && list(tasks, task =>
       shaped(task, { id, title: v => str(v), text: v => typeof v === 'string', important: v => typeof v === 'boolean', ticked: v => typeof v === 'boolean', linked: maybe(v => v === true) }))))) return false;
-    if (result.agentRuns !== undefined) {
-      if (!record(result.agentRuns)) return false;
-      const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));
-      for (const [key, run] of Object.entries(result.agentRuns)) {
-        const status = statuses.get(key);
-        if (!exact(run, ['started','finished','usage']) || !count(run.started) ||
-            !(status === 'complete' ? count(run.finished) && Number(run.finished) >= Number(run.started)
-              : (status === 'working' || status === 'needs_input') && run.finished === null) ||
-            run.usage !== null && !validWorkerUsage(run.usage)) return false;
-      }
-    }
     return Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
   }
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;
   if (Object.hasOwn(result, 'revision') && !revision(result.revision)) return false;
   if (result.agentEvent !== undefined && !(typeof result.agentEvent === 'number' && Number.isSafeInteger(result.agentEvent) && result.agentEvent >= 0)) return false;
-  const wake = Object.hasOwn(result, 'managerWake');
-  if (wake && (operation !== 'add' && operation !== 'agent_action' ||
-    !['started', 'failed', 'uncertain'].some(state => state === result.managerWake))) return false;
   if (operation === 'transition' && result.created !== undefined && !list(result.created, id)) return false;
   if (operation === 'judge') return (result.followUps === undefined || list(result.followUps, task => shaped(task, { id, title: v => str(v), ticked: v => typeof v === 'boolean' }))) && (result.failure === undefined || str(result.failure)) && (result.retryAt === undefined || count(result.retryAt));
   if (operation === 'judge_merge') return result.changed ? result.merged === true && (result.commit === undefined || str(result.commit, 64)) : str(result.refused ?? result.waits);
@@ -492,7 +480,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'request_changes') return id(result.id) && ['open','closed','gone'].includes(String(result.session)) && (result.resumed === undefined || session(result.resumed));
   if (operation === 'save_chain') return exact(result, ['changed','chain']) && id(result.chain);
   if (operation === 'chain_start') return result.changed ? id(result.id) && (result.error === undefined || str(result.error)) : result.id === undefined;
-  if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);
+  if (operation === 'pr_review') return exact(result, ['changed','id','revision']) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' && result.ids !== undefined && !(Array.isArray(result.ids) && [...result.ids].every(id) && result.ids[0] === result.id)) return false;

@@ -4,7 +4,7 @@ Pinned desktop reminders with a small `pinote` CLI, stable IDs, and durable hist
 Linux/i3 first, with Dunst notifications and an Electron desktop frontend for
 editing, tags, progress, scheduled reminders, and archived tasks.
 
-![Pinote Electron checklist: rows begin with Start, or a grey ring with a dot for the two started tasks, followed by tag, task title, Preview and Actions buttons; in-progress tasks sit above the add-task input and the tag, template, agent, Kitty, recent tags, Manager, usage, filter, menu and settings toolbar.](docs/images/electron-checklist.png)
+![Pinote Electron checklist: rows begin with Start, or a grey ring with a dot for the two started tasks, followed by tag, task title, Preview and Actions buttons; in-progress tasks sit above the add-task input and the tag, template, Kitty, recent tags, usage, filter, menu and settings toolbar.](docs/images/electron-checklist.png)
 
 *Tasks marked with a grey ring are started and sit above the composer (or below it with **Editor at top**); the blue dot on a document icon marks an unread
 agent update.*
@@ -12,7 +12,7 @@ agent update.*
 <details>
 <summary>Inline task actions and the task editor</summary>
 
-![420-pixel-wide checklist with an inline toolbar open under one task: Edit, Tag, Reminder, Pin, Complete, Start in Kitty, Launch options, Link, Assign to agent, Copy, Duplicate, Export and Delete.](docs/images/electron-actions.png)
+![420-pixel-wide checklist with an inline toolbar open under one task: Edit, Tag, Reminder, Pin, Complete, Start in Kitty, Launch options, Link, Copy, Duplicate, Export and Delete.](docs/images/electron-actions.png)
 
 *Right-click the task text or use its Actions button to open the inline toolbar.*
 

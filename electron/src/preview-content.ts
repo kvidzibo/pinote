@@ -4,13 +4,12 @@ import { previewChipText } from './field-format';
 import { parsePR } from '../../pi/pr-url.js';
 import { parsePullRequests } from '../../pi/pull-requests.js';
 import MarkdownIt, { type Token } from 'markdown-it';
-import { workerCostLabel } from '../../backend/src/worker-cost.ts';
 import { parsePreview } from '../../backend/src/preview-markdown.ts';
 import { imageElement, imageSource, storedHash } from './image-refs';
 import { searchLines, type SearchLine } from './search-text';
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 type PreviewOptions = {
-  markdown: boolean; workerCost?: number | null; openLink: (url: string) => void;
+  markdown: boolean; openLink: (url: string) => void;
   /** Opens an attached Markdown file, which only task text links. */
   openFile?: (hash: string, name: string) => void; fields?: FieldDisplay[];
   review?: { sidebar: HTMLElement; task: HTMLElement; copy: (label: string, value: string) => HTMLButtonElement };
@@ -204,7 +203,6 @@ export function fieldChips(key: string, items: string[], display: FieldDisplay |
 export function fillFile(parent: HTMLElement, text: string, openLink: PreviewOptions['openLink']): void {
   markdownDOM(text, parent, { markdown: true, openLink }, 'file');
 }
-export const agentLabels = { assigned: 'Assigned', working: 'Working', needs_input: 'Needs input', complete: 'Agent complete' };
 
 function creatorNodes(task: Task, options: PreviewOptions): HTMLElement[] {
   const creator = el('p', task.creator_session ? 'Pi session: ' + task.creator_session : 'Session unknown');
@@ -215,19 +213,15 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
   parent.replaceChildren(); options.review?.task.replaceChildren();
   const sidebar = options.review?.sidebar ?? parent;
   if (!options.review) markdownDOM(task.text, parent, options);
-  const { workerCost } = options;
-  if (task.agent_status || task.agent_origin || task.agent_report || task.agent_feedback || workerCost !== undefined) {
+  if (task.agent_origin || task.agent_report || task.agent_feedback) {
     const review = el('section', undefined, 'agent-review');
-    if (task.agent_status && !options.review) review.append(el('h3', agentLabels[task.agent_status]));
     if (task.agent_report) {
-      // Older queue reports have a generated suffix. Don't repeat it alongside live data.
-      const report = !options.review && workerCost === undefined ? task.agent_report : task.agent_report.replace(
-        /^([^\n]+) Estimated worker cost: (?:<?\$\d+\.\d+ USD|usage unavailable\.)(?=\n\nPreview:)/i, '$1');
-      review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'));
+      // Reports of older agent queues have a generated price.
+      const report = task.agent_report.replace(/^([^\n]+) Estimated worker cost: (?:<?\$\d+\.\d+ USD|usage unavailable\.)(?=\n\nPreview:)/i, '$1');
+      review.append(el('h3', 'Agent summary'));
       const body = el('div', undefined, 'report-body');
       markdownDOM(report, body, options, 'report'); review.append(body);
     }
-    if (workerCost !== undefined) review.append(el('p', workerCostLabel(workerCost), 'worker-cost'));
     if (task.agent_feedback) review.append(el('h3', 'Your feedback'), el('p', task.agent_feedback));
     if (task.agent_origin && !options.review) review.append(...creatorNodes(task, options));
     if (review.childNodes.length) parent.append(review);
