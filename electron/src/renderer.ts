@@ -16,7 +16,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
-import { agentTime, sortArchive, sortTasks, type ArchiveSort, type TaskSort } from './task-order';
+import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort, type Turn } from './task-order';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeEdits, mergeFooter, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
@@ -2354,18 +2354,26 @@ function configureWindow(modal: Pane): void {
   const content = (): LimitContent => ({ show: partInputs.filter(input => input.checked).map(input => input.value as LimitPart), models: Number(modelCount.input.value), minutes: Number(minutes.input.value) });
   const contentValid = () => amounts.every(input => input.checkValidity());
   for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
-  const sorting = segmented<TaskSort>('Sort tasks', 'task-sort', [['oldest', 'Oldest first'], ['newest', 'Newest first'], ['changed', 'Last changed first']]), byTag = settingSwitch(), above = settingSwitch();
-  for (const input of [...sorting.inputs, byTag, above]) input.addEventListener('change', () => { update(); modal.edited(true); });
-  const orderChanged = () => sorting.chosen() !== (state.taskSort ?? 'oldest') || byTag.checked !== (state.groupByTag === true);
+  const sortNames: Record<ProgressSort, string> = { turn: 'Your turn first', started: 'Last started first', changed: 'Last changed first', newest: 'Newest first', oldest: 'Oldest first' };
+  const order = (text: string, sorts: readonly ProgressSort[]) => {
+    const select = el('select'), label = el('label'); select.append(...sorts.map(sort => new Option(sortNames[sort], sort)));
+    label.append(el('span', text), select); return { select, label };
+  };
+  const open = order('Not started', TASK_SORTS), progress = order('In progress', PROGRESS_SORTS), sortBox = el('div', undefined, 'window-fields');
+  const lastStarted = progress.select.querySelector<HTMLOptionElement>('[value="started"]')!;
+  sortBox.setAttribute('role', 'group'); sortBox.setAttribute('aria-label', 'Sort tasks'); sortBox.append(open.label, progress.label);
+  const byTag = settingSwitch(), above = settingSwitch();
+  for (const input of [open.select, progress.select, byTag, above]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const orderChanged = () => open.select.value !== (state.taskSort ?? 'oldest') || progress.select.value !== progressSort() || byTag.checked !== (state.groupByTag === true);
   const aboveChanged = () => above.checked !== (state.tasksAboveList === true), listChanged = () => orderChanged() || aboveChanged();
   const fillList = () => { above.checked = state.tasksAboveList === true; fillOrder(); };
-  const fillOrder = () => { for (const input of sorting.inputs) input.checked = input.value === (state.taskSort ?? 'oldest'); byTag.checked = state.groupByTag === true; };
+  const fillOrder = () => { open.select.value = state.taskSort ?? 'oldest'; progress.select.value = progressSort(); byTag.checked = state.groupByTag === true; };
   // The order is part of the saved state, so it needs no loaded or valid window settings.
   const saveOrder = async () => {
-    const previous = [state.taskSort, state.groupByTag] as const, chosen = sorting.chosen()!;
+    const previous = [state.taskSort, state.progressSort, state.groupByTag] as const, chosen = open.select.value as TaskSort, started = progress.select.value as ProgressSort;
     // The defaults are not written.
-    state.taskSort = chosen === 'oldest' ? undefined : chosen; state.groupByTag = byTag.checked || undefined;
-    try { await persist(); } catch (error) { [state.taskSort, state.groupByTag] = previous; throw error; }
+    state.taskSort = chosen === 'oldest' ? undefined : chosen; state.progressSort = started === chosen ? undefined : started; state.groupByTag = byTag.checked || undefined;
+    try { await persist(); } catch (error) { [state.taskSort, state.progressSort, state.groupByTag] = previous; throw error; }
     // The new order shows at once, from its first task.
     settleTasks(); for (const list of [kept, ordinary, pinned]) list.scrollTop = 0;
   };
@@ -2382,8 +2390,8 @@ function configureWindow(modal: Pane): void {
   const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
   modal.panel.append(
     settingSection('Task list',
-      settingRow('Sort tasks', sorting.box, 'Pinned and in-progress tasks keep their own lists, sorted too. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
-      settingRow('Group by tag', byTag, 'Tasks with the same tag sit together, tags A to Z. Tasks without a tag come last.'),
+      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. Your turn first: agents that stopped, then those working, then the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
+      settingRow('Group by tag', byTag, 'Tags A to Z in every list, each tag sorted as above. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
       settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
       settingRow('Usage limit', strips.box, stripHint),
@@ -2396,7 +2404,8 @@ function configureWindow(modal: Pane): void {
     // Fixed values show only when they apply.
     for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
     for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs, ...amounts]) input.disabled = off;
-    for (const input of [...sorting.inputs, byTag, above]) input.disabled = readonly || saving && !autosave();
+    for (const input of [open.select, progress.select, byTag, above]) input.disabled = readonly || saving && !autosave();
+    lastStarted.disabled = !!active && !active.starts; lastStarted.title = lastStarted.disabled ? 'Needs a newer backend' : '';
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.'
       : !contentValid() ? `Not saved: the usage limit names ${LIMIT_RANGES.models.join(' to ')} models and counts ${LIMIT_RANGES.minutes.join(' to ')} minutes.` : '';
@@ -2775,10 +2784,8 @@ function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
 }
-/** `checks`: the agent stopped, but checks of its linked pull requests still run. */
-type RunState = { working: boolean; since: number; checks?: boolean };
 /** What the agent of a task you started does, by its recorded runs: it works, or it has stopped and waits for checks or for you. */
-function runState(task: Task): RunState | undefined {
+function runState(task: Task): Turn | undefined {
   const run = isProgress(task) && !agentStatus(task) ? active?.taskRuns?.[task.id] : undefined;
   if (run?.running.length) return { working: true, since: Math.min(...run.running) };
   if (!run?.finished) return;
@@ -2786,14 +2793,22 @@ function runState(task: Task): RunState | undefined {
   // A failure needs someone whatever the other checks find.
   return { working: false, since: run.finished, checks: states.includes('pending') && !states.some(state => state === 'failed' || state === 'conflict') };
 }
-function runBadge(task: Task, run: RunState, style: TaskRowStyle, sample = false): HTMLElement {
+/** The same for any task in progress: an assigned agent that asks or reports waits for you too. */
+function turnOf(task: Task | ChainFinished): Turn | undefined {
+  if (isFinished(task)) return;
+  const status = agentStatus(task);
+  if (!status || status === 'assigned') return runState(task);
+  const run = active?.agentRuns?.[task.id], changed = Date.parse(task.updated_at);
+  return status === 'working' ? { working: true, since: run?.started ?? changed } : { working: false, since: run?.finished ?? active?.questions?.[task.id] ?? active?.taskRuns?.[task.id]?.finished ?? changed };
+}
+function runBadge(task: Task, run: Turn, style: TaskRowStyle, sample = false): HTMLElement {
   const badge = button(null, '', () => sample ? undefined : focusKitty(task));
   badge.classList.add('agent-status', 'run-state', run.working ? 'working' : run.checks ? 'checks' : 'needs_input'); badge.classList.toggle('text-only', style === 'text');
   if (style !== 'icon') badge.append(el('span', run.working ? 'Working · ' : run.checks ? 'CI running' : 'Your turn · ', `run-words${run.working && style === 'both' ? ' spare' : ''}`), el('span', undefined, 'run-time'));
   drawRunTime(badge, task, run); return badge;
 }
 /** Its time moves on without a new row, which would close an open action menu. */
-function drawRunTime(badge: HTMLElement, task: Task, { working, since, checks }: RunState): void {
+function drawRunTime(badge: HTMLElement, task: Task, { working, since, checks }: Turn): void {
   const span = shortSpan(Date.now() - since), label = `Task ${task.id}: ${working ? `agent working for ${span}` : `${checks ? 'CI running' : 'your turn'}, agent stopped ${shortAge(new Date(), new Date(since))}`}. Go to Kitty tab`;
   if (badge.title === label) return;
   badge.title = label; badge.setAttribute('aria-label', label); const time = badge.querySelector('.run-time'); if (time) time.textContent = checks ? '' : span;
@@ -4127,6 +4142,7 @@ async function undoFinished(task: ChainFinished): Promise<void> {
   try { await restoreArchived({ id: task.id, state: task.progress ? 'in_progress' : 'active' }, task.updated_at, task.accepted ? 'accept' : 'done'); }
   finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); }
 }
+function progressSort(): ProgressSort { return state.progressSort ?? state.taskSort ?? 'oldest'; }
 function renderTasks(): void { timeDraw('tasks', drawTasks); }
 function drawTasks(): void {
   if (!active) return;
@@ -4185,7 +4201,10 @@ function drawTasks(): void {
     else if (!finished && task.agent_status) managedRows.push(row);
     else manualRows.push(row);
   }
-  const progressRows = manualRows.concat(managedRows);
+  const progressOrder = progressSort(), at = new Map(sortTasks(listing, progressOrder, state.groupByTag, { starts: active.starts, turn: turnOf }).map(({ id }, index) => [String(id), index]));
+  const inOrder = (rows: HTMLElement[]) => rows.sort((a, b) => at.get(a.dataset.id!)! - at.get(b.dataset.id!)!);
+  // Only "Your turn first" mixes an assigned agent's tasks with those you started.
+  const progressRows = progressOrder === 'turn' ? inOrder(manualRows.concat(managedRows)) : inOrder(manualRows).concat(inOrder(managedRows));
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
   }
@@ -4214,11 +4233,11 @@ function drawTasks(): void {
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
-  if (pointerInside) for (const rows of [keptRows, ordinaryRows, progressRows]) {
+  if (pointerInside) for (const [rows, sort] of [[keptRows, state.taskSort], [ordinaryRows, state.taskSort], [progressRows, progressOrder]] as const) {
     const heldAt = (row: HTMLElement) => placement.get(Number(row.dataset.id))?.index ?? Infinity, sorted = [...rows];
     rows.sort((a, b) => heldAt(a) - heldAt(b));
     // A new row goes last; in an order other than oldest first, or while it starts, it joins where it belongs.
-    const joins = (state.taskSort ?? 'oldest') !== 'oldest' || state.groupByTag;
+    const joins = (sort ?? 'oldest') !== 'oldest' || state.groupByTag;
     sorted.forEach((row, index) => {
       if (heldAt(row) !== Infinity || !joins && !starting.has(Number(row.dataset.id))) return;
       rows.splice(rows.indexOf(row), 1); rows.splice(index ? rows.indexOf(sorted[index - 1]) + 1 : 0, 0, row);

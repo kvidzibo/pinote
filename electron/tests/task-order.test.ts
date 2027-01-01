@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sortArchive, sortTasks, type ArchiveSort, type TaskSort } from '../src/task-order.ts';
+import { sortArchive, sortTasks, type ArchiveSort, type ProgressSort, type TaskSort, type Turn } from '../src/task-order.ts';
 
 const task = (id: number, tag: string | null, minute: number) => ({ id, tag, updated_at: `2026-01-01T00:0${minute}:00Z` });
 const tasks = [task(1, 'work', 5), task(2, null, 9), task(3, 'Home', 1), task(4, 'work', 7), task(5, 'Home', 7)];
@@ -34,4 +34,18 @@ test('tasks sort by age or last change, and keep that order within each tag', ()
   }));
   assert.deepEqual(sortTasks(close, 'changed').map(t => t.id), [1, 2, 3], 'Microseconds distinguish rapid changes');
   assert.deepEqual(sortTasks(close, 'oldest', true).map(t => t.id), [2, 1, 3], 'Numerically equal tags stay separate');
+});
+
+test('tasks in progress sort by start, or by whose turn it is', () => {
+  const starts = { 1: '2026-01-01T00:02:00Z', 2: '', 3: '2026-01-01T00:04:00Z', 5: '2026-01-01T00:03:00Z' };
+  const turns: Record<number, Turn> = { 1: { working: true, since: 8 }, 3: { working: false, since: 1 }, 4: { working: true, since: 9 }, 5: { working: false, since: 2 } };
+  const sorted = (sort: ProgressSort, byTag?: boolean) => sortTasks(tasks, sort, byTag, { starts, turn: ({ id }) => turns[id] }).map(item => item.id);
+  assert.deepEqual(sorted('started'), [3, 5, 1, 2, 4], 'Tasks without a start come last, by last change');
+  assert.deepEqual(sorted('turn'), [5, 3, 4, 1, 2], 'Stopped, working, then the rest');
+  turns[5]!.checks = true;
+  assert.deepEqual(sorted('turn'), [3, 4, 1, 5, 2], 'Running checks are not your turn');
+  delete turns[5]!.checks;
+  assert.deepEqual(sorted('turn', true), [5, 3, 4, 1, 2]);
+  assert.deepEqual(sorted('started', true), [3, 5, 1, 4, 2]);
+  assert.deepEqual(sortTasks(tasks, 'turn').map(item => item.id), ids('changed'), 'Without runs, by last change');
 });

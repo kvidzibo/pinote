@@ -3,6 +3,11 @@ import type { Snapshot, Task, TaskRun } from './protocol.ts';
 /** The checklist's order: tasks arrive oldest first. */
 export const TASK_SORTS = ['oldest', 'newest', 'changed'] as const;
 export type TaskSort = typeof TASK_SORTS[number];
+/** The order of the tasks in progress. */
+export const PROGRESS_SORTS = ['turn', 'started', 'changed', 'newest', 'oldest'] as const;
+export type ProgressSort = typeof PROGRESS_SORTS[number];
+/** What an agent does: it works, or it has stopped and waits for you. `checks`: it stopped, but checks of its linked pull requests still run. */
+export type Turn = { working: boolean; since: number; checks?: boolean };
 
 const tagOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
@@ -37,11 +42,19 @@ export function sortArchive<T extends Pick<Task, 'id' | 'text' | 'tag' | 'create
 }
 
 /** A copy of these tasks, given oldest first, in the chosen order. */
-export function sortTasks<T extends Pick<Task, 'id' | 'tag' | 'updated_at'>>(tasks: readonly T[], sort: TaskSort = 'oldest', byTag = false): T[] {
+export function sortTasks<T extends Pick<Task, 'id' | 'tag' | 'updated_at'>>(tasks: readonly T[], sort: ProgressSort = 'oldest', byTag = false,
+  { starts, turn }: { starts?: Snapshot['starts']; turn?: (task: T) => Turn | undefined } = {}): T[] {
   const list = [...tasks];
   if (sort === 'newest') list.reverse();
   // Backend timestamps are fixed-width UTC strings. Date.parse would drop microseconds.
-  if (sort === 'changed') list.sort((a, b) => a.updated_at === b.updated_at ? b.id - a.id : a.updated_at > b.updated_at ? -1 : 1);
+  const latest = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
+  // Tasks that the last two orders do not tell apart follow by last change.
+  if (sort === 'changed' || sort === 'started' || sort === 'turn') list.sort((a, b) => latest(a.updated_at, b.updated_at) || b.id - a.id);
+  if (sort === 'started') list.sort((a, b) => latest(starts?.[a.id] ?? '', starts?.[b.id] ?? ''));
+  if (sort === 'turn') {
+    const turns = new Map(list.map(task => [task, turn?.(task)])), rank = (state?: Turn) => state ? Number(state.working || !!state.checks) : 2;
+    list.sort((a, b) => { const x = turns.get(a), y = turns.get(b); return rank(x) - rank(y) || (y?.since ?? 0) - (x?.since ?? 0); });
+  }
   // Sorting is stable: the chosen order stays within each tag.
   if (byTag) list.sort(({ tag: a }, { tag: b }) => {
     if (a === b) return 0;

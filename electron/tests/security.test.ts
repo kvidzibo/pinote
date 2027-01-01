@@ -205,11 +205,12 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
+  for (const progressSort of ['turn', 'started', 'changed', 'newest', 'oldest']) assert.ok(validState({ ...initialState(), progressSort }));
   for (const archiveSort of ARCHIVE_SORTS) assert.ok(validState({ ...initialState(), archiveSort }));
   assert.ok(validState({ ...initialState(), alertSession: { auto: true, model: 'local/cheap', thinking: 'low', tabTitle: '[alerts] Watcher' } }));
   for (const alertSession of [null, { auto: 1 }, { model: '--x' }, { thinking: 'huge' }, { tabTitle: ' ' }, { other: true }]) assert.ok(!validState({ ...initialState(), alertSession }), JSON.stringify(alertSession));
   for (const extra of [
-    ...[null, 'title', 1].map(taskSort => ({ taskSort })), ...[null, 'newest', 1].map(archiveSort => ({ archiveSort })), { groupByTag: 'true' },
+    ...[null, 'turn', 1].map(taskSort => ({ taskSort })), ...[null, 'title', 1].map(progressSort => ({ progressSort })), ...[null, 'newest', 1].map(archiveSort => ({ archiveSort })), { groupByTag: 'true' },
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
     ...[null, 'last', 1].map(slashOnLastLine => ({ slashOnLastLine })),
     ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })), ...[1, null, 'relative', '/a\nb'].map(exportFolder => ({ exportFolder })),
@@ -837,6 +838,13 @@ test('The checklist accepts a completed chain task with a long description', () 
   assert.ok(validEnvelope('snapshot', { protocol: 1, ok: true, result: {
     notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, chainFinished: { 1: completed },
   } }));
+});
+
+test('Snapshots may say when tasks were started last', () => {
+  const accepts = (starts: unknown) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, starts } });
+  for (const starts of [undefined, {}, { 1: '2026-01-01T00:00:00Z', 2: '' }]) assert.ok(accepts(starts));
+  for (const starts of [null, [], { x: '' }, { 1: 5 }, { 1: null }]) assert.ok(!accepts(starts), JSON.stringify(starts));
+  assert.ok(!validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, questions: { 1: 'now' } } }));
 });
 
 test('Archive snapshots check who worked on tasks and for how long', () => {
