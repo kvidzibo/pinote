@@ -713,14 +713,19 @@ export const validStartPriority = (value: unknown): value is StartSource[] => Ar
 export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean; open: boolean;
   /** The task's own agent is in a turn. Such an alert is listed only while the alert session has it. */
   agentBusy: boolean;
-  /** The alert session has it. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
-  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved'; position?: number; note?: string };
+  /** The alert session has it, or the task's own agent ('own') until a check tells whether it is fixed. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
+  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved' | 'own'; position?: number; note?: string; /** 'own': its own agent did not fix it; 'limit': sent too often today. */ why?: 'own' | 'limit' };
   /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
   returned?: 'closed' | 'missing' | 'removed' | 'earlier';
   /** Numbers of the PRs that must be merged before 'send all' sends these conflicts. */
-  waitsFor?: string[] };
-/** The one Pi session for watcher alerts. `auto`: it gets every alert without a click, once it has a model. */
-export type AlertSession = { auto?: boolean; model?: string; thinking?: string; tabTitle?: string };
+  waitsFor?: string[];
+  /** Why 'Judge decides' does not send it yet. */
+  waits?: string };
+/** The one Pi session for watcher alerts. `auto`, once it has a model: true, it gets every alert without a click; 'judge', the alert session or the task's own agent does, for tasks with Judge on.
+ * The task's own agent gets one while its session has fewer than `ownTokens` and was used in the last `cacheMinutes`. `tries`: how often a task is sent in a day without a click. */
+export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
+export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
+export const ALERT_LIMITS = { ownTokens: [1000, 10_000_000], cacheMinutes: [1, 1440], tries: [1, 100] } as const;
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };
 /** Kitty settings shared with Pi in pi-note.json. */

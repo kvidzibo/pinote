@@ -96,10 +96,11 @@ pi-note 0.144.0+ in Pi.
 
 - **Send one:** select the alert's icon, then **Send to alert session**. The first
   time, Pinote asks for the model. **Send all** in the line above the task editor
-  sends every waiting alert. **Settings → Pi → Agent tasks → Send all alerts**
-  sends new ones too, without asking.
+  sends every waiting alert.
+- **Without asking:** under **Settings → Pi → Agent tasks → Watcher alerts**, **Alert session**
+  sends it new ones too. **Judge decides** picks [the cheaper agent](#judge-decides) for each.
 - **Conflicts that overlap:** when merging one PR would put another in conflict again,
-  **Send all** and **Send all alerts** send the oldest only. The others wait until it is
+  Pinote sends the oldest only, unless you choose the agent for one alert. The others wait until it is
   merged: their icon is a clock, and its tooltip says **Waits for PR #12 to merge**.
   They no longer wait if that PR is closed, not fixed or needs your answer. To fix one
   sooner, select its icon and choose an agent. This needs the tag folder to be a clone of
@@ -114,14 +115,36 @@ pi-note 0.144.0+ in Pi.
   Stop the session in Kitty first if it is working on that alert.
 - **Close the tab** to stop it: its unfinished alerts, and conflicts held behind them,
   wait for you. Only a new alert opens the session again, or a merge that a held
-  conflict waited for once the fix was done. **Send all alerts** sends each alert once,
-  and at most 3 times a day per task.
+  conflict waited for once the fix was done. Without you, each alert is sent once, and
+  a task at most 3 times a day (**Tries a day**).
 - The queue runs on while Pinote is closed, but fixes are checked, and new alerts
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and
   fields. Its cost is not added to the tasks' [agent cost](#agent-time-cost-and-summary).
 - It handles each alert without the conversation about earlier ones. If it worked on
   the same task before, it is told how that ended (pi-note 0.151.0+).
+
+#### Judge decides
+
+An agent whose prompt cache still counts fixes its own PR for less than one that starts over, and
+agents of different repositories can work at the same time. For tasks with [Judge](#judge) on,
+**Watcher alerts → Judge decides** therefore picks the agent for each alert, by rules and without asking a model:
+
+1. It waits while the task's agent works, also for a background job, and if you typed or sent
+   something in its session after it stopped.
+2. A conflict that overlaps with one already sent waits until that PR is merged. The session
+   whose cache ends first goes first, if it may be woken. The others follow, oldest conflict first.
+   The agent is picked when its turn comes.
+3. The task's own agent gets the alert if its session is smaller than **Own agent up to** and was used
+   within **Cache lifetime**. A closed session is resumed in the background.
+4. Otherwise the alert session gets it. So it does when the own session cannot be resumed, or does
+   not take the alert within five minutes.
+5. It is left to you, with a red icon, if the own agent stopped and a later check finds the same
+   problem on the same commit, or after **Tries a day**.
+
+It needs a judge model and an alert session model. Alerts of other tasks are only marked. The icon shows
+who has an alert, and choosing an agent for one alert skips these rules. The reasons are in the
+[judge log](#judge-log) and, with sizes and times, in the desktop's `app.log`.
 
 ## Controls
 
@@ -1267,7 +1290,7 @@ When it decides:
   That needs the [PR watchers](../pi/README.md#field-watchers); a PR they don't check is waited for, also with a saved
   watcher script from before pi-note 0.148.0.
 - Failed checks and merge conflicts are left to the watcher alerts, for you, the task's own agent or the
-  [alert session](#alert-session). Judge doesn't send the agent back for them, also after **Finished**. It also
+  [alert session](#alert-session), or for [Judge decides](#judge-decides) to choose. Judge doesn't send the agent back for them, also after **Finished**. It also
   waits while the alert session works on the task.
 - A verdict is dimmed as outdated once the agent works again or an open PR gets another commit. After
   another commit, for example a fix by the alert session, the judge decides again once the PRs are green.
@@ -1598,7 +1621,10 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Accept closes Pi | Off by default. **Accept & mark Done** in Electron also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
-| Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |
+| Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |
+| Own agent up to | 200 thousand tokens by default. With **Judge decides**, a larger session of the task's own agent is not woken. |
+| Cache lifetime | 60 minutes by default. With **Judge decides**, a session unused for longer is not woken. Pi's cache warming counts as use. |
+| Tries a day | 3 by default. How often a task is sent to an agent in a day without you, to both together. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
