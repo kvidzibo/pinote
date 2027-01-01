@@ -38,11 +38,13 @@ const day = (days, hour) => { const at = new Date(); at.setDate(at.getDate()-day
 const old = new Date(2020,4,6,9,30), longUrl = 'https://example.com/' + 'a'.repeat(400) + '/tail-of-log';
 call('create_tag',{name:'app',folder:null}); call('create_tag',{name:'home',folder:null});
 const database = call('handshake',{}).database;
+// The app reads and writes these files at the same time, so wait for its locks.
+const openStore = path => new DatabaseSync(path,{timeout:5000});
 // Last changed long ago: work on a task completed within a day is summarized without opening it.
 const archived = (text, tag, state, at, report = null, fields = {}) => {
   const { id } = call('add',{text,tag}), note = call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
   call('transition',{id,revision:note.updated_at,state:'active',action:state==='done'?'done':'rm'});
-  const db = new DatabaseSync(database);
+  const db = openStore(database);
   db.prepare("UPDATE events SET occurred_at=? WHERE note_id=? AND action IN ('done','rm')").run(at.toISOString(),id);
   db.prepare('UPDATE notes SET agent_report=?, agent_notes=?, updated_at=? WHERE id=?').run(report,JSON.stringify(fields),old.toISOString(),id); db.close();
   return id;
@@ -221,7 +223,7 @@ try {
 
   // A long archive is drawn in parts, and searched whole.
   await page.getByRole('button',{name:'Back to tasks',exact:true}).click();
-  const db = new DatabaseSync(database), columns = db.prepare('PRAGMA table_info(notes)').all().map(c=>c.name).filter(name=>name!=='id');
+  const db = openStore(database), columns = db.prepare('PRAGMA table_info(notes)').all().map(c=>c.name).filter(name=>name!=='id');
   const copy = db.prepare(`INSERT INTO notes (${columns}) SELECT ${columns.map(name=>name==='text' ? '?' : name)} FROM notes WHERE id=?`);
   copy.run('A title '+'that goes on '.repeat(30)+'to its lastword',trip);
   db.exec('BEGIN'); for (let i=1;i<=250;i++) copy.run(`Bulk ${String(i).padStart(3,'0')}`,trip); db.exec('COMMIT'); db.close();
@@ -308,7 +310,7 @@ try {
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,620)); await page.waitForFunction(()=>innerWidth===880); await page.keyboard.press('Escape');
   // Tasks the judge completed: counted until checked, and changes stay with the task when no session can take them.
   const judge = (text, at, thinking, prs) => {
-    const { id } = call('add',{text,tag:'app'}), run = 'judged'+id, file = join(root,run+'.jsonl'), db = new DatabaseSync(database), local = () => new DatabaseSync(database+'.local.db');
+    const { id } = call('add',{text,tag:'app'}), run = 'judged'+id, file = join(root,run+'.jsonl'), db = openStore(database), local = () => openStore(database+'.local.db');
     db.prepare('UPDATE notes SET agent_notes=? WHERE id=?').run(JSON.stringify(prs.length ? {PRs:prs.map(pr=>pr.url)} : {}),id); db.close();
     const note = () => call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
     call('transition',{id,revision:note().updated_at,state:'active',action:'start'});
@@ -340,7 +342,7 @@ try {
   assert.equal(call('snapshot',{view:'archive'}).notes.some(note=>note.id===merged.id),true); assert.equal(await changes.inputValue(),'Keep the old order');
   // An open session takes them.
   LocalStore.openTask(database,'0190a0a0-0000-7000-8000-000000000001',merged.file,merged.id); LocalStore.openTask(database,'0190a0a0-0000-7000-8000-000000000001',merged.file,null);
-  { const store = new DatabaseSync(database+'.local.db'); store.prepare("DELETE FROM task_sessions WHERE file=? AND session<>'0190a0a0-0000-7000-8000-000000000001'").run(merged.file); store.close(); }
+  { const store = openStore(database+'.local.db'); store.prepare("DELETE FROM task_sessions WHERE file=? AND session<>'0190a0a0-0000-7000-8000-000000000001'").run(merged.file); store.close(); }
   await card.getByText(/^Reopens the task and sends this to its Pi session\./).waitFor(); await changes.press('Control+Enter');
   await archive().getByText('Reopened “Judged with a PR”. Its Pi session gets your text.',{exact:true}).waitFor(); await archiveButton(1).waitFor();
   assert.deepEqual(LocalStore.requestedChanges(database,merged.file),{task:merged.id,text:'Keep the old order'});

@@ -1095,6 +1095,7 @@ For a task you select in Pi yourself, its preview and expanded Archive entry sho
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
   A separate model writes it when you open the preview after new work, or once the task is
   completed and its agent has stopped, if Pinote runs within a day. If that fails, choose **Retry summary**.
+  If the model does not answer, the task shows why, and Pinote waits 30 minutes before it sends other work to that model.
 
 Summaries are off by default. To get them, turn on **Task summaries** and choose a
 **Summary model** in [Settings → Pi → Agent tasks](#configuration). A hosted model receives

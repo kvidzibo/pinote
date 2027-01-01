@@ -208,7 +208,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.134.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.134.1', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -455,8 +455,10 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   LocalStore.recordRun(paths.database, run);
   const pending = async () => (await call('snapshot', { view: 'active' })).taskRuns[String(id)].pending;
   const summarize = (launchThinking?: string) => respond(request('summarize', { id: Number(id), model: 'bridge/small', ...(launchThinking && { launchThinking }) }), paths), revision = store.get(id).updated_at;
-  answer('exit 1');
-  assert.equal((await summarize()).ok, false);
+  answer('echo "No models match: Please fix it" >&2; exit 1');
+  assert.deepEqual((await summarize()).error, { code: 'invalid', message: 'The summary model did not answer: model not available.', reason: 'model not available' });
+  const models = join(root, 'models.json'); writeFileSync(models, JSON.stringify({ providers: { bridge: { baseUrl: 'http://127.0.0.1:1/v1' } } }));
+  assert.equal((await summarize()).error.reason, 'the request failed', 'A local server that is down'); rmSync(models);
   assert.ok(await pending(), 'A failure can be retried');
   assert.equal((await summarize('invalid')).error.code, 'invalid');
   answer("case \" $* \" in *' --thinking high '*' --no-extensions -e /opt/bridge.ts '*) ;; *) exit 1;; esac\n" + piSays('Build fixed.\n\nVerification: tests pass\n'));

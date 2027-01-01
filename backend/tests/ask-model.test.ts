@@ -50,7 +50,7 @@ test('a price comes with the answer, and a failure says why without quoting the 
   const priced = () => askPriced('hosted/small', 'Prompt', 'Private input', { timeout: 30_000, maxTokens: 200 });
   answer(piSays('', { usd: 0.25, error: '529 overloaded' }) + '\n' + piSays('answer', { usd: 0.5 }));
   assert.deepEqual(await priced(), { text: 'answer', usd: 0.75, thinking: 'low' }, 'Pi asked again');
-  for (const [error, reason] of [['Private input 401 unauthorized', 'not signed in (401)'], ['Private input', 'the request failed']]) {
+  for (const [error, reason] of [['Private input 401 unauthorized', 'not signed in (401)'], ['Private input', 'the request failed'], ["The 'small' model is not supported when using Codex with a ChatGPT account.", 'model not available']]) {
     answer(piSays('', { error })); await assert.rejects(priced(), (failure: ModelError) => failure.reason === reason && failure.retryAt === undefined, reason);
   }
   answer('echo "No models match" >&2; exit 1'); await assert.rejects(priced(), { reason: 'model not available' });
