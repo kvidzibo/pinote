@@ -336,7 +336,7 @@ try {
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
     // 'Alert session' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
     const alertMode = (name,then=()=>{}) => agentTasks(async (_input,radio) => { await radio(name).check({force:true}); await then(); });
-    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
+    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true,timeout:5000}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
     // Also for a task with Judge on: the judge leaves its problems to the alerts.
     await selectTaskAction(page,lostTask.id,/^Launch options…/);
