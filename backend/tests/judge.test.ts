@@ -26,10 +26,10 @@ test('a verdict belongs to its try before that is saved as ended', t => {
   LocalStore.recordRun(database, { id: 'run', task: 1, file: 'x', started: 1, finished: 2, usd: null }); LocalStore.recordStop(database, 1, 'run', 2);
   const attempt = { run: 'run', task: 1, stopped: 2, started: 3, ended: null, model: 'x/large', thinking: 'low', usd: null, session: null, verdict: null, reason: null, failure: null, steps: [] };
   const cutOff = LocalStore.saveTry(database, attempt), id = LocalStore.saveTry(database, { ...attempt, started: 5 });
-  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: null, commits: {} }, ''));
-  const tries = () => LocalStore.tries(database).map(({ id, verdict }) => [id, verdict]), expected = [[id, 'finished'], [cutOff, null]];
+  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: 0.5, commits: {} }, ''));
+  const tries = () => LocalStore.tries(database).map(({ id, verdict, usd, ended }) => [id, verdict, usd, ended !== null]), expected = [[id, 'finished', 0.5, true], [cutOff, null, null, false]];
   assert.deepEqual(tries(), expected);
-  LocalStore.saveTry(database, { ...attempt, started: 5, ended: Date.now() + 1, verdict: 'finished', reason: 'Done.' }, id); assert.deepEqual(tries(), expected);
+  LocalStore.saveTry(database, { ...attempt, started: 5, ended: Date.now() + 1, usd: 0.5, verdict: 'finished', reason: 'Done.' }, id); assert.deepEqual(tries(), expected);
 });
 
 test('only a complete verdict is accepted', () => {

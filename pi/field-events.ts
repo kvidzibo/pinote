@@ -77,7 +77,7 @@ export function prObservation(fieldStatuses: readonly FieldStatus[], url: string
   return { status, result: status && observation(status) };
 }
 /** What a pending PR waits for other than its checks, from the summary of a bundled watcher. */
-const PR_WAIT = / (?:is a )?(draft|checking mergeability)(?: \(head \w+\))?$/;
+const PR_WAIT = /^PR #\d+ (?:is a )?(draft|checking mergeability)(?: \(head \w+\))?$/;
 const PR_COLORS = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
 /** Display data only; don't expose watcher results or show counts for unavailable checks. */
 export function prDisplay(fieldStatuses: readonly FieldStatus[], url: string) {

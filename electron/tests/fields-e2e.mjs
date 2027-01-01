@@ -474,7 +474,7 @@ try {
   await writeFile(watcher,`#!${process.execPath}
 import fs from 'node:fs';
 const { value } = JSON.parse(fs.readFileSync(0,'utf8')), states = JSON.parse(fs.readFileSync(${JSON.stringify(states)},'utf8'));
-console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[url]).map(url=>({url,...(states[url]==='draft'?{state:'pending',summary:'PR is a draft'}:{state:states[url]})})),recheckAfterSeconds:10}));
+console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[url]).map(url=>({url,...(states[url]==='draft'?{state:'pending',summary:'PR #12 is a draft'}:{state:states[url]})})),recheckAfterSeconds:10}));
 `,{mode:0o700});
   const withPRs = JSON.parse(beforePRs);
   withPRs.footer.fields.find(field => field.name === 'PRs').taskList = true;
