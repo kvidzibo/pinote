@@ -15,4 +15,5 @@ export const SETTING_NOTES: Record<string, {
   'kitty/Send agent back': { first: true },
   'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
   'window/Sort tasks': { changed: 'In-progress tasks now have their own order.' },
+  'window/Usage limit shows': { changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
 };
