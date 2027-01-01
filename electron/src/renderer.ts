@@ -378,12 +378,15 @@ type StateChanges = {
   templates?: Template[];
   laterChange?: { tasks: Task[]; hide: boolean };
   phoneOnce?: boolean;
-  /** When Pinote was allowed to merge, or null if it is not. */
-  mergesSince?: number | null;
+  /** What Pinote may do about verdicts. */
+  judgeActs?: JudgeActs;
   alerts?: AlertSession;
   picks?: ModelPick[];
 };
-function persist({ recovery, templates, laterChange, phoneOnce, mergesSince, alerts, picks }: StateChanges = {}): Promise<void> {
+const JUDGE_ACTS = ['judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeFollowUps', 'judgeSends'] as const;
+/** All of them: what is undefined is not allowed. */
+type JudgeActs = { [key in typeof JUDGE_ACTS[number]]: UIState[key] };
+function persist({ recovery, templates, laterChange, phoneOnce, judgeActs, alerts, picks }: StateChanges = {}): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, draft: savedDraft(), collapsed }));
@@ -403,8 +406,7 @@ function persist({ recovery, templates, laterChange, phoneOnce, mergesSince, ale
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
     copy.phoneOnce = phoneOnce ?? state.phoneOnce;
     if (copy.phoneOnce === undefined) delete copy.phoneOnce;
-    copy.judgeMergesSince = mergesSince === undefined ? state.judgeMergesSince : mergesSince ?? undefined;
-    if (copy.judgeMergesSince === undefined) delete copy.judgeMergesSince;
+    for (const key of JUDGE_ACTS) { Object.assign(copy, { [key]: (judgeActs ?? state)[key] }); if (copy[key] === undefined) delete copy[key]; }
     const session = alerts ? { ...state.alertSession, ...alerts } : state.alertSession;
     if (session) copy.alertSession = JSON.parse(JSON.stringify(session)); else delete copy.alertSession;
     if (changes?.length) copy.modelHistory = modelHistory(changes);
@@ -413,7 +415,7 @@ function persist({ recovery, templates, laterChange, phoneOnce, mergesSince, ale
     try { await api.saveState(copy); } finally { savingPicks.delete(laterPicks); }
     if (changes?.length) { state.modelHistory = modelHistory(laterPicks, copy.modelHistory); picks!.splice(0, changes.length); }
     if (phoneOnce !== undefined) state.phoneOnce = phoneOnce;
-    if (mergesSince !== undefined) state.judgeMergesSince = copy.judgeMergesSince;
+    if (judgeActs) Object.assign(state, judgeActs);
     if (alerts) state.alertSession = copy.alertSession;
     if (laterChange) state.later = copy.later;
     if (templates) state.templates = templates;
@@ -2015,15 +2017,14 @@ function configurePi(modal: Pane, select?: string): void {
     settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
   judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
   const judgeMerges = settingSwitch(), judgeEnds = segmented<'complete' | 'done'>('When judged finished', 'judge-ends', [['complete', 'Agent complete'], ['done', 'Done']]);
-  const judgeSwitches = { judgeStartsNext: settingSwitch(), judgeResumes: settingSwitch(), judgeFollowUps: settingSwitch() }, judgeKeys = Object.keys(judgeSwitches) as (keyof typeof judgeSwitches)[];
-  const judgeSendsBack = settingSwitch(), judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
+  const startsNext = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), followUps = settingSwitch(), judgeSwitches = [startsNext, sendsBack, resumes, followUps], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
   const showJudgeSends = () => { judgeSends.value = String(state.judgeSends ?? JUDGE_SENDS.default); };
-  const startsNextRow = settingRow('Start next chain step', judgeSwitches.judgeStartsNext, 'Once Pinote marks a finished task Done, it starts the tasks of the next step in its chain that have Judge on.'),
-    sendRows = [settingRow('Resume closed session', judgeSwitches.judgeResumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
-      settingRow('Save follow-up tasks', judgeSwitches.judgeFollowUps, 'An agent sent back saves the follow-up tasks it suggested without asking you. Nothing starts them. Off: it gets no such permission, and a task with nothing else left needs you.'),
+  const startsNextRow = settingRow('Start next chain step', startsNext, 'Once Pinote marks a finished task Done, it starts the tasks of the next step in its chain that have Judge on.'),
+    sendRows = [settingRow('Resume closed session', resumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
+      settingRow('Save follow-up tasks', followUps, 'An agent sent back saves the follow-up tasks it suggested without asking you. Nothing starts them. Off: it gets no such permission, and a task with nothing else left needs you.'),
       settingRow('Most send-backs', judgeSends, 'How often an agent is sent back without a message from you. After that the task needs you.')];
   judgeSends.addEventListener('input', () => { update(); modal.edited(true); });
-  for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeEnds.inputs, judgeSendsBack, ...Object.values(judgeSwitches)]) control.addEventListener('change', () => {
+  for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeEnds.inputs, ...judgeSwitches]) control.addEventListener('change', () => {
     const model = control === alertLevel ? alertChoice : control === summaryLevel ? summary : control === judgeLevel ? judge : undefined;
     if (model) picks.push({ model, thinking: levelOf(control as HTMLSelectElement), selected: false });
     update(); modal.edited(true);
@@ -2035,7 +2036,12 @@ function configurePi(modal: Pane, select?: string): void {
     const [mode, model, thinking, tabTitle] = alertDraft(), limits = Object.fromEntries(alertLimits.map(({ key, read }) => [key, read() === ALERT_DEFAULTS[key] ? undefined : read()]));
     return { auto: mode === 'judge' ? mode : mode === 'session', model, thinking: thinking as Thinking, tabTitle, ...limits };
   };
-  const judgeActs = () => judgeMerges.checked !== (state.judgeMergesSince !== undefined) || (judgeEnds.chosen() === 'done') !== !!state.judgeMarksDone || judgeSendsBack.checked !== (state.judgeSendsSince !== undefined) || judgeKeys.some(key => judgeSwitches[key].checked !== !!state[key]) || judgeSends.valueAsNumber !== (state.judgeSends ?? JUDGE_SENDS.default);
+  const judgeDraft = (): JudgeActs => {
+    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeResumes, judgeFollowUps] = [startsNext, resumes, followUps].map(({ checked }) => checked || undefined);
+    return { judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeFollowUps,
+      judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber };
+  };
+  const judgeActs = () => { const draft = judgeDraft(); return JUDGE_ACTS.some(key => draft[key] !== (state[key] || undefined)); };
   const showSummary = () => {
     summaryName.textContent = summary ?? 'None'; summaryRow.title = summaryRow.ariaLabel = 'Summary model: ' + summaryName.textContent;
     summaryLevel.hidden = !summary;
@@ -2177,7 +2183,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, and the state of its PRs and worktrees. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Done: Pinote completes it.'), startsNextRow,
-    settingRow('Send agent back', judgeSendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows),
+    settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -2235,9 +2241,9 @@ function configurePi(modal: Pane, select?: string): void {
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
     for (const input of alertModes.inputs) input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
-    showAlertMode(); judgeMerges.disabled ||= !judge; for (const input of [...judgeEnds.inputs, judgeSendsBack, ...Object.values(judgeSwitches), judgeSends]) input.disabled = judgeMerges.disabled;
-    startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !judgeSendsBack.checked;
-    if (sendRows[0].hidden && !judgeSends.checkValidity()) showJudgeSends(); // Don't leave a wrong number out of sight.
+    showAlertMode(); judgeMerges.disabled ||= !judge; for (const input of [...judgeEnds.inputs, ...judgeSwitches, judgeSends]) input.disabled = judgeMerges.disabled;
+    startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked;
+    if ((sendRows[0].hidden || !judge) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
     const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
@@ -2255,7 +2261,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); for (const key of judgeKeys) judgeSwitches[key].checked = !!state[key]; judgeSendsBack.checked = state.judgeSendsSince !== undefined; showJudgeSends(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); startsNext.checked = !!state.judgeStartsNext; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; followUps.checked = !!state.judgeFollowUps; showJudgeSends(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2314,13 +2320,12 @@ function configurePi(modal: Pane, select?: string): void {
       if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || acceptCloses.checked !== !!state.acceptClosesPi || nextEnter !== !!state.enterStarts ||
           nextSummaries !== state.taskSummaries || nextSummary !== state.summaryModel || levelOf(summaryLevel) !== state.summaryThinking || nextJudge !== state.judgeModel || levelOf(judgeLevel) !== state.judgeThinking || judgeActs() || picks.length || alertsChanged()) {
         const previous = { kittyTabTitle: state.kittyTabTitle, kittyStartPrompt: state.kittyStartPrompt, kittyDuplicateOpen: state.kittyDuplicateOpen,
-          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking, judgeMarksDone: state.judgeMarksDone, judgeStartsNext: state.judgeStartsNext, judgeSendsSince: state.judgeSendsSince, judgeResumes: state.judgeResumes, judgeFollowUps: state.judgeFollowUps, judgeSends: state.judgeSends, acceptClosesPi: state.acceptClosesPi };
+          enterStarts: state.enterStarts, taskSummaries: state.taskSummaries, summaryModel: state.summaryModel, summaryThinking: state.summaryThinking, judgeModel: state.judgeModel, judgeThinking: state.judgeThinking, acceptClosesPi: state.acceptClosesPi };
         state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.enterStarts = nextEnter;
         state.taskSummaries = nextSummaries; state.summaryModel = nextSummary; state.summaryThinking = levelOf(summaryLevel);
         state.judgeModel = nextJudge; state.judgeThinking = levelOf(judgeLevel);
-        state.judgeMarksDone = judgeEnds.chosen() === 'done' || undefined; for (const key of judgeKeys) state[key] = judgeSwitches[key].checked || undefined;
-        state.judgeSendsSince = judgeSendsBack.checked ? state.judgeSendsSince ?? Date.now() : undefined; state.judgeSends = judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber; state.acceptClosesPi = acceptCloses.checked || undefined;
-        try { await persist({ mergesSince: judgeMerges.checked ? state.judgeMergesSince ?? Date.now() : null, alerts: alertsChanged() ? alertChange() : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
+        state.acceptClosesPi = acceptCloses.checked || undefined;
+        try { await persist({ judgeActs: judgeDraft(), alerts: alertsChanged() ? alertChange() : undefined, picks }); if (nextEnter !== !!previous.enterStarts) startNext = false; }
         catch (error) { Object.assign(state, previous); throw error; }
         finally { renderToolbar(); }
       }
@@ -8600,9 +8605,8 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'changed': return [mark(verdict!), `Pinote changed the verdict: ${verdictLabels[verdict!]}`, '', line(why)];
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
       case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
-      case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why, allowed = !asks && !all.some(({ step, at: then }) => step === 'revoked' && then >= at);
-        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, allowed))]]])]; }
-      case 'revoked': return [icon('undo'), 'Pinote took back the permission to save follow-up tasks', '', line('It is off in the settings.')];
+      case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
+        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, !asks))]]])]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
         const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
         const body = el('p'); if (again) body.append('Stopped and judged again at ', again);

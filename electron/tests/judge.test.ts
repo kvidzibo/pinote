@@ -228,7 +228,11 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   allowed.sendsSince = now; open(1); assert.deepEqual(await acts(), [], 'A verdict from before that');
   await judged('send_back'); assert.deepEqual(await acts(), ['notify']); delete allowed.sendsSince; withdraw(); assert.equal(take(), undefined, 'Switched off meanwhile'); allowed.sendsSince = 0;
   const permitted = () => LocalStore.takeSentBack(database, 1, file)?.followUps;
-  pass(30_000); await acts(); allowed.followUps = false; withdraw(); withdraw(); assert.match(lines.at(-1)!, /without permission for follow-up tasks/); assert.equal(permitted(), false, 'Taken back from the reason that waits');
+  // Without that permission, follow-up tasks alone are left to the user: the judge decides again, also if it was asked meanwhile.
+  await judged('send_back'); await acts(); allowed.followUps = false; answer = 'needs_user'; withdraw(); assert.equal(verdict(), 'outdated'); assert.equal(permitted(), undefined); assert.deepEqual(await acts(), []); assert.equal(verdict()[0], 'needs_user');
+  allowed.followUps = true; withdraw(); const { judge } = runner; runner.judge = async (...request) => { const result = await judge(...request); allowed.followUps = false; return result; };
+  ({ tick, withdraw } = judgeRunner(runner)); await judged('send_back'); assert.equal(verdict(), 'outdated'); runner.judge = judge; ({ tick, withdraw } = judgeRunner(runner));
+  allowed.sendsBarred = 'too old'; await judged('send_back'); assert.deepEqual(await acts(), []); assert.match(lines.at(-1)!, /too old$/); delete allowed.sendsBarred;
   await judged('send_back'); await acts(); assert.equal(permitted(), false); allowed.followUps = true; await judged('send_back'); await acts(); assert.equal(permitted(), true);
   allowed.sends = 4; await judged('send_back'); assert.deepEqual(await acts(), ['notify']); take(); await judged('send_back'); await acts(); assert.match(verdict()[1], /^Sent back 4 times already/);
   LocalStore.recordInput(database, 1, now, true); open(undefined); await judged('send_back'); const { resume } = runner; runner.resume = async (_task, _session, wanted) => { allowed.resumes = false; assert.ok(!wanted()); return { failed: 'no longer wanted', retry: true }; };

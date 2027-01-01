@@ -11,7 +11,7 @@ export type JudgeRunner = {
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
    * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them.
    * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, saving follow-up tasks without asking and how often without a message from the user. */
-  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; resumes?: boolean; followUps?: boolean; sends?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
+  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; followUps?: boolean; sends?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
@@ -160,7 +160,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
     const { task, run, reason, sent } = item, own = settings();
-    if (own?.sendsSince === undefined) return hold(run, task, NOT_SENT);
+    if (own?.sendsSince === undefined || own.sendsBarred) return hold(run, task, own?.sendsBarred ?? NOT_SENT);
     if (item.at < own.sendsSince) return hold(run, task, 'it is from before sending agents back was turned on'); // Left to the user.
     if (sent !== null) {
       // An agent that took the reason works again, and its verdict no longer counts.
@@ -210,7 +210,10 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     }
   };
   /** Takes back a reason no session has taken yet, after Judge or sending back was switched off, the alert session got the task or a pull request got another commit. Also while a model is asked.
-   * Takes back only its permission for follow-up tasks if that was switched off. Stops a merge that may no longer happen. */
+   * Stops a merge that may no longer happen. */
+  let followedUp = false;
+  /** Once follow-up tasks are left to the user, they alone are no reason to send an agent back: such a verdict is made again. */
+  const judgeAgain = (task: number, run: string) => { const why = 'saving follow-up tasks was switched off in the settings'; LocalStore.outdateVerdict(database, run, true); log(`Verdict on task ${task} outdated: ${why}`); record(run, { step: 'outdated', why }); };
   const withdraw = () => {
     if (merging && !mayMerge(merging.note)) merging.stop.abort(); // Known without a database, which could be busy.
     try {
@@ -218,11 +221,12 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       if (merging && (!next || against(note, next, merging.since))) merging.stop.abort();
       if (!own) return; // Not known while Pinote starts or closes.
       outdate(open);
-      for (const { task, run, at, sent, asks } of LocalStore.openVerdicts(database, [...open.keys()])) {
+      for (const { task, run, at, sent, verdict, touched } of LocalStore.openVerdicts(database, [...open.keys()])) {
         const why = sent === null ? undefined : !own.on(open.get(task)!) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT : alerted(task) ? 'the alert session works on it' : undefined;
         if (why) { if (LocalStore.takeBack(database, run)) { log(`Task ${task} no longer sent back: ${why}`); record(run, { step: 'withdrawn', why }); } }
-        else if (sent !== null && !asks && !own.followUps && LocalStore.revokeFollowUps(database, run)) { log(`Task ${task} sent back without permission for follow-up tasks: switched off in the settings`); record(run, { step: 'revoked' }); }
+        else if (followedUp && !own.followUps && verdict === 'send_back' && at >= own.sendsSince! && !touched && wanted(open.get(task))) judgeAgain(task, run);
       }
+      followedUp = !!own.followUps;
     } catch { merging?.stop.abort(); /* Busy: the next tick does the rest. */ }
   };
   /** What a stop still waits for, or the pull requests to judge it with. */
@@ -290,12 +294,13 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
         LocalStore.judgeAgain(database, run); for (const known of [pauses, holds, blocked, unmerged]) known.delete(run); // Those are about the verdict before.
         const started = now(), { model, launchThinking, mergesSince, sendsSince, followUps } = own;
-        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(sendsSince !== undefined && followUps && { followUps: true }), prs: found }, at, tried?.failed ?? 0);
+        const request: JudgeRequest = { id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(sendsSince !== undefined && followUps && { followUps: true }), prs: found }, result = await ask(request, at, tried?.failed ?? 0);
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.moved) { log(`Task ${id} not judged: a pull request changed since its last check`); recheck(id); tries.set(run, { failed: tried?.failed ?? 0, next: now() + NOTIFY_MS }); continue; }
         if (result.failure === undefined) {
           log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` : `Judged task ${id}: ${result.verdict} ` +
             (result.model ? `by ${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'without a model: too long for it'));
+          const then = settings(); if (request.followUps && result.changed && result.verdict === 'send_back' && then && !then.followUps) judgeAgain(id, run); // Switched off while it was asked.
           continue;
         }
         if (result.retryAt) { limit = { model, until: result.retryAt }; log(`Task ${id} not judged by ${model}: ${result.failure} Trying again at ${new Date(result.retryAt).toISOString()}`); continue; }

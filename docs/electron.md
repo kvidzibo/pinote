@@ -1324,7 +1324,8 @@ their sessions, let them save follow-up tasks and started chain steps by themsel
 show the verdict until you allow more. **Merge approved PRs** and **When finished** stay as you set them.
 
 A change counts at once: Pinote looks at the setting again right before each action, and takes back a reason
-the agent has not got yet. The judge log and `app.log` say when Pinote did nothing because of a setting. **Send agent back**,
+the agent has not got yet. After you turn **Save follow-up tasks** off, the judge decides **Agent can go on** again, as
+follow-up tasks alone are then for you. The judge log and `app.log` say when Pinote did nothing because of a setting. **Send agent back**,
 like **Merge approved PRs**, counts only for verdicts from after you turned it on.
 
 These rules always hold:
@@ -1342,7 +1343,7 @@ These rules always hold:
 Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.125.0+. With an
 older pi-note, verdicts are only shown. While **Save follow-up tasks** is off, sending back needs pi-note 0.158.0+:
 an older one doesn't take the reason, and the task **Needs you**. Restart or `/reload` sessions opened before the
-update. An external backend needs Pinote 0.129.0+ to tell the judge about follow-up tasks.
+update. An external backend then needs Pinote 0.129.0+.
 
 #### Judge log
 
