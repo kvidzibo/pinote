@@ -11,6 +11,7 @@ export const SETTING_NOTES: Record<string, {
   'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
+  'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
   'kitty/Reason length': { first: true },
   'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen.' },
   'kitty/Send agent back': { first: true },
