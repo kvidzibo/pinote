@@ -135,7 +135,7 @@ try {
   assert.equal(await above(),1); assert.equal(await top(open[1]),filtered); assert.ok(bar.y>=await bottom() && bar.y+bar.height<=await top(open[3]),JSON.stringify(bar));
   await page.keyboard.press('Escape'); await page.getByRole('button',{name:'Show all tasks',exact:true}).click(); await row(open[0]).waitFor();
   // In the default order new tasks belong below the others, and wait there.
-  await setting('window',async pane=>{ await pane.getByRole('radio',{name:'Oldest first',exact:true}).check(); await page.keyboard.press('Control+s'); });
+  await setting('window',async pane=>{ await pane.getByRole('combobox',{name:'Not started',exact:true}).selectOption('oldest'); await page.keyboard.press('Control+s'); });
   await title(open[1]).click(); await pageOf(open[1]).waitFor(); await pointerOut(); const oldest = await places();
   const last = add('Added by an agent 3'); await row(last).waitFor(); await page.waitForTimeout(300); await shot('oldest'); assert.deepEqual(await places(),oldest);
   // Cancel drops the next task, even when the window became too short meanwhile.

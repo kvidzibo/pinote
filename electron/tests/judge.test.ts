@@ -86,13 +86,15 @@ test('the judge log keeps every try with what led to it and followed, and tells 
       return { changed: LocalStore.recordVerdict(database, id, run, { verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01, commits: {} }, content), verdict: 'finished', reason: 'Done.', model: 'bridge/large', thinking: 'low', usd: 0.01 };
     } });
   const next = () => runner.upcoming().map(({ task, state, why, count }) => [task, state, why ?? count]), steps = (at: number) => LocalStore.tries(database)[at].steps.map(({ step }) => step);
+  runner.note(1, { step: 'alert', why: 'Given to its own agent.' });
   await runner.tick(); assert.deepEqual(next(), [[1, 'waiting', `the checks of ${url} (pending)`], [2, 'next', undefined]]); assert.deepEqual(LocalStore.tries(database), [], 'Nothing was asked');
   linked = [pr('passing', now)]; await runner.tick(); assert.deepEqual(next()[0], [1, 'retry', 2]); assert.deepEqual(live, ['Private ', 'Private thought']);
-  assert.deepEqual(steps(0), ['waited', 'checked', 'sent', 'thought', 'failed', 'retry']); now += 60_000; failing = false; linked = [];
+  assert.deepEqual(steps(0), ['alert', 'waited', 'checked', 'sent', 'thought', 'failed', 'retry']); now += 60_000; failing = false; linked = [];
   // The answer keeps its own time, as it does in the backend.
   t.mock.timers.enable({ apis: ['Date'], now }); await runner.tick(); await runner.tick();
   assert.deepEqual(steps(0), ['try', 'checked', 'sent', 'thought', 'answered', 'done', 'not_started', 'started']); const [last, first] = LocalStore.tries(database);
   assert.deepEqual([last.verdict, last.usd, last.session, last.outdated, first.failure, first.verdict, first.outdated], ['finished', 0.01, 'abc', false, 'No answer.', null, false]); assert.ok(!lines.join().includes('Private'));
+  runner.note(1, { step: 'alert', why: 'After the verdict.' }); assert.equal(steps(0).at(-1), 'alert');
 });
 
 test('every verdict is acted on once, up to the limit, and never after the user typed or it is outdated', async t => {

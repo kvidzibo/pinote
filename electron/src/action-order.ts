@@ -22,3 +22,11 @@ export function strays<T extends string>(list: readonly T[], reference: readonly
   const longest = Math.max(0, ...up), kept = (i: number) => up[i] + down[i] - 1 === longest;
   return mine.filter((_, i) => !kept(i) || up.some((size, k) => k !== i && size === up[i] && kept(k)));
 }
+/** `all` with `id` moved to where it stands in `shown`, a part of `all` in which it alone has moved: beside the item it
+ * passed last. The items `shown` leaves out keep their places among the others. */
+export function moveBeside<T extends string>(all: readonly T[], shown: readonly T[], id: T): T[] {
+  const from = all.filter(item => shown.includes(item)).indexOf(id), to = shown.indexOf(id), rest = all.filter(item => item !== id);
+  if (from < 0 || from === to) return [...all];
+  rest.splice(to > from ? rest.indexOf(shown[to - 1]) + 1 : rest.indexOf(shown[to + 1]), 0, id);
+  return rest;
+}

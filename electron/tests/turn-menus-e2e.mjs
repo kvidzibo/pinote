@@ -70,7 +70,7 @@ try {
   await launch();
   await until(async()=>await badge(working).count()===1,'Runs show');
   await shot('880');
-  assert.deepEqual([await badge(waiting).textContent(),await badge(working).textContent()],['Your turn · 12m','4m']);
+  assert.deepEqual([await badge(waiting).textContent(),await badge(working).textContent()],['Your turn · 12m','Working · 4m']);
   assert.equal(await badge(plain).count(),0,'Without a recorded run nothing shows');
   assert.equal(await page.locator('.run-state').count(),2);
   assert.match(await badge(waiting).getAttribute('aria-label'),/your turn, agent stopped 12m ago\. Go to Kitty tab$/);
@@ -131,10 +131,20 @@ try {
 
   // Editor at top: menus open below their control.
   const state = JSON.parse(await readFile(join(saved,'state.json'),'utf8'));
-  await writeFile(join(saved,'state.json'),JSON.stringify({...state,composerAtTop:true}));
+  await writeFile(join(saved,'state.json'),JSON.stringify({...state,composerAtTop:true,progressSort:'turn'}));
   await launch(); await resize(880,700);
   await tagButton().click(); await beside(menu('New-task tag'),tagButton(),'below',420); await shot('top-tags'); await page.keyboard.press('Escape');
   await row(plain).getByRole('button',{name:/^Change tag:/}).click(); await beside(menu('Task tag'),row(plain),'below',420); await shot('top-row'); await page.keyboard.press('Escape');
+  // Your turn first: stopped agents, working ones, then the rest. An assigned agent's task is among them.
+  const assigned = add('Import rates from a second bank','ledger'), revision = () => call('snapshot',{view:'active'}).notes.find(note=>note.id===assigned).updated_at;
+  call('agent_action',{id:assigned,revision:revision(),action:'assign'});
+  const worker = (command, ...message) => cli('agent',command,String(assigned),'--expected-updated-at',revision(),...message);
+  const taskOrder = async () => { const ids = await page.locator('#pinned .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id))); return ids.filter(id=>[waiting,working,assigned,plain].includes(id)).join(); };
+  const pointer = type => page.evaluate(type=>{ document.documentElement.dispatchEvent(new PointerEvent(type)); },type);
+  await pointer('pointerleave'); worker('work'); await until(async()=>await taskOrder()===[working,waiting,assigned,plain].join(),'An assigned agent works');
+  await pointer('pointerenter'); worker('complete','--message','Imported'); await row(assigned).locator('.agent-status.complete').waitFor();
+  assert.equal(await taskOrder(),[working,waiting,assigned,plain].join(),'The pointer holds the rows');
+  await pointer('pointerleave'); await until(async()=>await taskOrder()===[assigned,working,waiting,plain].join(),'Its report counts as your turn');
   // Settings can hide the badge, for tasks in progress only.
   await resize(880,800); await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
   const pane = page.locator('#settings-pane-actions'), shown = pane.getByRole('checkbox',{name:'Show Your turn in row',exact:true});
@@ -145,8 +155,27 @@ try {
   await page.keyboard.press('Escape'); await badge(waiting).waitFor({state:'detached'});
   await closeApp(app); app = undefined;
 
+  // A layout from before every item had a place of its own shows each where it stood. A style, a hidden and a moved item are kept over a restart.
+  const file = join(saved,'state.json'), layoutState = JSON.parse(await readFile(file,'utf8')), { order } = layoutState.taskActions.active, started = call('snapshot',{view:'active'}).notes.find(note=>note.id===waiting);
+  assert.equal(layoutState.taskActions.in_progress.shown['run-state'],false);
+  const old = { order, hidden:[], row:['task-tag','done','kitty','task-text','run-state','agent-status','more-lines','preview'], when:{pin:'active'}, launchIcon:true };
+  await writeFile(file,JSON.stringify({...layoutState,taskActions:{active:old,in_progress:old,marked:{...old,order:['unmark',...order]}},taskLaunch:{[waiting]:{created:started.created_at,options:{launchModel:'example/astra',launchThinking:'high'}}}}));
+  const actions = () => page.locator('#settings-pane-actions'), elements = () => row(waiting).locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(node=>!node.hidden).map(node=>node.dataset.rowElement));
+  await launch(); await until(async()=>await badge(waiting).count()===1,'Runs show');
+  assert.deepEqual(await elements(),['task-tag','progress','done','preset','kitty','task-text','run-state','slash','more-lines','preview']);
+  await row(waiting).locator('[data-row-element="preset"]').click(); await menu('Launch options for this task').waitFor(); await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click(); await actions().getByRole('tab',{name:'In progress',exact:true}).click();
+  await actions().getByRole('combobox',{name:'Preset style',exact:true}).selectOption({label:'Text only'});
+  await actions().getByRole('checkbox',{name:'Show In-progress count in row',exact:true}).uncheck();
+  for (let i=0;i<3;i++) await actions().getByRole('button',{name:'Reorder Slash command',exact:true}).press('ArrowDown');
+  await settingsSaved(page,'Actions'); await closeApp(app); app = undefined; await launch(); await until(async()=>await badge(waiting).count()===1,'Runs show');
+  assert.deepEqual(await elements(),['task-tag','done','preset','kitty','task-text','run-state','more-lines','slash','preview']);
+  assert.equal(await row(waiting).locator('[data-row-element="preset"]').textContent(),'astra high'); assert.equal(await row(waiting).locator('[data-row-element="preset"] img').count(),0);
+  assert.match(await row(waiting).locator('.badge').getAttribute('title'),/ in progress$/,'The tooltip of the tag keeps the number'); await shot('own-places');
+  await closeApp(app); app = undefined;
+
   // A collapsed window has no room beside its controls.
-  const last = JSON.parse(await readFile(join(saved,'state.json'),'utf8')); assert.equal(last.taskActions.in_progress.hideRunState,true);
+  const last = JSON.parse(await readFile(join(saved,'state.json'),'utf8'));
   await writeFile(join(saved,'state.json'),JSON.stringify({...last,collapsed:true}));
   app = await launchApp({ env }); page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   await tagButton().click(); await centred(menu('New-task tag')); await shot('collapsed');

@@ -55,7 +55,7 @@ export function finishedPRs(linked: LinkedPR[], since: number): JudgedPR[] | str
 const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000, MERGE_MS = 5 * 60_000;
 /** How often an agent is sent back without a message from the user. */
 const SENDS = 3;
-export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, log, changed = () => {}, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void; upcoming(): JudgeNow[]; live(): JudgeNow | undefined } {
+export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, log, changed = () => {}, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void; note(task: number, step: Omit<JudgeStep, 'at'>): void; upcoming(): JudgeNow[]; live(): JudgeNow | undefined } {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   // The same for open verdicts: when to try again, what was logged last, since when its session cannot be reached, and since when a pull request cannot be merged.
@@ -64,14 +64,21 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const mergedInto = new Map<string, number>(), launched = now();
   let merging: { note: JudgeTask; url: string; since: number; stop: AbortController } | undefined;
   const wanted = (task?: JudgeTask) => !!task && !task.editing && !!settings()?.on(task) && judgeable(task);
-  // The judge log: what happened to each stop before it is judged, and the judgement going on. Nothing here may change what is judged or done.
-  const before = new Map<string, JudgeStep[]>(); let judging: JudgeNow | undefined;
+  // The judge log: what happened to each stop before it is judged, with what became of its task's alerts since the last judgement, and the judgement going on. Nothing here may change what is judged or done.
+  const before = new Map<string, JudgeStep[]>(), noted = new Map<number, JudgeStep[]>(); let judging: JudgeNow | undefined;
   type Step = Omit<JudgeStep, 'at'>;
   const logged = (save: () => void) => { try { save(); } catch (error) { log(`Judge log not saved: ${(error as Error).message}`); } changed(false); };
   /** Notes what happened after a stop was judged. */
   const record = (run: string, step: Step) => logged(() => LocalStore.addStep(database, run, { at: now(), ...step }));
   /** The same before that, once for each reason. */
   const recordBefore = (run: string, step: Step) => { const steps = before.get(run) ?? []; before.set(run, [...steps, { at: now(), ...step }].slice(-50)); changed(false); };
+  const stepsBefore = (run: string, task: number) => [...noted.get(task) ?? [], ...before.get(run) ?? []].sort((a, b) => a.at - b.at);
+  /** Notes what became of a task's alerts: with its last judgement, or with the next one, also if that is about a later stop. */
+  const note = (task: number, step: Step) => logged(() => {
+    const last = LocalStore.lastStop(database, task);
+    if (last && !last.working && !LocalStore.stops(database, [task]).length) LocalStore.addStep(database, last.run, { at: now(), ...step });
+    else noted.set(task, [...noted.get(task) ?? [], { at: now(), ...step }].slice(-50));
+  });
   const hold = (run: string, task: number, why: string) => {
     if (holds.get(run) !== why) { log(`Verdict on task ${task} not acted on: ${why}`); record(run, { step: 'held', why }); }
     holds.set(run, why);
@@ -213,7 +220,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const ready = (id: number, linked: LinkedPR[], at: number) => { const found = finishedPRs(linked, at); return typeof found !== 'string' && alerted(id) ? 'the alert session, which works on it' : found; };
   /** Asks the model about a stop, and saves that as one try. A stop that turns out not to be ready was none. */
   const ask = async (request: JudgeRequest, stopped: number, failed: number): Promise<JudgeResult> => {
-    const { run, id: task, model } = request, steps: JudgeStep[] = [...before.get(run) ?? []], started = now(), add = (step: Step) => { steps.push({ at: now(), ...step }); };
+    const { run, id: task, model } = request, steps: JudgeStep[] = stepsBefore(run, task), started = now(), add = (step: Step) => { steps.push({ at: now(), ...step }); };
     if (failed) add({ step: 'try', count: failed + 1, of: TRIES });
     const entry: JudgeTry = { run, task, stopped, started, ended: null, model: null, thinking: null, usd: null, session: null, verdict: null, reason: null, failure: null, steps }, row: JudgeNow = { task, run, state: 'judging', stopped, since: started, steps };
     judging = row;
@@ -237,14 +244,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       add({ step: 'answered', verdict, why: reason ?? '' }); if (!result.changed) add({ step: 'dropped' });
     } else if (row.id === undefined) { if (result.moved) recordBefore(run, { step: 'waited', why: 'another check, as a pull request changed since the last one' }); return result; }
     else entry.ended = now();
-    save(); before.delete(run); return result;
+    save(); before.delete(run); noted.set(task, (noted.get(task) ?? []).filter(({ at }) => at > started)); return result;
   };
   const upcoming = (): JudgeNow[] => {
     const own = settings(), open = own && new Map(tasks().filter(wanted).map(task => [task.id, task])), rows: JudgeNow[] = judging ? [judging] : [];
     if (own) for (const { task: id, run, at } of LocalStore.stops(database, [...open!.keys()])) {
       const note = open!.get(id)!, tried = tries.get(run);
       if (run === judging?.run || Date.parse(note.started) > at || tried && tried.failed >= TRIES) continue;
-      const why = ready(id, prs(note), at), row = { task: id, run, stopped: at, since: at, steps: before.get(run) ?? [] };
+      const why = ready(id, prs(note), at), row = { task: id, run, stopped: at, since: at, steps: stepsBefore(run, id) };
       rows.push(typeof why === 'string' ? { ...row, state: 'waiting', why } : limit?.model === own.model && limit.until > now() ? { ...row, state: 'limit', until: limit.until }
         : tried && tried.next > now() ? tried.failed ? { ...row, state: 'retry', until: tried.next, count: tried.failed + 1, of: TRIES } : { ...row, state: 'waiting', why: 'another check of its pull requests' } : { ...row, state: 'next' });
     }
@@ -258,6 +265,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       outdate(open);
       if (settings()) { await act(); open = new Map(tasks().map(task => [task.id, task])); }
       const stops = LocalStore.stops(database, [...open.values()].filter(wanted).map(task => task.id));
+      for (const id of noted.keys()) if (!open.has(id)) noted.delete(id);
       for (const known of [tries, waits, before]) for (const run of known.keys()) if (!stops.some(stop => stop.run === run)) known.delete(run);
       for (const { task: id, run, at } of stops) {
         const own = settings(), note = open.get(id), tried = tries.get(run);
@@ -288,5 +296,5 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       }
     } finally { busy = false; }
   };
-  return { tick, withdraw, upcoming, live: () => judging };
+  return { tick, withdraw, note, upcoming, live: () => judging };
 }

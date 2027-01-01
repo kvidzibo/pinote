@@ -11,7 +11,7 @@ import type { CommandHistory } from '../../backend/src/command-history.ts';
 import type { ChildUsage, FinishedTask, JudgeStep, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
-import type { ArchiveSort, TaskSort } from './task-order.ts';
+import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -37,7 +37,7 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; /** When each task in progress was started last. */ starts?: Record<number, string>; /** When an assigned agent asked its open question. */ questions?: Record<number, number>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
 export type ChangesRequest = Target & { run: string; message: string };
@@ -249,42 +249,58 @@ export const layoutFieldId = (name: string): LayoutFieldId => `field:${name}`;
 export const isLayoutField = (id: string): id is LayoutFieldId => id.startsWith('field:');
 // Allow inactive slots as well as the 64 saved fields and presets.
 export const MAX_LAYOUT_FIELDS = 128;
-export type TaskRowLabelId = LayoutFieldId | 'task-tag';
-export type TaskRowStyle = 'text' | 'both' | 'icon';
+export const ROW_STYLES = ['text', 'both', 'icon'] as const;
+export type TaskRowStyle = typeof ROW_STYLES[number];
+/** Styles of what task and Archive rows show, until chosen. Buttons are icons, and fields follow their definitions. */
+const DEFAULT_STYLES: Record<string, TaskRowStyle> = { 'task-tag': 'both', progress: 'text', 'task-id': 'text', 'more-lines': 'text', slash: 'both', 'run-state': 'both', 'agent-status': 'both',
+  'archived-at': 'text', summary: 'both', 'work-time': 'both', cost: 'text', children: 'both' };
+export const defaultStyle = (id: string): TaskRowStyle => DEFAULT_STYLES[id] ?? 'icon';
 /** What an Archive row can show: on its title line, and below it where the task has it. Saved fields go below. */
 export const ARCHIVE_TITLE_ITEMS = ['archive-state', 'task-id', 'task-text', 'more-lines', 'task-tag', 'archived-at', 'details', 'duplicate'] as const;
 export const ARCHIVE_DETAIL_ITEMS = ['summary', 'work-time', 'cost', 'children'] as const;
 export type ArchiveItemId = typeof ARCHIVE_TITLE_ITEMS[number] | typeof ARCHIVE_DETAIL_ITEMS[number] | LayoutFieldId;
-/** Without these a row could not be read, opened or used again. */
-export const ARCHIVE_REQUIRED: readonly ArchiveItemId[] = ['task-text', 'details', 'duplicate'];
-export type ArchiveLayout = { title: ArchiveItemId[]; below: ArchiveItemId[]; hidden: ArchiveItemId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export type ArchiveLayout = { title: ArchiveItemId[]; below: ArchiveItemId[]; hidden: ArchiveItemId[]; styles?: Partial<Record<ArchiveItemId, TaskRowStyle>> };
 export const defaultArchiveLayout = (): ArchiveLayout => ({ title: [...ARCHIVE_TITLE_ITEMS], below: [...ARCHIVE_DETAIL_ITEMS], hidden: ['task-id', 'more-lines', 'work-time', 'cost', 'children'] });
-/** Items added since the layout was saved join it hidden, as do new fields. Fields without a definition keep their place. */
+/** Items added since the layout was saved join it hidden, as do new fields, but not what was always shown. Fields without a definition keep their place. */
 export function normalizeArchiveLayout(value: ArchiveLayout = defaultArchiveLayout(), fields: LayoutFieldId[] = []): ArchiveLayout {
   const { title, hidden, styles, ...saved } = structuredClone(value);
   // Fields without a definition stay only while there is room, or the layout could no longer be saved.
   const kept = new Set(fields), below = saved.below.filter(id => !isLayoutField(id) || kept.has(id) || kept.size < MAX_LAYOUT_FIELDS && !!kept.add(id));
   const missing = [...ARCHIVE_TITLE_ITEMS.filter(id => !title.includes(id)), ...[...ARCHIVE_DETAIL_ITEMS, ...fields].filter(id => !below.includes(id))];
-  for (const id of missing) { ((ARCHIVE_TITLE_ITEMS as readonly string[]).includes(id) ? title : below).push(id); if (!ARCHIVE_REQUIRED.includes(id)) hidden.push(id); }
+  for (const id of missing) { ((ARCHIVE_TITLE_ITEMS as readonly string[]).includes(id) ? title : below).push(id); if (!['task-text', 'details', 'duplicate'].includes(id)) hidden.push(id); }
   const placed = (id: string) => !isLayoutField(id) || below.includes(id), kinds = Object.fromEntries(Object.entries(styles ?? {}).filter(([id]) => placed(id)));
   return { title, below, hidden: [...new Set(hidden)].filter(placed), ...(Object.keys(kinds).length && { styles: kinds }) };
 }
-/** Your turn (`run-state`) keeps its place in every state, but only In progress shows it. */
-export const TASK_ROW_INDICATORS = ['run-state', 'agent-status', 'more-lines'] as const;
-export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-id' | 'task-text' | 'actions';
+/** What a task row shows besides its action buttons and fields. Each keeps its place in every state, also hidden or where
+ * that state cannot show it. `progress` is the number of started tasks with the tag, `slash` the command on the last line. */
+export const ROW_ITEMS = ['preset', 'task-id', 'task-tag', 'progress', 'task-text', 'run-state', 'slash', 'agent-status', 'origin', 'more-lines', 'judge', 'actions'] as const;
+export type RowItemId = typeof ROW_ITEMS[number] | LayoutFieldId;
+export const isRowItem = (id: string): id is RowItemId => isLayoutField(id) || (ROW_ITEMS as readonly string[]).includes(id);
+export type TaskRowElementId = TaskActionId | RowItemId;
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 /** Shows a row icon only while its action is active, or only while it is not. */
 export type TaskRowCondition = 'active' | 'inactive';
-/** What a row shows of the task's slash command: by default its name and arguments. */
-export type SlashCommandStyle = 'name' | 'icon';
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; slashCommand?: SlashCommandStyle; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; judgeIcon?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+/** `row` holds every row item and the actions shown as buttons. `shown` has the items switched on or off against their default. */
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; shown?: Partial<Record<RowItemId, boolean>>; styles?: Partial<Record<TaskRowElementId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
+/** How layouts said what to show before each item had a place and a style of its own. */
+type OldRowFlags = { hideAgentOrigin?: boolean; hideSlashCommand?: boolean; slashCommand?: 'name' | 'icon'; hideBodyCount?: boolean; hideRunState?: boolean; launchIcon?: boolean; judgeIcon?: boolean };
+/** Whether a row item shows until chosen: a field follows `listed`, its Show in task list. */
+const defaultShown = (id: RowItemId, listed: boolean) => isLayoutField(id) ? listed : id !== 'preset' && id !== 'task-id';
+export const showsRowItem = (preferences: Pick<TaskActionPreferences, 'shown'>, id: RowItemId, listed = false) => preferences.shown?.[id] ?? defaultShown(id, listed);
+export function showRowItem(preferences: TaskActionPreferences, id: RowItemId, show: boolean, listed = false): void {
+  const shown = { ...preferences.shown }; delete shown[id];
+  if (show !== defaultShown(id, listed)) shown[id] = show;
+  if (Object.keys(shown).length) preferences.shown = shown; else delete preferences.shown;
+}
+/** Whether rows in `state` can have the item. The others keep its place. */
+export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id === 'run-state' ? state === 'in_progress' : id !== 'origin' || state !== 'assigned';
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
-type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: TaskActionPreferences };
+type SavedPerStateActions = Omit<Record<TaskActionState, TaskActionPreferences & OldRowFlags>, 'assigned'> & { assigned?: TaskActionPreferences & OldRowFlags };
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
@@ -292,11 +308,11 @@ const UNGROUPED_ORDER = ['kitty','focus','launch','link','resume','copy','duplic
 export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
 const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', pin: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
 export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
-const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'pin', 'actions'];
+const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, ...ROW_ITEMS.filter(id => id !== 'judge' && id !== 'actions'), 'preview', 'pin', 'judge', 'actions'];
+/** The row of layouts that only named a first button. */
+const oldTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', 'preview', 'actions'];
 /** Pin to top marks pinned rows only, until the user chooses otherwise. */
 const defaultConditions = (): TaskActionPreferences['when'] => ({ pin: 'active' });
-/** The states whose rows can show what the task launches with, and whether it will be judged. */
-export const LAUNCH_ICON_STATES: readonly TaskActionState[] = ['active', 'in_progress'];
 /** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
@@ -334,12 +350,14 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     // Conditions of actions the Assigned tab cannot show stay as they were.
     const own = (id: string) => from === 'assigned' && unavailableInAssignedLayout(id as TaskActionId, custom);
     const when = Object.fromEntries([...Object.entries(source.when ?? {}).filter(([id]) => !own(id) && valid(id)), ...Object.entries(target.when ?? {}).filter(([id]) => own(id))]);
-    const icons = LAUNCH_ICON_STATES.includes(from) && LAUNCH_ICON_STATES.includes(state) ? source : target;
-    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(Object.keys(when).length && { when }), ...(source.hideSlashCommand && { hideSlashCommand: true }), ...(source.slashCommand && { slashCommand: source.slashCommand }), ...(source.hideBodyCount && { hideBodyCount: true }), ...(target.hideRunState && { hideRunState: true }),
-      ...(icons.launchIcon && { launchIcon: true }), ...(icons.judgeIcon && { judgeIcon: true }) };
+    // Shown items and styles are copied where both states have the item. Each first button keeps its own style.
+    const keeps = (id: string) => isRowItem(id) ? !rowItemIn(from, id) || !rowItemIn(state, id) : id === PRIMARY_ACTIONS[from] || id === PRIMARY_ACTIONS[state] || own(id) || !shared(id) || !valid(id);
+    const merged = <T>(copied: Record<string, T> = {}, kept: Record<string, T> = {}) => Object.fromEntries([...Object.entries(copied).filter(([id]) => !keeps(id)), ...Object.entries(kept).filter(([id]) => keeps(id))]);
+    const shown = merged(source.shown, target.shown), styles = merged(source.styles, target.styles);
+    const appearance = { ...(Object.keys(when).length && { when }), ...(Object.keys(shown).length && { shown }), ...(Object.keys(styles).length && { styles }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
-        row: copyAssigned(source.row, target.row), ...appearance, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
+        row: copyAssigned(source.row, target.row), ...appearance };
       continue;
     }
     const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
@@ -349,14 +367,46 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     const order = source.order.filter(valid);
     for (const [index, id] of target.order.entries()) if (!shared(id)) order.splice(Math.min(index, order.length), 0, id);
     settings[state] = { order,
-      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...appearance,
-      ...(state !== 'assigned' && source.hideAgentOrigin && { hideAgentOrigin: true }) };
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...appearance };
   }
 }
-// Custom actions follow the saved ones in each menu, before a last Archive, until placed; those since deleted are left out.
-export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
+/** Gives each row item `row` lacks a place. In a layout from before every item had one, that is where the row showed it,
+ * and its old settings become `shown` and `styles`. */
+function placeRowItems(row: TaskRowElementId[], state: TaskActionState, isAction: (id: string) => boolean, old: OldRowFlags): Pick<Required<TaskActionPreferences>, 'shown' | 'styles'> {
+  const before = [...row], shown: Partial<Record<RowItemId, boolean>> = {}, styles: Partial<Record<RowItemId, TaskRowStyle>> = {};
+  const add = (id: RowItemId, at: number) => { if (!row.includes(id)) row.splice(at, 0, id); };
+  // Older layouts lack an indicator added since: it joins right after the title, before any fields.
+  const title = row.indexOf('task-text') + 1;
+  row.splice(title, 0, ...(['run-state', 'agent-status', 'more-lines'] as const).filter(id => !row.includes(id)));
+  // The command came after the title, but after whose turn it is where that came next.
+  let next = title;
+  while (row[next] === 'more-lines' && old.hideBodyCount || row[next] === 'agent-status' && old.hideAgentOrigin) next++;
+  add('slash', row[next] === 'run-state' && !old.hideRunState ? next + 1 : title);
+  add('origin', row.indexOf('agent-status') + 1);
+  add('progress', row.indexOf('task-tag') + 1);
+  // The preset shared the first of these buttons. In a row without one it did not show.
+  const host = row.findIndex(id => id === 'kitty' || state === 'in_progress' && id === 'done');
+  add('preset', (host < 0 ? row.findIndex(isAction) : host) + 1);
+  add('task-id', row.indexOf('task-tag'));
+  add('actions', row.length);
+  add('judge', row.at(-1) === 'actions' ? row.length - 1 : row.length);
+  if (!before.includes('judge')) {
+    if (before.includes('task-id')) shown['task-id'] = true;
+    if (!before.includes('actions')) shown.actions = false;
+    if (old.launchIcon && host >= 0) shown.preset = true;
+    if (old.hideAgentOrigin) shown.origin = false;
+    if (old.hideBodyCount) shown['more-lines'] = false;
+    if (old.hideRunState) shown['run-state'] = false;
+    if (old.hideSlashCommand) shown.slash = false;
+    if (old.slashCommand === 'icon') styles.slash = 'icon';
+  }
+  return { shown, styles };
+}
+/** Custom actions follow the saved ones in each menu, before a last Archive, until placed; those since deleted are left out.
+ * Older layouts could hold an icon style for a field that has since lost its icon and showed as text: `iconless` ones stay text. */
+export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = [], iconless: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
-  const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
+  const current = (preferences: TaskActionPreferences & OldRowFlags, state: TaskActionState): TaskActionPreferences => {
     const order = known(preferences.order), unpinned = !order.includes('pin');
     // Insert missing built-ins without moving actions already placed.
     if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
@@ -374,47 +424,46 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
       if (keep.size >= MAX_LAYOUT_FIELDS) return false;
       keep.add(id); return true;
     });
-    // Older layouts lack an indicator added since: it joins right after the title, before any fields.
+    // Layouts saved before pinning get it as shipped.
+    const conditions = { ...preferences.when };
+    if (unpinned) {
+      if (!row.includes('pin')) row.splice(row.includes('actions') ? row.indexOf('actions') : row.length, 0, 'pin');
+      Object.assign(conditions, defaultConditions());
+    }
+    const old = !row.includes('judge'), placed = placeRowItems(row, state, id => (order as string[]).includes(id), preferences);
     let at = row.indexOf('task-text') + 1;
-    row.splice(at, 0, ...TASK_ROW_INDICATORS.filter(id => !row.includes(id)));
-    while (TASK_ROW_INDICATORS.some(id => id === row[at])) at++;
+    while (['run-state', 'slash', 'agent-status', 'origin', 'more-lines'].includes(row[at])) at++;
     row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
     row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
-    const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
     const builtin = order.filter(id => !id.startsWith('custom:')), marked = builtin.includes('unmark');
     if (builtin.filter(id => id !== 'unmark').join() === UNGROUPED_ORDER.join() && (!marked || builtin.at(-2) === 'unmark') && order.slice(0, builtin.length).join() === builtin.join())
       order.splice(0, order.length, ...taskActionIds(marked ? 'marked' : 'active').slice(0, -1), ...order.slice(builtin.length), 'archive');
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
-    // Layouts saved before pinning get it as shipped.
-    const conditions = { ...preferences.when };
-    if (unpinned) {
-      if (!order.includes('pin')) order.splice(order.indexOf('schedule') + 1, 0, 'pin');
-      if (!row.includes('pin')) row.splice(row.includes('actions') ? row.indexOf('actions') : row.length, 0, 'pin');
-      Object.assign(conditions, defaultConditions());
-    }
+    if (!order.includes('pin')) order.splice(order.indexOf('schedule') + 1, 0, 'pin');
     const when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
-    return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }),
-      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }), ...(preferences.slashCommand && { slashCommand: preferences.slashCommand }),
-      ...(preferences.hideBodyCount && { hideBodyCount: true }), ...(preferences.hideRunState && { hideRunState: true }), ...(preferences.launchIcon && { launchIcon: true }), ...(preferences.judgeIcon && { judgeIcon: true }),
-      ...(Object.keys(styles).length && { styles }) };
+    const has = (id: string) => id !== 'task-text' && (isRowItem(id) ? row.includes(id) : (order as string[]).includes(id));
+    const shown = Object.fromEntries(Object.entries({ ...placed.shown, ...preferences.shown }).filter(([id, show]) => has(id) && isRowItem(id) && (isLayoutField(id) || show !== defaultShown(id, false))));
+    const styles = Object.fromEntries(Object.entries({ ...placed.styles, ...preferences.styles }).filter(([id]) => has(id) && !(old && (iconless as string[]).includes(id))));
+    return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }), ...(Object.keys(shown).length && { shown }), ...(Object.keys(styles).length && { styles }) };
   };
   // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
   const all = ({ active, assigned = active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>
-    ({ active: current(active), assigned: current(assigned), in_progress: current(in_progress), marked: current(marked) });
+    ({ active: current(active, 'active'), assigned: current(assigned, 'assigned'), in_progress: current(in_progress, 'in_progress'), marked: current(marked, 'marked') });
   if (!value) return all(defaultTaskActions());
   if ('order' in value) return all({
-    active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary) },
-    in_progress: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary === 'start' ? 'done' : value.primary) },
-    marked: { order: [...value.order, 'unmark', 'preview'], hidden: [...value.hidden], row: defaultTaskRow('unmark') },
+    active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: oldTaskRow(value.primary) },
+    in_progress: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: oldTaskRow(value.primary === 'start' ? 'done' : value.primary) },
+    marked: { order: [...value.order, 'unmark', 'preview'], hidden: [...value.hidden], row: oldTaskRow('unmark') },
   });
-  const clone = (preferences: TaskActionPreferences | LegacyTaskActionPreferences): TaskActionPreferences => 'row' in preferences ? preferences : {
-    order: [...preferences.order, 'preview'], hidden: preferences.hidden, row: defaultTaskRow(preferences.primary),
+  const clone = <T extends TaskActionPreferences>(preferences: T | LegacyTaskActionPreferences): T | TaskActionPreferences => 'row' in preferences ? preferences : {
+    order: [...preferences.order, 'preview'], hidden: preferences.hidden, row: oldTaskRow(preferences.primary),
   };
   return all({ active: clone(value.active), assigned: 'assigned' in value ? value.assigned : undefined, in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
 export const BULK_ACTIONS = ['link', 'edit', 'later', 'done', 'archive', 'phone'] as const;
 export type BulkActionId = typeof BULK_ACTIONS[number];
-export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
+export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[]; styles?: Partial<Record<BulkActionId, TaskRowStyle>> };
+export const bulkStyle = ({ styles }: Pick<BulkActions, 'styles'>, id: BulkActionId): TaskRowStyle => styles?.[id] ?? (id === 'link' ? 'both' : 'icon');
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 /** Launch values and next-task actions can stand in the new-task editor's top right corner, as these do by default. */
@@ -592,7 +641,7 @@ export type UIState = LaunchSelection & {
   creationTag?: string | string[] | null;
   /** The tasks added for several tags are linked in a chain. */
   creationLinked?: boolean;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; /** Of the tasks in progress; as `taskSort` without it. */ progressSort?: ProgressSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -669,14 +718,19 @@ export const validStartPriority = (value: unknown): value is StartSource[] => Ar
 export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean; open: boolean;
   /** The task's own agent is in a turn. Such an alert is listed only while the alert session has it. */
   agentBusy: boolean;
-  /** The alert session has it. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
-  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved'; position?: number; note?: string };
+  /** The alert session has it, or the task's own agent ('own') until a check tells whether it is fixed. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
+  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved' | 'own'; position?: number; note?: string; /** 'own': its own agent did not fix it; 'limit': sent too often today. */ why?: 'own' | 'limit' };
   /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
   returned?: 'closed' | 'missing' | 'removed' | 'earlier';
   /** Numbers of the PRs that must be merged before 'send all' sends these conflicts. */
-  waitsFor?: string[] };
-/** The one Pi session for watcher alerts. `auto`: it gets every alert without a click, once it has a model. */
-export type AlertSession = { auto?: boolean; model?: string; thinking?: string; tabTitle?: string };
+  waitsFor?: string[];
+  /** Why 'Judge decides' does not send it yet. */
+  waits?: string };
+/** The one Pi session for watcher alerts. `auto`, once it has a model: true, it gets every alert without a click; 'judge', the alert session or the task's own agent does, for tasks with Judge on.
+ * The task's own agent gets one while its session has fewer than `ownTokens` and was used in the last `cacheMinutes`. `tries`: how often a task is sent in a day without a click. */
+export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
+export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
+export const ALERT_LIMITS = { ownTokens: [1000, 10_000_000], cacheMinutes: [1, 1440], tries: [1, 100] } as const;
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };
 /** Kitty settings shared with Pi in pi-note.json. */

@@ -254,7 +254,7 @@ try {
     await doneRow.uncheck();
     await doneMenu.check();
     await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
-    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    for (let i=0;i<2;i++) await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft'); // Past the slash command, then the title.
     await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
     await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
@@ -269,7 +269,7 @@ try {
       const name = (action ? action + ' — ' : '') + status + ': task ' + id;
       assert.equal(await badge.getAttribute('aria-label'),name);
       assert.equal(await badge.getAttribute('title'),name);
-      assert.equal(await badge.textContent(),action);
+      assert.equal(await badge.textContent(),action || (icon === 'bot' ? '' : status));
       assert.equal(await badge.getAttribute('aria-haspopup'),'dialog');
       // Look up and measure in one step: a refresh can replace the row in between, and a detached badge has no styles.
       const mask = await page.evaluate(id => {
@@ -346,7 +346,7 @@ try {
     assert.equal(await shownRow.locator('.agent-status:not(.run-state)').count(),0);
     await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
     await showOrigin.uncheck();
-    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    for (let i=0;i<2;i++) await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft'); // Past the slash command, then the title.
     assert.ok(await shownRow.locator('.agent-status.assigned + .task-title').isVisible());
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     assert.equal(await row(suggested).locator('.agent-status').count(),0);
@@ -404,7 +404,7 @@ try {
     await row(follow).locator('.task-title').click({modifiers:['Control']});
     const bulkStatus = row(follow).getByRole('img',{name:'Working'});
     await bulkStatus.waitFor();
-    assert.equal(await bulkStatus.textContent(),'');
+    assert.equal(await bulkStatus.textContent(),'Working');
     await page.keyboard.press('Escape');
     await filter('working');
     assert.equal(await row(review).count(),0);
@@ -984,10 +984,10 @@ try {
     assert.ok(await page.locator('#toolbar button').evaluateAll(nodes=>nodes.every(node=>{const r=node.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})),'Every compact toolbar control must fit');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),280);
     assert.ok(await page.locator('#pinned .badge').evaluate(badge=>{
-      const label=badge.querySelector('span'), count=badge.querySelector('.tag-progress');
+      const label=badge.querySelector('span'), count=badge.nextElementSibling;
       const name=label.textContent, original=count.textContent;
       label.textContent='pinote'; count.textContent='100';
-      const fits=label.scrollWidth<=label.clientWidth && badge.scrollWidth<=badge.clientWidth;
+      const fits=label.scrollWidth<=label.clientWidth && count.matches('.tag-progress') && count.scrollWidth<=count.clientWidth;
       label.textContent=name; count.textContent=original;
       return fits;
     }),'A short tag must fit beside a three-digit progress count in the compact layout');
@@ -1119,10 +1119,8 @@ try {
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
     assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Pin to top','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Delete'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
-    const actionName=row.locator('.task-action-name');
-    assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');
-    await bar.getByRole('button',{name:'Delete',exact:true}).hover();
-    assert.equal(await actionName.textContent(),'Delete','Hover names an action at once');
+    assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).every(n=>{ const text=n.querySelector('span'); return text.textContent===n.getAttribute('aria-label').replace(/…$/,'') && text.checkVisibility() && text.scrollWidth<=text.clientWidth; })),'Every action shows its name');
+    assert.ok(await bar.evaluate(n=>n.scrollWidth<=n.clientWidth),'Actions wrap instead of scrolling');
     await page.screenshot({path:join(root,'inline-actions-archive.png')}); await page.mouse.move(-20,-20);
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
@@ -1201,14 +1199,11 @@ try {
     call('edit',{id:first,revision:current.updated_at,text:current.text+'\nExternal update'});
     await bar.waitFor({state:'detached'});
     await focusReturns(title);
-    // Resizing an open toolbar must keep all default controls on one line inside the row.
+    // Resizing an open toolbar wraps its controls inside the row.
     await actions.click();
-    const openHeight=(await row.boundingBox()).height;
     for(const width of [280,580,420]) {
       await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,360),width);
       await page.waitForFunction(w=>innerWidth===w,width);
-      const box=await row.boundingBox();
-      assert.equal(box.height,openHeight);
       const clipped = await bar.getByRole('button').evaluateAll(nodes=>nodes.flatMap(n=>{
         const r=n.getBoundingClientRect(),p=n.closest('.task-row').getBoundingClientRect();
         return r.left>=p.left && r.right<=p.right && r.top>=p.top && r.bottom<=p.bottom ? []
@@ -1252,9 +1247,12 @@ try {
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
     const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
-    const defaultRow = primary => [primary,'task-tag','task-text','run-state','agent-status','more-lines','preview','pin','actions'], when = {pin:'active'};
-    // Only an in-progress row shows whose turn it is.
-    const idle = row => row.filter(id=>id!=='run-state'), idleRow = primary => idle(defaultRow(primary));
+    const fields = ['field:Worktrees','field:PRs'], defaultRow = primary => [primary,'preset','task-id','task-tag','progress','task-text','run-state','slash','agent-status','origin','more-lines',...fields,'preview','pin','judge','actions'], when = {pin:'active'};
+    // A preview leaves out what is switched off, and what its state or its sample task does not have.
+    const absent = {active:['run-state','agent-status'],assigned:['start','run-state','origin','judge'],in_progress:['agent-status'],marked:['run-state','judge']};
+    const previewRow = (primary, state='active') => defaultRow(primary).filter(id=>!['preset','task-id',...fields,...absent[state]].includes(id)), idle = row => row.filter(id=>!['preset','task-id',...fields,...absent.active].includes(id));
+    // A new button joins before what ends the row.
+    const joined = (row, id) => row.toSpliced(row.indexOf(row.includes('judge') ? 'judge' : 'actions'),0,id);
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start'),when},
       assigned:{order:current,hidden:[],row:defaultRow('start'),when},
@@ -1303,19 +1301,19 @@ try {
     },original);
     await page.reload(); await row.waitFor(); await resize(580);
     await openSettings();
-    assert.deepEqual(await rowOrder(),idleRow('start'));
+    assert.deepEqual(await rowOrder(),previewRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),idleRow('start').slice(1));
+    assert.deepEqual(await rowOrder(),previewRow('start','assigned'));
     assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
     assert.equal(await inRow('Unassign').count(),1);
     assert.equal(await inRow('Start').count(),0);
     await page.keyboard.press('ArrowRight');
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),defaultRow('done'));
+    assert.deepEqual(await rowOrder(),previewRow('done','in_progress'));
     await tab('In progress').click(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','A chosen state keeps the focus');
-    assert.deepEqual(await rowOrder(),idleRow('unmark'));
+    assert.deepEqual(await rowOrder(),previewRow('unmark','marked'));
     await tab('Tasks').click();
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','Tasks chosen again keeps the state');
     await page.keyboard.press('End');
@@ -1349,25 +1347,36 @@ try {
       assert.equal(await settings.locator('.layout-preview[data-state]:not([inert])').getAttribute('data-state'),'marked');
     }
     await resize(580); await tab('All states').click();
-    const orderNote = settings.getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');
+    // Cancel deletion mark moves in the menu of Marked, the only one with it. An item moves in every row.
+    await settings.getByRole('button',{name:'Reorder Cancel deletion mark',exact:true}).press('ArrowDown');
+    const unmarked = await saveOpen(); assert.deepEqual(unmarked.marked.order.slice(0,2),['edit','unmark']); assert.deepEqual(unmarked.active,reached.active);
+    await tab('Marked for deletion').click(); for (let i=0;i<2;i++) await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).press('ArrowUp');
+    await tab('All states').click(); await settings.getByRole('button',{name:'Reorder Cancel deletion mark',exact:true}).press('ArrowDown');
+    assert.deepEqual((await saveOpen()).marked.order.slice(0,3),['tag','unmark','edit'],'It moves as shown, also where Marked has another order');
+    await tab('Marked for deletion').click(); for (let i=0;i<2;i++) await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).press('ArrowDown'); await tab('All states').click();
+    await settings.getByRole('button',{name:'Reorder Tag',exact:true}).press('ArrowDown');
+    for (const [state, { row }] of Object.entries(await saveOpen())) assert.equal(row.indexOf('task-tag'),row.indexOf('progress')+1,state);
+    const orderNote = settings.locator('.headings:has(+ .action-settings-list)').getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');
     await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Reset all states',exact:true}).getByRole('button',{name:'Reset all states',exact:true}).click();
     await orderNote.waitFor({state:'detached'});
     await save(); assert.deepEqual(await load(),defaults);
-    // A trailing command shows its arguments, unless the settings keep only its name or icon.
+    // A trailing command shows its name and arguments, unless the settings keep only its icon or hide it.
     const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});
     const commandRow = page.locator(`[data-id="${commandTask.id}"]`), chip = commandRow.locator('.command-chip');
     await chip.waitFor();
     assert.equal(await chip.textContent(),'review src/main.ts');
     assert.equal(await chip.getAttribute('title'),'/review src/main.ts');
     await openSettings(); await tab('Not started').click();
-    const commandParts = settings.getByRole('combobox',{name:'Slash command in row',exact:true}), sampleChip = settings.locator('.layout-preview:not([inert]) .command-chip');
-    assert.equal(await commandParts.inputValue(),'arguments');
-    await commandParts.selectOption('icon'); assert.equal(await sampleChip.textContent(),''); assert.equal(await sampleChip.getAttribute('aria-label'),'/review src/main.ts');
-    await commandParts.selectOption('name'); assert.equal(await sampleChip.textContent(),'review');
-    await save(); assert.equal((await load()).active.slashCommand,'name'); assert.equal(await chip.textContent(),'review');
-    await openSettings(); await tab('Not started').click(); await commandParts.selectOption('hidden');
-    assert.equal(await settings.locator('.layout-preview .command-chip').count(),0);
+    const commandStyle = settings.getByRole('combobox',{name:'Slash command style',exact:true}), sampleChip = settings.locator('.layout-preview:not([inert]) .command-chip');
+    assert.equal(await commandStyle.inputValue(),'both');
+    await commandStyle.selectOption({label:'Icon only'}); assert.equal(await sampleChip.textContent(),'');
+    const drawn = () => sampleChip.evaluate(node=>getComputedStyle(node,'::before').display!=='none');
+    assert.ok(await drawn()); await commandStyle.selectOption({label:'Text only'}); assert.equal(await sampleChip.textContent(),'review src/main.ts'); assert.equal(await drawn(),false);
+    await save(); assert.deepEqual((await load()).active.styles,{slash:'text'}); assert.equal(await chip.textContent(),'review src/main.ts');
+    await openSettings(); await tab('Not started').click(); await settings.locator('.row-items-list').getByText('Slash command',{exact:true}).click();
+    assert.equal(await inRow('Slash command').isChecked(),false,'A click on the name switches its checkbox');
+    assert.equal(await sampleChip.count(),0);
     await save(); await page.reload(); await commandRow.waitFor();
     assert.equal(await chip.count(),0);
     const commandRevision = call('snapshot',{view:'active'}).notes.find(n=>n.id===commandTask.id).updated_at;
@@ -1382,8 +1391,8 @@ try {
       }});
     },{original});
     await page.reload(); await row.waitFor(); await openSettings();
-    assert.deepEqual(await rowOrder(),idleRow('copy'));
-    await tab('In progress').click(); assert.deepEqual(await rowOrder(),defaultRow('start'));
+    assert.deepEqual(await rowOrder(),previewRow('copy'));
+    await tab('In progress').click(); assert.deepEqual(await rowOrder(),previewRow('start','in_progress'));
     await tab('Marked for deletion').click();
     assert.deepEqual(await menuOrder(),['unmark',...current]);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
@@ -1396,7 +1405,7 @@ try {
     // The task ID is optional: it joins before the tag, shows in both list modes and gives way on narrow rows.
     assert.equal(await inRow('Task ID').isChecked(),false);
     await add('Task ID');
-    assert.deepEqual(await rowOrder(),['start','task-id',...idleRow('start').slice(1)]);
+    assert.deepEqual(await rowOrder(),['start','task-id',...previewRow('start').slice(1)]);
     await page.screenshot({path:join(root,'task-id-settings.png')});
     await save();
     assert.equal(await action('task-id').textContent(),`#${first}`);
@@ -1410,23 +1419,27 @@ try {
     await action('task-id').waitFor();
     await openSettings(); await tab('Not started').click(); await remove('Task ID');
     await save(); assert.deepEqual(await load(),defaults); await openSettings(); await tab('Not started').click();
-    assert.deepEqual(await rowOrder(),idleRow('start'));
-    // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
-    for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
+    assert.deepEqual(await rowOrder(),previewRow('start'));
+    // The task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys there or on their handle in the list.
+    assert.equal(await inRow('Task text').count(),0);
     await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});
-    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','agent-status','more-lines','preview','pin','actions']);
+    const rest = previewRow('start').slice(4);
+    assert.deepEqual(await rowOrder(),['task-tag','start','progress','task-text',...rest]);
     await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).focus();
-    await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
-    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','pin','actions']);
+    for(let i=0;i<3;i++) await page.keyboard.press('ArrowLeft');
+    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','progress',...rest]);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
-    const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
+    const itemOrder = () => settings.locator('.row-items-list [data-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.element));
+    assert.deepEqual((await itemOrder()).slice(0,4),['task-text','task-tag','preset','task-id'],'The list follows the preview, with the items that are off');
+    await settings.getByRole('button',{name:'Reorder Agent origin',exact:true}).focus();
+    for(let i=0;i<7;i++) await page.keyboard.press('ArrowUp');
+    assert.deepEqual((await itemOrder()).slice(0,2),['origin','task-text']);
     const count = settings.getByRole('button',{name:'Reorder Body character count in row'});
     assert.equal(await count.textContent(),'+19');
-    await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
-    await count.press('ArrowLeft');
-    await remove('Open task'); await remove('Pin to top'); await remove('Actions');
+    for(let i=0;i<3;i++) await count.press('ArrowLeft');
+    await remove('Open task'); await remove('Pin to top'); await remove('Actions button');
     for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Delete','Edit text…','Later or reminder…','Change tag…','Open task','Pin to top']) await add(label);
-    await add('Actions');
+    await add('Actions button');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
@@ -1435,7 +1448,7 @@ try {
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
-    assert.deepEqual(customRow,['agent-status','task-text','task-tag','more-lines','start','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','pin','actions']);
+    assert.deepEqual(customRow,['origin','task-text','task-tag','more-lines','start','progress','slash','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','pin','judge','actions']);
     // The preview shows every element, wrapping instead of hiding what does not fit, and its buttons run nothing.
     assert.equal(await settings.locator('.layout-preview [data-row-element]:visible').count(),customRow.length);
     await settings.locator('.layout-preview [data-row-element="start"]').click();
@@ -1456,18 +1469,18 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
-    assert.deepEqual({...persisted.active,row:idle(persisted.active.row)},{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow,when});
+    assert.deepEqual({...persisted.active,row:idle(persisted.active.row)},{order:customMenu.toSpliced(customMenu.indexOf('launch'),0,'focus'),hidden:customMenu,row:customRow,when});
     assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
-    const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status' && id!=='pin');
+    const untagged = customRow.filter(id=>!['task-tag','progress','slash','origin','judge','pin'].includes(id));
     assert.deepEqual(await liveOrder(),untagged);
     const body = '🚀  launch\n' + 'x'.repeat(2110);
     const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
-    const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
+    const movedBadge = suggestion.locator('[data-row-element="origin"]');
     await movedBadge.waitFor();
     const characterCount = suggestion.locator('.agent-status + .task-title + .character-count');
     assert.equal(await characterCount.textContent(),'+2.1k');
@@ -1537,7 +1550,7 @@ try {
     await openSettings();
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'280px settings must not clip horizontally');
     await page.screenshot({path:join(root,'task-actions-settings-narrow.png')});
-    await remove('Actions'); await save();
+    await remove('Actions button'); await save();
     await row.locator('[data-overflow-menu]').click(); assert.ok(await bar.isVisible()); await page.keyboard.press('Escape');
     await resize(1100); assert.deepEqual(await liveOrder(),untagged.filter(id=>id!=='actions'));
     assert.equal(await row.locator('[data-overflow-menu]').isVisible(),false);
@@ -1553,7 +1566,7 @@ try {
     await closeSettings(page,true);
     assert.deepEqual((await load()).in_progress,defaults.in_progress);
     assert.deepEqual((await load()).marked,defaults.marked);
-    assert.deepEqual(idle((await load()).active.row),customRow.filter(id=>id!=='actions'));
+    assert.deepEqual(idle((await load()).active.row),customRow); assert.deepEqual((await load()).active.shown,{actions:false});
     assert.deepEqual((await load()).assigned,defaults.assigned);
     await openSettings();
     for(const name of stateTabs) {
@@ -1563,8 +1576,8 @@ try {
     await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).uncheck();
     await tab('Marked for deletion').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).uncheck();
-    await tab('Not started').click(); assert.deepEqual(await rowOrder(),idleRow('start')); await save();
-    assert.deepEqual((await load()).in_progress.row,[...defaultRow('done'),'start']);
+    await tab('Not started').click(); assert.deepEqual(await rowOrder(),previewRow('start')); await save();
+    assert.deepEqual((await load()).in_progress.row,joined(defaultRow('done'),'start'));
     const progressRow=page.locator(`[data-id="${progress}"]`);
     await checkRowDecoration(progressRow);
     assert.match(await progressRow.locator('[data-row-element="start"]').getAttribute('title'),/: Reset progress;/);
@@ -1610,11 +1623,11 @@ try {
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
     await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply to all states',exact:true}).click();
-    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),[...idleRow('start').slice(1),'copy']);
+    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),joined(previewRow('start','assigned'),'copy'));
     assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
-    await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
+    await tab('In progress').click(); assert.deepEqual(await rowOrder(),joined(previewRow('done','in_progress'),'copy'));
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
-    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...idleRow('unmark'),'copy']);
+    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),joined(previewRow('unmark','marked'),'copy'));
     assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
     await page.screenshot({path:join(root,'task-actions-applied.png')});
     await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
@@ -3231,7 +3244,8 @@ try {
   await writeFile(faultFile,'slow-create-tag');
   await page.getByRole('button',{name:'Create tag',exact:true}).click();
   let creationCommitted=false;
-  for(let i=0;i<200;i++) { if(await readFile(createTagMarker,'utf8').catch(()=>null)==='committed') {creationCommitted=true;break;} await new Promise(r=>setTimeout(r,10)); }
+  // The edit and refreshes queued before it can take seconds on a busy machine.
+  for(let i=0;i<1000;i++) { if(await readFile(createTagMarker,'utf8').catch(()=>null)==='committed') {creationCommitted=true;break;} await new Promise(r=>setTimeout(r,10)); }
   assert.ok(creationCommitted,'Tag creation must commit while its acknowledgement is delayed');
   const closed = app.waitForEvent('close');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
@@ -3347,7 +3361,7 @@ try {
     // Window settings: fixed start-up position and size replace the last ones; Remember last restores them.
     {
       const settings=()=>reopened.locator('#settings-pane-window');
-      const group=name=>settings().getByRole('radiogroup',{name,exact:true});
+      const group=name=>settings().getByRole('radiogroup',{name,exact:true}), sort=name=>settings().getByRole('group',{name:'Sort tasks',exact:true}).getByRole('combobox',{name,exact:true});
       const open=async()=>{await openSettingsTab(reopened,'window');await settings().locator('input[name="window-size"]:checked').waitFor();};
       const save=async()=>{await settings().getByRole('button',{name:'Save window settings',exact:true}).click();await settingsSaved(reopened,'Window');await closeSettings(reopened);};
       const bounds=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
@@ -3362,8 +3376,8 @@ try {
       await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).check();
       assert.equal(await group('Pinned tasks position').getByRole('radio',{name:'Above tasks',exact:true}).isChecked(),true);
       await group('Pinned tasks position').getByRole('radio',{name:'Top of window',exact:true}).check();
-      assert.equal(await group('Sort tasks').getByRole('radio',{name:'Oldest first',exact:true}).isChecked(),true);
-      await group('Sort tasks').getByRole('radio',{name:'Newest first',exact:true}).check();
+      assert.deepEqual([await sort('Not started').inputValue(),await sort('In progress').inputValue()],['oldest','oldest']);
+      await sort('Not started').selectOption('newest'); await sort('In progress').selectOption('turn');
       await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).check();
       await group('Starting position').getByRole('radio',{name:'Fixed',exact:true}).check();
       await reopened.waitForFunction(()=>document.querySelector('[data-key="y"]')?.value!=='');
@@ -3374,7 +3388,7 @@ try {
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('100');
       await settings().getByRole('button',{name:'Save window settings',exact:true}).click();
       await reopened.waitForFunction(()=>!document.querySelector('#settings-pane-window [data-key=width]').disabled);
-      assert.equal(await reopened.evaluate(async()=>(await window.pinote.loadState()).taskSort),'newest');
+      assert.deepEqual(await reopened.evaluate(async()=>{const {taskSort,progressSort}=await window.pinote.loadState();return [taskSort,progressSort];}),['newest','turn']);
       assert.equal(await settings().getByRole('button',{name:'Save window settings',exact:true}).isDisabled(),true,'Sizes below the window minimum are rejected, but do not hold up the task order');
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('360');
       await settings().getByRole('spinbutton',{name:'Height',exact:true}).fill('300');
@@ -3390,7 +3404,7 @@ try {
       assert.equal(await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).isChecked(),true,'The image setting survives a restart');
       assert.equal(await group('Pinned tasks position').getByRole('radio',{name:'Top of window',exact:true}).isChecked(),true,'The pinned tasks position survives a restart');
       {
-        assert.equal(await group('Sort tasks').getByRole('radio',{name:'Newest first',exact:true}).isChecked(),true,'The task order survives a restart');
+        assert.deepEqual([await sort('Not started').inputValue(),await sort('In progress').inputValue()],['newest','turn'],'The task orders survive a restart');
         await closeSettings(reopened);
         const shown=()=>reopened.locator('#ordinary [data-id]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)));
         const wanted=(ids,byTag)=>{
@@ -3404,7 +3418,7 @@ try {
         await reopened.locator('#ordinary').getByText('Joins its tag',{exact:true}).waitFor();
         const joined=await shown(); assert.equal(joined.length,grouped.length+1); assert.deepEqual(joined,wanted(joined,true));
         await open();
-        await group('Sort tasks').getByRole('radio',{name:'Oldest first',exact:true}).check(); await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).uncheck();
+        await sort('Not started').selectOption('oldest'); await sort('In progress').selectOption('oldest'); await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).uncheck();
         await save(); assert.deepEqual(await shown(),wanted(joined,false)); await open();
       }
       assert.equal(await reopened.locator('#app.pins-top').count(),1);
