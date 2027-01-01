@@ -1314,8 +1314,8 @@ What Pinote does by itself:
   are chained at most to each other, never to this task or another one that already exists, and nothing starts them.
   Pinote refuses other links until you write in that session.
   An agent that asks whether to save them **Needs you**, unless you turn on **Settings → Pi → Agent tasks →
-  Accept suggested tasks**: then it is sent back to save them. Anything else it asks still waits for you, and so do
-  tasks or drafts that are what you asked for.
+  Accept suggested tasks**: then it is sent back to save them. That also goes for the tasks an audit suggests; its
+  report still waits for you afterwards. So does anything else the agent asks, or a design or plan to approve.
 - **Limits:** after three times without a message from you, **Agent can go on** changes to **Needs you**. So
   it does when the session cannot be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.

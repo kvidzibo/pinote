@@ -207,6 +207,8 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--models` | `openai-codex/gpt-6.1-terra:low` |
 | `--extension` | None. `PROVIDER=PATH` of the Pi extension that provides a model, such as `claude-bridge=...`. Repeat it for more |
 | `--local` | `eval/judge.local.json`, the cases |
+| `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
+| `--accept-tasks` | Off. As **Accept suggested tasks**: a case where the agent only waits to save follow-up tasks then expects `send_back` |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it
