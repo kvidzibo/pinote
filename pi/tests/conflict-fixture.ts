@@ -27,8 +27,9 @@ export async function fixture(t: TestContext, tasks: string[][]) {
   };
   const push = (pr: string) => { const [repo, number] = pr.split('#'); git(repo, 'push', '-qf', 'origin', `HEAD:refs/pull/${number}/head`); return git(repo, 'rev-parse', 'HEAD'); };
   const heads: Record<string, string> = {}, targets: Record<string, string> = {};
-  const set = (pr: string, state: string) => {
-    items[url(pr)] = { state, observation: { head: heads[pr], target: targets[pr] ?? 'trunk' }, ...(['conflict', 'failed'].includes(state) && { notification: { key: `${state}:${heads[pr]}`, message: state } }) };
+  /** `checks`: which of them failed, which the key names as GitHub's does. */
+  const set = (pr: string, state: string, checks = '') => {
+    items[url(pr)] = { state, observation: { head: heads[pr], target: targets[pr] ?? 'trunk' }, ...(['conflict', 'failed'].includes(state) && { notification: { key: `${state}:${heads[pr]}${checks}`, message: state } }) };
   };
   const repository = (repo: string) => {
     mkdirSync(join(dir, 'example', repo + '.git'), { recursive: true }); mkdirSync(join(dir, 'work', repo), { recursive: true });

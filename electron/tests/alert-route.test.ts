@@ -13,10 +13,10 @@ import { sessionUse } from '../src/session-cache.ts';
 
 const MINUTE = 60_000, GONE = 2147483647;
 /** The router with real watchers and pull requests. Pi sessions are files and rows, as Pi leaves them. */
-async function routed(t: TestContext, prs: string[], saved: AlertSession = {}) {
-  const f = await fixture(t, prs.map(pr => [pr]));
+async function routed(t: TestContext, prs: (string | string[])[], saved: AlertSession = {}) {
+  const f = await fixture(t, prs.map(pr => [pr].flat()));
   const settings: AlertSession = { auto: 'judge', model: 'cheap/model', ...saved }, off = new Set<number>(), log: string[] = [], notes: string[] = [], resumed: number[] = [], opened: string[] = [];
-  let resume: { failed?: string } = {}, runs = 0;
+  let resume: { failed?: string } = {}, cancel: (() => void) | undefined, runs = 0;
   LocalStore.open(f.database, true)!.close();
   const local = (sql: string, ...values: (string | number | null)[]) => { const db = new DatabaseSync(f.database + '.local.db'); try { db.prepare(sql).run(...values); } finally { db.close(); } };
   const id = (task: number) => f.ids[task - 1], file = (task: number) => join(f.dir, `session-${task}.jsonl`);
@@ -27,10 +27,12 @@ async function routed(t: TestContext, prs: string[], saved: AlertSession = {}) {
     handOver: task => f.automation.handOver(task), sendToSession: (...args) => f.automation.sendToSession(...args) });
   const router = alertRouter({ database: f.database, host, settings: () => settings, ready: () => true,
     judged: () => new Map(f.ids.filter(task => !off.has(task)).map(task => [task, { id: task } as JudgeTask])),
-    open: async () => { opened.push('session'); }, resume: async (task, _session, wanted) => { assert.ok(wanted()); resumed.push(f.ids.indexOf(task.id) + 1); return resume; },
+    open: async () => { opened.push('session'); }, resume: async (task, _session, wanted) => { cancel?.(); if (!wanted()) return { failed: 'This is no longer wanted.' }; resumed.push(f.ids.indexOf(task.id) + 1); return resume; },
     sent() {}, note: (task, { why }) => notes.push(`${f.ids.indexOf(task) + 1}: ${why}`), log: line => log.push(line), failed: (text, error) => { throw new Error(text, { cause: error }); } });
   return { f, router, settings, off, log, notes, resumed, opened, id, ran, local,
     set resume(answer: { failed?: string }) { resume = answer; },
+    /** What the user does while a session is being resumed. */
+    set cancel(act: () => void) { cancel = act; },
     /** The task's own session stopped `idle` minutes ago. */
     session: (task: number, idle: number, tokens = 50_000, open = true) => {
       const at = Date.now() - idle * MINUTE;
@@ -81,7 +83,7 @@ test('Judge decides wakes a small session while it is cached, open or closed, an
   // A session that cannot be resumed, or does not take the alert, leaves it to the alert session. That is no second try.
   r.resume = { failed: 'Kitty is closed' }; f.heads['repo#3'] = 'b'.repeat(40); f.set('repo#3', 'failed'); f.sql(`DELETE FROM fw_alert_jobs WHERE task_id=${r.id(3)}`); r.session(3, 5, 50_000, false);
   await f.check(); await router.route(); assert.equal(r.agents()[2], 'session'); assert.match(r.log.join('\n'), /handed over.*Kitty is closed/);
-  f.sql(`UPDATE fw_alert_jobs SET changed=changed-${6 * MINUTE}`); await router.route();
+  f.sql(`UPDATE fw_alert_jobs SET changed=changed-${6 * MINUTE}`); r.local('UPDATE task_runs SET finished=finished-? WHERE task_id=?', 6 * MINUTE, r.id(6)); r.local('DELETE FROM task_input'); await router.route();
   assert.deepEqual(r.agents(), ['own', '-', 'session', 'session', 'session', 'session', 'session'], 'But not one the user gave it');
 });
 
@@ -104,6 +106,33 @@ test('of overlapping conflicts the cache that ends first goes first, and each ge
   }
   const [first, second, ...rest] = order; assert.deepEqual([first, second], ['3 own', '5 own']);
   assert.deepEqual([...rest].sort(), ['1 session', '2 session', '4 session']);
+});
+
+test('what its own agent has is followed through other failed checks, unreadable ones and a part it did not take', { timeout: 120_000 }, async t => {
+  const r = await routed(t, [['repo#1', 'repo#2'], 'repo#3', 'repo#4']), { f, router } = r, state = (task: number) => r.alert(task)?.session;
+  const set = (pr: string, to: string, checks?: string) => { f.heads[pr] ??= pr.at(-1)!.repeat(40); f.set(pr, to, checks); };
+  // Another check fails on the commit the agent had: that is no new problem.
+  for (const pr of ['repo#3', 'repo#4']) set(pr, pr === 'repo#3' ? 'conflict' : 'failed'); for (const pr of ['repo#1', 'repo#2']) set(pr, 'passing');
+  r.session(2, 5); r.session(3, 5, 50_000, false); r.cancel = () => { r.off.add(r.id(3)); };
+  await f.check(); await router.route(); assert.deepEqual(r.agents(), ['-', 'own', 'own']);
+  assert.match(r.log.join('\n'), /not handed over, as Judge no longer decides/); assert.deepEqual(r.opened, [], 'Judge was turned off while its session was being resumed');
+  r.own(2); set('repo#3', 'pending'); await f.check(); set('repo#3', 'conflict', 'lint'); await f.check(); await router.route();
+  assert.deepEqual([state(2)?.state, state(2)?.why], ['unsolved', 'own']);
+  set('repo#3', 'conflict', 'tests'); await f.check(); await router.route(); assert.equal(state(2)?.state, 'unsolved');
+  f.heads['repo#3'] = 'd'.repeat(40); set('repo#3', 'failed'); await f.check(); await router.route(); assert.deepEqual(r.agents()[1], 'own', 'Another commit is');
+  // An unreadable check decides nothing, also while another alert of the task is there.
+  r.session(1, 5); set('repo#1', 'failed'); await f.check(); await router.route(); r.own(1);
+  set('repo#1', 'error'); set('repo#2', 'failed'); await f.check(); await router.route(); assert.equal(state(1)?.state, 'own');
+  set('repo#1', 'failed'); await f.check(); const [first, second] = r.alert(1)!.ids; assert.equal(r.job(1)!.state, 'unsolved'); assert.deepEqual(r.job(1)!.ids, [first], 'The user decides on the first');
+  await router.route(); assert.deepEqual([r.job(1)!.state, r.job(1)!.ids], ['own', [second]], 'The second is new');
+  // Of two that it was given, it took one before its tab closed.
+  for (const pr of ['repo#1', 'repo#2']) { f.heads[pr] = pr.at(-1) === '1' ? 'e'.repeat(40) : 'f'.repeat(40); set(pr, 'failed'); }
+  f.sql(`DELETE FROM fw_alert_jobs WHERE task_id=${r.id(1)}; DELETE FROM fw_alert_sends`); r.session(1, 5); await f.check(); await router.route();
+  const [taken, left] = r.job(1)!.ids; assert.ok(f.automation.accept(r.id(1), [taken])); r.ran(1, Date.now() - MINUTE, Date.now());
+  f.sql(`UPDATE fw_alert_jobs SET changed=changed-${8 * MINUTE}`); await router.route(); assert.deepEqual(r.job(1)!.state, 'own', 'Its turn just ended');
+  r.local('UPDATE task_runs SET finished=finished-? WHERE task_id=?', 6 * MINUTE, r.id(1)); await router.route();
+  assert.deepEqual([r.job(1)!.state, r.job(1)!.ids], ['queued', [left]]); f.automation.queue.drop(r.id(1)); await router.route();
+  assert.equal(r.alert(1)!.returned, 'earlier', 'None of them is sent again');
 });
 
 test('the daily tries count for both agents together', { timeout: 120_000 }, async t => {

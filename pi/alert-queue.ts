@@ -10,8 +10,8 @@ import { dead, processIdentity } from './extension/local-store.ts';
  * own: the task's own agent has them instead, from when they were left for it until a check finds them fixed (the alert is gone) or not (unsolved). */
 export type AlertState = 'queued' | 'working' | 'needs_you' | 'unsolved' | 'fixed' | 'closed' | 'missing' | 'removed' | 'own';
 export type AlertOutcome = 'needs_you' | 'unsolved' | 'fixed';
-/** `why`: for 'unsolved', that the own agent had it ('own') or agents tried too often ('limit'); for 'own', that the user chose it ('asked'). */
-export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; why?: 'own' | 'limit' | 'asked'; changed: number };
+/** `why`: for 'unsolved', that the own agent had it ('own') or agents tried too often ('limit'); for 'own', that the user chose it ('asked'). `commits`: the commit and alert ID of each pull request the own agent got, by URL. */
+export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; why?: 'own' | 'limit' | 'asked'; commits?: Record<string, string>; changed: number };
 /** How the session's last turn on a task ended. 'unreported': it was closed or reloaded before that. */
 export type AlertAttempt = { at: string; outcome: AlertOutcome | 'unreported'; note?: string; transcript?: string };
 /** A pull request with a conflict that was sent to an agent, until it is merged or given up. `waits`: it is held instead,
@@ -30,7 +30,7 @@ export class AlertQueue {
   private db: DatabaseSync;
   constructor(db: DatabaseSync) { this.db = db; }
   static schema = `
-    CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL, why TEXT);
+    CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL, why TEXT, commits TEXT);
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, fixed INTEGER, since INTEGER, again INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,url));
@@ -44,13 +44,18 @@ export class AlertQueue {
   }
   jobs(): AlertJob[] {
     return (this.db.prepare('SELECT * FROM fw_alert_jobs ORDER BY seq').all() as Row[]).map(row => ({ taskId: Number(row.task_id), seq: Number(row.seq), state: row.state as AlertState,
-      ids: JSON.parse(String(row.ids)), messages: JSON.parse(String(row.messages)), ...(row.note ? { note: String(row.note) } : {}), ...(row.why ? { why: row.why as AlertJob['why'] } : {}), changed: Number(row.changed) }));
+      ids: JSON.parse(String(row.ids)), messages: JSON.parse(String(row.messages)), ...(row.note ? { note: String(row.note) } : {}), ...(row.why ? { why: row.why as AlertJob['why'] } : {}), ...(row.commits ? { commits: JSON.parse(String(row.commits)) } : {}), changed: Number(row.changed) }));
+  }
+  /** The job's alerts have other IDs now. */
+  follow(taskId: number, ids: readonly string[], commits: Record<string, string>): void {
+    this.db.prepare('UPDATE fw_alert_jobs SET ids=?,commits=? WHERE task_id=?').run(JSON.stringify(ids), JSON.stringify(commits), taskId);
+    for (const id of ids) this.db.prepare('INSERT OR IGNORE INTO fw_alert_sent VALUES (?,?)').run(taskId, id);
   }
   job(taskId: number): AlertJob | undefined { return this.jobs().find(job => job.taskId === taskId); }
   put(job: Omit<AlertJob, 'seq' | 'changed'>): void {
-    this.db.prepare(`INSERT OR REPLACE INTO fw_alert_jobs(task_id,seq,state,ids,messages,note,changed,why)
-      VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM fw_alert_jobs),?,?,?,?,?,?)`)
-      .run(job.taskId, job.state, JSON.stringify(job.ids), JSON.stringify(job.messages), job.note ?? null, Date.now(), job.why ?? null);
+    this.db.prepare(`INSERT OR REPLACE INTO fw_alert_jobs(task_id,seq,state,ids,messages,note,changed,why,commits)
+      VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM fw_alert_jobs),?,?,?,?,?,?,?)`)
+      .run(job.taskId, job.state, JSON.stringify(job.ids), JSON.stringify(job.messages), job.note ?? null, Date.now(), job.why ?? null, job.commits ? JSON.stringify(job.commits) : null);
     const sent = this.db.prepare('INSERT OR IGNORE INTO fw_alert_sent VALUES (?,?)');
     for (const id of job.ids) sent.run(job.taskId, id);
   }

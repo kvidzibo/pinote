@@ -30,13 +30,16 @@ export type AlertRouter = {
   failed(text: string, error: unknown): void;
   now?(): number;
 };
-/** `own`: the task's own agent, in this session; `expires`: when its cache does. `wait`: neither yet. `why` is for the user, `facts` for the log. */
-export type AgentChoice = { agent: 'own' | 'session' | 'wait'; why: string; facts?: string; session?: string; closed?: boolean; expires?: number };
+/** `own`: the task's own agent, in this session; `expires`: when its cache does. `wait`: neither yet. `stopped`: when the task's own agent did. `why` is for the user, `facts` for the log. */
+export type AgentChoice = { agent: 'own' | 'session' | 'wait'; why: string; facts?: string; session?: string; closed?: boolean; expires?: number; stopped?: number };
 
 const minutes = (ms: number) => Math.max(0, Math.floor(ms / 60_000)), thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`;
 /** Who should fix an alert of this task now. */
-export function chooseAgent(database: string, task: number, { ownTokens = ALERT_DEFAULTS.ownTokens, cacheMinutes = ALERT_DEFAULTS.cacheMinutes }: AlertSession, now: number): AgentChoice {
+export function chooseAgent(database: string, task: number, settings: AlertSession, now: number): AgentChoice {
   const stop = LocalStore.lastStop(database, task);
+  return { ...choose(database, task, stop, settings, now), ...(stop && !stop.working && { stopped: stop.at }) };
+}
+function choose(database: string, task: number, stop: ReturnType<typeof LocalStore.lastStop>, { ownTokens = ALERT_DEFAULTS.ownTokens, cacheMinutes = ALERT_DEFAULTS.cacheMinutes }: AlertSession, now: number): AgentChoice {
   if (!stop) return { agent: 'session', why: 'the task has no session of its own' };
   if (stop.working) return { agent: 'wait', why: 'its own agent works' };
   if (stop.touched) return { agent: 'wait', why: 'you typed or sent something after its own agent stopped' };
@@ -81,6 +84,8 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
   };
   /** The alert session gets what was left for the task's own agent. */
   const handOver = (id: number, why: string) => turn(async watching => {
+    // Then it stays where it is, and the user can choose an agent.
+    if (settings().auto !== 'judge' || !judged().has(id)) return log(`Watcher alerts of task ${id} not handed over, as Judge no longer decides on them: ${why}`);
     const moved = await queue(watching, () => watching.handOver(id), done => done);
     log(`Watcher alerts of task ${id} ${moved ? 'handed over to the alert session' : 'not handed over, they changed meanwhile'}: ${why}`);
     if (moved) note(id, { step: 'alert', why: `The alert session gets it instead: ${why}.` });
@@ -125,7 +130,7 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
         const choice = chooseAgent(database, taskId, settings(), now()), job = session?.state === 'own' && left ? watching.alertQueue.job(taskId) : undefined;
         choices.set(taskId, choice);
         // While the user is at it, or its agent in a turn, the alert waits for its idle agent.
-        if (job && !job.why && now() - job.changed > TAKE_MS && choice.agent !== 'wait') await handOver(taskId, 'its own session did not take it');
+        if (job && !job.why && now() - Math.max(job.changed, choice.stopped ?? 0) > TAKE_MS && choice.agent !== 'wait') await handOver(taskId, 'its own session did not take it');
       }
       // The cache that ends first goes first, as an overlapping conflict waits for each one before it. The others stay in order: the oldest conflict first.
       const ends = (id: number) => choices.get(id)?.expires ?? Number.MAX_SAFE_INTEGER;
