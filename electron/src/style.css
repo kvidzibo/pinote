@@ -342,6 +342,9 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-row > .task-content { align-self: stretch; }
 .task-content > .task-title { align-self: stretch; align-content: center; }
 .task-content:has(.task-field) > .task-title { flex-basis: 0; }
+/* A long title takes no room from what stands before it, so titles of started tasks begin in one column. */
+.task-content.lined > .task-title { flex-basis: 0; }
+.task-content.lined > :has(~ .task-title) { flex-shrink: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
 .task-field:not(.icon-only) { max-width: var(--field-limit, 32%); }
 .task-field + :is(.task-field, .task-title) { margin-left: 4px; }
@@ -410,7 +413,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .in-progress-check[data-row-element="done"]:not(:hover, :focus-visible, [aria-checked="true"]) img:first-child { content: var(--icon-action-started, url(icons/task-ring-symbolic.svg)); }
 /* The preset's icon stands close to an icon right before it. Tasks on Default keep its place, so titles line up. */
 .preset.beside { width: 18px; min-width: 18px; margin: 0 5px 0 -5px; padding: 0; }
-.preset-gap { flex: none; width: 18px; }
+.preset-gap { flex: none; width: 18px; margin: 0 5px 0 -5px; }
 .task-row.marked { background: #4a2e35; }
 .task-row.marked .checkbox { background: #733341; }
 /* The pin of a pinned task shows what a click does while it is pointed at or focused. */
@@ -596,6 +599,11 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .find-field button { min-width: 26px; min-height: 26px; }
 .find-count { color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .task-title mark { background: #6a5524; color: inherit; border-radius: 2px; }
+/* Why a started task waits for the user. */
+.task-reason { display: block; margin-bottom: 3px; overflow: hidden; color: #b6bfce; font-size: 11px; line-height: 1.4; text-overflow: ellipsis; }
+.task-reason.in-status { display: none; }
+@media (560px <= width < 700px) { .task-row:has(.task-status:not(.text-only, .keeps-words)) .task-reason { display: block; } }
+@media (width < 560px) { .task-reason { display: none; } }
 /* The line of the text a search found, under a title without the match. */
 .task-match { margin-bottom: 3px; color: #b6bfce; font-size: 11px; line-height: 1.4; }
 .creation-tag.no-tag > span:first-of-type { color: #b6bfce; }
