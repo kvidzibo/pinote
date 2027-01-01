@@ -730,6 +730,8 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
  * The task's own agent gets one while its session has fewer than `ownTokens` and was used in the last `cacheMinutes`. `tries`: how often a task is sent in a day without a click. */
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
+/** What the user lets Pinote do about verdicts. */
+export const JUDGE_ACTS = ['judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeFollowUps', 'judgeSends'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 export const ALERT_LIMITS = { ownTokens: [1000, 10_000_000], cacheMinutes: [1, 1440], tries: [1, 100] } as const;
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */

@@ -138,8 +138,9 @@ export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason
 export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
+ * `followUps` whether the agent may save follow-up tasks without asking: as the judge was told, or as its agent is once sent back,
  * `complete` whether nothing is left but the user's review. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; sends: number; touched: boolean; complete: boolean };
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; followUps: boolean; sends: number; touched: boolean; complete: boolean };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
@@ -181,7 +182,11 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
 /** Ends the content of a verdict whose agent must ask before it saves follow-up tasks. An older Pi, which would allow them, takes that content for another task's. */
-const ASKS = ':asks', plainContent = (content: string) => content.endsWith(ASKS) ? content.slice(0, -ASKS.length) : content;
+const ASKS = ':asks';
+/** The same while it may save them, until it is sent back: the judge was told so. */
+const MAY = ':may';
+const plainContent = (content: unknown) => String(content).split(':')[0];
+const mayFollowUp = ({ content, sent }: Record<string, unknown>) => sent === null ? String(content).endsWith(MAY) : !String(content).endsWith(ASKS);
 /** In `outdated`: a pull request got another commit, or the judge has to leave follow-up tasks to the user now, so the same stop is judged again. */
 const JUDGE_AGAIN = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
@@ -439,13 +444,13 @@ export class LocalStore {
     } finally { store?.close(); }
   }
   /** False when the agent has gone on meanwhile, or this stop has its verdict. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs }: Verdict, content: string): boolean {
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs }: Verdict, content: string, followUps = false): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }) }));
-        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
+        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content + (followUps && verdict === 'send_back' ? MAY : ''), run);
         return true;
       });
     } finally { store?.close(); }
@@ -454,7 +459,7 @@ export class LocalStore {
   /** The verdicts on these tasks that Pinote can act on. */
   static openVerdicts(database: string, tasks: number[]): OpenVerdict[] {
     return LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
-      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), ...judgedPRs(row), content: plainContent(String(row.content)),
+      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), ...judgedPRs(row), content: plainContent(row.content), followUps: mayFollowUp(row),
       file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched, complete: !!row.complete })), 'verdict_acts') ?? [];
   }
 
@@ -474,12 +479,12 @@ export class LocalStore {
   /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. */
   static sendBack(database: string, run: string, followUps: boolean): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
-      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), plainContent(String(row.content)) + (followUps ? '' : ASKS), run).changes);
+      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
   }
   /** Takes a reason back that no session has taken yet. */
   static takeBack(database: string, run: string): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
-      !!db.prepare('UPDATE verdict_acts SET sent=NULL WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(run).changes);
+      !!db.prepare('UPDATE verdict_acts SET sent=NULL,content=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(plainContent(row.content) + (mayFollowUp(row) ? MAY : ''), run).changes);
   }
   /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
   static takeSentBack(database: string, task: number, file: string): { reason: string; followUps: boolean; undo(): void } | undefined {
@@ -490,12 +495,12 @@ export class LocalStore {
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
       const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
-      if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== plainContent(String(waiting.content))) return;
+      if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== plainContent(waiting.content)) return;
     } finally { notes.close(); }
     const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
-    if (take(Date.now())) return { reason: String(waiting.reason), followUps: !String(waiting.content).endsWith(ASKS), undo: () => { take(null); } };
+    if (take(Date.now())) return { reason: String(waiting.reason), followUps: mayFollowUp(waiting), undo: () => { take(null); } };
   }
   /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. With `review`, it is left to the user as Agent complete, and `complete` only tells whether it still may. */
   static finish(database: string, task: number, run: string, content: string, prs: MergedPR[], complete: () => boolean, review = false): boolean {
