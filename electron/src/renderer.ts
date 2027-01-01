@@ -4416,7 +4416,7 @@ function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, i
     b.title = [label.startsWith(text + '… · ') && label, b.getAttribute('aria-description')].filter(Boolean).join('; ');
   }
   bar.append(...items);
-  const closer = button('close', 'Close task actions', () => closeTaskActions()); bar.append(closer);
+  const closer = labelled(button('close', 'Close task actions', () => closeTaskActions()), 'Close'); bar.append(closer);
   // Dividers need every group in one run: a custom order that mixes them stays plain.
   const groups = Array.from(bar.querySelectorAll<HTMLElement>('[data-group]'), b => b.dataset.group).filter(group => group !== 'custom'), grouped = groups.filter((group, index) => group !== groups[index - 1]).length === new Set(groups).size;
   const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
@@ -4522,8 +4522,8 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
   if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
-/** An action's name as its button shows it, without the options a task has. */
-const actionText = (label: string) => label.replace(/…( · .*)?$/, '');
+/** An action's name as its button shows it: Launch options without those the task has. */
+const actionText = (label: string) => label.replace(/^(Launch options)… · .*$|…$/, '$1');
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
   if (id === 'focus') return !isProgress(task);

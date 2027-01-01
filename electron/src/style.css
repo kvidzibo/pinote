@@ -135,8 +135,7 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .chain-footer .tag-hint { flex: 1; }
 .task-content, .task-actions { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .task-actions { flex-wrap: wrap; padding: 3px; background: #343c49; }
-.task-actions button.labelled { max-width: 100%; padding-inline: 7px; white-space: nowrap; }
-.task-actions button.labelled span { overflow: hidden; text-overflow: ellipsis; }
+.task-actions button.labelled { max-width: 100%; padding-inline: 7px; text-align: left; overflow-wrap: anywhere; }
 .task-actions .group-start { position: relative; margin-left: 9px; }
 .task-actions .group-start::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; border-left: 1px solid #66758b; pointer-events: none; }
 .task-actions button.labelled[data-group="archive"] { background: #44313a; border-color: #88525e; }
