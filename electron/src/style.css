@@ -539,6 +539,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .launch-picker span:empty { display: none; }
 .launch-picker.chosen, #phone-connection[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .launch-row { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; border-color: #4b5563; }
+:is(.launch-picker, .launch-row)[aria-disabled="true"] { opacity: .4; cursor: default; }
 .launch-row.chosen, .own-launch, .task-actions button.labelled.own-launch { background: #354c6b; border-color: #89b4fa; }
 .launch-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: #b6bfce; }
 /* Judge, the cat, presets and the arrow for hidden ones: blue with a 1 for the next task only, green while on. */
@@ -1299,6 +1300,7 @@ input.switch::before { content: ''; display: block; width: 12px; height: 12px; b
 input.switch:checked { background: #89b4fa; }
 input.switch:checked::before { background: #232832; transform: translateX(12px); }
 input.switch:disabled { opacity: .5; cursor: default; }
+.setting-row :is(select, input[type="number"]):disabled { opacity: .5; cursor: default; }
 input.switch:focus-visible { outline-offset: 2px; }
 /* One of several choices. */
 input.check { flex: none; width: 16px; height: 16px; margin: 0; }

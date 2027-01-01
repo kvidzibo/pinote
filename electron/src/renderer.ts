@@ -64,7 +64,12 @@ type Step = 'off' | 'next' | 'on';
 const afterStep = { off: 'next', next: 'on', on: 'off' } as const;
 const stepTips = { off: ['Off', 'Click for the next task only'], next: ['Next task only', 'Click to keep on'], on: ['On', 'Click to turn off'] } as const;
 const stepWords = { off: 'Off', next: 'Next only', on: 'On' } as const;
-const judgeStep = (): Step => state.launchJudge ? 'on' : judgeNext ? 'next' : 'off';
+/** Why Judge does nothing although a task or the toolbar has it on. */
+const judgeBarred = () => !state.judgeModel ? ' · no judge model' : state.judgeOff ? ' · off in Settings' : '';
+/** The tooltip of what needs the judge, while Settings have it off for all tasks. */
+const NEEDS_JUDGE = 'Turn Judge back on in Settings → Pi → Judge to use this';
+const judgeIsOff = () => !!state.judgeModel && !!state.judgeOff;
+const judgeStep = (): Step => judgeIsOff() ? 'off' : state.launchJudge ? 'on' : judgeNext ? 'next' : 'off';
 const startStep = (): Step => state.enterStarts ? 'on' : startNext ? 'next' : 'off';
 const presetStep = (id: NextActionId): Step => nextAction === id ? 'next' : state.pinnedPreset === id ? 'on' : 'off';
 /** Colours a button by its step: see style.css. */
@@ -692,7 +697,7 @@ async function addTask(): Promise<void> {
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
   const taken = composerEditor.take(), pending: typeof pendingAdds[number] = { get text() { return taken.text; }, action, judge, starts, launches };
-  pendingAdds.push(pending); judgeNext = startNext = false; nextAction = undefined;
+  pendingAdds.push(pending); startNext = false; if (judge) judgeNext = false; nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   // Its pictures go into the text taken. Until they have, the toolbar is for the next task.
   await (addTurn = Promise.all([addTurn, taken.settled]).then(() => {}));
@@ -2028,18 +2033,19 @@ function configurePi(modal: Pane, select?: string): void {
     const mode = alertModes.chosen(), money = ' This costs money.';
     alertHint.textContent = !alertChoice ? 'Choose a model for the alert session first. Until then, alerts are only marked.'
       : mode === 'session' ? `Every alert of a task in progress, also those waiting now, runs on ${alertModelName(alertChoice)} without asking you.${money} If you close its Kitty tab, its alerts wait for you, and the next new alert opens it again.`
-      : mode === 'judge' ? (judge ? `For tasks with Judge on: wakes the task’s own agent while its session is small and its prompt cache still counts (Cache lifetime, under Judge), which costs less than starting over. Otherwise the alert session gets the alert. Rules decide, not a model.${money} Alerts of other tasks are only marked.` : 'Needs a judge model, under Judge. Until then, alerts are only marked.')
+      : mode === 'judge' ? (judge && !judgeOff ? `For tasks with Judge on: wakes the task’s own agent while its session is small and its prompt cache still counts (Cache lifetime, under Judge), which costs less than starting over. Otherwise the alert session gets the alert. Rules decide, not a model.${money} Alerts of other tasks are only marked.` : `${judge ? 'Judge is off' : 'Needs a judge model'}, under Judge. Until then, alerts are only marked.`)
       : 'New alerts wait until you choose an agent; queued ones still run. Judge decides needs a judge model too, under Judge.';
     ownRow.hidden = mode !== 'judge'; cacheRow.hidden = ownRow.hidden && !usesExpired(); triesRow.hidden = mode === 'mark' || !mode;
     // Don't leave a wrong number out of sight.
-    for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if ((row.hidden || row === cacheRow && !judge) && limit.problem()) limit.show();
+    for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if ((row.hidden || row === cacheRow && !judge || row !== triesRow && judgeOff) && limit.problem()) limit.show();
   };
   const alertRow = button({ src: 'icons/lucide-cpu.svg' }, 'Alert session model', () =>
     settingsModel('Alert session', alertChoice, alertLevel, picks, picked => { alertChoice = picked; showAlertChoice(); update(); modal.edited(true); }));
   alertRow.className = 'launch-row'; alertRow.setAttribute('aria-haspopup', 'dialog'); alertRow.append(alertName, el('span', '▾', 'tag-chevron'));
-  let judge: string | undefined;
+  let judge: string | undefined, judgeOff = false;
+  const judgeOn = settingSwitch();
   const judgeName = el('span', undefined, 'launch-value'), judgeLevel = thinkingSelect('Thinking: ', 'Default (low)'); judgeLevel.setAttribute('aria-label', 'Judge thinking');
-  const showJudge = () => { judgeName.textContent = judge ?? 'None'; judgeRow.title = judgeRow.ariaLabel = 'Judge model: ' + judgeName.textContent; judgeLevel.hidden = !judge; };
+  const showJudge = () => { judgeOn.checked = !!judge && !judgeOff; judgeName.textContent = judge ?? 'None'; judgeRow.title = judgeRow.ariaLabel = 'Judge model: ' + judgeName.textContent; judgeLevel.hidden = !judge; };
   const judgeRow = button({ src: 'icons/lucide-cpu.svg' }, 'Judge model', () =>
     settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
   judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
@@ -2056,7 +2062,8 @@ function configurePi(modal: Pane, select?: string): void {
       settingRow('Expired cache', judgeExpired.box, 'For a large session that was unused for longer than Cache lifetime: going on would pay for the whole conversation again. Compact first: Pi summarizes it, which costs less from about 60k tokens but loses detail. Ask me: the task needs you. Continue anyway: it goes on at full price.')],
     expiredRow = settingRow('From size', expiredTokens, 'In thousands of tokens. A smaller session goes on as it is.');
   for (const input of [judgeSends, expiredTokens]) input.addEventListener('input', () => { update(); modal.edited(true); });
-  for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches]) control.addEventListener('change', () => {
+  judgeOn.addEventListener('change', () => { judgeOff = !judgeOn.checked; });
+  for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeOn, judgeLevel, judgeMerges, ...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches]) control.addEventListener('change', () => {
     const model = control === alertLevel ? alertChoice : control === summaryLevel ? summary : control === judgeLevel ? judge : undefined;
     if (model) picks.push({ model, thinking: levelOf(control as HTMLSelectElement), selected: false });
     update(); modal.edited(true);
@@ -2071,7 +2078,7 @@ function configurePi(modal: Pane, select?: string): void {
   };
   const judgeDraft = (): JudgeActs => {
     const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeLinksFollowUps, judgeResumes] = [startsNext, linksFollowUps, resumes].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
-    return { judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeReason: reasonDraft(), judgeStatusHidden: !judgeStatus.checked || undefined,
+    return { judgeOff: judgeOff || undefined, judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeReason: reasonDraft(), judgeStatusHidden: !judgeStatus.checked || undefined,
       judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber,
       judgeExpired: expired === 'compact' ? undefined : expired, judgeExpiredTokens: tokens === EXPIRED_TOKENS.default ? undefined : tokens };
   };
@@ -2215,6 +2222,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
     settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions work here.')),
   settingSection('Judge',
+    settingRow('Judge', judgeOn, 'Turns the judge on or off for all tasks. Off: no task is judged, also one with Judge on, and Pinote does nothing about earlier verdicts. With Watcher alerts on Judge decides, alerts are then only marked. Your choices here and in Launch options stay for when you turn it on again. Needs a judge model.'),
     settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the task’s text, its fields and your conversation with the agent, without tool output, plus the diffs of open PRs, the Markdown files the task names, the state of its PRs and worktrees, and the titles of other open tasks with the same tag. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Show judge status', judgeStatus, 'A line above the editor says what the judge is doing, how many tasks wait for it and what it decided last. Click it for the Judge log.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
@@ -2282,12 +2290,20 @@ function configurePi(modal: Pane, select?: string): void {
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings(); autoPromptRow.hidden = !sendPrompt.checked;
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
-    for (const input of alertModes.inputs) input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
+    const off = !!judge && judgeOff; judgeOn.disabled = judgeRow.disabled || !judge;
+    for (const input of alertModes.inputs) {
+      input.disabled = alertRow.disabled || input.value === 'judge' && off || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
+      if (input.value === 'judge') input.parentElement!.title = off ? NEEDS_JUDGE : '';
+    }
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
-    showAlertMode(); judgeMerges.disabled ||= !judge; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
+    judgeRow.disabled ||= off; judgeLevel.disabled ||= off; ownRow.title = off ? NEEDS_JUDGE : '';
+    for (const row of judgeOn.closest('section')!.querySelectorAll<HTMLElement>('.setting-row')) if (!row.contains(judgeOn)) row.title = off ? NEEDS_JUDGE : '';
+    judgeRow.title = off ? NEEDS_JUDGE : judgeRow.ariaLabel!;
+    // A disabled number counts as valid, so a wrong one is put back first.
+    showAlertMode(); ownLimit.input.disabled ||= off; judgeMerges.disabled ||= !judge || off; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
     startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; expiredRow.hidden = !usesExpired();
-    if ((sendRows[0].hidden || !judge) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
-    if ((expiredRow.hidden || !judge) && !expiredTokens.validity.valid) showExpiredTokens();
+    if ((sendRows[0].hidden || !judge || off) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
+    if ((expiredRow.hidden || !judge || off) && !expiredTokens.validity.valid) showExpiredTokens();
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
     const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
@@ -2305,7 +2321,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2393,7 +2409,7 @@ function configurePi(modal: Pane, select?: string): void {
   }, true);
   modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return reload(); }), reload);
   fill();
-  if (select === JUDGE_MODEL) judgeRow.focus();
+  if (select === JUDGE_MODEL) (judgeRow.disabled ? judgeOn : judgeRow).focus();
   void load();
 }
 function configureWindow(modal: Pane): void {
@@ -7108,7 +7124,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   const unset = key === 'kittyStartCommand' ? 'None' : key === 'launchModel' ? 'Pi default' : isSwitch ? 'Off' : 'Model default';
   function display(value?: LaunchSelection[LaunchKey]) {
     if (typeof value === 'object') return `Prompt: ${preview(value.prompt)}`;
-    if (value === true) return state.judgeModel ? 'On' : 'On · no judge model';
+    if (value === true) return 'On' + judgeBarred();
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : unset;
   }
   const short = (value: NonNullable<LaunchSelection[LaunchKey]>) => {
@@ -7116,7 +7132,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     if (isSwitch) return label;
     return typeof value === 'string' && key.endsWith('Model') ? shortModel(value) : display(value);
   };
-  const effective = (used?: TaskLaunch) => used?.[key] === undefined ? state[key] : used[key] ?? undefined;
+  const isOff = () => isSwitch && judgeIsOff();
+  const effective = (used?: TaskLaunch) => isOff() ? undefined : used?.[key] === undefined ? state[key] : used[key] ?? undefined;
   function drawBadge(badge: HTMLElement, used?: TaskLaunch, differs = false) {
     const next = effective(used);
     badge.classList.toggle('unset', !next && !differs); badge.classList.toggle('replaced', differs || used?.[key] !== undefined);
@@ -7126,10 +7143,12 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   const sample = () => { const badge = makeBadge(); drawBadge(badge); return badge; };
   function render(next: NextLaunch) {
     node.disabled = readonly; drawBadge(badge, next.options, next.differs(key));
-    if (isSwitch) {
+    if (isSwitch) node.setAttribute('aria-disabled', String(isOff())); // Not disabled: a right-click still leads to Settings.
+    if (isOff()) { pressStep(node, 'off'); caption.textContent = ''; node.title = `${label}: Off for all tasks · ${NEEDS_JUDGE}`; }
+    else if (isSwitch) {
       const step = judgeStep(), [name, click] = stepTips[step];
       pressStep(node, step); caption.textContent = step === 'off' ? '' : label;
-      node.title = `${label}: ${name}${step === 'off' || state.judgeModel ? '' : ' · no judge model'} · ${click} · Right-click for the judge model`;
+      node.title = `${label}: ${name}${step === 'off' ? '' : judgeBarred()} · ${click} · Right-click for the judge model`;
     } else {
       const value = state[key], cleared = state.clearedLaunch?.[key];
       node.classList.toggle('chosen', !!value); caption.textContent = value ? short(value) : '';
@@ -7151,7 +7170,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   /** Its line in Launch options. */
   function row(own?: OwnLaunch) {
     const line = button(icon, label, () => open(own)), value = el('span', undefined, 'launch-value');
-    line.className = 'launch-row'; if (!isSwitch) line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', own ? e => { e.preventDefault(); choose(own); } : toggle);
+    line.className = 'launch-row'; if (!isSwitch) line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', e => { if (!own || isOff()) { toggle(e); return; } e.preventDefault(); choose(own); });
     line.append(el('span', name));
     line.append(value, ...isSwitch ? [] : [el('span', '▾', 'tag-chevron')]);
     const drawOwn = (own: OwnLaunch) => {
@@ -7163,14 +7182,20 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
       value.textContent = differs ? 'Differs' : picked === undefined ? `${base.source}: ${base.differs ? 'Differs' : base.value && !isSwitch ? short(base.value) : display(base.value)}` : display(picked ?? undefined);
     };
     const draw = () => {
+      if (isSwitch) line.setAttribute('aria-disabled', String(isOff()));
+      if (isOff()) {
+        line.disabled = readonly; line.classList.remove('chosen'); value.textContent = 'Off for all tasks';
+        line.title = `${label}: Off for all tasks · ${NEEDS_JUDGE}`; line.setAttribute('aria-label', line.title); return;
+      }
       if (own) { drawOwn(own); return; }
       line.disabled = node.disabled; line.title = node.title; line.setAttribute('aria-label', node.title);
       line.classList.toggle('chosen', isSwitch ? judgeStep() !== 'off' : !!state[key]);
-      value.textContent = isSwitch ? stepWords[judgeStep()] + (judgeStep() === 'off' || state.judgeModel ? '' : ' · no judge model') : state[key] ? display(state[key]) : unset;
+      value.textContent = isSwitch ? stepWords[judgeStep()] + (judgeStep() === 'off' ? '' : judgeBarred()) : state[key] ? display(state[key]) : unset;
     };
     return { line, draw };
   }
   async function open(own?: OwnLaunch) {
+    if (isOff()) return;
     if (isSwitch && !own) {
       if (readonly || closing) return;
       const step = afterStep[judgeStep()];
@@ -8697,7 +8722,7 @@ function judgeOutcome({ task, outcome, prs, verdict, failure, ended }: JudgeEntr
 }
 // The judge strip: what the judge does now, and its last try, with how many there were if it then gave up. Without the rows, the main process has not answered yet.
 let judgeRows: JudgeNow[] | undefined, lastTry: JudgeEntry & { gaveUp?: number } | undefined, lastVerdict: string | undefined, triesStale = true, readingTries = false;
-const judgeStripShown = () => stateLoaded && !!state.judgeModel && !state.judgeStatusHidden;
+const judgeStripShown = () => stateLoaded && !!state.judgeModel && !state.judgeOff && !state.judgeStatusHidden;
 const stripPart = (classes: string, run: () => unknown) => { const part = button(null, '', run); part.removeAttribute('aria-label'); part.className = classes; return part; };
 const judgeNowMark = el('span', undefined, 'verdict planned'), judgeDoes = el('span'), judgeTask = el('span', undefined, 'judge-strip-task'), judgeCount = el('span', undefined, 'judge-strip-count'), judgeNowPart = stripPart('judge-strip-now', () => judgeLog());
 const lastWord = el('span'), lastMark = el('span'), lastLabel = el('span', undefined, 'judge-strip-label'), lastTask = el('span', undefined, 'judge-strip-task'), lastAge = el('span', undefined, 'judge-strip-age'), lastPart = stripPart('judge-strip-last', () => lastTry && judgeLog({ task: lastTry.task, try: lastTry.id }));

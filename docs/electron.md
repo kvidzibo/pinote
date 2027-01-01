@@ -142,7 +142,7 @@ agents of different repositories can work at the same time. For tasks with [Judg
 5. It is left to you, as **Your turn**, if the own agent stopped and a later check finds the same
    problem on the same commit, or after **Tries a day**.
 
-It needs a judge model and an alert session model. Alerts of other tasks are only marked. The task's status shows
+It needs a judge model, **Judge** on in Settings and an alert session model. Alerts of other tasks are only marked. The task's status shows
 who has an alert, and choosing an agent for one alert skips these rules. The reasons are in the
 [judge log](#judge-log) and, with sizes and times, in the desktop's `app.log`.
 
@@ -1199,6 +1199,11 @@ how each verdict came about.
 
 To use it, choose a **Judge model** in [Settings → Pi → Judge](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
+To stop judging altogether, turn off **Judge** in **Settings → Pi → Judge**. No task is judged then, whatever its own
+choice, Pinote does nothing about earlier verdicts, and [Judge decides](#judge-decides) only marks alerts. The model
+and all other choices stay for when you turn it on again. Until then the other judge settings, **Judge decides** and
+**Judge** in the toolbar and Launch options are disabled, and their tooltips say why.
+
 A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
 task page, with **(default)** in its tooltip if the task only follows Default. In the list it goes once the agent stops,
 on the page once there is a verdict. When the agent works again, the row shows the gavel again.
@@ -1214,7 +1219,7 @@ A line above the editor always shows what the judge is doing, also on pages that
 - On the right is the last verdict, or **Not judged** when the judge failed. It is **outdated** once it no longer counts,
   for example because the agent works again. Click it to open it in the judge log. Windows narrower than 700 px leave out its task and age.
 
-Turn it off with **Show judge status** in [Settings → Pi → Judge](#configuration).
+Turn it off with **Show judge status** in [Settings → Pi → Judge](#configuration). It is also hidden while **Judge** is off there.
 
 The model has no tools and changes nothing itself. It receives what a [summary model](#agent-time-cost-and-summary)
 receives, plus:
