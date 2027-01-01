@@ -849,6 +849,7 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .verdict-line { display: flex; align-items: flex-start; gap: 6px; color: #b2bfd3; }
 .verdict-line .verdict { margin: 2px 0 0; }
 .verdict-line strong { color: #f3f5f8; }
+.verdict-line.alerted > img { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .resume-all { background: #50402d; }
 .alert-bar { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-top: 4px; padding: 2px 3px 2px 4px; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
 .alert-bar[hidden] { display: none; }

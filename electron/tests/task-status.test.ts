@@ -50,6 +50,7 @@ test('a task has one status: who is next on it', () => {
     ['Agent can go on, sending back off', { ...ended({ left: 'sending agents back is off' }), verdict: verdict('send_back') }, 'Your turn', 'needs-you', 'page'],
     ['You typed after the stop', ended({ touched: true, checks: 'running', next: { why: 'the judge reads it next' } }), 'Your turn', 'stopped', 'kitty'],
     ['You typed after the stop, alert queued', { ...ended({ touched: true }), alert: session('queued') }, 'Your turn', 'stopped', 'kitty'],
+    ['You typed after the stop, so nobody gets the alert', { ...ended({ touched: true }), alert: alert({ waits: 'you typed or sent something after its own agent stopped' }) }, 'Your turn', 'fix', 'alert'],
     ['Agent complete, you typed but sent nothing', { ...ended({ touched: true }), complete: true, verdict: verdict('finished') }, 'Review', 'complete', 'page'],
     ['Agent complete, fix queued', { ...ended(), complete: true, alert: session('queued') }, 'Review', 'complete', 'page'],
     ['Crash while the agent worked', { ...ended(), closed: true }, 'Your turn', 'closed', 'resume'],
@@ -63,9 +64,11 @@ test('a task has one status: who is next on it', () => {
     ['Manager’s task in review, alert without an agent', { agent: 'complete', alert: alert() }, 'Your turn', 'fix', 'alert'],
     ['Manager’s agent asks', { agent: 'needs_input', asked: 7, changed: 9 }, 'Your turn', 'asks', 'page'],
     ['Manager’s agent works', { agent: 'working', changed: 9 }, 'Working', 'works', 'page'],
+    ['Manager’s agent waits for its PRs, alert without an agent', { agent: 'working', changed: 9, alert: alert() }, 'Your turn', 'fix', 'alert'],
     ['Assigned, not started', { agent: 'assigned', changed: 9 }, 'Waiting', 'assigned', 'page'],
     ['Agent works, old verdict', { running: 2000, outlook: { task: 1, works: 2000 }, verdict: verdict('needs_user', true) }, 'Working', 'works', 'kitty'],
     ['Own agent and alert session at work at once', { running: 2000, outlook: { task: 1, works: 2000 }, alert: session('working', { agentBusy: true }) }, 'Your turn', 'fix', 'alert'],
+    ['Alert session at work while a background job will wake the own agent', { running: 2000, outlook: { task: 1, works: 2000 }, alert: session('working') }, 'Your turn', 'fix', 'alert'],
     ['Started without an agent', {}, undefined],
   ];
   for (const [name, facts, expected, situation, opens] of cases) {
@@ -105,13 +108,13 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   ++stop; agent(null); assert.deepEqual(outlook(), [{ task: 1, works: now }]); agent();
   assert.deepEqual(shown(), ['Waiting', 'the judge reads it next']);
   linked = [pr('passing', now - 1)]; assert.equal(shown()[0], 'Waiting', 'Not checked since'); on = false; linked = [pr('passing', now)]; assert.deepEqual(shown(), ['Your turn', undefined], 'Judge is off');
-  linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting', 'Checks run, also without Judge'); own = undefined; assert.equal(shown()[0], 'Waiting', 'And without watchers that judge');
+  linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting', 'Checks run, also without Judge'); assert.equal(outlook()[0].reads, undefined); on = true; assert.equal(outlook()[0].reads, true); on = false; own = undefined; assert.equal(shown()[0], 'Waiting', 'And without watchers that judge');
   own = {}; on = true; linked = [pr('pending', now, { draft: true })]; assert.deepEqual(shown(), ['Your turn', undefined], 'The judge never comes for a draft'); linked = [pr(undefined, 0, { planned: undefined })]; assert.deepEqual(shown(), ['Your turn', undefined], 'Nobody checks it');
   linked = [pr('conflict', now)]; assert.equal(shown()[0], 'Your turn'); fixed = true; assert.equal(shown()[0], 'Waiting', 'A reported fix'); fixed = false;
   linked = []; task.started = new Date(now + 1).toISOString(); assert.deepEqual(outlook(), [], 'Started again since'); task.started = new Date(now - 5).toISOString();
 
   await judged('limit'); { const { next } = outlook()[0]; assert.deepEqual(next, { until: now - 10 + 60_000, why: 'the judge waits for its usage limit' }); } pass(60_000);
-  await judged('fails'); assert.deepEqual(shown(), ['Waiting', 'the judge failed, and tries again (2 of 3)']); pass(60_000); await tick(); pass(300_000); await tick(); assert.deepEqual(shown(), ['Your turn', undefined]); assert.equal(outlook()[0].gaveUp, true);
+  await judged('fails'); assert.deepEqual(shown(), ['Waiting', 'the judge failed, and tries again (2 of 3)']); pass(60_000); await tick(); pass(300_000); await tick(); assert.deepEqual(shown(), ['Your turn', undefined]); assert.equal(outlook()[0].gaveUp, true); linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting'); assert.equal(outlook()[0].reads, undefined, 'It gave up');
 
   await judged('needs_user'); assert.equal(shown()[0], 'Your turn');
   // Finished: a merge needs permission from before the verdict, completing the task none.

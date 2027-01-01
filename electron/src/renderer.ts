@@ -2451,7 +2451,7 @@ function configureWindow(modal: Pane): void {
   const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
   modal.panel.append(
     settingSection('Task list',
-      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. Your turn first: agents that stopped, then those working, then the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
+      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. Your turn first: then tasks to review, those waiting, those being worked on, and the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tags A to Z in every list, each tag sorted as above. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
       settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
@@ -2796,21 +2796,22 @@ function statusOf(task: Task): ShownStatus & Situated | undefined {
   const run = active?.taskRuns?.[task.id], progress = isProgress(task), agent = task.agent_status, complete = !!judgedComplete(task), outlook = progress && !agent ? outlooks?.get(task.id) : undefined;
   const found = !progress && !agent ? undefined : situationOf({ agent, changed: Date.parse(task.updated_at), asked: active?.questions?.[task.id], complete, outlook,
     ...(run?.running.length && { running: Math.min(...run.running) }), finished: (agent && active?.agentRuns?.[task.id]?.finished) ?? run?.finished ?? undefined,
-    ...(agent === 'working' && active?.agentRuns?.[task.id] && { running: active.agentRuns[task.id].started }),
+    picked: active?.agentRuns?.[task.id]?.started,
     verdict: active?.verdicts?.[task.id], alert: progress ? watcherAlerts.get(task.id) : undefined, closed: !!active?.lostSessions?.[task.id] });
   return found && { ...found, status: statusFor(found.situation) };
 }
 /** Why a task has its status, in words that follow the status name. */
 function statusReason(task: Task, { situation }: Situated): string {
-  const alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id), judges = judgeOn(task) ? ', then the judge reads it' : '';
+  const alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id);
   switch (situation) {
     case 'asks': return alert?.session?.state === 'needs_you' ? alertLook(alert).text : 'its agent needs your answer';
-    case 'fix': case 'fixing': return alertLook(alert!).text;
+    case 'fix': if (alert!.session?.state === 'working') return 'the alert session and its own agent both work on it, stop one in Kitty'; // Falls through.
+    case 'fixing': return alertLook(alert!).text;
     case 'needs-you': return !outlook?.left ? 'the judge leaves it to you' : active?.verdicts?.[task.id]?.verdict === 'needs_user' ? outlook.left : `Pinote does not act on the verdict: ${outlook.left}`;
     case 'closed': return active!.liveSessions?.includes(active!.lostSessions![task.id]) ? 'its Pi session is open without this task' : 'its Pi session is closed';
     case 'stopped': return 'its agent stopped';
     case 'complete': return task.agent_status ? 'its agent reports it as finished' : 'the judge found it finished';
-    case 'ci': return (outlook!.checks === 'running' ? 'the checks of its PRs run' : 'its PRs are checked next') + (active?.verdicts?.[task.id]?.outdated === false ? '' : judges);
+    case 'ci': return (outlook!.checks === 'running' ? 'the checks of its PRs run' : 'its PRs are checked next') + (outlook!.reads ? ', then the judge reads it' : '');
     case 'judge': return outlook!.next!.why + (outlook!.next!.until ? `, until ${new Date(outlook!.next!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
     case 'fix-queued': return alert ? alertLook(alert).text : 'the alert session reported a fix, and the next check tells if it worked';
     case 'assigned': return 'it waits for the Manager';
@@ -2899,6 +2900,14 @@ function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
 }
+/** A watcher alert on the task page, and the way to its menu also while the status is about something else. */
+function alertLine(alert: WatcherAlert, task: Task): HTMLElement {
+  const line = el('p', undefined, 'verdict-line alerted'), text = el('span'), icon = iconImage({ src: 'icons/bot-alert.svg' }); icon.alt = '';
+  text.append(el('strong', `${alert.messages.join('. ')}. `), alertLook(alert).long);
+  const open = button({ src: 'icons/lucide-bot.svg' }, 'Who fixes this alert', () => alertMenu(task)); open.setAttribute('aria-haspopup', 'dialog');
+  line.append(icon, text, open); return line;
+}
+
 // Show the saved command, not a promise that Pi will run it. A one-line command is already the title.
 function slashCommand(task: Task, style: TaskRowStyle): HTMLElement | undefined {
   const text = launchDescription(task.text), at = text.lastIndexOf('\n');
@@ -3732,7 +3741,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const metrics = reviewMetrics(page.panel);
   header.replaceChildren(back, el('span', '#' + id), title, tagSlot, judgeSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
-  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), taskText = el('div');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), alertSlot = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
@@ -3745,7 +3754,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   reportBody.tabIndex = 0; reportBody.setAttribute('role', 'region'); reportBody.setAttribute('aria-label', 'Task ' + id + ' text and details');
   reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
   bar.before(reply.box);
-  reportBody.append(strip, news, verdict, progress, summary, taskText);
+  reportBody.append(strip, news, alertSlot, verdict, progress, summary, taskText);
   const scroller = () => reportBody.scrollHeight > reportBody.clientHeight ? reportBody : content;
   /** The first line of the text in sight. */
   const readingLine = () => {
@@ -3836,6 +3845,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], complete = judgedComplete(task), judgedKey = JSON.stringify([judged, complete]);
     if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById)] : judged ? [verdictLine(judged, id)] : [])); }
+    const alert = watcherAlerts.get(id), alertKey = JSON.stringify([alert, alert && alertLook(alert).long]);
+    if (alertSlot.dataset.key !== alertKey) { alertSlot.dataset.key = alertKey; alertSlot.replaceChildren(...(alert ? [alertLine(alert, task)] : [])); }
     const plan = !judged && judgeOn(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
@@ -5635,7 +5646,7 @@ const alertThinking = () => state.alertSession?.thinking;
 const alertModelName = (name = alertModel()) => name?.split('/').pop() ?? '';
 const sendIcon = { src: 'icons/lucide-send.svg' }, kittyIcon = { src: 'icons/lucide-square-terminal.svg' };
 /** How a row, its tooltip and its dialog show who has the alert. */
-function alertLook(alert: WatcherAlert): { state: string; text: string; long: string; busy?: boolean } {
+function alertLook(alert: WatcherAlert): { state: string; text: string; long: string } {
   const session = alert.session;
   if (!session && alert.waits) return { state: 'new', text: `waits, as ${alert.waits}`, long: `Waits, as ${alert.waits}. Choose an agent, or go on there.` };
   if (session?.state === 'own') return alert.waiting ? { state: 'own', text: 'the task’s own agent gets it next', long: 'Waits for the task’s own agent, which gets it when it is idle.' }
@@ -5651,7 +5662,7 @@ function alertLook(alert: WatcherAlert): { state: string; text: string; long: st
   if (session.state === 'queued' && asking) return { state: 'queued', text: `queued until you answer the alert session about task ${asking}`, long: `Queued. The alert session waits for your answer on task ${asking}.` };
   if (session.state === 'queued') return { state: 'queued', text: `${(session.position ?? 1) > 1 ? `number ${session.position}` : 'next'} in the alert session’s queue`, long: (session.position ?? 1) > 1 ? `Number ${session.position} in the alert session’s queue.` : 'Next in the alert session’s queue.' };
   if (session.state === 'working' && alert.agentBusy) return { state: 'working', text: 'the task’s own agent works at the same time, stop one', long: 'The alert session and the task’s own agent both work on this task now. Stop one of them in Kitty.' };
-  if (session.state === 'working') return { state: 'working', busy: true, text: 'the alert session works on it, watch or stop it in Kitty', long: 'The alert session works on this now.' };
+  if (session.state === 'working') return { state: 'working', text: 'the alert session works on it, watch or stop it in Kitty', long: 'The alert session works on this now.' };
   if (session.state === 'needs_you') return { state: 'needs_you', text: 'the alert session needs your answer', long: 'The alert session needs your answer:' };
   if (session.why === 'own') return { state: 'unsolved', text: 'its own agent did not fix it, choose an agent', long: 'The task’s own agent stopped without a fix.' };
   if (session.why === 'limit') return { state: 'unsolved', text: 'sent to an agent too often today, choose one', long: 'It comes back too often, so it waits for you.' };

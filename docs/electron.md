@@ -1260,7 +1260,7 @@ a stopped agent has none until the watchers run.
 
 A click goes where you can act: to the task page for a review, a question of the Manager's agent or a verdict, to the
 [alert's menu](#alert-session), to the alert session when it works or asks, to the closed Pi session, which it
-resumes, and otherwise to the task's Kitty tab.
+resumes, and otherwise to the task's Kitty tab. The task page shows the alert and the verdict as well, and opens the alert's menu.
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
 and the time, but always **Review**, and a full row leaves out **Working** and **Waiting**. An agent whose turn ended while a

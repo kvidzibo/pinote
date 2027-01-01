@@ -37,6 +37,7 @@ export type TaskOutlook = { task: number;
   /** You typed or sent something since the stop. */ touched?: true;
   /** Checks of its PRs run, or Pinote still has to check them. */ checks?: 'running' | 'due';
   /** The alert session reported a fix that no check has confirmed yet. */ fixed?: true;
+  /** The judge reads the task after those checks. */ reads?: true;
   /** What the judge or Pinote does next. */ next?: { why: string; until?: number };
   /** Why the current verdict is left to you. */ left?: string;
   /** The judge failed too often. */ gaveUp?: true };

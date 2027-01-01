@@ -343,6 +343,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       else if (stop && stop.at >= started) { // One from before says nothing about this start.
         const linked = prs(note), checks = checksAhead(linked, stop.at);
         Object.assign(known, { stopped: stop.at, ...(stop.touched && { touched: true }), ...(checks && { checks }), ...(item && plan(item, note, linked)) });
+        if (row && checks) known.reads = true;
         // One that waits for checks nobody makes, such as those of a draft, does not come.
         if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
           : row.state === 'retry' ? `the judge failed, and tries again (${row.count} of ${row.of})` : row.state === 'next' ? 'the judge reads it next' : `the judge waits for ${row.why}` };

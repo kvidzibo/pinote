@@ -30,8 +30,8 @@ export type AlertRouter = {
   failed(text: string, error: unknown): void;
   now?(): number;
 };
-/** `own`: the task's own agent, in this session; `expires`: when its cache does. `wait`: neither yet. `stopped`: when the task's own agent did. `why` is for the user, `facts` for the log. */
-export type AgentChoice = { agent: 'own' | 'session' | 'wait'; why: string; facts?: string; session?: string; closed?: boolean; expires?: number; stopped?: number };
+/** `own`: the task's own agent, in this session; `expires`: when its cache does. `wait`: neither yet, and not until the user goes on when they `typed`. `stopped`: when the task's own agent did. `why` is for the user, `facts` for the log. */
+export type AgentChoice = { agent: 'own' | 'session' | 'wait'; why: string; typed?: true; facts?: string; session?: string; closed?: boolean; expires?: number; stopped?: number };
 
 /** Who should fix an alert of this task now. */
 export function chooseAgent(database: string, task: number, settings: AlertSession, now: number): AgentChoice {
@@ -41,7 +41,7 @@ export function chooseAgent(database: string, task: number, settings: AlertSessi
 function choose(database: string, task: number, stop: ReturnType<typeof LocalStore.lastStop>, { ownTokens = ALERT_DEFAULTS.ownTokens, cacheMinutes = ALERT_DEFAULTS.cacheMinutes }: AlertSession, now: number): AgentChoice {
   if (!stop) return { agent: 'session', why: 'the task has no session of its own' };
   if (stop.working) return { agent: 'wait', why: 'its own agent works' };
-  if (stop.touched) return { agent: 'wait', why: 'you typed or sent something after its own agent stopped' };
+  if (stop.touched) return { agent: 'wait', typed: true, why: 'you typed or sent something after its own agent stopped' };
   const { state, session } = LocalStore.sessionState(database, task, stop.file);
   if (state === 'elsewhere') return { agent: 'session', why: 'its own session is open without the task, or the task in another session' };
   if (state === 'gone' || !session) return { agent: 'session', why: 'its own session is gone' };
@@ -59,7 +59,7 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
   // One request at a time, or two could open two tabs.
   let work: Promise<unknown> = Promise.resolve(), routing = false;
   /** Alerts that wait although nothing is ahead of them, by task, and why. */
-  const waiting = new Map<number, string>();
+  const waiting = new Map<number, AgentChoice>();
   const turn = <T>(run: (host: AlertHost) => Promise<T>): Promise<T> => {
     const mine = work.then(() => { const watching = host(); if (!watching) throw new Error('Field watchers are not running.'); return run(watching); });
     work = mine.catch(() => {}); return mine;
@@ -140,8 +140,8 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
         if (!sends(taskId)) { if (released) await send(taskId, released, 'all', true); continue; }
         if (!released && (session || left || waitsFor || returned)) { waiting.delete(taskId); continue; }
         if (choice?.agent === 'wait') {
-          if (waiting.get(taskId) !== choice.why) { log(`Watcher alerts of task ${taskId} wait: ${choice.why}`); note(taskId, { step: 'alert', why: `Waits, as ${choice.why}.` }); }
-          waiting.set(taskId, choice.why); continue;
+          if (waiting.get(taskId)?.why !== choice.why) { log(`Watcher alerts of task ${taskId} wait: ${choice.why}`); note(taskId, { step: 'alert', why: `Waits, as ${choice.why}.` }); }
+          waiting.set(taskId, choice); continue;
         }
         waiting.delete(taskId); await send(taskId, ids, 'auto');
       }
@@ -150,10 +150,10 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
   };
   return { send, route, turn, place,
     /** Why an alert waits that could be sent. */
-    waits: (id: number) => waiting.get(id),
+    waits: (id: number) => waiting.get(id)?.why,
     /** Whether the next look sends this alert without the user, or hands it over when the task's own agent does not take it. */
     sends: ({ taskId, session, waiting: left, waitsFor, returned }: Pick<FieldAlert, 'taskId' | 'session' | 'waiting' | 'waitsFor' | 'returned'>) => ready() && !!settings().model &&
-      (session ? session.state === 'own' && left && !session.asked && settings().auto === 'judge' : !left && !waitsFor && !returned) && automatic(taskId),
+      (session ? session.state === 'own' && left && !session.asked && settings().auto === 'judge' : !left && !waitsFor && !returned && !waiting.get(taskId)?.typed) && automatic(taskId),
     /** Whether the alert session has an alert of this task. */
     busy: (id: number) => { const job = host()?.alertQueue.job(id); return !!job && ACTIVE.includes(job.state); } };
 }
