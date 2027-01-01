@@ -2245,7 +2245,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the task’s text, its fields and your conversation with the agent, without tool output, plus the diffs of open PRs, the Markdown files the task names, the state of its PRs and worktrees, and the titles of other open tasks with the same tag. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
-    settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Accepting creates the follow-up tasks you ticked there. Done: Pinote completes it, and creates those the judge finds important.'), startsNextRow,
+    settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Accepting creates the follow-up tasks you ticked there. Done: Pinote completes it, and creates those the judge finds important. With a report to read, it still waits for you.'), startsNextRow,
     settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows, expiredRow, cacheRow),
   settingSection('Permissions', el('p', 'What agents may do with the pinote command in a Pi session. What you do yourself, in Pi or here, and the judge are not affected.', 'tag-hint'),
     settingRow('Start tasks', agentStart, 'Also selecting and assigning them. Agents can always create tasks without starting them, and dispatch tasks you assigned.'),
@@ -8670,7 +8670,14 @@ function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement 
   box.append(heading, el('p', 'The judge ticked the important ones. Accepting creates what is ticked.'), ...tasks.map(({ id, title, text, ticked }) => {
     const label = el('label', undefined, 'follow-up'), tick = settingCheckbox(ticked), words = el('span'); tick.value = String(id);
     tick.addEventListener('change', () => void track(tickFollowUp(task, run, id, tick.checked)));
-    words.append(el('strong', title), ...text ? [el('span', text)] : []); label.append(tick, words); return label;
+    const draft = text.includes('\n'); // The whole task as its agent wrote it, beginning with the title.
+    words.append(el('strong', title), ...text && !draft ? [el('span', text)] : []); label.append(tick, words); if (!draft) return label;
+    const row = el('div', undefined, 'follow-up-draft'), body = el('p', text.slice(text.indexOf('\n')).trim()); body.id = `follow-up-${id}`;
+    const show = (open: boolean) => {
+      const toggle = button(open ? archiveIcons.hide : archiveIcons.details, open ? 'Hide details' : 'Show details', () => { show(!open).focus(); });
+      toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-controls', body.id); row.classList.toggle('open', open); row.replaceChildren(label, toggle, body); return toggle;
+    };
+    show(false); return row;
   }));
   return box;
 }

@@ -209,6 +209,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
     // An earlier list stays with any other verdict, for the next judgement.
     const suggest = () => { const store = new Store(database, { timeout: 2 }); try { suggested = store.suggest(BigInt(id), run, followUps); } finally { store.close(); } };
     const changed = !!read(() => true) && LocalStore.recordVerdict(database, id, run, { ...verdict, commits }, content, verdict.verdict === 'finished' ? suggest : undefined);
+    if (changed && suggested.length) log('info', `Task ${id} judged: ${suggested.length} suggested follow-ups, ${suggested.filter(({ text }) => text.includes('\n')).length} copied from its agent's drafts.`);
     return { changed, verdict: verdict.verdict, reason: verdict.reason, model: verdict.model, thinking: verdict.thinking, usd: verdict.usd, ...(changed && suggested.length && { followUps: suggested.map(({ id, title, ticked }) => ({ id, title, ticked })) }) };
   };
   try {

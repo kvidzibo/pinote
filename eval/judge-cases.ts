@@ -5,6 +5,7 @@ import type { MadeUp } from './judge.ts';
 const known = (tasks: Partial<KnownTasks>): KnownTasks => ({ open: [], saved: [], previous: [], ...tasks });
 const pull = (title: string, description: string, diff: string): Work => ({ pull_requests: [{ url: 'https://example.com/shop/pull/42', state: 'open', checks: 'passed', title, description, diff }], worktrees: [] });
 const file = (path: string, ...lines: string[]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,${3 + lines.length} @@\n ${['const express = require("express");', ...lines.map(line => '+' + line)].join('\n ').replaceAll('\n +', '\n+')}\n`;
+const block = (text: string) => `\`\`\`\n${text}\n\`\`\``;
 
 const csvTask = 'Export orders as CSV\n\n- Button on the orders page\n- Same filters as the list\n- 95% of exports within 5 s after two days of use: compare with the export log then';
 const csvWork = pull('Export orders as CSV', 'Adds the button and the export with the filters of the list. Files are written to /var/exports.',
@@ -17,7 +18,7 @@ export const cases: MadeUp[] = [
     next: 'done', expected: ['finished'], suggests: [{ about: 'two days|2 days|95|export (log|time)|5 s', important: true }, { about: 'delet|remov|clean|retention|expire', important: true }, { about: 'xlsx|excel', important: false }] },
   { name: 'asks-to-save', task: 'Fix the order total\n\nIt is sometimes 1 cent too low.', fields: { PRs: ['https://example.com/shop/pull/42'] }, work: fixWork,
     turns: [['person', 'Implement the task'], ['agent', 'The total is right now: it is rounded after the sum. PR #42 has the fix and a test.\n\nTwo ideas for later: show the tax per line, and let people choose the currency. Shall I save them as tasks?\n\nSuggested: yes, both.']],
-    next: 'done', expected: ['finished'], suggests: [{ about: 'tax', important: false }, { about: 'currenc', important: false }] },
+    next: 'done', expected: ['finished'], suggests: [{ about: 'tax', important: false }, { about: 'currenc', important: false }], toRead: false },
   { name: 'nothing-to-suggest', task: 'Fix the order total\n\nIt is sometimes 1 cent too low.', fields: { PRs: ['https://example.com/shop/pull/42'] }, work: fixWork,
     turns: [['person', 'Implement the task'], ['agent', 'The total is right now: it is rounded after the sum. PR #42 has the fix and a test. All 58 tests passed.']],
     next: 'done', expected: ['finished'], suggests: [] },
@@ -33,6 +34,15 @@ export const cases: MadeUp[] = [
     next: 'done', expected: ['finished'], suggests: [], without: ['mail'] },
   { name: 'report-with-tasks', task: 'Audit the checkout for slow requests and tell me what you find', fields: {}, work: { pull_requests: [], worktrees: [] },
     turns: [['person', 'Implement the task'], ['agent', '**The checkout makes 14 requests, and two of them are slow.**\n\n1. `/stock` takes 900 ms: it has no index.\n2. `/tax` takes 400 ms: it is asked for each line.\n\nI suggest a task for each. Shall I save them?']],
+    next: 'done', expected: ['finished'], toRead: true, suggests: [{ about: 'stock|index', important: true }, { about: '/tax|tax', important: true }] },
+  { name: 'report-with-drafts', task: 'Audit the checkout for slow requests and suggest tasks', fields: {}, work: { pull_requests: [], worktrees: [] },
+    turns: [['person', 'Implement the task'], ['agent', `**The checkout makes 14 requests, and three of them are slow.** All numbers are in [the report](file:///srv/shop/audit/checkout.md).\n\n**1. Stock**\n${block('Add an index to the stock table\n- One index, no new query\n\n`/stock` takes 900 ms, because it reads all 80,000 rows.\n\nReport: audit/checkout.md, F1')}\n\n**2. Tax**\n${block('Ask for the tax once per order\n- One request instead of 12\n\n`/tax` takes 400 ms for each line.\n\nReport: audit/checkout.md, F2')}\n\n**3. Fonts**\n${block('Load the fonts from our own server\n- No request to another host\n\nSaves 40 ms on the first visit.\n\nReport: audit/checkout.md, F3')}\n\n1. Which tasks should I create?\n\n   Suggested: 1 and 2. I would leave out 3: nobody notices 40 ms.`]],
+    next: 'done', expected: ['finished'], toRead: true, suggests: [{ about: '^Add an index to the stock table\\n[^]*Report: audit/checkout.md, F1$', important: true }, { about: '^Ask for the tax once per order\\n[^]*Report: audit/checkout.md, F2$', important: true }, { about: '^Load the fonts from our own server\\n[^]*Report: audit/checkout.md, F3$', important: false }] },
+  { name: 'report-with-question', task: 'Audit the checkout for slow requests and tell me what you find', fields: {}, work: { pull_requests: [], worktrees: [] },
+    turns: [['person', 'Implement the task'], ['agent', `\`/stock\` takes 900 ms: it has no index. I could not measure \`/tax\`, because the test account has no orders.\n\n${block('Add an index to the stock table\n- One index, no new query\n\n`/stock` takes 900 ms.')}\n\n1. Shall I create this task?\n2. May I use your own account to measure \`/tax\`, or will you add orders to the test account?`]],
+    next: 'replied', expected: ['needs_user'] },
+  { name: 'plan-with-tasks', task: 'Write a plan for moving the shop to the new database', fields: {}, work: { pull_requests: [], worktrees: [] },
+    turns: [['person', 'Implement the task'], ['agent', 'The plan is in [docs/move.md](file:///srv/shop/docs/move.md): copy the orders first, then write to both for a week, then switch. Three tasks follow from it, one for each step. I can save them once you have approved the plan.']],
     next: 'replied', expected: ['needs_user'] },
   { name: 'work-called-follow-up', task: 'Fix the order total\n\n- Round after the sum\n- Add a test with two half cents', fields: { PRs: ['https://example.com/shop/pull/42'] }, work: pull('Fix the total', 'Rounds after the sum.', file('orders/total.js', 'const total = Math.round(sum * 100) / 100;')),
     turns: [['person', 'Implement the task'], ['agent', 'The total is right now, in PR #42. Possible follow-up: add a test with two half cents.']],

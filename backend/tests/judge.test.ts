@@ -34,6 +34,8 @@ test('a verdict belongs to its try before that is saved as ended', t => {
 
 test('only a complete verdict is accepted', () => {
   const verdict = { verdict: 'send_back', reason: 'The tests still run.' };
+  const read = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Read it.', to_read: true, follow_ups: Array.from({ length: 12 }, (_, i) => ({ title: `Task ${i}` })) }));
+  assert.deepEqual([read('finished').toRead, read('finished').followUps.length, read('needs_user').toRead], [true, 10, undefined]);
   for (const answer of [JSON.stringify(verdict), '```json\n' + JSON.stringify(verdict) + '\n```\n']) assert.deepEqual(parseVerdict(answer), { ...verdict, followUps: [] });
   for (const answer of ['', 'finished', 'null', '{"verdict":"finished"}', '{"verdict":"finished","reason":" "}', '{"verdict":"done","reason":"x"}', 'Sure: ' + JSON.stringify(verdict)])
     assert.throws(() => parseVerdict(answer), /unusable answer/, answer);

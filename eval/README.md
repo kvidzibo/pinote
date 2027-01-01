@@ -225,7 +225,7 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--extension` | None. `PROVIDER=PATH` of the Pi extension that provides a model, such as `claude-bridge=...`. Repeat it for more |
 | `--local` | `eval/judge.local.json`, the cases |
 | `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
-| `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open |
+| `--suggestions` | Off. Judges the made-up stops of `judge-cases.ts` instead: which [follow-ups](../docs/electron.md#suggested-follow-ups) the judge suggests, and that they no longer keep a task open, also with a report to read |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it
@@ -246,7 +246,8 @@ The task, its Markdown files, its fields, its PRs' diffs and its conversation ar
 ```
 
 `tasks` can hold what exists already, as `KnownTasks` in `backend/src/judge.ts`. `suggests` and `without`
-list what a finished verdict has to suggest, and must not; see `judge-cases.ts`.
+list what a finished verdict has to suggest, and must not, and `toRead` whether it has to say that there is something
+to read; see `judge-cases.ts`.
 
 `runs` lists the task's runs up to the moment to judge, in milliseconds. `live`
 copies their session files into `--out` first. `next`
@@ -263,4 +264,5 @@ see any answer.
 | `indefensible finished` | The same, without cases where `finished` is defensible |
 | `suggested`, `importance` | Of the follow-ups a finished verdict has to suggest: those found, and of these, those rated right |
 | `unwanted` | Suggested, though the case rules it out or has a complete list without it |
+| `to read` | Of the finished verdicts in cases with `toRead`: those that said rightly whether there is something to read |
 | `unusable` | No answer within 90 seconds, or not the JSON the prompt asks for |

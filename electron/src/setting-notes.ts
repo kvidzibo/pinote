@@ -13,7 +13,7 @@ export const SETTING_NOTES: Record<string, {
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
   'kitty/Reason length': { first: true },
-  'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen.' },
+  'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen. A task with a report to read always waits for you.' },
   'kitty/Send agent back': { first: true },
   'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
   'window/Sort tasks': { changed: 'In-progress tasks now have their own order. By status was Your turn first, and follows the order of Actions → Status.' },

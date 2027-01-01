@@ -10,7 +10,7 @@ export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: 
 export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
-   * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them.
+   * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them, as is always one with something to read.
    * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, and how often without a message from the user.
    * `expired`: what to do before that with a session of `expiredTokens` or more that was not used for `cacheMinutes`; it is compacted first without this. `length`: of the reasons. */
   settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
@@ -150,13 +150,13 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       if (next && mergeAllowed(item)) await mergeNext(item, note, next);
       return;
     }
-    const review = !settings()?.marksDone;
+    const review = item.toRead || !settings()?.marksDone;
     const { id, updated_at: revision } = note, result = await complete({ id, revision, run: item.run, merged: linked.map(({ url }) => url),
       prs: linked.map(({ url, merge, checks }) => ({ url, ...(merge && { merge }), ...(checks && { checks }) })), ...(review && { review }) }, note);
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
-    log(`Judge marked task ${id} ${review ? 'Agent complete' : 'Done'}${result.created ? `; created its ticked follow-ups ${result.created.join(', ')}` : ''}${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
+    log(`Judge marked task ${id} ${review ? 'Agent complete' : 'Done'}${item.toRead ? ', as there is something to read' : ''}${result.created ? `; created its ticked follow-ups ${result.created.join(', ')}` : ''}${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
     record(item.run, { step: review ? 'complete' : 'done' });
     for (const task of result.next ?? []) {
       // The settings may change while an earlier one opens, or this one waits for its turn.
@@ -318,7 +318,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       const left = notSent(item);
       return left ? { left } : next(item.compacting ? 'its Pi session is compacted, then its agent goes on' : item.sent !== null ? 'its agent is sent back to it' : held ? `Pinote sends its agent back: ${held}` : 'Pinote sends its agent back');
     }
-    if (linked.every(({ state }) => state === 'merged')) return next(own!.marksDone ? 'Pinote marks it Done' : 'Pinote marks it Agent complete');
+    if (linked.every(({ state }) => state === 'merged')) return next(own!.marksDone && !item.toRead ? 'Pinote marks it Done' : 'Pinote marks it Agent complete');
     const pr = nextPR(item, linked);
     if (!pr || pr.state === 'closed') return { left: 'a PR was closed without a merge' };
     if (!mergeAllowed(item)) return { left: own!.mergesSince === undefined ? 'merging approved PRs is off' : 'it is from before merging approved PRs was turned on' };

@@ -42,6 +42,7 @@ export interface Deferral { id:number; created:string; event:string|null }
 /** A task shown by its title, such as one that followed from another. */
 export interface OutcomeTask { id:number; title:string; state:string }
 /** A task the judge suggests to create once another one is done. `chosen`: the user ticked or unticked it. `created`: the task made from it. */
+/** A `text` of more than one line is the whole task as its agent drafted it, with its title. */
 export interface SuggestedTask { id:number; title:string; text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
@@ -846,7 +847,7 @@ export class Store {
     const ticked=run===undefined?[]:this.suggestions(id,run).filter(task=>task.ticked);
     if(!ticked.length) return;
     const tasks=ticked.map(({id:suggestion,title,text})=>{
-      const body=[title,...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(note.text))}`].join('\n\n');
+      const body=[...(text.includes('\n')?[]:[title]),...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(note.text))}`].join('\n\n');
       const created=this.insert(validate_text(body),'active','add',timestamp(),note.tag,'{}',{origin:{related:id}});
       this.run('UPDATE suggested_tasks SET created_id=? WHERE id=?',created,suggestion);
       return {id:Number(created),title};
