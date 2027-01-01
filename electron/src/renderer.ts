@@ -569,7 +569,7 @@ function indexWaiting(snapshot: Snapshot): void {
   for (const chain of snapshot.chains) {
     const current = currentStep(chain);
     if (current < 0) continue;
-    const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !inLater(task)));
+    const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !task.agent_status && !inLater(task)));
     if (ready.length) startable.set(chain.id, ready);
     const others = step.some(task => !ready.includes(task) && listedIds.has(task.id)), finished = snapshot.chainFinished?.[chain.id];
     const begun = step.some(({ state, status }) => state !== 'done' && (status === 'started' || status === 'failed'));
@@ -2958,7 +2958,7 @@ function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
 }
 /** Whether Judge is on for a task, in words. */
 function judgeOn(task: Task): string | undefined {
-  const source = !marked.has(task.id) && judgeable(task) && judgeSource(state, task);
+  const source = !marked.has(task.id) && !task.agent_status && judgeable(task) && judgeSource(state, task);
   return source ? `Judge: On${source === 'default' ? ' (default)' : ''}` : undefined;
 }
 /** The same while it has yet to read what the agent does. */
@@ -3529,6 +3529,8 @@ function syncSelection(): void {
   countSelected.title = search ? `Selecting from tasks matching “${search}”` : '';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
   if (n < 2) bulkButtons.link.disabled = true;
+  // A backend before 0.136.0 refuses these for an assigned task, after the others have changed.
+  if (active?.notes.some(task => task.agent_status && selectedTasks.has(task.id))) bulkButtons.edit.disabled = bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
   fitBars();
   if ([...selectedTasks].some(id => busyTasks.has(id))) bulkButtons.later.disabled = true;
 }

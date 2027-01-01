@@ -101,10 +101,15 @@ export class Store {
   /** Tasks that an older version assigned to agents become ordinary ones, with their state and report. Nothing the user or an agent wrote changes, so they keep their revision. */
   private clearAssignments():void {
     if(!this.row('SELECT 1 FROM notes WHERE agent_status IS NOT NULL LIMIT 1')) return;
-    // A report held back until its pull requests were merged is in its own table.
-    const cleared=this.transaction(()=>this.query(`UPDATE notes SET agent_status=NULL,agent_report=COALESCE((SELECT report FROM pending_reviews WHERE note_id=notes.id),agent_report)
-      WHERE agent_status IS NOT NULL RETURNING id`));
-    log('info',`No longer assigned to an agent: tasks ${cleared.map(r=>r.id).join(', ')||'(cleared elsewhere)'}.`);
+    const cleared=this.transaction(()=>{
+      // A report held back until its pull requests were merged is in its own table.
+      const ids=this.query(`UPDATE notes SET agent_status=NULL,agent_report=COALESCE((SELECT report FROM pending_reviews WHERE note_id=notes.id),agent_report)
+        WHERE agent_status IS NOT NULL RETURNING id`).map(r=>r.id as Id);
+      // An older version that assigns the task again must not find what belonged to this work.
+      for(const table of ['pending_reviews','agent_dispatches','agent_reviews']) for(const id of ids) this.run(`DELETE FROM ${table} WHERE note_id=?`,id);
+      return ids;
+    });
+    log('info',`No longer assigned to an agent: tasks ${cleared.join(', ')||'(cleared elsewhere)'}.`);
   }
   close():void { this.connection.close(); }
   query(sql:string,...params:SQLInputValue[]):Row[] { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.all(...params); }

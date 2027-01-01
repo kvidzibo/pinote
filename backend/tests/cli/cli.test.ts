@@ -170,6 +170,8 @@ test('help/version/invalid input are side effect free',t=>{
   const removed = f.cli('agent', 'add', '--text=x');
   assert.equal(removed.status, 2);
   assert.match(removed.stderr, /use pinote agent create/);
+  // No longer commands, so ordinary text.
+  for (const word of ['response', 'message']) assert.deepEqual(arguments_([word, '1']), arguments_(['add', word, '1']));
   f.ok('--help');
   for (const args of [['agent', 'show', '1'], ['agent', 'show']]) {
     const read = f.cli(...args);

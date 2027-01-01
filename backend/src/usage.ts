@@ -21,7 +21,8 @@ export type Forecast = { likely: number; low: number; high: number; pace: number
 export type UsageLimit = { used: number; reset: number; seen: number; start: number; full: boolean; stale: boolean;
   forecast: Forecast | null; points: [at: number, used: number][] };
 /** `share` is a percent of the recent local use. */
-export type UsageAgent = { task: number | null; title: string | null; state: 'working' | 'idle'; model: string; context: number; share: number };
+/** `needs_input`: from backends before 0.136.0 only. */
+export type UsageAgent = { task: number | null; title: string | null; state: 'working' | 'needs_input' | 'idle'; model: string; context: number; share: number };
 export type UsageShare = { name: string | null; share: number };
 export type Usage = {
   now: number; limits: UsageLimit[];

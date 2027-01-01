@@ -1383,7 +1383,7 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 .usage-model { color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .usage-model > .large { color: #ffd399; }
 .usage-share { text-align: right; }
-.usage-state { justify-self: center; }
+.usage-state { justify-self: center; color: #ffd399; font-weight: 700; }
 .usage-agent[data-state="working"] > .usage-state { width: 6px; height: 6px; border-radius: 50%; background: #73e6ba; }
 .usage-agent[data-state="idle"] > .usage-state { width: 7px; height: 7px; border: 1px solid #b6bfce; border-radius: 50%; }
 .usage-rest > .usage-task { color: #b6bfce; font-size: 11px; }

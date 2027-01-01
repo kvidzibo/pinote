@@ -54,6 +54,7 @@ test('tasks an older version assigned open as ordinary ones, with their state an
   open();
   assert.deepEqual(shown(),ordinary);
   assert.equal(s.row('PRAGMA user_version')!.user_version,17n);
+  for(const table of ['pending_reviews','agent_dispatches']) assert.deepEqual(s.query(`SELECT * FROM ${table}`),[]);
   for(const action of ['done','restore','start']) assert.ok(s.transition(3n,action));
   assert.equal(s.get(3n).agent_report,'Ready'); assert.deepEqual(s.history(3n).map(e=>e.completion_kind),['normal',null,null]);
 });

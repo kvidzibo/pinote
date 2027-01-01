@@ -148,7 +148,7 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
   let stripWhen: LimitStrip = 'never', content = DEFAULT_LIMIT_CONTENT;
 
   function agentRow(agent: UsageAgent): HTMLElement {
-    const title = agent.title === null ? 'Session without a task' : compactTitle(agent.title), state = agent.state === 'working' ? 'Working' : 'Idle';
+    const title = agent.title === null ? 'Session without a task' : compactTitle(agent.title), state = agent.state === 'needs_input' ? 'Needs input' : agent.state === 'working' ? 'Working' : 'Idle';
     const row = agent.task === null ? el('div') : button(null, '', () => openTask(agent.task!)); row.className = 'usage-agent'; row.dataset.state = agent.state;
     const size = agent.context ? Math.round(agent.context / 1000) + 'k' : '—';
     const model = el('span', modelName(agent.model).split(' ')[0] + ' · ', 'usage-model'), context = el('span', size);
@@ -156,7 +156,7 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
     row.title = `${title}\n${state} · ${modelName(agent.model)} · ${size} tokens of context`;
     if (agent.task !== null) row.dataset.task = String(agent.task);
     if (agent.task !== null) row.setAttribute('aria-label', `${title}, ${state}, ${modelName(agent.model)}, ${size} context, ${share(agent.share)} of use`);
-    const mark = el('span', undefined, 'usage-state'); mark.setAttribute('aria-hidden', 'true');
+    const mark = el('span', agent.state === 'needs_input' ? '!' : '', 'usage-state'); mark.setAttribute('aria-hidden', 'true');
     row.append(mark, el('span', title, 'usage-task'), model, bar([[agent.share]], colors.used), el('span', share(agent.share), 'usage-share'));
     return row;
   }

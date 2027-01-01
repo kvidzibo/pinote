@@ -378,7 +378,7 @@ export class LocalStore {
     // The desktop may be closed, so nobody else notices that the task was edited or ended.
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
-      const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress'`).get(task);
+      const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
       if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== plainContent(waiting.content)) return;
     } finally { notes.close(); }
     const run = String(waiting.run), compact = COMPACTS.exec(String(waiting.content));
@@ -493,7 +493,7 @@ export class LocalStore {
     if (!rows?.length) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
-      const open = notes.prepare(`SELECT 1 FROM notes WHERE id=? AND state='in_progress' AND ${LAST_START}=?`);
+      const open = notes.prepare(`SELECT 1 FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL AND ${LAST_START}=?`);
       return rows.filter(row => open.get(row.task_id!, row.started!)).map(row => ({ task: Number(row.task_id), file: String(row.file), text: String(row.text) }));
     } finally { notes.close(); }
   }
