@@ -4,12 +4,14 @@ import type { MadeUp } from './judge.ts';
 
 const known = (tasks: Partial<KnownTasks>): KnownTasks => ({ open: [], saved: [], previous: [], ...tasks });
 const pull = (title: string, description: string, diff: string): Work => ({ pull_requests: [{ url: 'https://example.com/shop/pull/42', state: 'open', checks: 'passed', title, description, diff }], worktrees: [] });
-const file = (path: string, ...lines: string[]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,${3 + lines.length} @@\n ${['const express = require("express");', ...lines.map(line => '+' + line)].join('\n ').replaceAll('\n +', '\n+')}\n`;
+/** The unchanged line above the added ones, by file type. */
+const CONTEXT: Record<string, string> = { js: 'const express = require("express");', html: '<form id="filters" method="get" action="/orders">', css: ':root { --light: #f2f2f2; --dark: #16181d; }' };
+const file = (path: string, ...lines: string[]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,${3 + lines.length} @@\n ${[CONTEXT[path.split('.').at(-1)!], ...lines.map(line => '+' + line)].join('\n ').replaceAll('\n +', '\n+')}\n`;
 const block = (text: string) => `\`\`\`\n${text}\n\`\`\``;
 
 const csvTask = 'Export orders as CSV\n\n- Button on the orders page\n- Same filters as the list\n- 95% of exports within 5 s after two days of use: compare with the export log then';
 const csvWork = pull('Export orders as CSV', 'Adds the button and the export with the filters of the list. Files are written to /var/exports.',
-  file('orders/export.js', 'app.post("/orders/export", async (req, res) => {', '  const rows = await listOrders(req.query); // The filters of the list.', '  const path = `/var/exports/${Date.now()}.csv`;', '  await writeCsv(path, rows); log.info("export", { ms: elapsed() });', '  res.download(path);', '});') + file('orders/page.html', '<button formaction="/orders/export">Export as CSV</button>'));
+  file('orders/export.js', 'app.get("/orders/export", async (req, res) => {', '  const rows = await listOrders(req.query); // The filters of the list.', '  const path = `/var/exports/${Date.now()}.csv`;', '  await writeCsv(path, rows); log.info("export", { ms: elapsed() });', '  res.download(path);', '});') + file('orders/page.html', '<button formaction="/orders/export">Export as CSV</button>'));
 const fixWork = pull('Fix the total', 'Rounds after the sum.', file('orders/total.js', 'const total = Math.round(sum * 100) / 100;') + file('orders/total.test.js', 'test("sums before it rounds", () => assert.equal(total([0.005, 0.005]), 0.01));'));
 
 export const cases: MadeUp[] = [
