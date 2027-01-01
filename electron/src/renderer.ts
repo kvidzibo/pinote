@@ -67,7 +67,8 @@ const stepWords = { off: 'Off', next: 'Next only', on: 'On' } as const;
 const judgeBarred = () => !state.judgeModel ? ' · no judge model' : state.judgeOff ? ' · off in Settings' : '';
 /** The tooltip of what needs the judge, while Settings have it off for all tasks. */
 const NEEDS_JUDGE = 'Turn Judge back on in Settings → Pi → Judge to use this';
-const judgeStep = (): Step => state.launchJudge ? 'on' : judgeNext ? 'next' : 'off';
+const judgeIsOff = () => !!state.judgeModel && !!state.judgeOff;
+const judgeStep = (): Step => judgeIsOff() ? 'off' : state.launchJudge ? 'on' : judgeNext ? 'next' : 'off';
 const startStep = (): Step => state.enterStarts ? 'on' : startNext ? 'next' : 'off';
 const presetStep = (id: NextActionId): Step => nextAction === id ? 'next' : state.pinnedPreset === id ? 'on' : 'off';
 /** Colours a button by its step: see style.css. */
@@ -695,7 +696,7 @@ async function addTask(): Promise<void> {
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
   const taken = composerEditor.take(), pending: typeof pendingAdds[number] = { get text() { return taken.text; }, action, judge, starts, launches };
-  pendingAdds.push(pending); judgeNext = startNext = false; nextAction = undefined;
+  pendingAdds.push(pending); startNext = false; if (judge) judgeNext = false; nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   // Its pictures go into the text taken. Until they have, the toolbar is for the next task.
   await (addTurn = Promise.all([addTurn, taken.settled]).then(() => {}));
@@ -2289,14 +2290,15 @@ function configurePi(modal: Pane, select?: string): void {
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
     const off = !!judge && judgeOff; judgeOn.disabled = judgeRow.disabled || !judge;
     for (const input of alertModes.inputs) {
-      input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && (!judge || off)) && !input.checked;
+      input.disabled = alertRow.disabled || input.value === 'judge' && off || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
       if (input.value === 'judge') input.parentElement!.title = off ? NEEDS_JUDGE : '';
     }
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
-    ownLimit.input.disabled ||= off; judgeRow.disabled ||= off; judgeLevel.disabled ||= off; ownRow.title = off ? NEEDS_JUDGE : '';
+    judgeRow.disabled ||= off; judgeLevel.disabled ||= off; ownRow.title = off ? NEEDS_JUDGE : '';
     for (const row of judgeOn.closest('section')!.querySelectorAll<HTMLElement>('.setting-row')) if (!row.contains(judgeOn)) row.title = off ? NEEDS_JUDGE : '';
     judgeRow.title = off ? NEEDS_JUDGE : judgeRow.ariaLabel!;
-    showAlertMode(); judgeMerges.disabled ||= !judge || off; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
+    // A disabled number counts as valid, so a wrong one is put back first.
+    showAlertMode(); ownLimit.input.disabled ||= off; judgeMerges.disabled ||= !judge || off; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
     startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; expiredRow.hidden = !usesExpired();
     if ((sendRows[0].hidden || !judge || off) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
     if ((expiredRow.hidden || !judge || off) && !expiredTokens.validity.valid) showExpiredTokens();
@@ -7128,7 +7130,7 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
     if (isSwitch) return label;
     return typeof value === 'string' && key.endsWith('Model') ? shortModel(value) : display(value);
   };
-  const isOff = () => isSwitch && !!state.judgeModel && !!state.judgeOff;
+  const isOff = () => isSwitch && judgeIsOff();
   const effective = (used?: TaskLaunch) => isOff() ? undefined : used?.[key] === undefined ? state[key] : used[key] ?? undefined;
   function drawBadge(badge: HTMLElement, used?: TaskLaunch, differs = false) {
     const next = effective(used);
