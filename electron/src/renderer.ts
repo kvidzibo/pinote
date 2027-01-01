@@ -2812,9 +2812,10 @@ function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
   badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', badge.title.replace('\n', '. '));
   return badge;
 }
-/** Whether the judge will run for a task without a verdict, in words. */
+/** Whether the judge will run for a task without a current verdict, in words. */
 function judgePlan(task: Task): string | undefined {
-  if (marked.has(task.id) || active?.verdicts?.[task.id] || !judgeable(task)) return;
+  const judged = active?.verdicts?.[task.id];
+  if (marked.has(task.id) || judged && !judged.outdated || !judgeable(task)) return;
   const source = judgeSource(state, task);
   return source && `Judge: On${source === 'default' ? ' (default)' : ''}`;
 }
@@ -2903,7 +2904,12 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     }
     return node;
   }
-  if (id === 'agent-status') return agentStatus(task) ? agentBadge(task, live, style) : undefined;
+  if (id === 'agent-status') {
+    if (!agentStatus(task)) return;
+    const badge = agentBadge(task, live, style), complete = judgedComplete(task);
+    if (complete) badge.title += '\n' + complete.reason;
+    return badge;
+  }
   if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? agentBadge(task, live, style, true) : undefined;
   if (id === 'slash') return slashCommand(task, style);
   if (id === 'progress') {
@@ -2984,7 +2990,9 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     else if (id === 'judge') {
       // A mark or an assignment does not change what was found: the row of the task's own state decides whether it shows.
       const own = mark || task.agent_status ? actionSettings()[isProgress(task) ? 'in_progress' : 'active'] : preferences;
-      const judged = sample ? undefined : active?.verdicts?.[task.id], plan = sample ? 'Judge: On' : judgePlan(task);
+      const found = sample ? undefined : active?.verdicts?.[task.id], plan = sample ? 'Judge: On' : judgePlan(task);
+      // Review already says that it is finished, and why.
+      const judged = found?.outdated || judgedComplete(task) && rowShows(preferences, 'agent-status') ? undefined : found;
       if (!rowShows(own, id) || !judged && !plan) continue;
       node = judgeItem(judged, plan!, rowStyle(own, id));
     }
@@ -3822,7 +3830,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], complete = judgedComplete(task), judgedKey = JSON.stringify([judged, complete]);
     if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById)] : judged ? [verdictLine(judged, id)] : [])); }
-    const plan = judgePlan(task) ?? '';
+    const plan = !judged && judgePlan(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete]);
@@ -4009,7 +4017,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
       addSend('Send changes');
     } else {
       add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
-      add('done', 'Accept & mark Done', () => task.agent_status ? reviewAction(task, 'accept') : transition(task, 'done', state.acceptClosesPi)).classList.add('primary');
+      add('done', 'Accept & mark Done', () => task.agent_status ? reviewAction(task, 'accept') : transition(task, 'done')).classList.add('primary');
     }
   } else {
     if (!task.agent_status) { const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
@@ -4209,7 +4217,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, !!judgedComplete(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, judgedComplete(task)?.reason, taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4398,7 +4406,9 @@ function animateDone(id: number): void {
   leaveRow(id, row, 'completed');
 }
 type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
-async function changeState(task: Task, action: Transition, closePi?: boolean): Promise<boolean> {
+async function changeState(task: Task, action: Transition): Promise<boolean> {
+  // Completing what the judge found finished accepts it.
+  const closePi = action === 'done' && !!judgedComplete(task) && state.acceptClosesPi;
   const result = await call('transition', { ...target(task), action, state: task.state, ...(closePi && { closePi }) });
   if (!result) return false;
   if ((action === 'done' || action === 'rm') && result.changed && result.revision) offerUndo(task, action, result.revision);
@@ -4431,12 +4441,12 @@ function holdRowFocus(id: number, action?: Transition): (force?: boolean) => voi
     }
   };
 }
-async function transition(task: Task, action: Transition, closePi?: boolean): Promise<void> {
+async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
   const restoreFocus = holdRowFocus(task.id, action);
   setBusy([task.id], true);
   try {
-    if (!await changeState(task, action, closePi)) return;
+    if (!await changeState(task, action)) return;
     await refreshAfterWrite();
     if (action === 'restore') showSaved(task.id);
   } finally { setBusy([task.id], false); restoreFocus(); }
@@ -4565,7 +4575,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
 for (const [id, choice] of Object.entries(actionChoices)) choice.icon = slotted(`action-${id}`, choice.icon);
 /** Icons an action shows in some states only. CSS shows `started` and `unpin` in a row; their slots are named there too. */
 const actionIcons = {
-  reset: slotted('action-reset', 'reset'), started: slotted('action-started', { src: 'icons/task-started-symbolic.svg' }), force_done: slotted('action-force_done', 'force_done'), failed: slotted('action-failed', 'failed'),
+  reset: slotted('action-reset', 'reset'), started: slotted('action-started', { src: 'icons/task-ring-symbolic.svg' }), force_done: slotted('action-force_done', 'force_done'), failed: slotted('action-failed', 'failed'),
   unread: slotted('action-unread', 'unread'), pinned: slotted('action-pinned', { src: 'icons/pin-filled.svg' }), unpin: slotted('action-unpin', { src: 'icons/lucide-pin-off.svg' }), actions: slotted('action-actions', 'more'),
 };
 /** Row badges, drawn by CSS as masks. */
@@ -4594,6 +4604,7 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'pin' && isPinned(task)) return { id, icon: actionIcons.unpin, label: 'Unpin from top' };
   if (id === 'done' && task.agent_status) return { id: 'force_done', icon: actionIcons.force_done, label: 'Force complete' };
+  if (id === 'done' && judgedComplete(task)) return { id, icon: actionChoices.done.icon, label: 'Accept & mark Done' };
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: actionIcons.reset, label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
