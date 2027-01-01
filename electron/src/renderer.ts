@@ -3033,6 +3033,7 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     if (!found || found.status.hidden) return;
     const badge = statusBadge(found.status, style, live ? () => openStatus(task) : undefined, found.opens === 'resume' && actionBlocked(task, 'resume'));
     if (live && (found.opens === 'page' || found.opens === 'alert')) badge.setAttribute('aria-haspopup', 'dialog');
+    if (live) badge.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, badge); });
     drawStatus(badge, task, found); return badge;
   }
   if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? originBadge(task, live, style) : undefined;
@@ -3101,11 +3102,13 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     else if (id === 'preset') {
       if (!rowShows(preferences, id) || task.agent_status || mark) continue;
       const look = sample ? { icon: ownLaunchIcon, label: '', name: 'Opus Max' } : launchLook(task);
-      // Tasks on Default keep the place of its icon beside the button that starts or completes them, so titles line up.
-      const beside = style === 'icon' && content.lastElementChild?.matches(`[data-row-element="kitty"]${isProgress(task) ? ', [data-row-element="done"]' : ''}`);
+      // It stands close to an icon right before it, but not to the count, which comes and goes without a new row.
+      // Tasks on Default keep its place there, so titles line up.
+      const before = (Array.from(content.children) as HTMLElement[]).findLast(item => item.dataset.rowElement)?.dataset.rowElement as TaskRowElementId | undefined;
+      const beside = style === 'icon' && !!before && before !== 'task-text' && before !== 'progress' && rowStyle(preferences, before) === 'icon';
       if (!look) { if (beside) content.append(el('span', undefined, 'preset-gap')); continue; }
       node = withText(button(look.icon, `Task ${task.id}: Launch options · ${look.label}`, event => { if (!sample) return runTaskAction(task, 'launch', event); }, !sample && actionBlocked(task, 'launch')), look.name, style);
-      node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', !!beside);
+      node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', beside);
     }
     else if (id === 'judge') {
       const plan = sample ? 'Judge: On' : judgePlanned(task);
