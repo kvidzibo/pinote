@@ -2681,7 +2681,7 @@ const rowShows = (preferences: TaskActionPreferences, id: TaskRowElementId) => i
 /** Every linked PR once, from PRs and the older PR field. */
 const linkedPRs = (task: Task) => [...new Map(['PRs', 'PR'].flatMap(name => watcherPullRequests(fieldText(task.agent_notes[name] ?? ''))).map(pr => [pr.url, pr])).values()];
 // The most urgent one colors the row. Without a state, no watcher has checked the PR.
-const PR_URGENCY = [['failed', 'error'], ['conflict', 'error'], ['pending', 'warning'], [undefined, 'muted'], ['error', 'muted'], ['stale', 'muted'], ['passing', 'success'], ['merged', 'accent']] as const;
+const PR_URGENCY = [['failed', 'error'], ['conflict', 'error'], ['pending', 'warning'], ['draft', 'warning'], ['checking mergeability', 'warning'], [undefined, 'muted'], ['error', 'muted'], ['stale', 'muted'], ['passing', 'success'], ['merged', 'accent']] as const;
 /** How many linked PRs pass or are merged. Closed ones do not count. */
 function prRowLabel(prs: { name: string; state?: string }[], field: FieldDefinition, style: TaskRowStyle): HTMLElement {
   const open = prs.filter(pr => pr.state !== 'closed'), good = open.filter(pr => pr.state === 'passing' || pr.state === 'merged').length;
@@ -2775,24 +2775,28 @@ function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
 }
-type RunState = { working: boolean; since: number };
-/** What the agent of a task you started does, by its recorded runs: it works, or it has stopped and waits for you. */
+/** `checks`: the agent stopped, but checks of its linked pull requests still run. */
+type RunState = { working: boolean; since: number; checks?: boolean };
+/** What the agent of a task you started does, by its recorded runs: it works, or it has stopped and waits for checks or for you. */
 function runState(task: Task): RunState | undefined {
   const run = isProgress(task) && !agentStatus(task) ? active?.taskRuns?.[task.id] : undefined;
   if (run?.running.length) return { working: true, since: Math.min(...run.running) };
-  return run?.finished ? { working: false, since: run.finished } : undefined;
+  if (!run?.finished) return;
+  const known = prStates.get(task.id), states = known ? linkedPRs(task).map(({ url }) => known[url]) : [];
+  // A failure needs someone whatever the other checks find.
+  return { working: false, since: run.finished, checks: states.includes('pending') && !states.some(state => state === 'failed' || state === 'conflict') };
 }
 function runBadge(task: Task, run: RunState, style: TaskRowStyle, sample = false): HTMLElement {
   const badge = button(null, '', () => sample ? undefined : focusKitty(task));
-  badge.classList.add('agent-status', 'run-state', run.working ? 'working' : 'needs_input'); badge.classList.toggle('text-only', style === 'text');
-  if (style !== 'icon') badge.append(el('span', run.working ? 'Working · ' : 'Your turn · ', `run-words${run.working && style === 'both' ? ' spare' : ''}`), el('span', undefined, 'run-time'));
+  badge.classList.add('agent-status', 'run-state', run.working ? 'working' : run.checks ? 'checks' : 'needs_input'); badge.classList.toggle('text-only', style === 'text');
+  if (style !== 'icon') badge.append(el('span', run.working ? 'Working · ' : run.checks ? 'CI running' : 'Your turn · ', `run-words${run.working && style === 'both' ? ' spare' : ''}`), el('span', undefined, 'run-time'));
   drawRunTime(badge, task, run); return badge;
 }
 /** Its time moves on without a new row, which would close an open action menu. */
-function drawRunTime(badge: HTMLElement, task: Task, { working, since }: RunState): void {
-  const span = shortSpan(Date.now() - since), label = `Task ${task.id}: ${working ? `agent working for ${span}` : `your turn, agent stopped ${shortAge(new Date(), new Date(since))}`}. Go to Kitty tab`;
+function drawRunTime(badge: HTMLElement, task: Task, { working, since, checks }: RunState): void {
+  const span = shortSpan(Date.now() - since), label = `Task ${task.id}: ${working ? `agent working for ${span}` : `${checks ? 'CI running' : 'your turn'}, agent stopped ${shortAge(new Date(), new Date(since))}`}. Go to Kitty tab`;
   if (badge.title === label) return;
-  badge.title = label; badge.setAttribute('aria-label', label); const time = badge.querySelector('.run-time'); if (time) time.textContent = span;
+  badge.title = label; badge.setAttribute('aria-label', label); const time = badge.querySelector('.run-time'); if (time) time.textContent = checks ? '' : span;
 }
 
 // Show the saved command, not a promise that Pi will run it. A one-line command is already the title.
@@ -8953,8 +8957,6 @@ async function readAlerts(): Promise<void> {
 }
 /** A failed read keeps the last known states. */
 async function readPRStates(tasks: Task[]): Promise<void> {
-  const settings = actionSettings(), prs = layoutFieldId('PRs');
-  if (!(rowFields.has(prs) && TASK_ACTION_STATES.some(shown => rowShows(settings[shown], prs))) && !judgeLive) return;
   const linked = tasks.map(({ id, agent_notes }) => ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }))
     .filter(task => Object.keys(task.agent_notes).length);
   const read = linked.length ? await api.prStates(linked).catch(() => undefined) : [];

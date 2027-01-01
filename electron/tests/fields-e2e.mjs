@@ -4,6 +4,8 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { LocalStore } from '../../pi/extension/local-store.ts';
+import { bridgeCaller } from './bridge-call.mjs';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
@@ -482,21 +484,28 @@ try {
   await writeFile(watcher,`#!${process.execPath}
 import fs from 'node:fs';
 const { value } = JSON.parse(fs.readFileSync(0,'utf8')), states = JSON.parse(fs.readFileSync(${JSON.stringify(states)},'utf8'));
-console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[url]).map(url=>({url,state:states[url]})),recheckAfterSeconds:10}));
+console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[url]).map(url=>({url,...(states[url]==='draft'?{state:'pending',summary:'PR #12 is a draft'}:{state:states[url]})})),recheckAfterSeconds:10}));
 `,{mode:0o700});
   const withPRs = JSON.parse(beforePRs);
   withPRs.footer.fields.find(field => field.name === 'PRs').taskList = true;
   withPRs.fieldWatchers = [{path:watcher,enabled:true,fields:['PRs']}];
-  const prTask = (text, urls) => { const made = note('add','--json','--',text); note('agent','update',String(made.id),'--expected-updated-at',made.updated_at,'--set-json',JSON.stringify({PRs:urls})); return page.locator(`.task-row[data-id="${made.id}"] .pr-status`); };
-  const waiting = prTask('Pending PR',[passing,pending,closed]), broken = prTask('Failed PR',[passing,failed]);
+  const { database } = bridgeCaller(env.PINOTE_BRIDGE_COMMAND,[],env)('handshake',{}), turn = name => page.locator('.task-row',{hasText:name}).locator('.run-state').textContent();
+  const prTask = (text, urls) => { const made = note('add','--json','--',text); note('agent','update',String(made.id),'--expected-updated-at',made.updated_at,'--set-json',JSON.stringify({PRs:urls})); execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','start',String(made.id)],{env});
+    LocalStore.recordRun(database,{id:`run-${made.id}`,task:made.id,file:join(root,`run-${made.id}.jsonl`),started:Date.now()-5*60_000,finished:Date.now(),usd:null}); return page.locator(`.task-row[data-id="${made.id}"] .pr-status`); };
+  const waiting = prTask('Pending PR',[passing,pending,closed]), broken = prTask('Failed PR',[pending,failed]);
   await writeFile(settingsFile,JSON.stringify(withPRs));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const colored = async (chip, color, text) => { await chip.and(page.locator(`[data-color="${color}"]`)).waitFor({timeout:30000}); assert.equal(await chip.textContent(),text); };
-  await colored(waiting,'warning','1/2'); await colored(broken,'error','1/2');
+  await colored(waiting,'warning','1/2'); await colored(broken,'error','0/2');
+  // A stopped agent waits for the checks, not for you, unless another one failed.
+  assert.equal(await turn('Pending PR'),'CI running'); assert.match(await turn('Failed PR'),/^Your turn · /);
   assert.equal(await waiting.getAttribute('title'),'PRs: 1 of 2 passing or merged\nrepo#11 Passing\nrepo#12 Pending\nrepo#14 Closed, not counted');
   await page.screenshot({path:join(root,'pr-status.png')});
   await report({[passing]:'passing',[pending]:'passing',[failed]:'failed',[closed]:'closed'});
-  await colored(waiting,'success','2/2'); await colored(broken,'error','1/2');
+  await colored(waiting,'success','2/2'); await broken.filter({hasText:'1/2'}).waitFor({timeout:30000}); await colored(broken,'error','1/2');
+  assert.match(await turn('Pending PR'),/^Your turn · /);
+  await report({[passing]:'passing',[pending]:'draft',[closed]:'closed'});
+  await colored(waiting,'warning','1/2'); assert.match(await turn('Pending PR'),/^Your turn · /,'A draft is not running checks');
   await writeFile(settingsFile,beforePRs); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await waiting.waitFor({state:'detached'});
 
