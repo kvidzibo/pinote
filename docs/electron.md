@@ -1295,7 +1295,7 @@ task page, the **Status** filter and the order **By status** follow it.
 
 - **Icon**, **Name** and **Colour** (amber, green, grey, blue or red).
 - **Text** is what a row says: any words with `{name}`, `{reason}` and `{time}`. The reason is a word or two, such
-  as `CI` or `question`. One that is empty takes its separator along, so `{name} · {time}` is only the name
+  as `CI` or `question`. One that is empty takes the punctuation before it along, so `{name} · {time}` is only the name
   while the time is unknown. Nothing is saved while a name is empty or the text has another placeholder.
 - **Show** hides a status in rows. The task page, the filter and the order still have it.
 - Under each status is what it shows for. Click one, such as **CI running**, to move it to another status.

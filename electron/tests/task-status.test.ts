@@ -10,7 +10,7 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { checksAhead, judgeRunner, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
 import { initialState, type TaskOutlook, type WatcherAlert } from '../src/protocol.ts';
 import { validState } from '../src/security.ts';
-import { adoptStatusIcons, defaultStatuses, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
+import { adoptStatusIcons, defaultStatuses, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusInk, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
 
 const stopped = 1000, alert = (more: Partial<WatcherAlert> = {}): WatcherAlert => ({ taskId: 1, ids: ['a'], messages: ['PR #1 checks failed'], waiting: false, released: false, open: true, agentBusy: false, ...more });
 const session = (state: NonNullable<WatcherAlert['session']>['state'], more: Partial<WatcherAlert> = {}) => alert({ session: { state }, ...more });
@@ -26,14 +26,14 @@ test('each situation belongs to one status, also in lists saved before or after 
   // One that is missing joins its default status, or the first one once that is deleted.
   assert.deepEqual(['ci', 'judge', 'works'].map(id => where([turn, own, { ...wait, on: [] }])(id as Situation)), ['own-1', 'wait', 'turn']);
   // What a newer version knows is kept.
-  const [newer] = taskStatuses([{ ...work, color: 'teal', on: ['reviewed', ...work.on] }]); assert.equal(newer.color, 'grey'); assert.ok(newer.on.includes('reviewed')); assert.equal(savedStatuses([newer])![0].on[0], 'reviewed');
+  const [newer] = taskStatuses([{ ...work, color: 'teal', on: ['reviewed', ...work.on] }]); assert.equal(statusInk(newer.color), 'grey'); assert.deepEqual([savedStatuses([newer])![0].color, savedStatuses([newer])![0].on[0]], ['teal', 'reviewed']);
   assert.equal(savedStatuses(defaultStatuses().map(status => ({ ...status, name: status.name + ' ', on: [...status.on].reverse() }))), undefined, 'The defaults are not saved');
 });
 
 test('saved statuses are checked, but may name what a newer version knows', () => {
   const accepts = (statuses: unknown) => validState({ ...initialState(), statuses }), [turn, review] = defaultStatuses();
   assert.ok(accepts(defaultStatuses())); assert.ok(accepts([{ ...turn, hidden: true, color: 'teal', on: ['reviewed'] }]));
-  for (const statuses of [[], null, [turn, turn], [turn, { ...review, on: ['asks'] }], [{ ...turn, name: ' ' }], [{ ...turn, text: '{nme}' }], [{ ...turn, icon: 'no-such-icon' }], [{ ...turn, hidden: false }], [{ ...turn, on: ['a b'] }], [{ id: 'turn', name: 'Your turn' }]]) assert.ok(!accepts(statuses), JSON.stringify(statuses));
+  for (const statuses of [[], null, [turn, turn], [turn, { ...review, on: ['asks'] }], [{ ...turn, name: ' ' }], [{ ...turn, text: '{nme}' }], [{ ...turn, icon: 'no-such-icon' }], [{ ...turn, hidden: false }], [{ ...turn, on: ['a b'] }], [{ ...turn, id: 'all' }], [{ id: 'turn', name: 'Your turn' }]]) assert.ok(!accepts(statuses), JSON.stringify(statuses));
   assert.ok(statusProblem({ name: 'A', text: '{name' })); assert.equal(statusProblem({ name: 'A', text: '' }), undefined);
 });
 
@@ -47,7 +47,7 @@ test('what is empty in the text of a status takes its separator along', () => {
   for (const [text, reason, time, expected] of [
     ['{name} · {time}', '', '4m', 'Waiting| · 4m|'], ['{name} · {time}', '', '', 'Waiting||'], ['{name}: {reason} · {time}', '', '4m', 'Waiting| · 4m|'], ['{name}: {reason} · {time}', 'CI', '', 'Waiting: CI||'],
     ['{name} ({time})', '', '', 'Waiting||'], ['{name} ({time}) {reason}', 'CI', '4m', 'Waiting| (4m)| CI'], ['{name} ({time}) {reason}', 'CI', '', 'Waiting CI||'], ['{time} · {name}', '', '', 'Waiting||'], ['{time} · {name}', '', '4m', '|4m| · Waiting'],
-    ['{reason}', '', '', '||'], ['On hold', '', '', 'On hold||'], ['', 'CI', '4m', '||'],
+    ['{reason}', '', '', '||'], ['Closed · {time}', '', '', 'Closed||'], ['{time} · on hold', '', '', 'on hold||'], ['{name} for {time}', '', '4m', 'Waiting| for 4m|'], ['On hold', '', '', 'On hold||'], ['', 'CI', '4m', '||'],
   ]) assert.equal(filled(text, reason, time), expected, text);
 });
 

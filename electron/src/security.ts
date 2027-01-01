@@ -1,7 +1,7 @@
 import { OLD_ROW_ITEMS, ALERT_LIMITS, EXPIRED_CACHE, EXPIRED_TOKENS, JUDGE_SENDS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, PROGRESS_SORTS, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order.ts';
-import { statusProblem, STATUS_LIMITS } from './task-status.ts';
+import { STATUS_FILTERS, statusProblem, STATUS_LIMITS } from './task-status.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { JudgeProgress } from '../../backend/src/judge-task.ts';
@@ -227,8 +227,8 @@ const validSeenSettings = (seen: unknown) => Array.isArray(seen) && seen.length 
 function validStatuses(list: unknown): boolean {
   if (!Array.isArray(list) || !list.length || list.length > STATUS_LIMITS.count) return false;
   const named = (v: unknown) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(v), unique = (values: unknown[]) => new Set(values).size === values.length;
-  return [...list].every(one => exact(one, ['id','name','text','icon','color','on', ...(record(one) && Object.hasOwn(one, 'hidden') ? ['hidden'] : [])]) && named(one.id) && typeof one.name === 'string' && typeof one.text === 'string' &&
-    !statusProblem({ name: one.name, text: one.text }) && typeof one.icon === 'string' && validActionIcon(one.icon) && named(one.color) && (one.hidden === undefined || one.hidden === true) && Array.isArray(one.on) && one.on.length <= 100 && [...one.on].every(named)) &&
+  return [...list].every(one => exact(one, ['id','name','text','icon','color','on', ...(record(one) && Object.hasOwn(one, 'hidden') ? ['hidden'] : [])]) && named(one.id) && !STATUS_FILTERS.includes(one.id as string) && typeof one.name === 'string' && typeof one.text === 'string' &&
+    !statusProblem({ name: one.name, text: one.text }) && typeof one.icon === 'string' && validActionIcon(one.icon) && named(one.color) && (one.hidden === undefined || one.hidden === true) && Array.isArray(one.on) && [...one.on].every(named)) &&
     unique(list.map(({ id }) => id)) && unique(list.flatMap(({ on }) => on));
 }
 export function validState(value: unknown, saving = false): value is UIState {

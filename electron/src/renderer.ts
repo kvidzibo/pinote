@@ -18,7 +18,7 @@ import { el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, wi
 import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
 import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order';
-import { defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, STATUS_COLORS, STATUS_LIMITS, statusFor, statusKey, statusProblem, statusText, taskStatuses, type Opens, type Situated, type Situation, type TaskStatus } from './task-status';
+import { defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, STATUS_COLORS, STATUS_LIMITS, statusFor, statusInk, statusKey, statusProblem, statusText, taskStatuses, type Opens, type Situated, type Situation, type TaskStatus } from './task-status';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeFooter, mergeKitty, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
@@ -2883,6 +2883,7 @@ function statusReason(task: Task, { situation }: Situated): string {
 /** The same in a word or two, for {reason} in the text of a status. */
 function shortReason(task: Task, { situation }: Situated): string {
   const verdict = active?.verdicts?.[task.id];
+  if (situation === 'assigned' && outlooks?.get(task.id)?.reported) return 'merge';
   return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'sent back' : 'finishing';
 }
 const opensText: Record<Opens, string> = { page: 'opens the task page', alert: 'opens the alert menu', session: 'goes to the alert session', resume: 'resumes its Pi session in Kitty', kitty: 'goes to its Kitty tab' };
@@ -2908,7 +2909,7 @@ function openStatus(task: Task): unknown {
   }
 }
 /** The icon and colour of a status. */
-function dressStatus(node: HTMLElement, { icon, color }: Pick<TaskStatus, 'icon' | 'color'>): void { node.dataset.ink = color; node.style.setProperty('--agent-icon', `url("${customIconUrl(icon)}")`); }
+function dressStatus(node: HTMLElement, { icon, color }: Pick<TaskStatus, 'icon' | 'color'>): void { node.dataset.ink = statusInk(color); node.style.setProperty('--agent-icon', `url("${customIconUrl(icon)}")`); }
 function statusBadge(status: TaskStatus, style: TaskRowStyle, run?: () => unknown, disabled = false): HTMLElement {
   const badge = run ? button(null, '', run, disabled) : el('span');
   badge.classList.add('agent-status', 'task-status'); badge.dataset.status = status.id; badge.dataset.look = style; dressStatus(badge, status); if (!run) badge.setAttribute('role', 'img');
@@ -2937,7 +2938,7 @@ function drawStatusText(badge: HTMLElement, { status, situation, since }: Pick<S
   });
 }
 /** The status of a sample row: an assigned task, or one whose agent stopped. */
-function drawSampleStatus(badge: HTMLElement, task: Task, list = statusList()): void {
+function drawSampleStatus(badge: HTMLElement, task: Task, list: readonly TaskStatus[]): void {
   const situation: Situation = task.agent_status ? 'assigned' : 'stopped', status = statusFor(situation, list);
   badge.dataset.status = status.id; dressStatus(badge, status); drawStatusText(badge, { status, situation, since: Date.now() - 12 * 60000 }, SITUATIONS[situation].reason);
   badge.title = status.name; badge.setAttribute('aria-label', status.name);
@@ -3027,7 +3028,7 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     return node;
   }
   if (id === 'status') {
-    if (sample) { const badge = statusBadge(statusList()[0], style); drawSampleStatus(badge, task); return badge; }
+    if (sample) return statusBadge(statusList()[0], style); // The preview draws it as set in Settings.
     const found = statusOf(task);
     if (!found || found.status.hidden) return;
     const badge = statusBadge(found.status, style, live ? () => openStatus(task) : undefined, found.opens === 'resume' && actionBlocked(task, 'resume'));
@@ -5273,7 +5274,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const statusItems = el('div'), statusNotes = el('p', undefined, 'settings-hint'), statusHeading = listHeading('', 'Name', 'Text', 'Colour', 'Show', 'Shown for · click one to move it');
   // The whole list counts as one setting for the New mark.
   const statusCaption = el('span', undefined, 'action-name'); statusCaption.append(el('span', 'Icon')); statusHeading.children[1].replaceWith(statusCaption); statusHeading.dataset.element = 'statuses';
-  statusNotes.textContent = 'Click what a status shows for to move it to another one. Text takes {name}, {reason} (a word or two, such as CI) and {time}. An empty one takes its separator along. The list is the order of “By status” in Window, top first. It does not decide which status a task has.';
+  statusNotes.textContent = 'Click what a status shows for to move it to another one. Text takes {name}, {reason} (a word or two, such as CI) and {time}. An empty one takes the punctuation before it along. The list is the order of “By status” in Window, top first. It does not decide which status a task has.';
   const addStatus = labelled(button('add', 'New status', () => {
     const added = newStatus(`own-${crypto.randomUUID().slice(0, 8)}`); statuses.push(added); drawStatuses(added.id, '.status-name'); statusItems.querySelector<HTMLInputElement>(`[data-element="${added.id}"] .status-name`)?.select(); mark();
   }), 'New status'), addLine = el('div', undefined, 'controls action-create'); addLine.append(addStatus);
@@ -5281,7 +5282,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const ruleNotes = el('p', 'Pinote takes the first of these that is true, whatever you set above: in another order, a status could be false. Two agents at work on one task are an alert that needs your choice, and only a question comes before that. Once you typed after an agent stopped, what comes by itself no longer counts. A click on a status goes where you can act.', 'settings-hint');
   statusBox.append(statusHeading, statusItems, addLine, statusNotes, ruleHeading, ruleNotes, rules);
   const drawRules = () => rules.replaceChildren(...SITUATION_IDS.map(id => {
-    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}`, el('span', ` · a click ${SITUATIONS[id].opens.map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
+    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}${SITUATIONS[id].note ? ` · ${SITUATIONS[id].note}` : ''}`, el('span', ` · a click ${SITUATIONS[id].opens.map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
   }));
   /** Puts a situation into the status the user picks. */
   function moveSituation(id: Situation): void {
@@ -5328,7 +5329,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
         const box = el('input', undefined, `status-${key}`); box.value = own[key]; box.maxLength = STATUS_LIMITS[key]; box.spellcheck = false; box.disabled = locked(); box.title = label; box.setAttribute('aria-label', label);
         box.addEventListener('input', () => { own[key] = box.value; relabel(); validate(); drawRules(); mark(); }); return box;
       };
-      const colour = el('select', undefined, 'status-color'); colour.append(...Object.entries(STATUS_COLORS).map(([value, name]) => new Option(name, value))); colour.value = own.color; colour.dataset.ink = own.color; colour.disabled = locked(); colour.setAttribute('aria-label', 'Colour');
+      const colour = el('select', undefined, 'status-color'); colour.append(...Object.entries(STATUS_COLORS).map(([value, name]) => new Option(name, value))); colour.value = colour.dataset.ink = statusInk(own.color); colour.disabled = locked(); colour.setAttribute('aria-label', 'Colour');
       colour.addEventListener('change', () => { own.color = colour.value; drawStatuses(id, '.status-color'); mark(); });
       const show = check('', !own.hidden, shown => { if (shown) delete own.hidden; else own.hidden = true; drawRules(); });
       const chips = el('div', undefined, 'status-chips'), known = SITUATION_IDS.filter(situation => own.on.includes(situation));

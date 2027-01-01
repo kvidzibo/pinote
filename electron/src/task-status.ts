@@ -2,7 +2,9 @@ import type { Task, TaskOutlook, TaskVerdict, WatcherAlert } from './protocol.ts
 
 /** What a click opens: the task page, the alert's menu, the alert session, the closed session or the task's Kitty tab. */
 export type Opens = 'page' | 'alert' | 'session' | 'resume' | 'kitty';
-/** What can be true of a task, in the order of situationOf. Exactly one counts. `reason` is what {reason} says, `yours` that you are the one to act. */
+/** `reason` is what {reason} says, `note` what else the label covers, `yours` that you are the one to act. */
+type SituationInfo = { label: string; reason: string; note?: string; yours?: true; opens: readonly Opens[] };
+/** What can be true of a task, in the order of situationOf. Exactly one counts. */
 const TABLE = {
   asks: { label: 'Agent asks', reason: 'question', yours: true, opens: ['page', 'session'] },
   fixing: { label: 'Alert fix running', reason: 'alert fix', opens: ['session'] },
@@ -13,18 +15,22 @@ const TABLE = {
   'fix-queued': { label: 'Alert fix queued', reason: 'fix queued', opens: ['alert', 'session'] },
   ci: { label: 'CI running', reason: 'CI', opens: ['kitty'] },
   judge: { label: 'Judge or merge pending', reason: 'judge', opens: ['kitty', 'page'] },
-  assigned: { label: 'Waiting for Manager', reason: 'Manager', opens: ['page'] },
+  assigned: { label: 'Waiting for Manager', reason: 'Manager', note: 'also while its agent’s report waits for the merge of its PRs', opens: ['page'] },
   closed: { label: 'Session closed', reason: 'session closed', yours: true, opens: ['resume'] },
   stopped: { label: 'Agent stopped', reason: 'agent stopped', yours: true, opens: ['kitty'] },
-} satisfies Record<string, { label: string; reason: string; yours?: true; opens: Opens[] }>;
+} satisfies Record<string, SituationInfo>;
 export type Situation = keyof typeof TABLE;
-export const SITUATIONS: Record<Situation, { label: string; reason: string; yours?: true; opens: readonly Opens[] }> = TABLE;
+export const SITUATIONS: Record<Situation, SituationInfo> = TABLE;
 export const SITUATION_IDS = Object.keys(TABLE) as Situation[];
 /** Their ink and background are in style.css, by `data-ink`. */
 export const STATUS_COLORS: Record<string, string> = { amber: 'Amber', green: 'Green', grey: 'Grey', blue: 'Blue', red: 'Red' };
+/** The colour to show for a saved one, which a newer version may have chosen. */
+export const statusInk = (color: string): string => Object.hasOwn(STATUS_COLORS, color) ? color : 'grey';
 /** How a status looks and which situations it stands for, as saved. `hidden` ones are not in rows. `on` can name situations of a newer version.
  * The order of the list is that of the sort by status; it does not decide which situation counts. */
 export type TaskStatus = { id: string; name: string; text: string; icon: string; color: string; hidden?: true; on: string[] };
+/** What the Status filter offers beside the statuses, so no status can have these ids. */
+export const STATUS_FILTERS = ['all', 'unassigned', 'agent'];
 export const STATUS_LIMITS = { count: 30, name: 64, text: 64 } as const;
 export const defaultStatuses = (): TaskStatus[] => [
   { id: 'turn', name: 'Your turn', text: '{name} · {time}', icon: 'message-square', color: 'amber', on: ['asks', 'fix', 'needs-you', 'closed', 'stopped'] },
@@ -37,7 +43,7 @@ export const newStatus = (id: string): TaskStatus => ({ id, name: 'New status', 
 export function taskStatuses(saved?: readonly TaskStatus[]): TaskStatus[] {
   const usual = defaultStatuses();
   if (!saved?.length) return usual;
-  const list = saved.map(status => ({ ...status, color: Object.hasOwn(STATUS_COLORS, status.color) ? status.color : 'grey', on: [...status.on] })), known = new Set(list.flatMap(({ on }) => on));
+  const list = saved.map(status => ({ ...status, on: [...status.on] })), known = new Set(list.flatMap(({ on }) => on));
   for (const { id, on } of usual) for (const situation of on) if (!known.has(situation)) (list.find(status => status.id === id) ?? list[0]).on.push(situation);
   return list;
 }
@@ -66,14 +72,18 @@ export function adoptStatusIcons(state: { icons?: Record<string, string>; status
 }
 /** The text of a status around its time, which is drawn apart. `open` and `close` belong to the time. */
 export type StatusText = { before: string; open: string; time: string; close: string; after: string };
-/** Fills the text of a status. What is empty takes its separator along. */
+/** Fills the text of a status. What is empty takes the space and punctuation before it along, or those after it at the start. */
 export function statusText({ name, text }: Pick<TaskStatus, 'name' | 'text'>, reason = '', time = ''): StatusText {
   const values: Record<string, string> = { name, reason, time }, [head, ...rest] = text.split(/\{(name|reason|time)\}/), shown: StatusText = { before: '', open: '', time: '', close: '', after: '' };
   const add = (text: string) => { if (shown.time) shown.after += text; else shown.before += text; };
   let gap = head, any = !rest.length;
   for (let at = 0; at < rest.length; at += 2) {
     const value = values[rest[at]]; let next = rest[at + 1];
-    if (!value) { if (/[([]$/.test(gap)) next = next.replace(/^[)\]]/, ''); gap = any ? next : ''; continue; }
+    if (!value) {
+      if (/[([]$/.test(gap)) next = next.replace(/^[)\]]/, '');
+      const words = gap.replace(/[\s·•:|,;/–—([-]+$/, ''); if (words) { add(words); any = true; }
+      gap = any ? next : next.replace(/^[\s·•:|,;/–—-]+/, ''); continue;
+    }
     any = true;
     if (rest[at] === 'time' && !shown.time) { const close = /^[)\]]*/.exec(next)![0]; Object.assign(shown, { open: gap, time: value, close }); gap = next.slice(close.length); }
     else { add(gap + value); gap = next; }
