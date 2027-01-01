@@ -326,7 +326,8 @@ export default function pinote(pi: ExtensionAPI): void {
   const takeClose = async (ctx: ExtensionContext) => {
     const owner = session, selected = owner?.view?.state.selectedId;
     if (!owner?.view || ctx.mode !== 'tui') return;
-    const busy = () => session !== owner || owner.view?.state.selectedId != null ? 'it went on with something else'
+    const current = owner.current();
+    const busy = () => session !== owner || !current() || !owner.view || owner.view.state.selectedId != null ? 'it went on with something else'
       : running || local.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ui?.inUse ? 'its Pinote menu is open' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
     let task: number | undefined;
     try { task = LocalStore.takeClose(database(), ctx.sessionManager.getSessionId(), typeof selected === 'number' ? selected : undefined); }

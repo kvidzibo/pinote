@@ -222,6 +222,9 @@ test('accepting a task in the desktop closes its idle Pi, if asked, but never on
   const first = create(), second = create();
   LocalStore.openTask(database, 'session', 'file', first.id); LocalStore.requestClose(database, first.id); plain('done', first.id);
   assert.equal(LocalStore.takeClose(database, 'session', second.id), undefined); assert.equal(LocalStore.takeClose(database, 'session'), undefined, 'Another task came first');
+  LocalStore.openTask(database, 'session', 'file', second.id); LocalStore.requestClose(database, second.id);
+  const db = new DatabaseSync(database + '.local.db'); db.exec('UPDATE close_requests SET at=at-60000'); db.close();
+  plain('done', second.id); assert.equal(LocalStore.takeClose(database, 'session'), undefined, 'Completed later, after an accept that failed');
 });
 
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {

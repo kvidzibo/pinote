@@ -599,12 +599,14 @@ export class LocalStore {
     const asked = LocalStore.judged(database, db => db.prepare('SELECT * FROM close_requests WHERE pid=?').get(process.pid), 'close_requests');
     if (!asked || asked.task_id === selected) return;
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
-    let done: boolean;
-    try { done = !!notes.prepare("SELECT 1 FROM notes WHERE id=? AND state='done'").get(asked.task_id!); } finally { notes.close(); }
+    let after: number;
+    // Accepting completes the task right after asking. A later completion is another one, after an accept that failed or was undone.
+    try { after = Date.parse(String(notes.prepare("SELECT (SELECT MAX(occurred_at) FROM events WHERE note_id=notes.id AND action='done') AS at FROM notes WHERE id=? AND state='done'").get(asked.task_id!)?.at)) - Number(asked.at); }
+    finally { notes.close(); }
     const store = LocalStore.open(database);
     try {
       const taken = store?.write(() => store.db.prepare('DELETE FROM close_requests WHERE pid=? AND task_id=? AND at=?').run(process.pid, asked.task_id!, asked.at!).changes);
-      return taken && done && selected === undefined && asked.session === session && Date.now() - Number(asked.at) <= TAKE_MS ? Number(asked.task_id) : undefined;
+      return taken && after >= 0 && after <= 10_000 && selected === undefined && asked.session === session && Date.now() - Number(asked.at) <= TAKE_MS ? Number(asked.task_id) : undefined;
     } finally { store?.close(); }
   }
   /** The user typed, or sent, something in a session with this task selected. */
