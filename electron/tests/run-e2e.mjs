@@ -20,6 +20,7 @@ const all = [
   [wide, 'tests/phone-e2e.mjs'], [small, 'tests/instant-actions-e2e.mjs'], [small, 'tests/manager-e2e.mjs'],
   [wide, 'tests/pages-e2e.mjs'], [wide, 'tests/above-list-e2e.mjs'], [small, 'tests/turn-menus-e2e.mjs'], [small, 'tests/new-task-e2e.mjs'],
   [small, 'tests/launch-states-e2e.mjs'], [small, 'tests/usage-e2e.mjs'], [wide, 'tests/icons-e2e.mjs'], [wide, 'tests/judge-log-e2e.mjs'],
+  [small, 'tests/new-settings-e2e.mjs'],
 ];
 // A hung suite is stopped after this long, which keeps its log and files. The longest takes about a minute.
 const LIMIT_MS = 10 * 60 * 1000;

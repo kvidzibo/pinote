@@ -4,6 +4,7 @@ import { base64, convertImage } from './image-convert';
 import { compactTitle, imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
+import { freshSettings, markSetting, settingInSight, type FreshSetting, type ListedSetting, type SettingPlace } from './new-settings';
 import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
@@ -29,6 +30,8 @@ import type { ReasonLength } from '../../backend/src/judge.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 import { watcherPullRequests } from '../../pi/pull-requests.js';
+/** Set by build.mjs from settings-list.mjs. */
+declare const SETTINGS_LIST: readonly ListedSetting[];
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -960,7 +963,15 @@ function settingSection(title: string, ...content: HTMLElement[]): HTMLElement {
   section.append(el('h3', title, 'settings-heading'), ...content); return section;
 }
 let settingIds = 0;
-/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name, `mark` puts a dot on those holding a wrong value. */
+/** Names a tab of Settings after what it holds: a problem, and settings the user has not seen. */
+function nameTab(tab: HTMLButtonElement, name: string, problem: string, fresh: number): void {
+  const title = [name, problem, fresh && `${fresh} new or changed`].filter(Boolean).join(', ');
+  if (tab.title === title && tab.getAttribute('aria-label') === title) return;
+  tab.title = title; tab.setAttribute('aria-label', title);
+  tab.querySelector('.check-count')?.remove(); if (fresh) tab.append(uncheckedPill(fresh));
+}
+/** Tabs that show one of `sections` at a time, each named by its section. `show` opens one by name, `mark` puts a dot on those holding a wrong value,
+ * `count` shows how many settings of each are not seen. */
 function sectionTabs(title: string, name: string, icons: IconSource[], sections: HTMLElement[], opened: (section: string) => void) {
   const bar = el('div', undefined, 'section-tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', title);
   const names = sections.map(section => section.getAttribute('aria-label')!);
@@ -981,11 +992,12 @@ function sectionTabs(title: string, name: string, icons: IconSource[], sections:
     });
     bar.append(tab); return tab;
   });
-  const mark = (wrong: HTMLElement[]) => tabs.forEach((tab, index) => {
+  let wrong: HTMLElement[] = [], fresh = (_section: string) => 0;
+  const label = () => tabs.forEach((tab, index) => {
     const marked = wrong.some(control => sections[index].contains(control));
-    tab.classList.toggle('wrong', marked); tab.title = marked ? `${names[index]}, wrong value` : names[index]; tab.setAttribute('aria-label', tab.title);
+    tab.classList.toggle('wrong', marked); nameTab(tab, names[index], marked ? 'wrong value' : '', fresh(names[index]));
   });
-  return { bar, show, mark };
+  return { bar, show, mark: (controls: HTMLElement[]) => { wrong = controls; label(); }, count: (unseen: typeof fresh) => { fresh = unseen; label(); } };
 }
 /** The label names `control`; text after it is a hint. */
 function settingRow(label: string, control: HTMLElement, ...rest: (HTMLElement | string)[]): HTMLElement {
@@ -1612,7 +1624,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // `retry` shows Try again for a load that failed, until it is called without one.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
   saved: (from: string | null, to: string, footer?: FooterSettings) => void; rebase?: (from: string | null, to: string, footer?: FooterSettings) => void;
-  go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void;
+  go: (tab: SettingsTab, section: string) => void; show?: (section: string) => void; count?: (unseen: (section: string) => number) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement, reload?: () => Promise<void>) => void;
   stale: (value: boolean) => void; retry: (load?: () => Promise<void>) => void;
   footer: HTMLElement; note: (text: string, problem?: boolean) => void };
@@ -1688,11 +1700,42 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
   const label = (index: number) => {
     const [id, text] = settingsTabs[index], dirty = unsaved.has(id);
     tabs[index].classList.toggle('unsaved', dirty);
-    tabs[index].title = dirty ? `${text}, unsaved changes` : text; tabs[index].setAttribute('aria-label', tabs[index].title);
+    nameTab(tabs[index], text, dirty ? 'unsaved changes' : '', unseenIn(id));
   };
+  // New and changed settings keep their mark until Settings closes. The tabs count those not seen yet.
+  const fresh = state.seenSettings ? freshSettings(SETTINGS_LIST, state.seenSettings) : [], unseen = new Set(fresh), places = new Map<FreshSetting, SettingPlace>(), since = new Map<FreshSetting, number>();
+  // Until a tab is built, all its settings count.
+  const unseenIn = (tab: SettingsTab, section?: string) => fresh.filter(entry => { const place = places.get(entry); return unseen.has(entry) && entry.tab === tab && (place?.counts ?? true) && (!section || place?.section === section); }).length;
+  const saw = (entries: FreshSetting[], shown: boolean) => {
+    if (!entries.length) return;
+    for (const entry of entries) { unseen.delete(entry); since.delete(entry); }
+    state.seenSettings = [...state.seenSettings!, ...entries.flatMap(({ seen }) => seen)]; saveSoon(); void api.logSettings(entries.map(({ id }) => id), shown).catch(() => undefined);
+    if (!unseen.size) clearInterval(looking);
+  };
+  const countUnseen = () => settingsTabs.forEach(([id], index) => { label(index); panes.get(id)?.count?.(section => unseenIn(id, section)); });
+  const markFresh = () => {
+    for (const entry of fresh) if (panes.has(entry.tab)) places.set(entry, markSetting(panels[settingsTabs.findIndex(([id]) => id === entry.tab)], entry));
+    countUnseen();
+  };
+  // Lists draw their rows again, and a choice can show or hide settings.
+  const redrawn = new MutationObserver(markFresh);
+  // Seen after a second in sight, without a break.
+  const looking = fresh.length ? setInterval(() => {
+    const now = performance.now(), focused = document.hasFocus(), done: FreshSetting[] = [];
+    for (const entry of unseen) {
+      const row = places.get(entry)?.row;
+      if (!focused || !row || !settingInSight(row)) since.delete(entry);
+      else if (!since.has(entry)) since.set(entry, now);
+      else if (now - since.get(entry)! >= 1000) done.push(entry);
+    }
+    if (done.length) { saw(done, true); countUnseen(); }
+  }, 250) : undefined;
+  // A break can be too short for the timer to notice.
+  const restart = (event: Event) => { if (event.type === 'blur' || (event.target as Element).closest('[role="tab"]')) since.clear(); };
+  window.addEventListener('blur', restart); for (const type of ['click', 'keydown']) page.panel.addEventListener(type, restart, { capture: true });
   function select(id: SettingsTab): void {
     const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , , build] = settingsTabs[index];
-    let pane = panes.get(chosen), built = () => {}; const fresh = !pane;
+    let pane = panes.get(chosen), built = () => {}; const first = !pane;
     if (!pane) {
       let edits = 0, tried = 0, button: HTMLButtonElement | undefined, drop: HTMLButtonElement | undefined, again: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined, noted = '', failed = false;
@@ -1775,14 +1818,17 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
           if (!saving.size) delete page.panel.dataset.saving;
         },
         dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); status(); } };
-      panes.set(chosen, pane); built = () => { panels[index].append(foot); show(); };
+      panes.set(chosen, pane); built = () => {
+        panels[index].append(foot); show();
+        if (fresh.some(entry => entry.tab === chosen)) { markFresh(); redrawn.observe(panels[index], { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] }); }
+      };
     }
     current = chosen;
     tabs.forEach((b, at) => { b.setAttribute('aria-selected', String(at === index)); b.tabIndex = at === index ? 0 : -1; });
     panels.forEach((panel, at) => { panel.hidden = at !== index; });
     // Builders measure their content, so a pane is shown before it is built.
-    const opening = fresh && chosen === tab;
-    if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
+    const opening = first && chosen === tab;
+    if (first) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
     if (!(opening && (create || item === JUDGE_MODEL || item && isNextAction(item)) && panels[index].contains(document.activeElement))) tabs[index].focus();
     reveal();
@@ -1801,7 +1847,7 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
     event.preventDefault(); save.click();
   });
   const close = page.close, leave = () => {
-    observer.disconnect(); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
+    observer.disconnect(); redrawn.disconnect(); clearInterval(looking); window.removeEventListener('blur', restart); saw([...unseen].filter(entry => places.get(entry)?.counts === false), false); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
     for (const done of settled.splice(0)) done();
   };
   page.close = () => {
@@ -2209,8 +2255,8 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
-  const { bar: sectionBar, show, mark } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
-  modal.panel.append(sectionBar, ...sections); modal.show = show; show(piSection);
+  const { bar: sectionBar, show, mark, count } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
+  modal.panel.append(sectionBar, ...sections); modal.show = show; modal.count = count; show(piSection);
   let settings: KittySettings | undefined, saving = false, stale = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -4815,6 +4861,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi) selectState(place); }, [rowItemsIcon, 'remove', 'all']);
   const tabLine = el('div', undefined, 'section-tabs'); tabLine.append(...placeTabs);
   tabLine.setAttribute('role', 'tablist'); tabLine.setAttribute('aria-label', 'Action settings');
+  modal.count = unseen => placeTabs.forEach((tab, index) => nameTab(tab, viewLabels[places[index]], '', unseen(viewLabels[places[index]])));
   // The rows choose what an edit reaches: every state, or the one picked. A narrow or low window has only their tabs,
   // and one row in the panel. The rows hold controls, so the tab list owns the tabs without being around the rows.
   const stateTabs = tabButtons(views, selectState);
@@ -4840,6 +4887,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const rowHeading = el('p', undefined, 'settings-heading'), wideHeading = previewHeading('Task row', ' Actions that don’t fit move to the menu.');
   const single = el('div', undefined, 'task-layout'), multiple = el('div', undefined, 'bulk-preview');
   const archiveBox = el('div', undefined, 'archive-layout'); panel.append(single, multiple, archiveBox);
+  single.dataset.section = viewLabels.tasks; multiple.dataset.section = viewLabels.bulk; archiveBox.dataset.section = viewLabels.archive;
   const compactRows = el('div', undefined, 'compact-rows');
   const compare = button({ src: customIconUrl('layers') }, 'Show other states', () => { comparing = !comparing; drawPreview(); compare.focus({ preventScroll: true }); });
   compare.classList.add('compare-toggle'); compare.append(el('span'));

@@ -7,6 +7,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp } from './launch.mjs';
+import { seenSettings } from './seen-settings.mjs';
 import { closeApp } from './close-app.mjs';
 import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -35,7 +36,7 @@ const current = () => note('agent','get',String(task.id));
 const paused = note('add','--json','--','Paused task');
 // A third whose draft holds text for a field that is now a list: left alone, it keeps that text.
 const untouched = note('add','--json','--','Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
-await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
+await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',seenSettings,filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
 
 let app, passed = false; const errors = [];
 try {

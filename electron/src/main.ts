@@ -32,6 +32,7 @@ import type { DoneResult, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
+import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, unconfirmedStart, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
@@ -39,6 +40,8 @@ import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, valid
 
 /** Set by build.mjs from Git. */
 declare const PINOTE_VERSION: string;
+/** Set by build.mjs from settings-list.mjs. */
+declare const SETTINGS_LIST: readonly ListedSetting[];
 const processStarted = Date.now() - processAge(process.getCreationTime());
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -165,7 +168,8 @@ function persist(proposal?: Proposal) {
     if (!fits()) {
       // Keep history in memory only while drafts and settings need the space.
       if (snapshot.modelHistory?.length) log('Keeping model history in memory only: drafts and settings need the space.');
-      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory;
+      if (snapshot.seenSettings) log('Not saving which settings were seen: drafts and settings need the space.');
+      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory; delete snapshot.seenSettings;
       if (!fits()) throw new Error('Draft state exceeds its storage limit');
     }
     return atomic(join(dataDir, 'state.json'), snapshot);
@@ -359,9 +363,11 @@ async function boot() {
       }
       value.launchHistory = [...commands].map(kittyStartCommand => ({ kittyStartCommand }));
     }
+    value.seenSettings = seenBefore(SETTINGS_LIST, value.seenSettings);
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
+    else state.seenSettings = allSeen(SETTINGS_LIST); // Nothing is new on a first install.
   }
   // Icon files nothing saved uses were picked for a change that was never saved, or replaced since.
   if (!readonly) {
@@ -1345,6 +1351,10 @@ async function boot() {
         const target = entry.isSymbolicLink() ? await stat(path).catch(missing) : entry;
         return target?.isDirectory() ? 'exists' : 'blocked';
       } catch { return 'unknown'; }
+    },
+    'log-settings': async (_event, ids: unknown, shown: unknown) => {
+      const known = SETTINGS_LIST.map(({ id }) => id).filter(id => Array.isArray(ids) && ids.includes(id));
+      if (known.length) log(`New or changed settings ${shown === true ? 'seen' : 'not shown until Settings closed, so they count as seen'}: ${known.join(', ')}`);
     },
     'choose-folder': async () => {
       const result = await dialog.showOpenDialog(window!, { properties: ['openDirectory'] }), folder = result.canceled ? null : result.filePaths[0] ?? null;

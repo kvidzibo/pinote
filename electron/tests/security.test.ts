@@ -203,6 +203,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), tagBaseFolder: '/home/me/projects' }));
   assert.ok(validState({ ...initialState(), exportFolder: '/home/me/notes' }));
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
+  for (const seenSettings of [[], ['no-longer-listed']]) assert.ok(validState({ ...initialState(), seenSettings }));
+  for (const seenSettings of [null, 'a', [1], [''], ['a', 'a'], ['x'.repeat(513)], Array(1)]) assert.ok(!validState({ ...initialState(), seenSettings }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const taskSort of ['oldest', 'newest', 'changed']) assert.ok(validState({ ...initialState(), taskSort, groupByTag: true }));
   for (const progressSort of ['turn', 'started', 'changed', 'newest', 'oldest']) assert.ok(validState({ ...initialState(), progressSort }));

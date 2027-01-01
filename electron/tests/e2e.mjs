@@ -7,6 +7,7 @@ import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp, skipUndo } from './launch.mjs';
+import { seenSettings } from './seen-settings.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave, settingsSaved } from './autosave.mjs';
@@ -55,7 +56,7 @@ console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merge
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
 // Content fits can otherwise restore the startup width during a layout check.
 if (runs('rows','settings','queue','editor','tags')) await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:360}));
-await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
+await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',seenSettings,filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
   // Saved by versions with a separate Light worker or automatic duplicate detection; must not make the state unreadable.
   lightModel:'example/light',clearedLaunch:{lightThinking:'low'},duplicateDetection:true,decisionModel:'example/decide'}));
 const faultFile=join(root,'backend-fault');
@@ -3585,7 +3586,7 @@ try {
   const contentLimit=1024*1024, warningExpansionLimit=6*4096;
   const capacityState=await reopened.evaluate(()=>window.pinote.loadState());
   capacityState.draft=''; capacityState.read={}; capacityState.edits={}; capacityState.warning='';
-  delete capacityState.promptHistory; // Dropped, not rejected, when space runs out.
+  delete capacityState.promptHistory; delete capacityState.seenSettings; // Dropped, not rejected, when space runs out.
   for(let id=1;id<=16;id++) capacityState.edits[String(id)]={text:'a'.repeat(65536),revision:'capacity-revision'};
   const targetBytes=contentLimit-16;
   const excess=Buffer.byteLength(JSON.stringify(capacityState))-targetBytes;

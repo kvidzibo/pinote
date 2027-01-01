@@ -225,6 +225,11 @@ shows icons with tooltips instead of names. Scroll the sidebar or focus a
 tab and use ↑ / ↓ to switch sections. Home and End go to the first and
 last tabs. Settings reopens on the tab used last.
 
+After an update, tabs count the settings that are new or changed, and those
+settings are marked **New** or **Changed**, with a line that says what changed.
+A setting counts until it has been in sight for a second in the focused window;
+its mark stays until Settings closes. On a first install nothing is marked.
+
 - Every tab ends in the same footer: what state its changes are in on the left,
   **Discard** and **Save** on the right when the tab has them.
 - With **Autosave** (Settings → Editor, on by default) a tab saves a change after
