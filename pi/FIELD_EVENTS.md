@@ -265,7 +265,8 @@ must be executable (`chmod u+x`).
   optional review data depends on provider access. Use current watcher
   scripts; an older saved path may provide only aggregate states.
   For other tasks a result names only the commit (`observation.head`), so the desktop's
-  judge can tell when a verdict is about an older one. With `reportMerge: true`, a merged one
+  judge can tell when a verdict is about an older one, and the target branch
+  (`observation.target`), to find PRs whose conflicts overlap. With `reportMerge: true`, a merged one
   also names its merge commit (`observation.merge`) and counts its checks (`passed`, `failed`,
   `pending`). Schedulers that do not send it reject `merge`.
 - Otherwise each PR has its own durable acknowledgement. New failures, and recovery
@@ -428,6 +429,15 @@ a minute.
   transcript is. This is forgotten once the task is no longer in progress.
 - **Send all alerts** fills that queue without a click. It sends one task at most 3 times a
   day; then, and after you close the session, alerts wait for you.
+- Since pi-note 0.156.0, **Send all alerts** and **Send all** hold back a merge conflict
+  that overlaps with one already sent, until that PR is merged. Only PRs of one repository
+  and target branch are compared, with Git 2.38+: each is merged with the target branch,
+  then those two results with each other. This needs a clone in the task's folder, with a
+  remote for that repository. It fetches commits there, but
+  changes no branch, tag or file. If Git cannot compare them, the alert waits too. The
+  others no longer wait once that PR is closed, or its fix is unsolved or needs the user.
+  Failed checks are never held back, nor are alerts you give to an agent one by one. The
+  reasons are in `watchers.log`, as `conflict order`.
 - Each alert is delivered once, even if another conversation selects the task later.
   Older pi-note versions still start turns by themselves.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not

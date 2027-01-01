@@ -12,6 +12,11 @@ export type AlertOutcome = 'needs_you' | 'unsolved' | 'fixed';
 export type AlertJob = { taskId: number; seq: number; state: AlertState; ids: string[]; messages: string[]; note?: string; changed: number };
 /** How the session's last turn on a task ended. 'unreported': it was closed or reloaded before that. */
 export type AlertAttempt = { at: string; outcome: AlertOutcome | 'unreported'; note?: string; transcript?: string };
+/** A pull request with a conflict that was sent to an agent, until it is merged or given up. `waits`: it is held instead,
+ * until the pull request with that URL is merged. `asked`: the user sent it with 'send all', rather than the setting.
+ * `fixed`: when the session reported a fix, once the task has a later job that says nothing about it. `since`: its age among the
+ * PR alerts, which a new commit does not change. `again`: an agent had an earlier alert of this pull request. */
+export type AlertConflict = { taskId: number; url: string; id: string; waits?: string; asked: boolean; fixed?: number; since?: number; again?: boolean };
 export type AlertModel = { model?: string; thinking?: string };
 export const ACTIVE: readonly AlertState[] = ['queued', 'working', 'needs_you'];
 /** What 'send all' sends by itself for one task within a day: a fix that fails again must not repeat without end. */
@@ -26,6 +31,7 @@ export class AlertQueue {
     CREATE TABLE IF NOT EXISTS fw_alert_jobs (task_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, ids TEXT NOT NULL, messages TEXT NOT NULL, note TEXT, changed INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS fw_alert_sent (task_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(task_id,id));
     CREATE TABLE IF NOT EXISTS fw_alert_sends (task_id INTEGER NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS fw_alert_conflicts (task_id INTEGER NOT NULL, url TEXT NOT NULL, id TEXT NOT NULL, waits TEXT, asked INTEGER NOT NULL DEFAULT 0, fixed INTEGER, since INTEGER, again INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,url));
     CREATE TABLE IF NOT EXISTS fw_alert_attempts (task_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT, note TEXT, file TEXT);
     CREATE TABLE IF NOT EXISTS fw_alert_session (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER, identity TEXT, file TEXT, starting INTEGER NOT NULL DEFAULT 0, model TEXT, thinking TEXT);
     INSERT OR IGNORE INTO fw_alert_session(id) VALUES (1);`;
@@ -60,7 +66,31 @@ export class AlertQueue {
       .run(state, note?.slice(0, 1000) || null, Date.now(), taskId, ...from).changes > 0;
   }
   take(job: AlertJob, ids: string[], messages: string[]): void {
+    this.untouched(job.taskId, job.ids.filter(id => !ids.includes(id)));
     this.db.prepare("UPDATE fw_alert_jobs SET state='working',note=NULL,ids=?,messages=?,changed=? WHERE task_id=?").run(JSON.stringify(ids), JSON.stringify(messages), Date.now(), job.taskId);
+  }
+  /** Once, for what the session had before conflicts were recorded: others wait for those too. */
+  adoptConflicts(): void {
+    this.db.exec(`INSERT OR IGNORE INTO fw_alert_conflicts(task_id,url,id,since)
+      SELECT notice.task_id,notice.url,notice.id,notice.rowid FROM fw_alert_jobs AS job, json_each(job.ids) AS sent
+      JOIN fw_pr_notices AS notice ON notice.task_id=job.task_id AND notice.id=sent.value
+      JOIN fw_jobs AS saved ON saved.task_id=notice.task_id AND saved.watcher_id=notice.watcher_id
+      WHERE job.state IN ('queued','working','needs_you','fixed') AND (json_extract(saved.job,'$.result.state')='conflict' OR EXISTS
+        (SELECT 1 FROM json_each(saved.job,'$.result.items') AS item WHERE json_extract(item.value,'$.url')=notice.url AND json_extract(item.value,'$.state')='conflict'))
+      ORDER BY job.seq,notice.rowid`);
+  }
+  /** In the order they were first sent or held. */
+  conflicts(): AlertConflict[] {
+    return (this.db.prepare('SELECT * FROM fw_alert_conflicts ORDER BY rowid').all() as Row[]).map(row => ({ taskId: Number(row.task_id), url: String(row.url), id: String(row.id),
+      ...(row.waits ? { waits: String(row.waits) } : {}), asked: !!row.asked, ...(row.fixed ? { fixed: Number(row.fixed) } : {}), ...(row.since ? { since: Number(row.since) } : {}), ...(row.again ? { again: true } : {}) }));
+  }
+  keep({ taskId, url, id, waits, asked, fixed, again }: AlertConflict): void {
+    this.db.prepare('INSERT INTO fw_alert_conflicts VALUES (?,?,?,?,?,?,(SELECT rowid FROM fw_pr_notices WHERE id=?),?) ON CONFLICT(task_id,url) DO UPDATE SET id=excluded.id,waits=excluded.waits,asked=excluded.asked,fixed=excluded.fixed,again=excluded.again').run(taskId, url, id, waits ?? null, Number(asked), fixed ?? null, id, Number(!!again));
+  }
+  forget({ taskId, url }: Pick<AlertConflict, 'taskId' | 'url'>): void { this.db.prepare('DELETE FROM fw_alert_conflicts WHERE task_id=? AND url=?').run(taskId, url); }
+  /** Dropped before a turn: nobody works on these, so nothing waits for them, unless an earlier turn did. */
+  private untouched(taskId: number, ids: readonly string[]): void {
+    this.db.prepare('DELETE FROM fw_alert_conflicts WHERE task_id=? AND waits IS NULL AND again=0 AND id IN (SELECT value FROM json_each(?))').run(taskId, JSON.stringify(ids));
   }
   /** How the session's last turn on this task ended. */
   attempt(taskId: number): AlertAttempt | undefined {
@@ -72,7 +102,10 @@ export class AlertQueue {
   attempted(taskId: number, outcome?: AlertOutcome, note?: string): void {
     this.db.prepare('INSERT OR REPLACE INTO fw_alert_attempts VALUES (?,?,?,?,?)').run(taskId, Date.now(), outcome ?? null, note?.slice(0, 1000) || null, this.session().file ?? null);
   }
-  drop(taskId: number): void { this.db.prepare('DELETE FROM fw_alert_jobs WHERE task_id=?').run(taskId); }
+  drop(taskId: number): void {
+    const job = this.job(taskId); if (job?.state === 'queued') this.untouched(taskId, job.ids);
+    this.db.prepare('DELETE FROM fw_alert_jobs WHERE task_id=?').run(taskId);
+  }
   /** Jobs of tasks no longer in progress go, so that an open question on one does not hold up the queue. A turn still running reports first. */
   tidy(started: ReadonlySet<number>): void {
     for (const job of this.jobs()) if (job.state !== 'working' && !started.has(job.taskId)) this.drop(job.taskId);

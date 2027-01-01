@@ -19,11 +19,11 @@ export function prDiff({ additions, deletions }) {
     return Number.isSafeInteger(additions) && additions >= 0 && Number.isSafeInteger(deletions) && deletions >= 0
         ? { diff: { additions, deletions } } : {};
 }
-/** Managers get the whole observation; other results only name the commit they are about and, once merged, how. */
+/** Managers get the whole observation; other results only name the commit they are about, its target branch and, once merged, how. */
 export function headOnly({ observation, ...result }) {
     if (!observation?.head && !observation?.merge) return result;
-    const { head, merge, pending, failed, passed } = observation;
-    return { ...result, observation: { ...(head && { head }), ...(merge && { merge, pending, failed, passed }) } };
+    const { head, target, merge, pending, failed, passed } = observation;
+    return { ...result, observation: { ...(head && { head }), ...(target && { target }), ...(merge && { merge, pending, failed, passed }) } };
 }
 /** Seconds between checks: the watcher's `interval` setting, kept within the scheduler's 10–86,400 range. */
 export function recheckSeconds(event) {

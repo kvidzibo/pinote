@@ -400,7 +400,7 @@ test('Forgejo manager observations track PR, status attempts, reviews and commen
   assert.equal(updated(reviewsPath, { pages: [] })?.decision, 'none');
   for (const flag of [undefined, false, 'true']) {
     const ordinary = invoke(scenario, { managerPR: flag });
-    assert.deepEqual(ordinary.output.observation, { head: pr.head.sha }, 'Only the commit');
+    assert.deepEqual(ordinary.output.observation, { head: pr.head.sha, target: 'b'.repeat(256) }, 'Only the commit and its target branch');
     assert.equal(ordinary.requests.length, scenario.pages.length + 3, 'No optional network calls for ordinary events');
   }
 });
