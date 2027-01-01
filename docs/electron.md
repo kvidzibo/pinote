@@ -834,7 +834,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     wide show only the icon. This does not affect which commands run.
   - **Reason** is a small line below the title of an in-progress task that says [why it waits for you](#who-is-next).
     It has no place to move and no style. It is left out in windows narrower than 560 px, and where the text of the
-    status has `{reason}`. It starts on, also in saved layouts.
+    status shows `{reason}`. It starts on, also in saved layouts.
   - **Agent origin** is the robot of a task an agent created. With it and **Status** hidden you can still click the task
     title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
