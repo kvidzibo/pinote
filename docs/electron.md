@@ -143,13 +143,20 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
 [Command history](#command-history), [Judge log](#judge-log), [Usage](#usage),
 **Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
-- **Task order:** **Settings → Window → Task list** sorts the checklist: **Oldest
-  first** (default), **Newest first** or **Last changed first**, which counts edits,
-  tag changes, starts, due reminders and agent updates. **Group by tag** keeps tasks
-  with the same tag together, tags A to Z and tasks without a tag last. Pinned and
-  in-progress tasks keep their own lists, sorted too, with agent-managed tasks after
-  the in-progress ones you started. Linked tasks stay together. Later, Archive and
-  other clients keep their own order.
+- **Task order:** **Settings → Window → Task list** sorts not-started and in-progress
+  tasks separately. Both offer **Oldest first** (default), **Newest first** and **Last
+  changed first**, which counts edits, tag changes, starts, due reminders and agent
+  updates. An order saved before they were separate applies to both. **In progress** adds:
+  - **Your turn first:** tasks whose agent stopped, the latest first, then those with a
+    working agent, the latest started first, then the rest by last change.
+  - **Last started first:** agent updates do not move a task. An external backend needs
+    Pinote 0.128.0+.
+
+  Pinned tasks are sorted like the not-started ones. Agent-managed tasks come after the
+  in-progress ones you started, except with **Your turn first**, where one with a question
+  or a report to review counts as your turn. **Group by tag** comes before the chosen
+  order: tags A to Z in every list, tasks without a tag last. Linked tasks stay together.
+  Later, Archive and other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items; windows at least 700 px wide keep the
   new-task tag beside it. The list keeps the tasks whose text or
@@ -761,9 +768,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes the task, which stays in the [Archive](#archive).
 - While the pointer is inside the window, rows keep their order and section even
-  after a state change. With **Group by tag** or a non-default sort order, a new
-  task joins where it belongs. A task added with Start in Kitty joins the tasks in progress,
-  and leaves them if that start fails. Completed, archived and filtered-out tasks still
+  after a state change. With **Group by tag** or a sort order other than **Oldest
+  first** in its list, a new task joins where it belongs. A task added with Start in Kitty
+  joins the tasks in progress, and leaves them if that start fails. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row. Pinning a task, or
   changing the filter, search or task order, restores the usual order.
 - **Settings → Actions** configures the row and the action menu of

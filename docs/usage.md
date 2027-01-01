@@ -425,6 +425,8 @@ Create and edit chains [in Electron](electron.md#task-chains), or through the ba
   included, with `id`, `title`, `state` and `status` (`waiting`, `ready`,
   `started`, or `failed` with an `error`). Since backend 0.107.0, `chainFinished` holds, by
   chain ID, the task completed last before a `ready` step.
+- Since backend 0.128.0, the active `snapshot` holds in `starts`, by task ID, when each
+  task in progress was started last, or an empty string if that was not recorded.
 
 #### Start in Kitty
 

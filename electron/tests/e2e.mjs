@@ -3347,7 +3347,7 @@ try {
     // Window settings: fixed start-up position and size replace the last ones; Remember last restores them.
     {
       const settings=()=>reopened.locator('#settings-pane-window');
-      const group=name=>settings().getByRole('radiogroup',{name,exact:true});
+      const group=name=>settings().getByRole('radiogroup',{name,exact:true}), sort=name=>settings().getByRole('group',{name:'Sort tasks',exact:true}).getByRole('combobox',{name,exact:true});
       const open=async()=>{await openSettingsTab(reopened,'window');await settings().locator('input[name="window-size"]:checked').waitFor();};
       const save=async()=>{await settings().getByRole('button',{name:'Save window settings',exact:true}).click();await settingsSaved(reopened,'Window');await closeSettings(reopened);};
       const bounds=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
@@ -3362,8 +3362,8 @@ try {
       await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).check();
       assert.equal(await group('Pinned tasks position').getByRole('radio',{name:'Above tasks',exact:true}).isChecked(),true);
       await group('Pinned tasks position').getByRole('radio',{name:'Top of window',exact:true}).check();
-      assert.equal(await group('Sort tasks').getByRole('radio',{name:'Oldest first',exact:true}).isChecked(),true);
-      await group('Sort tasks').getByRole('radio',{name:'Newest first',exact:true}).check();
+      assert.deepEqual([await sort('Not started').inputValue(),await sort('In progress').inputValue()],['oldest','oldest']);
+      await sort('Not started').selectOption('newest'); await sort('In progress').selectOption('turn');
       await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).check();
       await group('Starting position').getByRole('radio',{name:'Fixed',exact:true}).check();
       await reopened.waitForFunction(()=>document.querySelector('[data-key="y"]')?.value!=='');
@@ -3374,7 +3374,7 @@ try {
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('100');
       await settings().getByRole('button',{name:'Save window settings',exact:true}).click();
       await reopened.waitForFunction(()=>!document.querySelector('#settings-pane-window [data-key=width]').disabled);
-      assert.equal(await reopened.evaluate(async()=>(await window.pinote.loadState()).taskSort),'newest');
+      assert.deepEqual(await reopened.evaluate(async()=>{const {taskSort,progressSort}=await window.pinote.loadState();return [taskSort,progressSort];}),['newest','turn']);
       assert.equal(await settings().getByRole('button',{name:'Save window settings',exact:true}).isDisabled(),true,'Sizes below the window minimum are rejected, but do not hold up the task order');
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('360');
       await settings().getByRole('spinbutton',{name:'Height',exact:true}).fill('300');
@@ -3390,7 +3390,7 @@ try {
       assert.equal(await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).isChecked(),true,'The image setting survives a restart');
       assert.equal(await group('Pinned tasks position').getByRole('radio',{name:'Top of window',exact:true}).isChecked(),true,'The pinned tasks position survives a restart');
       {
-        assert.equal(await group('Sort tasks').getByRole('radio',{name:'Newest first',exact:true}).isChecked(),true,'The task order survives a restart');
+        assert.deepEqual([await sort('Not started').inputValue(),await sort('In progress').inputValue()],['newest','turn'],'The task orders survive a restart');
         await closeSettings(reopened);
         const shown=()=>reopened.locator('#ordinary [data-id]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)));
         const wanted=(ids,byTag)=>{
@@ -3404,7 +3404,7 @@ try {
         await reopened.locator('#ordinary').getByText('Joins its tag',{exact:true}).waitFor();
         const joined=await shown(); assert.equal(joined.length,grouped.length+1); assert.deepEqual(joined,wanted(joined,true));
         await open();
-        await group('Sort tasks').getByRole('radio',{name:'Oldest first',exact:true}).check(); await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).uncheck();
+        await sort('Not started').selectOption('oldest'); await sort('In progress').selectOption('oldest'); await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).uncheck();
         await save(); assert.deepEqual(await shown(),wanted(joined,false)); await open();
       }
       assert.equal(await reopened.locator('#app.pins-top').count(),1);

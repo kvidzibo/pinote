@@ -497,6 +497,8 @@ export class Store {
   }
   /** When the task was started last, for judgedContent. */
   last_start(id:Id):string { return this.row(`SELECT ${LAST_START} AS started FROM notes WHERE id=?`,id)!.started; }
+  /** When each task in progress was started last; '' without a recorded start. */
+  starts():Record<string,string> { return Object.fromEntries(this.query(`SELECT id,${LAST_START} AS started FROM notes WHERE state='in_progress'`).map(r=>[String(r.id),r.started])); }
   /** The tasks of the next step that can start now that this one is done. */
   ready_after(id:Id):{id:Id;created_at:string}[] {
     return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
