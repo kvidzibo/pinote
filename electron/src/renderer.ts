@@ -3785,12 +3785,20 @@ function workTime(run: TaskRun): { text: string; description: string } {
 /** Tasks being summarized, and the finish time of the runs last tried: only new work or Retry asks again. */
 const summarizing = new Set<number>(), summaryTried = new Map<number, number>(), summaryFailed = new Set<number>();
 let summaryTurn: Promise<unknown> = Promise.resolve();
+/** A model that did not answer, and why. It would likely fail the other waiting tasks too, so until `until` only Retry asks it. */
+let summaryOutage: { model: string; reason: string; until: number } | undefined;
+const SUMMARY_PAUSE = 30 * 60_000;
+const currentOutage = () => summaryOutage && summaryOutage.model === summaryModel(state) && Date.now() < summaryOutage.until ? summaryOutage : undefined;
+const summaryFailure = () => `Could not summarize the latest work${currentOutage() ? `: ${currentOutage()!.reason}` : ''}.`;
 async function summarizeTask(id: number, finished: number, retry = false): Promise<void> {
-  if (!summaryModel(state) || readonly || closing || summarizing.has(id) || !retry && summaryTried.get(id) === finished) return;
+  if (!summaryModel(state) || readonly || closing || summarizing.has(id) || !retry && (currentOutage() || summaryTried.get(id) === finished)) return;
   summaryTried.set(id, finished); summaryFailed.delete(id); summarizing.add(id);
   // One at a time, each with the settings at its turn: turning summaries off also stops the waiting ones.
   const turn = summaryTurn.then(async () => {
-    const reply = summaryModel(state) ? await api.summarize(id).catch(() => undefined) : { ok: true as const, result: { changed: false } };
+    const model = summaryModel(state), skipped = !model || !retry && currentOutage();
+    const reply = skipped ? { ok: true as const, result: { changed: false } } : await api.summarize(id).catch(() => undefined);
+    if (model && reply && !reply.ok && reply.error.reason) summaryOutage = { model, reason: reply.error.reason, until: Date.now() + SUMMARY_PAUSE };
+    else if (reply?.ok && reply.result.changed) summaryOutage = undefined;
     // Skipped, for example while assigned: the work may still need its summary later.
     if (reply?.ok && !reply.result.changed) summaryTried.delete(id);
     return !!reply?.ok;
@@ -3807,8 +3815,8 @@ function summaryStatus(id: number, run: TaskRun | undefined): HTMLElement | unde
   if (finished === null || !summaryModel(state)) return;
   void summarizeTask(id, finished);
   if (summarizing.has(id)) return el('p', 'Summarizing…', 'summary-status');
-  if (!summaryFailed.has(id)) return;
-  const line = el('p', 'Could not summarize the latest work. ', 'summary-status');
+  if (!summaryFailed.has(id) && !currentOutage()) return;
+  const line = el('p', summaryFailure() + ' ', 'summary-status');
   line.append(button('refresh', 'Retry summary', () => { const done = summarizeTask(id, finished, true); for (const layer of [...layers]) layer.update?.(); return done; }));
   return line;
 }
@@ -8575,7 +8583,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
     if (id === 'duplicate') return withText(button(archiveIcons.duplicate, 'Duplicate task without its fields', () => data.duplicate?.(), data.disabled), 'Duplicate task', style);
     if (id === 'summary') {
       const progress = summaryState(task.id, run), age = reportAge(run, generated, outdated), found = query && task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query));
-      const note = found ? '' : progress === 'running' ? 'Summarizing…' : progress === 'failed' ? 'Could not summarize the latest work.' : '';
+      const note = found ? '' : progress === 'running' ? 'Summarizing…' : progress === 'failed' ? summaryFailure() : '';
       const text = note || (task.agent_report ? summaryLine(task.agent_report, query) : '');
       if (!text) return;
       const line = el('span', undefined, 'archive-summary');
@@ -9290,7 +9298,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
     if (reply && !expanded.has(reply.id)) reply = undefined;
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), snapshot?.followUps?.[t.id], busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), snapshot?.followUps?.[t.id], busyTasks.has(t.id)]), !!summaryModel(state), currentOutage()?.reason, notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {

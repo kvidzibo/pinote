@@ -121,7 +121,7 @@ export class ModelError extends Error {
     super(message);
     const limit = /quota|rate.?limit|usage limit|(?:hit|reached) your .*limit|out of extra usage|\b429\b/i.test(message), status = /\b[45]\d\d\b/.exec(message)?.[0];
     this.reason = limit ? 'usage limit reached' : /log ?in|authenticat|unauthori[sz]ed|api key|credential|\b40[13]\b/i.test(message) ? 'not signed in'
-      : /unknown provider|no models match|model .*not found|not on PATH/i.test(message) ? 'model not available' : 'the request failed';
+      : /unknown provider|no models match|model .*not (?:found|supported)|not on PATH/i.test(message) ? 'model not available' : 'the request failed';
     if (status) this.reason += ` (${status})`;
     if (limit) this.retryAt = resetTime(message, now);
   }

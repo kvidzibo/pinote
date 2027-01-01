@@ -152,7 +152,7 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 /** A timing measured by the page, for perf.log. `time` is when it ended. */
 export type PerfRecord = { event: 'first-list' | 'refresh' | 'draw' | 'longtask' | 'input'; time: number; name?: string; fields: Record<string, number | boolean | undefined> };
-export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string; /** What Kitty said of a start it did not confirm, '' for nothing. */ reason?: string } };
+export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string; /** What Kitty said of a start it did not confirm, '' for nothing. Of a summary: why its model did not answer. */ reason?: string } };
 /** Locks Pinote after a start that may not have happened: names the task, and why as far as known. */
 export function unconfirmedStart(id: number, task: { title: string; tag: string | null } | undefined, { message, reason }: { message: string; reason?: string }): string {
   const title = Array.from(task?.title ?? ''), name = `#${id}${task ? ` “${title.length > 80 ? title.slice(0, 79).join('').trimEnd() + '…' : title.join('')}”${task.tag ? ` in ${task.tag}` : ''}` : ''}`;

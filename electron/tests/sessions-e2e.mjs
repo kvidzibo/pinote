@@ -1,6 +1,7 @@
 // Agents of ordinary tasks: summaries of their work, the judge, closed Pi sessions, watcher alerts and the alert session.
 import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -95,8 +96,15 @@ try {
     const retry = details.getByRole('button',{name:'Retry summary',exact:true}); await retry.waitFor();
     assert.match(await details.locator('.run-time.final').textContent(),/^00:14:05 · finished /);
     assert.equal(await details.locator('.run-cost').textContent(),'≈$0.123');
+    await details.getByText('Could not summarize the latest work: the request failed.').waitFor();
+    // The model would fail other work alike, so that waits until it answers again.
+    await rm(join(root,'pi-args')); const waiting = note('agent','create','--text=Summarize me later','--tag=work');
+    LocalStore.recordRun(call('handshake',{}).database,{id:'waiting',task:waiting.id,file,started:at-1000,finished:at,usd:0.1});
+    call('transition',{id:waiting.id,revision:note('agent','get',String(waiting.id)).updated_at,state:'active',action:'done'});
+    await page.waitForTimeout(3000); assert.ok(!existsSync(join(root,'pi-args')),'A model that did not answer is not asked again');
     await writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Build fixed.\n\nVerification: tests pass\n'}]}})+'\n');
     await retry.click(); await details.getByText('Build fixed.').waitFor();
+    await until(async()=>note('agent','get',String(waiting.id)).agent_report?.startsWith('Build fixed.'),'Waiting work is summarized once the model answers');
     await details.locator('.summary-status').waitFor({state:'detached'});
     assert.match(await readFile(join(root,'pi-args'),'utf8'),/--thinking high/);
     await shot('ordinary-summary');

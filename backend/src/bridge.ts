@@ -16,6 +16,7 @@ import { ReminderModel } from './model.ts';
 import { completeJudged, judgeTask, mergeJudged, type DoneRequest, type JudgeProgress, type JudgeRequest, type MergeRequest } from './judge-task.ts';
 import { judgeDetails, judgeLog } from './judge-log.ts';
 import { summarize } from './task-summary.ts';
+import { ModelError } from './ask-model.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { changesMessage } from '../../pi/extension/changes-message.ts';
 import { validStartCommand } from '../../pi/config-path.js';
@@ -359,7 +360,15 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'judge_merge') return mergeJudged(paths.database, p as MergeRequest);
   if (op === 'judge_done') return completeJudged(paths, p as DoneRequest);
   if (op === 'judge_check') return { changed: LocalStore.checkFinished(paths.database, p.id, p.run, p.checked), id: p.id };
-  if (op === 'summarize') return { changed: await summarize(paths.database, p.id, p.model, p.launchThinking) };
+  if (op === 'summarize') {
+    try { return { changed: await summarize(paths.database, p.id, p.model, p.launchThinking) }; }
+    catch (error) {
+      if (!(error instanceof ModelError)) throw error;
+      // Only its reason: the message can quote the conversation.
+      log('warning', `Task ${p.id} not summarized by ${p.model}: ${error.reason}.`);
+      throw new BridgeError('invalid', `The summary model did not answer: ${error.reason}.`, error.reason);
+    }
+  }
   if (op === 'completions') return [...model.completed_ids(new Set(p.ids.map((id: number) => BigInt(id))))].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   if (op === 'focus_kitty') return { found: await focus_task_in_kitty(BigInt(p.id), paths.database) };
   if (op === 'alert_session') {
