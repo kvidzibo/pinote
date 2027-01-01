@@ -343,7 +343,8 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-content > .task-title { align-self: stretch; align-content: center; }
 .task-content:has(.task-field) > .task-title { flex-basis: 0; }
 /* A long title takes no room from what stands before it, so titles of started tasks begin in one column. */
-#checklist .task-row.progress > .task-content > .task-title { flex-basis: 0; }
+#checklist .task-row.progress:not(.finished, .undoable) > .task-content > .task-title { flex-basis: 0; }
+#checklist .task-row.progress:not(.finished, .undoable) > .task-content > :has(~ .task-title) { flex-shrink: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
 .task-field:not(.icon-only) { max-width: var(--field-limit, 32%); }
 .task-field + :is(.task-field, .task-title) { margin-left: 4px; }

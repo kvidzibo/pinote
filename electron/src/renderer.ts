@@ -2902,11 +2902,12 @@ function neededFor(task: Task, found: Situated): string | undefined {
   }
   return situation === 'closed' ? sentence(statusReason(task, found)) : outlook?.gaveUp && 'The judge failed too often, and gave up';
 }
+/** Whether the text of a status in the row has the reason already. */
+const saysReason = (status: TaskStatus, preferences: TaskActionPreferences) => !status.hidden && rowShows(preferences, 'status') && rowStyle(preferences, 'status') !== 'icon' && status.text.includes('{reason}');
 /** Draws that line, or takes it away. Like the status it changes without a new row, which would close an open action menu. */
 function drawReason(row: HTMLElement, task: Task, found: ShownStatus | undefined, preferences: TaskActionPreferences): void {
   const title = row.querySelector<HTMLElement>('.task-title')!, shown = title.querySelector<HTMLElement>('.task-reason');
-  const inStatus = found && !found.status.hidden && rowShows(preferences, 'status') && rowStyle(preferences, 'status') !== 'icon' && found.status.text.includes('{reason}');
-  const text = found && !inStatus && taskActionState(task) === 'in_progress' && rowShows(preferences, ROW_REASON) && neededFor(task, found)?.replace(/\s+/g, ' ').trim();
+  const text = found && !saysReason(found.status, preferences) && taskActionState(task) === 'in_progress' && rowShows(preferences, ROW_REASON) && neededFor(task, found)?.replace(/\s+/g, ' ').trim();
   if (!text) { shown?.remove(); return; }
   const line = shown ?? title.appendChild(el('span', undefined, 'task-reason')); line.dataset.rowElement = ROW_REASON;
   if (line.textContent !== text) line.textContent = line.title = text;
@@ -3179,11 +3180,12 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (sample) node.tabIndex = -1;
     content.append(node);
   }
-  if (sample && taskActionState(task) === 'in_progress' && rowShows(preferences, ROW_REASON)) title.append(el('span', 'PR #12 checks failed', 'task-reason'));
   return content;
 }
-/** The moved items of the rows lined up last. */
+/** The rows lined up last, with their moved items. */
 const movedItems = new Map<HTMLElement, HTMLElement[]>();
+/** What a row shows, as columns know it: a marked task has Cancel deletion mark where the others have Complete. */
+const columnId = (node: HTMLElement) => node.matches('.preset-gap') ? 'preset' : node.dataset.rowElement === 'unmark' ? 'done' : node.dataset.rowElement;
 /** What at least one started task shows before its title keeps its place in the others, so their titles begin in one column. What none of them shows takes no space. */
 function lineUpTitles(): void {
   // A row that leaves keeps its places until it is gone.
@@ -3191,6 +3193,8 @@ function lineUpTitles(): void {
   for (const [content, nodes] of movedItems) if (content.matches(lined)) for (const node of nodes) node.style.marginLeft = '';
   movedItems.clear();
   const contents = [...checklist.querySelectorAll<HTMLElement>(lined)].filter(content => content.getClientRects().length);
+  // The place a preset would have is for the presets of the others.
+  if (!contents.some(content => content.querySelector('.preset')?.getClientRects().length)) for (const content of contents) { const gap = content.querySelector<HTMLElement>('.preset-gap'); if (gap) gap.hidden = true; }
   if (contents.length < 2) return;
   // Assigned and marked tasks have layouts of their own. Where they have the same order, they share the columns too.
   const settings = checklistActions(), front = (state: TaskActionState) => { const { row } = settings[state]; return row.slice(0, row.indexOf('task-text')).filter(id => rowSupports(state, id)).map(id => id === 'unmark' ? 'done' : id); };
@@ -3200,8 +3204,8 @@ function lineUpTitles(): void {
   const rows = contents.map(content => {
     const title = content.querySelector<HTMLElement>(':scope > .task-title')!, start = content.getBoundingClientRect().left, items: Column[] = [];
     for (const node of content.children as HTMLCollectionOf<HTMLElement>) {
-      const id = node === title ? 'task-text' : node.matches('.preset-gap') ? 'preset' : node.dataset.rowElement;
-      if (id && node.getClientRects().length) items.push({ id: id === 'unmark' ? 'done' : id, node, left: node.getBoundingClientRect().left - start, margin: parseFloat(getComputedStyle(node).marginLeft) });
+      const id = columnId(node);
+      if (id && node.getClientRects().length) items.push({ id, node, left: node.getBoundingClientRect().left - start, margin: parseFloat(getComputedStyle(node).marginLeft) });
       if (node === title) break;
     }
     return { content, items, order: orders.get(content.parentElement!.dataset.state!) ?? main };
@@ -3221,12 +3225,12 @@ function lineUpTitles(): void {
       if (more < .05) continue;
       node.style.marginLeft = `${margin + more}px`; moved += more; nodes.push(node);
     }
-    if (nodes.length) movedItems.set(content, nodes);
+    movedItems.set(content, nodes);
   }
 }
 // Keep required fields visible; overflowing actions remain available even when hidden in the menu.
 function fitTaskRows(): void {
-  const fits: (() => void)[] = [];
+  const rows: { content: HTMLElement; row: HTMLElement; overflow: HTMLElement | null; goes: HTMLElement[] }[] = [];
   for (const content of document.querySelectorAll<HTMLElement>('.task-content')) {
     if (!content.getClientRects().length) continue;
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
@@ -3247,6 +3251,7 @@ function fitTaskRows(): void {
     const preset = content.querySelector<HTMLElement>('.preset, .preset-gap'), spare = Array.from(content.querySelectorAll<HTMLElement>('.spare'));
     for (const item of [...actions, ...labels, ...spare, ...preset ? [preset] : []]) item.hidden = false;
     if (overflow) overflow.hidden = true;
+    const title = content.querySelector<HTMLElement>('.task-title'); if (title) title.style.minWidth = '';
     const row = content.closest<HTMLElement>('.task-row')!;
     if (labels.length > 1 && !row.classList.contains('layout-preview')) {
       // Short values take only what they need; the rest share the original 32% limit.
@@ -3262,44 +3267,44 @@ function fitTaskRows(): void {
         remaining -= width;
       }
     }
-    fits.push(() => {
-      const hideAction = (action: HTMLElement) => {
-        if (content.scrollWidth <= content.clientWidth) return;
-        action.hidden = true;
-        if (overflow) overflow.hidden = false;
-      };
-      // A row too full for the columns gives them up before it hides anything.
-      if (content.scrollWidth > content.clientWidth) for (const node of movedItems.get(content) ?? []) node.style.marginLeft = '';
-      // The command's arguments go first, so its name stays longer, then the text beside icons. The preset goes before any button does.
-      if (args && content.scrollWidth > content.clientWidth) args.hidden = true;
-      for (const text of spare.reverse()) { if (content.scrollWidth <= content.clientWidth) break; text.hidden = true; }
-      if (preset && content.scrollWidth > content.clientWidth) preset.hidden = true;
-      // The pin of a pinned task tells it apart, so it goes last.
-      const pin = actions.find(action => action.classList.contains('pinned-check')), [main, ...others] = actions.filter(action => action !== pin);
-      for (const action of others.reverse()) hideAction(action);
-      // The count, command and number go before the main button, then the time beside the icon of the status.
-      for (const item of [characterCount, command, taskId, runTime]) if (item && content.scrollWidth > content.clientWidth) item.hidden = true;
-      if (main) hideAction(main);
-      // Many icon-only fields can still crowd out the title and menu after every action moved.
-      for (const label of labels.reverse()) {
-        if (content.scrollWidth <= content.clientWidth) break;
-        label.hidden = true;
-      }
-      // Origin, status and tag together can still crowd out the menu at minimum width.
-      if (origin && content.scrollWidth > content.clientWidth) origin.hidden = true;
-      if (pin) hideAction(pin);
-      // Inset the separator to the task content, regardless of action order.
-      const bounds = row.getBoundingClientRect();
-      const fields = Array.from(content.querySelectorAll('.task-title, .badge, .tag-progress, .task-status, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
-      row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
-      row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
-      if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
-        content.querySelector<HTMLElement>('[data-row-element="actions"], [data-overflow-menu]')?.focus();
-      }
-    });
+    // The command's arguments go first, so its name stays longer, then the text beside icons. The preset goes before any button does.
+    // The pin of a pinned task tells it apart, so it goes last.
+    const pin = actions.find(action => action.classList.contains('pinned-check')), [main, ...others] = actions.filter(action => action !== pin);
+    // The count, command and number go before the main button, then the time beside the icon of the status.
+    // Many icon-only fields can still crowd out the title and menu after every action moved. Origin, status and tag together still can at minimum width.
+    const goes = [args, ...spare.reverse(), preset, ...others.reverse(), characterCount, command, taskId, runTime, main, ...labels.reverse(), origin, pin].filter(item => !!item);
+    rows.push({ content, row, overflow, goes });
   }
   lineUpTitles();
-  for (const fit of fits) fit();
+  const full = (content: HTMLElement) => content.scrollWidth > content.clientWidth;
+  const hide = ({ overflow }: { overflow: HTMLElement | null }, item: HTMLElement) => { item.hidden = true; if (overflow && item.classList.contains('row-action')) overflow.hidden = false; };
+  for (const one of rows) {
+    const { content, goes } = one;
+    while (goes.length && full(content)) {
+      const item = goes.shift()!;
+      if (item.hidden) continue;
+      hide(one, item);
+      // What stands before the title goes in every row lined up with this one, and its column with it.
+      const front = (content: HTMLElement) => { const shown = [...content.children] as HTMLElement[]; return shown.slice(0, shown.findIndex(node => node.matches('.task-title'))); };
+      const place = movedItems.has(content) && front(content).find(node => node.contains(item)); if (!place) continue;
+      const part = item === place ? undefined : ['.command-args', '.status-time', '.spare'].find(part => item.matches(part));
+      for (const other of rows) if (other !== one && movedItems.has(other.content)) for (const node of front(other.content)) if (columnId(node) === columnId(place)) for (const same of part ? node.querySelectorAll<HTMLElement>(part) : [node]) hide(other, same);
+      lineUpTitles();
+    }
+  }
+  for (const { content, row } of rows) {
+    // A row that still has no room shortens its title beyond the usual least width, and only then gives its places up.
+    const moved = movedItems.get(content);
+    if (moved?.length && full(content)) { content.querySelector<HTMLElement>('.task-title')!.style.minWidth = '12px'; if (full(content)) for (const node of moved) node.style.marginLeft = ''; }
+    // Inset the separator to the task content, regardless of action order.
+    const bounds = row.getBoundingClientRect();
+    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .tag-progress, .task-status, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
+    row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
+    row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
+    if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
+      content.querySelector<HTMLElement>('[data-row-element="actions"], [data-overflow-menu]')?.focus();
+    }
+  }
   taskActions?.syncOverflow();
   if (rowItemsBar) drawRowItems();
 }
@@ -5199,6 +5204,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const sample: Task = { id: 0, text: 'Configure the task row\n/review src/main.ts', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     const content = taskContent(sample, { ...preferences, row }, true), nodes = Array.from(content.querySelectorAll<HTMLElement>('[data-row-element]'), (item): [TaskRowElementId, HTMLElement] => [item.dataset.rowElement as TaskRowElementId, item]);
     const badge = content.querySelector<HTMLElement>('.task-status'); if (badge) drawSampleStatus(badge, sample, statuses);
+    if (shown === 'in_progress' && rowShows(preferences, ROW_REASON) && !saysReason(statusFor('stopped', statuses), preferences)) content.querySelector('.task-title')!.append(el('span', 'PR #12 checks failed', 'task-reason'));
     movable(nodes, row, id => choice(id, shown).label, 'row', (id, to) => {
       moveAll('row', shown, id, before, row, (item, state) => previewed(state, item)); drawPreview(id, shown); drawItems(); position(id, to, row.length);
     });

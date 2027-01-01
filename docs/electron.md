@@ -845,8 +845,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     place and style of **Your turn** or **Agent status**, whichever showed first, and starts on. So does **Judge**, and a slash command set to **Name only** becomes **Icon + text**.
   - Titles of started tasks begin in one column: what one of them shows before its title, such as the status, **PRs**
     or the gavel, keeps its place in the others. What none shows takes no space. Assigned and marked tasks share the
-    columns where their layout has the same order, and otherwise only the place of the title. Only a row without
-    enough room gives its places up.
+    columns where their layout has the same order, and otherwise only the place of the title. In a narrow
+    window, what has to go before the titles goes from all of these rows.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu.
