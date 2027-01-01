@@ -328,8 +328,8 @@ last tabs. Settings reopens on the tab used last.
   tag list and without the ones already picked. Click one to pick only that tag and go on
   typing. The free space decides how many show, and the gaps between them still move the
   window. Their places don't change while the pointer is over them, and Find hides them.
-- **Row items** opens switches above the toolbar for the task ID, body
-  character count, **Your turn** badge, agent origin, slash command, the Actions button and every action icon. Each one shows or hides
+- **Row items** opens switches above the toolbar for the items of
+  **Settings → Actions**, fields and action buttons included; only the task text has none. Each one shows or hides
   that item at once, for every task state that had it. An item shown again returns
   to its place in the row. An item never shown before appears in every state that
   supports it. The line above names the switch and says when no listed task has the
@@ -393,7 +393,7 @@ last tabs. Settings reopens on the tab used last.
   in Launch options or **Settings → Editor**. Right-click a preset or use the
   pencil to edit it. A preset copies just its overrides to each new task. Later
   edits or removal don't change those tasks. To see which preset a task matches, turn on
-  [**Preset icon**](#launch-options-for-one-task).
+  [**Preset**](#launch-options-for-one-task).
   - One preset can be **On** while another is **Next only**: the next task gets the latter, then the
     first continues. Turning on a second preset replaces the first.
   - **Start in Kitty** in the preset is **Default**, which follows the cat, or **On**: then Enter
@@ -482,7 +482,8 @@ last tabs. Settings reopens on the tab used last.
   line counts in Pi's footer. The task's page shows available counts
   automatically.
   **Show in task list** adds a movable, read-only value to the task row, skipping
-  empty fields. Hover to see the field name and full value.
+  empty fields. It applies to every task state; **Settings → Actions** can show or
+  hide the field in one. Hover to see the field name and full value.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
   For **PRs** it shows how many linked PRs pass their checks or are merged, such as
   `1/2`, with a pull request icon unless you choose another or clear **Show icon**. Red
@@ -651,9 +652,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   three managed statuses together, keeping the chosen task order within each group.
   A grey robot alone marks an agent-created task with no current assignment.
 - On a task you started yourself, amber **Your turn · 12m** means its agent stopped that
-  long ago and waits for you. The orbit with a time, such as **4m**, means the
+  long ago and waits for you. The orbit with **Working · 4m** means the
   agent has been working that long. Click either to go to its Kitty tab. Windows narrower than
-  700 px show only the icon and the time. The badge comes from Pi's
+  700 px show only the icon and the time, and a full row leaves out **Working**. The badge comes from Pi's
   recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
   [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
   counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
@@ -787,46 +788,41 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     reordered in the menu of **Marked** only.
   - Windows up to 680 pixels high, or with a narrow page, show one row
     preview. **Show other states** adds the rest.
-  - The row preview is the row's order: drag an element, or focus it and
-    press **←/→**. It shows every element, wrapping in a narrow window, and
-    its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable. You can also move the agent badge and the **Body character count**
-    independently. Fields enabled with **Show in task list** start after the
-    title and its indicators. Move each one independently.
-  - Check **Task ID** under the preview to show each task's number, such as
-    `#1706`, before its tag. It is off by default and movable like the rest.
-    On rows too narrow for it, the number is hidden. On an in-progress task,
-    clicking the number runs **Go to Kitty tab**.
-  - **Slash command** shows the command after the title when the last line
-    starts with one, such as `/review src/main.ts`. Under the preview, choose
-    **Name + arguments** (default), **Name only**, **Icon only** or **Hidden**,
-    also for multi-select. Hover for the full line. Long arguments are cut
-    short, and go before any action when a row is full. Windows up to 420 px
+  - **Row items** lists what a row can show, in the order of the row. Drag an item in the
+    preview or focus it and press **←/→**, or use its handle in the list with **↑/↓**: both
+    change the same order. The preview wraps in a narrow window, and its buttons run nothing. In
+    **All states**, a dot marks items whose place differs between the states.
+  - **Show** shows or hides an item, also by a click on its name. A hidden item keeps its place. Only the
+    **Task text** always shows. New layouts hide **Preset**, **Task ID** and fields without
+    **Show in task list**.
+  - **Style** is **Text only**, **Icon + text** or **Icon only**, for every item and button except
+    the **Task text**, per state. Whatever a style leaves out stays in the tooltip. A button's text is its
+    name in the list; the menu always shows the icon and the text. A field without an icon of its own uses
+    the list icon, and **PRs** the pull request icon. Click a field's icon to open it in **Fields**.
+  - **Preset** shows a task's [launch preset](#launch-options-for-one-task) by its icon, or by the
+    preset's name or the model and thinking level. Click it for **Launch options**. **Assigned** and
+    **Marked** rows never show it.
+  - **Task ID** is the task's number, such as `#1706`. On an in-progress task,
+    clicking it runs **Go to Kitty tab**.
+  - **In-progress count** is the amber number of started tasks with the tag. The tag's tooltip has it too.
+  - **Your turn** tells whether the agent of a started task [works or waits for you](#agent-tasks). Only
+    **In progress** has it.
+  - **Slash command** shows the command when the last line of a task
+    starts with one, such as `/review src/main.ts`, also during multi-select. Hover for the full line. Long
+    arguments are cut short. Windows up to 420 px
     wide show only the icon. This does not affect which commands run.
-  - Uncheck **Body character count** under the preview, or in **Row items** on
-    the toolbar, to hide the **+N** after the title. It keeps its place in the row.
-  - Uncheck **Your turn** under the preview, or in **Row items** on the toolbar, to hide
-    whether the agent of a started task [works or waits for you](#agent-tasks). Only
-    **In progress** has it. It is movable and starts after the title, also in layouts saved
-    before it existed.
-  - **Preset icon**, off by default, shows a task's
-    [launch preset](#launch-options-for-one-task) beside **Start in Kitty…** or, once
-    started, **Complete**. **Assigned** and **Marked** rows never show it.
-  - **Judge icon**, off by default, shows a gavel in the row and on the task page of tasks
-    that [will be judged](#judge). **Assigned** and **Marked** tasks never show it.
-  - Uncheck **Agent origin** under the preview, or in **Row items** on the
-    toolbar, to hide the robot,
-    including during multi-select. You can still click the task title
-    to open its review. Agent status badges stay visible. **Assigned
-    to manager** has no origin checkbox. Its preview clock marks where
-    the current status badge appears.
-  - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
-    for the tag and each field. Assign a field icon in **Fields** to use icon
-    styles. Hover over an icon in the task list to see the tag or field value.
+  - **Agent status** is the status badge of an assigned task, and **Agent origin** the robot of one an agent
+    created. With both hidden you can still click the task title to open its review.
+  - **Body character count** is the **+N** of a task with more than a title.
+  - **Judge** shows a gavel for tasks that [will be judged](#judge), then the verdict. **Assigned** and
+    **Marked** rows never show it. The task page shows both, also while this is off.
+  - **Actions button** opens the action menu.
+  - Layouts saved by older versions keep their look: every item starts where it stood. **Judge** starts
+    on, and a slash command set to **Name only** becomes **Icon + text**.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
-    action menu; the last line shows or hides the **Actions** button itself.
-    On narrow task rows, text shortens first, then excess buttons move under
+    action menu.
+    On narrow task rows, text shortens first, then the text beside icons goes, then the preset, and then excess buttons move under
     **Actions**. The character count, slash command and number are hidden before the
     first button moves. The pin of a pinned task goes last.
   - Actions with an active state also offer **Always**, **If active** or
@@ -843,8 +839,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     first button too, the two change places. Applying **Assigned to manager**
     leaves actions that queued tasks cannot use in their original positions.
 - **Settings → Actions → Multi-select** controls the selection toolbar across
-  all task states. Check actions to show them and drag a handle or press **↑/↓**
-  on it to change their order. The preview runs nothing. Select all, the count
+  all task states. Check actions to show them, choose their **Style**, and drag them in the preview or by
+  a handle, or press **←/→** or **↑/↓** there, to change their order. The preview runs nothing. Select all, the count
   and Cancel stay fixed. **Restore default actions for Multi-select…** shows
   **Link**, **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Delete** ask for
   confirmation before changing the selected tasks; Delete marks started ones as failed. Changes stop at the first
@@ -1105,10 +1101,13 @@ For others, **Duplicate task without its fields** adds the task again as a new o
 
 The gear, or **Settings → Actions → Archive**, chooses what each row shows and in which order:
 
-- **Title line**: status, tag and archive time by default, also task ID and body character count. The
-  task text, **Show details** and **Duplicate task** are always there.
+- **Title line**: status, tag, archive time, **Show details** and **Duplicate task** by default,
+  also task ID and body character count. The task text is always there. A click on the row opens its details, also
+  without **Show details**.
 - **Below the title**, only where the task has it: the first line of the agent summary by default, also
   agent time, agent cost, Pi Child tasks and any saved field. The choice does not depend on a field's **Show in task list**.
+
+Each item has a **Style** and a place in the row: drag it in the preview or the list, or use the arrow keys.
 
 The Archive opens with the cursor in its search, and **Ctrl/Cmd+F** returns there. The search covers
 every archived task, not only the listed ones: its text, tag, whole agent summary and all saved fields,
@@ -1233,8 +1232,8 @@ shows it, with the reason on hover, and so does a line on the task page.
 
 To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
-To see which tasks will be judged, turn on **Judge icon** in **Settings → Actions**. A gavel then marks them in the
-list and on the task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
+A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
+task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
 $0.40 with long diffs.
 
@@ -1427,18 +1426,18 @@ start command, model, thinking level and [Judge](#judge) for that task alone. Ea
 wins over the tag's options and Default; the button is highlighted while there is one. A
 [preset](#composer-and-editor) copies its overrides here.
 
-Turn on **Preset icon** in **Settings → Actions** to see these options in the task list.
-The **Start in Kitty…** button, and **Complete** once the task is started, then has a second
-icon: that of the preset the task matches, or the launch icon if none does. A preset matches
+Turn on **Preset** in **Settings → Actions** to see these options in the task list, by default as an
+icon beside the button that starts or completes the task: that of the preset the task matches, or the launch icon if none does.
+Click it to change them. A preset matches
 when every field it sets equals what the task launches with; of several, the one that sets
 the most fields wins. Options that come only from the task's [tag](#launch-options-for-a-tag) show the
-matching preset too, or a tag with a play sign if none matches. Tasks that only follow Default have
-no second icon, and neither do rows too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
+matching preset too, or a tag with a play sign if none matches. Tasks that only follow Default show
+nothing, and neither do rows too narrow for it. It shows the saved options, not a model you switch to later inside Pi. You
 can then uncheck **Row** for **Launch options**, which would show the same.
 
 To choose them and start in one step, right-click the task's **Start in Kitty…**
 button. They are saved when you click **Start in Kitty** (Ctrl+Enter); **Cancel**
-changes nothing. With **Preset icon** on, **Save** keeps them without starting.
+changes nothing. **Save** keeps them without starting.
 
 - **Use default**, the initial choice, follows Default and shows its current value. It is
   **Use tag default** where the task's tag sets that option.

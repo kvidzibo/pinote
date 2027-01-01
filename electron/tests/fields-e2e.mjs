@@ -302,7 +302,7 @@ try {
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const actions = page.locator('#settings-pane-actions'), previewRow = actions.locator('.layout-preview[data-state="active"]');
   const engineStyle = actions.getByRole('combobox',{name:'Engine field style'});
-  assert.equal(await engineStyle.count(),0);
+  const engineShown = actions.getByRole('checkbox',{name:'Show Engine in row',exact:true}); assert.equal(await engineShown.isChecked(),false);
   await page.getByRole('tab',{name:'Fields',exact:true}).click();
   await dialog.getByRole('checkbox',{name:'Show in task list',exact:true}).check();
   await dialog.getByRole('checkbox',{name:'Show icon',exact:true}).check();
@@ -310,7 +310,7 @@ try {
   await page.screenshot({path:join(root,'fields-custom-760.png')});
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const rowEngine = previewRow.getByRole('button',{name:'Reorder Engine in row'});
-  await rowEngine.waitFor();
+  await rowEngine.waitFor(); assert.ok(await engineShown.isChecked());
   await until(async () => (await engineStyle.inputValue()) === 'both','Actions inherits Show icon');
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
   await page.locator('#draft').click(); await page.keyboard.type('Engine task'); await page.keyboard.press('Enter');
@@ -399,11 +399,11 @@ try {
   await engineStyle.selectOption({label:'Text only'});
   assert.equal(await rowEngine.locator('img').count(),0);
   await engineStyle.selectOption({label:'Icon only'});
-  await actions.getByRole('combobox',{name:'Tag style'}).selectOption({label:'Icon only'});
+  await actions.getByRole('combobox',{name:'Tag style',exact:true}).selectOption({label:'Icon only'});
   await rowEngine.dragTo(previewRow.locator('[data-row-element="task-tag"]'),{targetPosition:{x:2,y:10}});
-  await rowEngine.press('ArrowRight');
+  await rowEngine.press('ArrowRight'); await rowEngine.press('ArrowRight');
   assert.deepEqual(await previewRow.locator('[data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement)),
-    ['start','task-tag','field:Engine','task-text','agent-status','more-lines','preview','pin','actions']);
+    ['start','task-tag','progress','field:Engine','task-text','slash','origin','more-lines','preview','pin','judge','actions']);
   await settingsSaved(page,'Actions');
   await resize(420);
   await page.screenshot({path:join(root,'task-row-styles.png')});
@@ -433,7 +433,7 @@ try {
       content.querySelector('.task-title').clientWidth > content.clientWidth * .4;
   }), 'Long fields leave space for the title');
   const styled = page.locator('.task-row',{hasText:other.text});
-  const fieldIcon = styled.locator('.badge + .task-field:has(+ .task-title)');
+  const fieldIcon = styled.locator('.badge + [data-row-element="progress"] + .task-field:has(+ .task-title)');
   await fieldIcon.waitFor();
   assert.equal(await fieldIcon.textContent(),'');
   assert.match(await iconOf(fieldIcon),/icons\/lucide-brain-circuit\.svg$/);

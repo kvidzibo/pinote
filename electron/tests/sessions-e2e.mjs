@@ -142,7 +142,7 @@ try {
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
     await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
     await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
-    const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict`); await icon.waitFor();
+    const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict:not(.planned)`); await icon.waitFor();
     assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
     await shot('judge-row'); await says('All fixed.');
     await selectTaskAction(page,judged.id,'Open task');

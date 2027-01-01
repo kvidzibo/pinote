@@ -149,8 +149,7 @@ try {
   await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click();
   const settings = page.locator('#settings-pane-actions'), shown = label => settings.getByRole('checkbox',{name:`Show ${label} in Archive`,exact:true});
   assert.equal(await settings.getByRole('tab',{name:'Archive',exact:true}).getAttribute('aria-selected'),'true');
-  for (const label of ['Task text','Show details','Duplicate task']) assert.equal(await shown(label).count(),0,label + ' always stays');
-  assert.equal(await settings.getByText('Always',{exact:true}).count(),3);
+  assert.equal(await shown('Task text').count(),0,'The text always stays'); assert.equal(await settings.getByText('Always',{exact:true}).count(),1);
   assert.equal(await settings.locator('.archive-layout').getByText(/restore/i).count(),0);
   assert.equal(await settings.locator('.archive-preview').getByRole('button',{name:/restore/i,includeHidden:true}).count(),0);
   for (const label of ['Agent time','Agent cost','Pi Child tasks','Task ID','Body character count','PRs']) assert.equal(await shown(label).isChecked(),false,label + ' starts hidden');
@@ -271,9 +270,9 @@ try {
   const rowItems = () => page.getByRole('button',{name:/^Row items/}), item = id => page.locator(`#row-items [data-item="${id}"]`);
   await page.locator(`.task-row[data-id="${agentTask}"]`).waitFor(); await rowItems().click();
   if (!(await elements()).includes('task-id')) await item('task-id').click();
-  const full = await elements(); assert.ok(['task-id','task-tag','agent-status'].every(id=>full.includes(id)),full.join());
+  const full = await elements(); assert.ok(['task-id','task-tag','origin'].every(id=>full.includes(id)),full.join());
   await item('task-id').click(); await item('origin').click();
-  await same(full.filter(id=>id!=='task-id'&&id!=='agent-status'),'Both items leave the row while the switches stay open');
+  await same(full.filter(id=>id!=='task-id'&&id!=='origin'),'Both items leave the row while the switches stay open');
   assert.equal(await item('origin').getAttribute('aria-pressed'),'false'); await shot('row-items');
   await page.keyboard.press('Escape'); await page.locator('#row-items').waitFor({state:'detached'});
   await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).rowToggles?.last==='origin','The switches are saved');

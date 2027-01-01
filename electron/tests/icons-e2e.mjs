@@ -64,7 +64,7 @@ try {
 
   // Actions: row and menu icons, those of single states, and the badges drawn as masks.
   const actions = await open('Actions');
-  for (const [item, icon] of [['Start','rocket'],['Reset progress','bug'],['Complete','trophy'],['Started task','flame'],['Actions','star'],['Tag','flag'],['Copy note','code'],['Agent origin','cat']]) await change(actions,item,icon);
+  for (const [item, icon] of [['Start','rocket'],['Reset progress','bug'],['Complete','trophy'],['Started task','flame'],['Actions button','star'],['Tag','flag'],['Copy note','code'],['Agent origin','cat']]) await change(actions,item,icon);
   await shot('actions');
   await actions.getByRole('tab',{name:'Multi-select',exact:true}).click(); await change(actions,'Edit','hammer'); await shot('multi');
   await actions.getByRole('tab',{name:'Archive',exact:true}).click(); await change(actions,'Status: Deleted','bug'); await change(actions,'Tag','globe'); await shot('archive');
