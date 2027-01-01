@@ -3102,8 +3102,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     else if (id === 'preset') {
       if (!rowShows(preferences, id) || task.agent_status || mark) continue;
       const look = sample ? { icon: ownLaunchIcon, label: '', name: 'Opus Max' } : launchLook(task);
-      // It stands close to an icon right before it. Tasks on Default keep its place there, so titles line up.
-      const before = content.lastElementChild as HTMLElement | null, beside = style === 'icon' && !!before && before !== title && rowStyle(preferences, before.dataset.rowElement as TaskRowElementId) === 'icon';
+      // It stands close to an icon right before it, but not to the count, which comes and goes without a new row.
+      // Tasks on Default keep its place there, so titles line up.
+      const before = (Array.from(content.children) as HTMLElement[]).findLast(item => !item.hidden)?.dataset.rowElement as TaskRowElementId | undefined;
+      const beside = style === 'icon' && !!before && before !== 'task-text' && before !== 'progress' && rowStyle(preferences, before) === 'icon';
       if (!look) { if (beside) content.append(el('span', undefined, 'preset-gap')); continue; }
       node = withText(button(look.icon, `Task ${task.id}: Launch options · ${look.label}`, event => { if (!sample) return runTaskAction(task, 'launch', event); }, !sample && actionBlocked(task, 'launch')), look.name, style);
       node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', beside);
