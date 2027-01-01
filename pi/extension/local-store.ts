@@ -478,8 +478,9 @@ export class LocalStore {
       });
     } finally { store?.close(); }
   }
-  static changeVerdict(database: string, run: string, verdict: Verdict['verdict'], reason: string): boolean {
-    return LocalStore.actOn(database, run, db => !!db.prepare('UPDATE task_verdicts SET verdict=?,reason=? WHERE run=?').run(verdict, reason.slice(0, 1000), run).changes);
+  /** `sent`: only while that is when it was sent, or last renewed. */
+  static changeVerdict(database: string, run: string, verdict: Verdict['verdict'], reason: string, sent?: number): boolean {
+    return LocalStore.actOn(database, run, (db, row) => (sent === undefined || row.sent === sent) && !!db.prepare('UPDATE task_verdicts SET verdict=?,reason=? WHERE run=?').run(verdict, reason.slice(0, 1000), run).changes);
   }
   /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. `compact`: once that session is compacted. */
   static sendBack(database: string, run: string, followUps: boolean, compact = false): boolean {
@@ -491,9 +492,9 @@ export class LocalStore {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       !!db.prepare('UPDATE verdict_acts SET sent=NULL,content=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(plainContent(row.content) + (mayFollowUp(row) ? MAY : ''), run).changes);
   }
-  /** A session that compacts before it takes the reason still works on it: the five minutes start again. False once the reason was withdrawn, also if it was sent anew. */
+  /** A session that compacts before it takes the reason still works on it: the five minutes start again. False once the reason was withdrawn, also if it was sent anew, or the user typed: it must not count as sent after that. */
   static compacting(database: string, claim: CompactClaim): boolean {
-    return LocalStore.actOn(database, claim.run, (db, row) => claimed(row, claim) && !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=?').run(Date.now(), claim.run).changes);
+    return LocalStore.actOn(database, claim.run, (db, row) => !row.touched && claimed(row, claim) && !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=?').run(Date.now(), claim.run).changes);
   }
   /** That session could not be compacted, so the task needs the user, unless the reason was withdrawn meanwhile. */
   static notCompacted(database: string, claim: CompactClaim, cause: string) {
@@ -521,7 +522,7 @@ export class LocalStore {
     if (compact && (compact[1] ? compact[1] !== claim?.token : !compacted)) {
       const token = randomUUID();
       // Its five minutes start again: the session may have been busy or closed until now.
-      return !compact[1] && LocalStore.actOn(database, run, (db, row) => row.content === waiting.content && row.sent === waiting.sent && !row.touched &&
+      return !compact[1] && LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && row.content === waiting.content && row.sent === waiting.sent && row.taken === null && !row.touched &&
         !!db.prepare('UPDATE verdict_acts SET content=?,sent=? WHERE run=?').run(String(row.content).replace(COMPACTS, `${COMPACT}-${token}:`), Date.now(), run).changes) ? { compact: { run, token } } : undefined;
     }
     const take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&

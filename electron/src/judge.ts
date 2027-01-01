@@ -97,8 +97,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     }
     return found;
   };
-  const change = (item: OpenVerdict, verdict: OpenVerdict['verdict'], reason: string, why: string) => {
-    if (!LocalStore.changeVerdict(database, item.run, verdict, reason)) return;
+  const change = (item: OpenVerdict, verdict: OpenVerdict['verdict'], reason: string, why: string, sent?: number) => {
+    if (!LocalStore.changeVerdict(database, item.run, verdict, reason, sent)) return;
     log(`Verdict on task ${item.task} is now ${verdict}: ${why}`); record(item.run, { step: 'changed', verdict, why: reason });
   };
   const mayMerge = (note: JudgeTask) => wanted(note) && settings()?.mergesSince !== undefined;
@@ -186,7 +186,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     }
     if (sent !== null) {
       // An agent that took the reason works again, and its verdict no longer counts.
-      if (now() - sent > TAKE_MS) change(item, 'needs_user', `Its Pi session did not take this: ${reason}`, 'its session did not go on');
+      // One that began to compact since this was read has more time.
+      if (now() - sent > TAKE_MS) change(item, 'needs_user', `Its Pi session did not take this: ${reason}`, 'its session did not go on', sent);
       else { pauses.set(run, now() + NOTIFY_MS); notify(); }
       return;
     }

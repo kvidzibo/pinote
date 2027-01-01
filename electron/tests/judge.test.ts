@@ -290,4 +290,8 @@ test('a large session whose prompt cache expired is compacted first, left to the
   own = {}; await judged(61, 427_000); pass(300_001); await tick(); assert.match(verdict()[1], /did not take this/, 'Its session is gone or too old to compact');
   await judged(61, 427_000); LocalStore.notCompacted(database, claim(), 'No answer'); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not compacted (No answer): Tests are missing.']); assert.equal(take(true), undefined);
   await judged(61, 427_000); back = claim(); LocalStore.recordInput(database, 1, now, false); assert.equal(take(false, back), undefined, 'The user typed meanwhile');
+  // What the agent never got does not count against what the user sent meanwhile.
+  await judged(61, 427_000); back = claim(); LocalStore.recordInput(database, 1, now, true); pass(MINUTE); assert.ok(!LocalStore.compacting(database, back)); await judged(1, 1000); take(); assert.equal(LocalStore.openVerdicts(database, [1])[0].sends, 1);
+  // A claim renews what the desktop read as too old a moment ago.
+  await judged(61, 427_000); const { sent } = LocalStore.openVerdicts(database, [1])[0]; pass(299_000); claim(); pass(2000); assert.ok(!LocalStore.changeVerdict(database, 'run' + stop, 'needs_user', 'Too late.', sent!)); assert.equal(verdict()[0], 'send_back');
 });
