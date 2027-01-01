@@ -832,6 +832,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     starts with one, such as `/review src/main.ts`, also during multi-select. Hover for the full line. Long
     arguments are cut short. Windows up to 420 px
     wide show only the icon. This does not affect which commands run.
+  - **Reason** is a small line below the title of an in-progress task that says [why it waits for you](#who-is-next).
+    It has no place to move and no style. It is left out in windows narrower than 560 px, and where the text of the
+    status has `{reason}`. It starts on, also in saved layouts.
   - **Agent origin** is the robot of a task an agent created. With it and **Status** hidden you can still click the task
     title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
@@ -840,6 +843,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - **Actions button** opens the action menu.
   - Layouts saved by older versions keep their look: every item starts where it stood. **Status** takes the
     place and style of **Your turn** or **Agent status**, whichever showed first, and starts on. So does **Judge**, and a slash command set to **Name only** becomes **Icon + text**.
+  - Titles of started tasks begin in one column: what one of them shows before its title, such as the status, **PRs**
+    or the gavel, keeps its place in the others. What none shows takes no space. Assigned and marked tasks share the
+    columns where their layout has the same order, and otherwise only the place of the title. Only a row without
+    enough room gives its places up.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu.
@@ -1280,6 +1287,11 @@ a stopped agent has none until the watchers run.
 A click goes where you can act: to the task page for a review, a question of the Manager's agent or a verdict, to the
 [alert's menu](#alert-session), to the alert session when it works or asks, to the closed Pi session, which it
 resumes, and otherwise to the task's Kitty tab. The task page shows the alert and the verdict as well, and opens the alert's menu.
+There, the status is a button only for a closed session, which it resumes too.
+
+When an in-progress task needs you, a line below its title says why: `PR #88 checks failed`, the judge's reason,
+`Finished. Waits until you merge #89`, the question of the alert session, or that the Pi session is closed. An agent that
+just stopped, without an alert or a verdict, has no line. **Reason** in **Settings → Actions** hides it.
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
 and the time. A status of yours without a time, such as **Review**, keeps its words. A full row leaves out the words where you have
