@@ -51,6 +51,8 @@ export class PinoteUI {
       else void this.kitty.clearPR();
     };
   }
+  /** The user is in the menu, which can hold unsaved text, or an action runs. */
+  get inUse(): boolean { return this.opening || this.acting; }
   /** After detach on shutdown: this pane no longer holds a task. */
   release(): Promise<void> { return this.kitty.release(); }
   attach(ctx: ExtensionContext): void {

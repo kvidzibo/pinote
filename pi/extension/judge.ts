@@ -1,5 +1,6 @@
-import { clean } from './protocol.ts';
+import { clean } from './clean.ts';
 
+// The desktop shows this message too and bundles the file without Pi's dependencies: import no npm packages here.
 export const JUDGE = 'pinote-judge';
 
 /** What the agent is told when the judge sent it back. Only the fixed text speaks for the user: the reason is a model's. */

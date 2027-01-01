@@ -38,6 +38,8 @@ export interface Chain { id:Id; steps:{id:Id;title:string;state:NoteState;status
 export interface ChainFinished { id:Id; text:string; tag:string|null; updated_at:string; accepted:boolean; progress:boolean }
 /** A task deferred on this desktop without a date, as Electron saves it: see its inLater(). */
 export interface Deferral { id:number; created:string; event:string|null }
+/** A task shown by its title, such as one that followed from another. */
+export interface OutcomeTask { id:number; title:string; state:string }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
 type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null};
@@ -495,6 +497,13 @@ export class Store {
   }
   /** When the task was started last, for judgedContent. */
   last_start(id:Id):string { return this.row(`SELECT ${LAST_START} AS started FROM notes WHERE id=?`,id)!.started; }
+  /** When each task in progress was started last; '' without a recorded start. */
+  starts():Record<string,string> { return Object.fromEntries(this.query(`SELECT id,${LAST_START} AS started FROM notes WHERE state='in_progress'`).map(r=>[String(r.id),r.started])); }
+  /** When each open question of an assigned agent was asked; those from before 0.128.0 are missing. */
+  questions():Record<string,number> {
+    if(!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_questions'")) return {};
+    return Object.fromEntries(this.query("SELECT q.note_id,q.asked FROM agent_questions q JOIN notes n ON n.id=q.note_id WHERE n.agent_status='needs_input'").map(r=>[String(r.note_id),Date.parse(r.asked)]));
+  }
   /** The tasks of the next step that can start now that this one is done. */
   ready_after(id:Id):{id:Id;created_at:string}[] {
     return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
@@ -652,7 +661,9 @@ export class Store {
           change(null,'in_progress',{status:'working',feedback}); break;
         case 'needs_input':
           if(status!=='working'||!text) throw invalid();
-          change(null,'in_progress',{status:action,report:text,feedback}); break;
+          // Like a completion below, a question is not an event, and later edits move updated_at.
+          this.connection.exec('CREATE TABLE IF NOT EXISTS agent_questions (note_id INTEGER PRIMARY KEY REFERENCES notes(id), asked TEXT NOT NULL)');
+          this.run('INSERT OR REPLACE INTO agent_questions VALUES (?,?)',id,change(null,'in_progress',{status:action,report:text,feedback})); break;
         case 'complete':
         case 'publish_review': {
           if(status!=='working') throw invalid();
@@ -789,6 +800,36 @@ export class Store {
       if(session!==null) this.recordSession(note_id,r.pi_sessions,session);
       return revision;
     });
+  }
+  /** Has a completed task in progress again, or keeps one that still is, once `open` has a session for it. Nothing is saved if that fails, unless `keep` tells it may have one. */
+  async reopen(id:Id,revision:string,from:'done'|'in_progress',open:(note:Note)=>Promise<void>|void,keep:(error:unknown)=>boolean):Promise<void> {
+    this.connection.exec('BEGIN EXCLUSIVE');
+    try {
+      const r=this.row('SELECT state,updated_at FROM notes WHERE id=?',id);
+      if(r?.state!==from||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
+      if(from==='done') { this.changeState(id,'restore','done','active'); this.changeState(id,'start','active','in_progress'); }
+      await open(this.get(id));
+    } catch(e) { this.connection.exec(keep(e)?'COMMIT':'ROLLBACK'); throw e; }
+    this.connection.exec('COMMIT');
+  }
+  /** Those of these tasks that are completed, with when they were. */
+  completed_at(ids:number[]):Map<number,number> {
+    return new Map(this.query(`SELECT n.id,(SELECT MAX(occurred_at) FROM events WHERE note_id=n.id AND action='done') AS at FROM notes n
+      WHERE n.state='done' AND n.id IN (SELECT value FROM json_each(?))`,JSON.stringify(ids)).map(r=>[Number(r.id),Date.parse(r.at)]));
+  }
+  /** What followed from a task completed at this time: tasks its agent created before, while it worked on this one or named it, and those of the next chain step started since. */
+  outcome(id:Id,at:number,runs:[number,number][]):{followUps:OutcomeTask[];next:OutcomeTask[]} {
+    const done=new Date(at).toISOString(), title=titleSQL('n.text');
+    const list=(rows:Row[]):OutcomeTask[]=>rows.map(r=>({id:Number(r.id),title:shortTitle(r.title),state:r.state}));
+    return {
+      followUps:list(this.query(`SELECT n.id,${title} AS title,n.state,n.created_at,n.related_task_id FROM notes n JOIN notes t ON t.id=?
+        WHERE n.id<>t.id AND n.creator_session IN (SELECT value FROM json_each(t.pi_sessions)) AND coalesce(n.related_task_id,t.id)=t.id
+        AND julianday(n.created_at)<=julianday(?) AND n.created_at>=(SELECT MIN(occurred_at) FROM events WHERE note_id=t.id AND action='start') ORDER BY n.id`,id,done)
+        .filter(r=>r.related_task_id!==null||runs.some(([from,to])=>Date.parse(r.created_at)>=from&&Date.parse(r.created_at)<=to))),
+      next:list(this.query(`SELECT n.id,${title} AS title,n.state FROM chain_tasks c JOIN notes n ON n.id=c.note_id JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.note_id=?
+        WHERE c.step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=d.chain_id AND step>d.step)
+        AND EXISTS (SELECT 1 FROM events WHERE note_id=n.id AND action='start' AND julianday(occurred_at)>=julianday(?)) ORDER BY n.id`,id,done)),
+    };
   }
   private recordSession(id:Id,encoded:string,session:string):void {
     const sessions:string[]=JSON.parse(encoded);

@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { initialState } from '../src/protocol.ts';
@@ -30,7 +29,7 @@ const ids = ['First task\nMore about it','Second task','Third task'].map(text =>
 
 let app, page, passed = false;
 try {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   page = await app.firstWindow(); const errors = []; page.on('pageerror',error=>errors.push(String(error)));
   await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').nth(2).waitFor();
   const resize = async (width, height) => {
@@ -80,9 +79,9 @@ try {
   // A setting that saves while the user types does not take the focus.
   await openers.Settings(); await page.locator('#settings-tab-kitty').click(); const box1 = page.locator('#settings-pane-kitty textarea:enabled').first(); await box1.fill('Changed prompt'); await draft.click();
   await page.keyboard.type('Typing on',{delay:120}); await page.waitForTimeout(500); assert.ok(await focusIn('#draft')); assert.equal(await draft.innerText(),'# Typing on');
-  // The cat and its switch in Settings stay the same.
-  const enter = page.locator('#settings-pane-kitty').getByLabel('Enter adds and starts',{exact:true}), starts = await enter.isChecked(); await tool('Enter adds and starts in Kitty').click(); assert.equal(await enter.isChecked(),!starts);
-  await tool('Enter adds and starts in Kitty').click(); assert.equal(await enter.isChecked(),starts);
+  // The cat and its switch in Settings stay the same: a click past Next only turns both on, another turns them off.
+  const enter = page.locator('#settings-pane-kitty').getByLabel('Enter adds and starts',{exact:true}), cat = tool('Enter adds and starts in Kitty');
+  for (const [step, on] of [['mixed',false],['true',true],['false',false]]) { await cat.click(); assert.deepEqual([await cat.getAttribute('aria-pressed'),await enter.isChecked()],[step,on]); }
   // Collapse and Find return to the tasks first, once Settings has saved.
   await box1.fill('Changed again');
   await tool('Find tasks (Ctrl+F)').click(); await page.getByRole('textbox',{name:'Find in tasks',exact:true}).waitFor(); assert.equal(await pages.count(),0); await page.keyboard.press('Escape');

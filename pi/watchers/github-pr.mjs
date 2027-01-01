@@ -12,8 +12,8 @@ const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const errorResult = () => ({ state: 'error', summary: 'Unable to check PR status', recheckAfterSeconds: 120 });
 const fullSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
-const prFields = 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions';
-const managerFields = 'baseRefOid,baseRefName,isDraft,reviewDecision,reviewRequests,comments,reviews';
+const prFields = 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions';
+const managerFields = 'baseRefOid,isDraft,reviewDecision,reviewRequests,comments,reviews';
 const decisions = new Map([['APPROVED', 'approved'], ['CHANGES_REQUESTED', 'changes_requested'], ['REVIEW_REQUIRED', 'review_required'], ['', 'none'], [null, 'none']]);
 
 function validateResponse(pr) {
@@ -48,9 +48,14 @@ const scalar = (value) => ['string', 'number', 'boolean'].includes(typeof value)
 const pick = (record, ...keys) => keys.map((key) => scalar(record[key]));
 const records = (value) => Array.isArray(value) && value.every(object);
 
-function observePR(pr, checks, inline) {
+function counts(checks) {
   const pending = checks.filter((check) => check.pending).length;
   const failed = checks.filter((check) => check.failed).length;
+  return { pending, failed, passed: checks.length - pending - failed };
+}
+
+function observePR(pr, checks, inline) {
+  const { pending, failed, passed } = counts(checks);
   const attempts = pr.statusCheckRollup.map((check, i) => [
     ...checks[i].fingerprint,
     // gh exposes timestamps and (for Actions) job URLs that can distinguish reruns.
@@ -61,7 +66,7 @@ function observePR(pr, checks, inline) {
     mergeable: { MERGEABLE: 'yes', CONFLICTING: 'no', UNKNOWN: 'unknown' }[pr.mergeable],
     checks: digest(attempts),
     ...(failed && { failures: digest(attempts.filter((_, i) => checks[i].failed)) }),
-    pending, failed, passed: checks.length - pending - failed,
+    pending, failed, passed,
   };
   if (fullSha(pr.baseRefOid)) observation.base = pr.baseRefOid.toLowerCase();
   if (typeof pr.baseRefName === 'string') observation.target = pr.baseRefName.slice(0, 256);
@@ -168,12 +173,14 @@ async function inlineComments(owner, repo, number, signal) {
 async function checkPullRequest({ url, number, item }, signal, event) {
   const [, owner, repo] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//.exec(url);
   const manager = event.managerPR === true;
-  const fields = manager ? `${prFields},${managerFields}` : prFields;
+  const merged = event.reportMerge === true && !manager;
+  const fields = merged ? `${prFields},mergeCommit` : manager ? `${prFields},${managerFields}` : prFields;
   const pr = JSON.parse(await github(['pr', 'view', number, '--repo', `github.com/${owner}/${repo}`, '--json', fields], signal, 20_000, () => logRequest(event, item)));
   const checks = validateResponse(pr);
   const summary = `PR #${number}`;
   const metadata = prDiff(pr);
-  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase() } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
+  // An older scheduler refuses what it does not know.
+  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase(), ...(typeof pr.baseRefName === 'string' && { target: pr.baseRefName.slice(0, 256) }), ...(merged && pr.state === 'MERGED' && fullSha(pr.mergeCommit?.oid) && { merge: pr.mergeCommit.oid.toLowerCase(), ...counts(checks) }) } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
   if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...metadata, display: { strikethrough: false, color: 'accent' } };
   if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...metadata, display: { strikethrough: false, color: 'muted' } };
   const failed = checks.filter((check) => check.failed);
@@ -199,8 +206,8 @@ async function checkPullRequest({ url, number, item }, signal, event) {
     const confirmed = [`${summary} awaiting checks ${head}`, `${summary} has no checks ${head}`].includes(previous?.summary);
     return confirmed ? result(false, `has no checks ${head}`) : result(true, `awaiting checks ${head}`);
   }
-  const pending = pr.mergeable === 'UNKNOWN' || checks.some((check) => check.pending);
-  return result(pending, pending ? 'checks pending' : 'checks passing');
+  if (!checks.length || checks.some((check) => check.pending)) return result(true, 'checks pending');
+  return pr.mergeable === 'UNKNOWN' ? result(true, 'checking mergeability') : result(false, 'checks passing');
 }
 
 await runPRWatcher(import.meta, handleFieldEvent, errorResult, 'PR field handler failed');

@@ -6,10 +6,9 @@ import { link, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/pro
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -47,7 +46,7 @@ const phone = async ({ key, port }, payload) => {
 };
 // `app` is set at once, so a launch that never becomes ready is still closed.
 const launch = async () => {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor({state:'attached'}); await page.getByText('On the computer').first().waitFor();

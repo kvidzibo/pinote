@@ -70,7 +70,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run(base, { event: 'check', previousResult: none }).output.state, 'passing');
   assert.equal(run({ ...base, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: none }).output.state, 'pending', 'A new head is confirmed afresh');
   assert.equal(run({ ...base, mergeable: 'UNKNOWN' }, { event: 'check', previousResult: awaiting }).output.state, 'pending');
-  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
+  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions']);
   const diff = { additions: 12, deletions: 0 };
   assert.deepEqual(run({ ...base, ...diff }).output, { ...awaiting, diff });
   for (const additions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -80,7 +80,12 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   const passing = { ...base, statusCheckRollup: [check] };
   assert.equal(run(passing, { event: 'check', value: '[PR](https://github.com/owner/repo/pull/42)' }).output.summary, 'PR #42 checks passing');
   assert.equal(run({ ...base, state: 'MERGED' }, { value: '- [fix](https://github.com/owner/repo/pull/42)' }).output.state, 'merged');
-  assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.state, 'pending');
+  const mergeCommit = { oid: 'B'.repeat(40) }, merged = { ...passing, state: 'MERGED', mergeCommit }, how = { merge: 'b'.repeat(40), pending: 0, failed: 0, passed: 1 };
+  assert.deepEqual(run(merged).output.observation, { head: base.headRefOid }, 'An older scheduler refuses what it does not know');
+  assert.deepEqual(run(merged, { reportMerge: true }).output.observation, { head: base.headRefOid, ...how });
+  assert.deepEqual(run(merged, { reportMerge: true, field: 'PRs' }).output.items[0].observation, { head: base.headRefOid, ...how });
+  assert.deepEqual(run({ ...passing, mergeCommit: null }, { reportMerge: true }).output.observation, { head: base.headRefOid });
+  assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.summary, 'PR #42 checking mergeability', 'Its checks are done');
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };
   const failure = run(failed).output;
@@ -277,8 +282,8 @@ if (args[0] === 'api') {
   assert.deepEqual(calls[1], ['api', 'repos/owner/repo/pulls/42/comments?per_page=100', '--hostname', 'github.com', '--paginate', '--jq', '.[] | [.node_id, .pull_request_review_id, .updated_at, .body] | @json']);
   for (const managerPR of [undefined, false, 'true', 1]) {
     const result = run(snapshot, { managerPR });
-    assert.deepEqual(result.output, { ...ordinary, observation: { head: observation.head } }, 'Only the commit');
-    assert.deepEqual(result.calls, [[...calls[0].slice(0, 6), 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']]);
+    assert.deepEqual(result.output, { ...ordinary, observation: { head: observation.head, target: observation.target } }, 'Only the commit and its target branch');
+    assert.deepEqual(result.calls, [[...calls[0].slice(0, 6), 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions']]);
   }
   assert.deepEqual(run({ ...snapshot, comments: [...snapshot.comments].reverse(), reviews: [...snapshot.reviews].reverse(),
     reviewRequests: [...snapshot.reviewRequests].reverse(), statusCheckRollup: [...snapshot.statusCheckRollup].reverse() }, {}, [...inline].reverse()).output.observation, observation);
@@ -329,7 +334,7 @@ if (args[0] === 'api') {
   const deferred = { ...event, field: 'PRs', value: url(1), previousResult };
   assert.deepEqual(await handleFieldEvent(deferred), { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: previousResult.items });
   assert.deepEqual(await handleFieldEvent({ ...deferred, managerPR: false }),
-    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [{ ...batch.items[0], observation: { head: observation.head } }] });
+    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [{ ...batch.items[0], observation: { head: observation.head, target: observation.target } }] });
 });
 
 test('PR parser canonicalizes safe bounded links and combines notes without mutation', () => {
@@ -446,23 +451,25 @@ test('a deadline interrupting the last wave gives it a full check on retry even 
 test('PRs deadline bounds concurrency and returns queued errors without losing success', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'field-handler-deadline-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const gh = join(directory, 'gh');
-  const log = join(directory, 'calls');
-  writeFileSync(gh, `#!${process.execPath}
-const fs = require('node:fs');
-const number = process.argv[4];
-fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({ number, time: Date.now() }) + '\\n');
-if (number === '1') {
-  process.stdout.write(JSON.stringify({ state: 'MERGED', mergeable: 'MERGEABLE', statusCheckRollup: [], headRefOid: 'a'.repeat(40) }));
-} else {
-  process.on('SIGTERM', () => {});
-  setInterval(() => {}, 1000);
-}
+  const gh = join(directory, 'gh'), log = join(directory, 'calls'), limits = join(directory, 'limits.cjs');
+  writeFileSync(gh, `#!/bin/sh
+echo "$3" >> "$CALL_LOG"
+[ "$3" = 1 ] && echo '${JSON.stringify({ state: 'MERGED', mergeable: 'MERGEABLE', statusCheckRollup: [], headRefOid: 'a'.repeat(40) })}' && exit
+trap '' TERM
+exec /bin/sleep 60
 `);
   chmodSync(gh, 0o700);
+  // The script's own time limits, 20 s for each PR and 25 s in all, run out this much sooner.
+  const speed = 4;
+  writeFileSync(limits, `const child = require('node:child_process'), { promisify } = require('node:util');
+const run = promisify(child.execFile), { timeout } = AbortSignal;
+child.execFile = Object.assign(() => {}, { [promisify.custom]: (file, args, options) => run(file, args, { ...options, timeout: options.timeout / ${speed} }) });
+AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms / ${speed});
+require('node:module').syncBuiltinESMExports();
+`);
   const script = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
   const started = Date.now();
-  const result = spawnSync(process.execPath, [script], {
+  const result = spawnSync(process.execPath, ['--require', limits, script], {
     input: JSON.stringify({ version: 1, event: 'check', taskId: 1, field: 'PRs',
       value: Array.from({ length: 12 }, (_, i) => `https://github.com/owner/repo/pull/${i + 1}`).join('\n'),
       previousValue: null, eventId: 'deadline', reportCause: true }),
@@ -471,17 +478,17 @@ if (number === '1') {
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0);
-  assert.ok(Date.now() - started < 29_000);
+  assert.ok(Date.now() - started < 29_000 / speed);
   const output = JSON.parse(result.stdout);
   assert.equal(output.state, 'multiple');
   assert.equal(output.items.length, 12);
   assert.equal(output.items[0].state, 'merged');
   assert.ok(output.items.slice(1).every((item: { state: string; cause: string }) => item.state === 'error' && item.cause === 'timeout'));
   assert.equal(output.recheckAfterSeconds, 60);
-  const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
   assert.equal(calls.length, 9); // one fast success, four 20s timeouts, four aborted at 25s
-  assert.equal(calls.filter((call) => call.time - started < 19_000).length, 5);
   const requests = readFileSync(join(directory, 'github-requests.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(requests.filter(({ at }) => Date.parse(at) - started < 19_000 / speed).length, 5);
   assert.deepEqual(requests.map(({ event, item }) => [event, item]), calls.map((_, i) => ['check', i + 1]),
     'Log each actual attempt, including timeouts but not queued items that never ran');
 });

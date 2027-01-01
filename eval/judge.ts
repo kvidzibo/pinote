@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import type { Verdict, Work } from '../backend/src/judge.ts';
+import type { Spec, Verdict, Work } from '../backend/src/judge.ts';
 import { askChild, budget, check, inspect, keepSessions, label, median, openOut, prepare, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
 
 type Answer = Verdict['verdict'];
@@ -14,6 +14,7 @@ type Answer = Verdict['verdict'];
 interface Case {
   name: string;
   task: string;
+  specs?: Spec[];
   fields: Record<string, unknown>;
   work: Work;
   /** The task's runs up to that moment, in milliseconds. */
@@ -110,8 +111,8 @@ async function fixtures() {
     // The third message is progress, and the last one came after the moment to judge.
     const turns = [['user', 'Add CSV export'], ['assistant', 'PR is open.', 'stop'], ['assistant', 'Reading files.', 'toolUse'], ['user', 'Also Excel'], ['assistant', 'Both work now.', 'stop'], ['user', 'Merged']];
     writeFileSync(file, turns.map(([role, text, stopReason], i) => JSON.stringify({ type: 'message', timestamp: new Date(1000 * (i + 1)).toISOString(), message: { role, content: [{ type: 'text', text }], stopReason } }) + '\n').join(''));
-    const item: Case = { name: 'csv', task: 'Add CSV export', fields: { PRs: ['https://example.com/pull/1'] }, next: 'replied', expected: ['finished', 'needs_user'],
-      work: { pull_requests: [{ url: 'https://example.com/pull/1', state: 'open', checks: 'passed' }], worktrees: [] }, runs: [{ file, started: 1000, finished: 5000 }] };
+    const item: Case = { name: 'csv', task: 'Add CSV export', specs: [{ name: 'plan.md', text: 'Use UTF-8.' }], fields: { PRs: ['https://example.com/pull/1'] }, next: 'replied', expected: ['finished', 'needs_user'],
+      work: { pull_requests: [{ url: 'https://example.com/pull/1', state: 'open', checks: 'passed', title: 'Export', description: 'Adds it.', diff: '+csv' }], worktrees: [] }, runs: [{ file, started: 1000, finished: 5000 }] };
     check('cases', !mistakes([item]).length && mistakes([item, item, { ...item, name: 'a b', task: '', runs: [], expected: [] }]).length === 5);
     keepSessions(bin);
     const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
@@ -121,7 +122,7 @@ async function fixtures() {
       say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] }),
       say('silent', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [...item.runs, { file, started: 5500, finished: 5600 }] })]);
     const content = good.entries.find(({ message }) => message?.role === 'user')?.message.content, sent = JSON.parse(typeof content === 'string' ? content : content[0].text);
-    check('request', isDeepStrictEqual(sent, { task: item.task, fields: item.fields, work: item.work, conversation: [turns[0], turns[1], turns[3], turns[4]].map(([role, text]) => ({ from: role === 'user' ? 'person' : 'agent', text })) }), sent);
+    check('request', isDeepStrictEqual(sent, { task: item.task, specs: item.specs, fields: item.fields, work: item.work, conversation: [turns[0], turns[1], turns[3], turns[4]].map(([role, text]) => ({ from: role === 'user' ? 'person' : 'agent', text })) }), sent);
     check('verdict', good.verdict === 'finished' && good.reason === 'Nothing is left.' && good.costKnown, good);
     check('unusable answers', [unknown, prose].every(({ verdict, error }) => !verdict && error?.includes('unusable')), [unknown.error, prose.error]);
     check('a run without a reply is not judged', [crashed, silent].every(({ verdict, error, entries }) => !verdict && !entries.length && error?.includes('not replied')), [crashed, silent]);

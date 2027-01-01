@@ -383,13 +383,15 @@ test('footer double-click approves completion once without changing menu approva
     } } as any;
     const ui = new PinoteUI({} as any, h.session, () => scenario === 'exiting' ? 'close-pi' : 'keep-open');
     ui.attach(ctx);
+    // A busy machine can need longer than a fixed delay to mount the list and run the action.
+    const settled = async () => { do await sleep(30); while ((ui as any).choosing || (ui as any).acting); };
     try {
       assert.equal(await ui.dispatch(ctx, h.session.view!, current.controls[0]), false);
       assert.equal(prompts, 1, 'Menu completion still asks');
       assert.deepEqual(actions, []);
       footer.render(80);
       const click = (clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x: 1, y: 0, clickCount });
-      await settleClick(t, () => click(1));
+      await settleClick(t, () => click(1)); await settled();
       assert.deepEqual(actions, ['preview'], 'Single-click only offers the task’s options');
       footer.render(80);
       if (scenario === 'busy') idle = false;
@@ -397,7 +399,7 @@ test('footer double-click approves completion once without changing menu approva
         current.controls[0].revision = 'task-2';
         await h.session.refresh(); // Keep the old rendered hit region until the next paint.
       }
-      click(1); click(2); click(3); await sleep(30);
+      click(1); click(2); click(3); await settled();
       assert.equal(prompts, 1, 'Double-click must not ask again');
       assert.deepEqual(actions, ['busy', 'stale'].includes(scenario) ? ['preview'] : ['preview', 'done'], scenario);
       assert.equal(shutdowns, scenario === 'exiting' ? 1 : 0, scenario);

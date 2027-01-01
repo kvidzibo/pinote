@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getAgentDir } from '../config-path.js';
-import { instanceURL, parseInstances } from '../forgejo-instances.js';
+import { instancePull, instanceURL, parseInstances } from '../forgejo-instances.js';
 import { CheckError, checkPRBatch, headOnly, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 import { watcherPullRequests } from '../pull-requests.js';
 
@@ -63,10 +63,10 @@ export async function handleFieldEvent(event) {
     const parsed = watcherPullRequests(value);
     if (!parsed.length) return {};
     const trusted = await instances();
-    const requests = parsed.filter((request) => matchRequest(request.url, trusted));
+    const requests = parsed.filter((request) => instancePull(request.url, trusted));
     if (!requests.length) return {};
-    const batch = await checkPRBatch(event, requests, (request, signal) => checkPR(matchRequest(request.url, trusted),
-      event.previousResult?.items?.find((item) => item.url === request.url), manager, signal), errorResult);
+    const batch = await checkPRBatch(event, requests, (request, signal) => checkPR(instancePull(request.url, trusted),
+      event.previousResult?.items?.find((item) => item.url === request.url), manager, event.reportMerge === true, signal), errorResult);
     if (!manager) batch.items = batch.items.map(headOnly);
     return batch;
   }
@@ -74,19 +74,8 @@ export async function handleFieldEvent(event) {
   const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(entry)?.[1] ?? entry;
   // Preserve legacy validation before loading configuration.
   try { instanceURL(raw); } catch { return {}; }
-  const request = matchRequest(raw, await instances());
-  return request ? withInterval(event, await checkPR(request, event.previousResult, manager)) : {};
-}
-
-function matchRequest(raw, trusted) {
-  let url;
-  try { url = instanceURL(raw).href.replace(/\/$/, ''); } catch { return; }
-  const instance = trusted.find((entry) => url.startsWith(`${entry.url}/`));
-  if (!instance) return;
-  const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pulls\/([1-9][0-9]*)$/.exec(url.slice(instance.url.length));
-  if (!match || !Number.isSafeInteger(Number(match[3]))) return;
-  const [, owner, repo, number] = match;
-  return { instance, owner, repo, number };
+  const request = instancePull(raw, await instances());
+  return request ? withInterval(event, await checkPR(request, event.previousResult, manager, event.reportMerge === true)) : {};
 }
 
 async function commitStatuses(request, head, manager) {
@@ -134,6 +123,12 @@ const requested = (review) => review.state === 'REQUEST_REVIEW';
 const active = (review) => review.stale !== true && review.dismissed !== true;
 const submitted = (review) => typeof review.submitted_at === 'string' ? Date.parse(review.submitted_at) || 0 : 0;
 
+function counts(statuses) {
+  const pending = statuses.filter(({ status }) => status === 'pending').length;
+  const failed = statuses.filter(({ status }) => failures.has(status)).length;
+  return { pending, failed, passed: statuses.length - pending - failed };
+}
+
 async function observePR(request, number, pr, checks, terminal) {
   const head = fullSHA(pr.head?.sha);
   const base = fullSHA(pr.base?.sha);
@@ -153,10 +148,9 @@ async function observePR(request, number, pr, checks, terminal) {
     metadataList(get, `${pull}/reviews`).catch(() => undefined),
   ]);
   if (statuses) {
-    const pending = statuses.filter(({ status }) => status === 'pending').length;
-    const failed = statuses.filter(({ status }) => failures.has(status)).length;
+    const { pending, failed, passed } = counts(statuses);
     const attempts = statuses.map(({ context, status, attempt }) => [context, status, attempt]);
-    Object.assign(observation, { pending, failed, passed: statuses.length - pending - failed, checks: digest(attempts) });
+    Object.assign(observation, { pending, failed, passed, checks: digest(attempts) });
     if (failed) observation.failures = digest(attempts.filter(([, status]) => failures.has(status)));
   }
   if (comments) observation.comments = digest(comments.map(commentFields));
@@ -213,7 +207,7 @@ async function observePR(request, number, pr, checks, terminal) {
 
 // Forgejo's API reduces conflicts, merge-check errors and checking to mergeable=false, and Actions may not have
 // queued its runs yet. Only the same ambiguous observation on two consecutive checks is treated as final.
-async function checkPR({ instance, owner, repo, number }, previous, manager, batchSignal) {
+async function checkPR({ instance, owner, repo, number }, previous, manager, reportMerge, batchSignal) {
   const headers = { Accept: 'application/json' };
   if (instance.tokenEnv !== undefined) {
     const token = process.env[instance.tokenEnv];
@@ -247,7 +241,9 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
     if (current.state === 'closed') return { state: 'closed', summary: `${summary} closed`, ...prDiff(current), display: { strikethrough: false, color: 'muted' } };
   }
   const done = terminal(pr);
-  if (done) return finish(done, pr);
+  if (done) return finish(done, pr, !manager && reportMerge && pr.merged && fullSHA(pr.head?.sha)
+    // How the checks ended is only shown: a merge counts without it.
+    ? await commitStatuses((path) => request(path, AbortSignal.timeout(5_000)), pr.head.sha, false).catch(() => undefined) : undefined);
   const checks = await commitStatuses(request, pr.head.sha, manager);
   // Failures here matter only if the final snapshot still needs this evidence; their own
   // deadlines leave time for the final read.
@@ -266,7 +262,8 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   if (finished) return finish(finished, current, sameHead ? checks : undefined);
   function finish(result, snapshot, statuses) {
     return manager ? observePR(request, number, snapshot, statuses, ['merged', 'closed'].includes(result.state))
-      .then((observation) => ({ ...result, observation })) : headOnly({ ...result, observation: { head: fullSHA(snapshot.head?.sha) } });
+      .then((observation) => ({ ...result, observation })) : headOnly({ ...result, observation: { head: fullSHA(snapshot.head?.sha), ...(typeof snapshot.base?.ref === 'string' && { target: snapshot.base.ref.slice(0, 256) }),
+        ...(reportMerge && { merge: fullSHA(snapshot.merge_commit_sha), ...(statuses && counts(statuses)) }) } });
   }
   const resultForHead = (result) => finish(result, current, sameHead ? checks : undefined);
   const pending = (text) => resultForHead({ state: 'pending', summary: `${summary} ${text}`, ...prDiff(current), display: { strikethrough: false, color: 'warning' }, recheckAfterSeconds: 60 });

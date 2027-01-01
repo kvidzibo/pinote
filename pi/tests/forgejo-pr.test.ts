@@ -400,9 +400,18 @@ test('Forgejo manager observations track PR, status attempts, reviews and commen
   assert.equal(updated(reviewsPath, { pages: [] })?.decision, 'none');
   for (const flag of [undefined, false, 'true']) {
     const ordinary = invoke(scenario, { managerPR: flag });
-    assert.deepEqual(ordinary.output.observation, { head: pr.head.sha }, 'Only the commit');
+    assert.deepEqual(ordinary.output.observation, { head: pr.head.sha, target: 'b'.repeat(256) }, 'Only the commit and its target branch');
     assert.equal(ordinary.requests.length, scenario.pages.length + 3, 'No optional network calls for ordinary events');
   }
+});
+
+test('a merged Forgejo PR names its merge commit and how its checks ended, if asked', (t) => {
+  const { base, pr, invoke } = fixture(t), head = pr.head.sha, merge = 'c'.repeat(40);
+  const pulls = [{ state: 'closed', merged: true, head: pr.head, merge_commit_sha: merge }], event = { field: 'PRs', value: `${base}/owner/repo/pulls/42` };
+  const observed = (scenario: object, reportMerge = true) => invoke({ pulls, ...scenario }, { ...event, reportMerge }).output.items![0].observation;
+  assert.deepEqual(observed({}, false), { head });
+  assert.deepEqual(observed({}), { head, merge, pending: 0, failed: 0, passed: 1 });
+  assert.deepEqual(observed({ pages: [{}] }), { head, merge }, 'A merge counts without its checks');
 });
 
 test('Forgejo manager batches retain independent terminal and check evidence when metadata is unavailable', (t) => {

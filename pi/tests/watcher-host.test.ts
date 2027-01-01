@@ -383,6 +383,9 @@ test('review checks the last of 256 links and a bulleted legacy link beyond the 
   await automation.tick();
   const statuses = automation.statuses(task);
   assert.equal(statuses.find(s => s.field === 'PR')?.result.state, 'merged');
+  const states = automation.prStates([task])[0].states;
+  assert.equal(Object.keys(states).length, 257, 'The task list counts them all');
+  assert.equal(states[url(354)], 'merged');
   const items = statuses.find(s => s.field === 'PRs')?.result.items;
   assert.equal(items?.length, 256);
   assert.equal(items?.at(-1)?.state, 'closed');
@@ -495,7 +498,7 @@ test('a watcher result alone starts no CLI process, while task changes and due r
   await cli('edit', String(task.id), 'Edited task');
   assert.match(await view(), /Edited task/);
   // The reminder comes due without a database change.
-  const due = Date.now() + 10_000;
+  const due = Date.now() + 6_000;
   const db = new DatabaseSync(database);
   db.prepare("UPDATE notes SET state='scheduled',remind_at=? WHERE id=?").run(new Date(due).toISOString().replace('Z', '000+00:00'), later.id);
   db.close();

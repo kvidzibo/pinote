@@ -5,9 +5,8 @@ import { chmod, mkdtemp, mkdir, readdir, readFile, rm, rmdir, writeFile } from '
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp, skipUndo } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave, settingsSaved } from './autosave.mjs';
@@ -19,8 +18,11 @@ const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
 const handoffOnly = process.argv.includes('--handoff-only');
+// Each part checks one area, in an application of its own.
+const PARTS = ['rows', 'settings', 'queue', 'tasks', 'editor', 'tags', 'recovery'];
 const part = process.argv.find(arg => arg.startsWith('--part='))?.slice('--part='.length);
-assert.ok(part === undefined || (['1', '2', '3'].includes(part) && !handoffOnly), 'Use --part=1, --part=2 or --part=3 without --handoff-only');
+assert.ok(handoffOnly ? part === undefined : PARTS.includes(part), `Use --part=${PARTS.join('|')} or --handoff-only`);
+const runs = (...parts) => parts.includes(part);
 const root = await mkdtemp(join(tmpdir(), 'pinote-electron-e2e-'));
 const backend = process.env.PINOTE_BRIDGE_COMMAND || resolve('../backend/bin/pinote-electron-backend');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: backend, HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'), XDG_RUNTIME_DIR: join(root,'runtime'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
@@ -31,8 +33,8 @@ env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 const reviewPR = 'https://github.com/example/pinote/pull/350';
 const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
-// Both the agent queue and layout checks use fixed widths and shared Pi settings.
-if (part !== '1') {
+// These parts use shared Pi settings.
+if (runs('rows','settings','queue','editor')) {
   // Local stand-ins for both providers, without credentials or network access.
   const fieldWatchers = [];
   await mkdir(env.PI_CODING_AGENT_DIR,{recursive:true});
@@ -48,13 +50,11 @@ console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merge
     fieldWatchers.push({path,enabled:true,fields:['PRs']});
   }
   await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers}));
-  // Content fits can otherwise restore the startup width during a layout check.
-  const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
-  await mkdir(dataDir,{recursive:true});
-  await writeFile(join(dataDir,'window.json'),JSON.stringify({width:420,height:360}));
 }
 // A saved filter and tag selector stay as they are; the layout and queue checks rely on this one.
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
+// Content fits can otherwise restore the startup width during a layout check.
+if (runs('rows','settings','queue','editor','tags')) await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:360}));
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
   // Saved by versions with a separate Light worker or automatic duplicate detection; must not make the state unreadable.
   lightModel:'example/light',clearedLaunch:{lightThinking:'low'},duplicateDetection:true,decisionModel:'example/decide'}));
@@ -187,8 +187,11 @@ const searchListKeys = async (page, search, list, manager) => {
     await search.press('Enter'); await focused(buttons.first(),'Enter only focuses'); assert.deepEqual(await pressed(),before);
   } else {
     await focused(search,'Typing returns to the search'); assert.equal(await search.inputValue(),'q');
-    await search.fill(''); await search.press('ArrowDown'); await page.evaluate(()=>{ document.querySelector('input[aria-label="Search tags"]').value='qw'; });
-    await page.keyboard.press('Backspace'); await focused(search,'Backspace returns to the search'); assert.equal(await search.inputValue(),'q');
+    // In one step: a background refresh between the two redraws the list for "qw", without the focused row.
+    await search.fill(''); await search.press('ArrowDown'); await search.evaluate(node=>{
+      node.value='qw'; document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}));
+    });
+    await focused(search,'Backspace returns to the search'); assert.equal(await search.inputValue(),'q');
   }
   if (manager) {
     await search.fill('no-such-row'); await buttons.first().waitFor({state:'detached'});
@@ -210,7 +213,7 @@ try {
   wm = spawn('i3',['-a','-c',config],{env,stdio:'ignore'});
   for(let i=0;i<100;i++) { if(spawnSync('i3-msg',['-s',socket,'-t','get_tree'],{env,stdio:'ignore'}).status===0) break; await new Promise(r=>setTimeout(r,30)); }
   env.I3SOCK = socket;
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   app.process().stderr.on('data',b=>logs.push(b.toString()));
   const page = await app.firstWindow();
   page.on('pageerror',e=>pageErrors.push(String(e)));
@@ -251,7 +254,7 @@ try {
     await doneRow.uncheck();
     await doneMenu.check();
     await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
-    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    for (let i=0;i<2;i++) await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft'); // Past the slash command, then the title.
     await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
     await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
@@ -266,7 +269,7 @@ try {
       const name = (action ? action + ' — ' : '') + status + ': task ' + id;
       assert.equal(await badge.getAttribute('aria-label'),name);
       assert.equal(await badge.getAttribute('title'),name);
-      assert.equal(await badge.textContent(),action);
+      assert.equal(await badge.textContent(),action || (icon === 'bot' ? '' : status));
       assert.equal(await badge.getAttribute('aria-haspopup'),'dialog');
       // Look up and measure in one step: a refresh can replace the row in between, and a detached badge has no styles.
       const mask = await page.evaluate(id => {
@@ -343,7 +346,7 @@ try {
     assert.equal(await shownRow.locator('.agent-status:not(.run-state)').count(),0);
     await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
     await showOrigin.uncheck();
-    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    for (let i=0;i<2;i++) await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft'); // Past the slash command, then the title.
     assert.ok(await shownRow.locator('.agent-status.assigned + .task-title').isVisible());
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     assert.equal(await row(suggested).locator('.agent-status').count(),0);
@@ -401,7 +404,7 @@ try {
     await row(follow).locator('.task-title').click({modifiers:['Control']});
     const bulkStatus = row(follow).getByRole('img',{name:'Working'});
     await bulkStatus.waitFor();
-    assert.equal(await bulkStatus.textContent(),'');
+    assert.equal(await bulkStatus.textContent(),'Working');
     await page.keyboard.press('Escape');
     await filter('working');
     assert.equal(await row(review).count(),0);
@@ -542,142 +545,9 @@ try {
     assert.equal(await details.getByText('Patch verified on Linux.',{exact:false}).count(),0);
     assert.equal(await details.getByRole('button',{name:'Accept & mark Done'}).count(),0);
     await back.click();
-    await writeFile(join(root,'merged'),'');
-    await filter('complete');
-    await row(review).waitFor({timeout:30000});
-    await checkBadge(review,'Agent complete','eye','Review');
-    await checkManagerRow(review);
-    await checkManagerMenu(review,true);
-    await selectTaskAction(page,review,'Force complete');
-    assert.match(await prompt(review).innerText(),/without accepting the report/);
-    await page.keyboard.press('Escape');
-    await prompt(review).waitFor({state:'detached'});
-    assert.equal(task(review).agent_status,'complete');
-    await resize(420);
-    const expand = async () => {
-      await row(review).locator('.agent-status').waitFor();
-      if (!await details.isVisible()) await row(review).locator('.agent-status').click();
-      await details.filter({hasText:'Patch verified on Linux'}).waitFor();
-    };
-    await expand();
-    await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
-    const duration = await metrics.locator('.run-time.final').textContent();
-    assert.match(duration,/^\d+:\d\d:\d\d$/);
-    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'2','×2']);
-    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
-    assert.equal(await draft.isVisible(),false);
-    assert.equal(await row(review).isVisible(),false);
-    const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
-    const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
-    await pr.getByText('Merged').waitFor({timeout:15000});
-    assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
-    assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
-    const table = details.locator('.report-body > .table-scroll table');
-    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
-    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
-    const paragraphs = details.locator('.agent-review p');
-    assert.ok((await paragraphs.first().textContent()).includes('Patch verified on Linux. Results'));
-    assert.deepEqual(await details.locator('.report-body strong').allTextContents(),['Results','tests'],'The whole report is Markdown');
-    assert.equal(await paragraphs.nth(1).textContent(),'Ran tests | tee log | build | all passed','A row that does not fit its table keeps its text');
-    assert.equal((await details.locator('.report-body pre').first().textContent()).trim(),'A | B\n---|---\n1 | 2');
-    assert.deepEqual(await details.locator('.report-body li td').allTextContents(),['1','2']);
-    assert.match(await details.locator('.report-body li p').last().textContent(),/^\| 3 \| 4 \| extra cell \|$/,'An uneven row inside a list keeps its text');
-    assert.equal(await details.locator('.report-body blockquote p').textContent(),'5 | 6 | quoted cell');
-    const reportLinks = details.locator('.agent-review a');
-    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
-    for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
-      await details.getByRole('button',{name,exact:true}).click();
-      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
-    }
-    await back.focus();
-    await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
-    for (const width of [280,420,Math.min(1024,await page.evaluate(()=>screen.width))]) {
-      await resize(width);
-      assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
-      assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
-      const sidebar = await details.locator('aside').boundingBox(), report = await details.locator('.review-report').boundingBox();
-      assert.equal(sidebar.x > report.x,width>=720);
-      const shown = await accept.boundingBox();
-      assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
-      assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
-      const title = details.locator('header h2'), heading = await title.boundingBox();
-      assert.ok((await metrics.boundingBox()).y >= heading.y + heading.height,'Metrics below the title');
-      if (width >= 720) assert.ok(await title.evaluate(t => t.scrollWidth <= t.clientWidth),'Full title fits');
-      if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
-      await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
-      await chip.hover();
-      await tip.waitFor();
-      const card = await tip.locator(':scope > div').boundingBox(), trigger = await chip.boundingBox();
-      assert.ok(card.x >= 0 && card.x + card.width <= width && card.y >= trigger.y + trigger.height && card.y + card.height <= 360);
-      assert.ok(await tip.evaluate(n => n.firstChild.scrollWidth <= n.firstChild.clientWidth));
-      await page.screenshot({path:join(root,`task-cost-${width}.png`)});
-      await back.hover();
-      await tip.waitFor({state:'hidden'});
-    }
-    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
-    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
-    await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await table.waitFor({state:'detached'});
-    assert.ok((await paragraphs.first().textContent()).includes(reportTable+'\n'+afterTable));
-    await rm(gui);
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await table.waitFor();
-    // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
-    const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
-    const config = await readFile(settingsPath,'utf8');
-    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
-    await details.locator('aside li[data-color=muted]').first().waitFor();
-    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
-    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
-    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
-    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
-    await resize(420);
-    await back.click();
-    await row(review).locator('.task-title').click();
-    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
-    assert.equal(await metrics.locator('.run-time.final').textContent(),duration);
-    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
-    await writeFile(settingsPath,config);
-    assert.equal(await row(follow).count(),0);
-    await accept.click();
-    const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
-    await undo.waitFor();
-    assert.equal(call('snapshot',{view:'archive'}).notes.find(n => n.id === review).state,'done');
-    await undo.click();
-    await expand();
-    assert.equal(task(review).agent_status,'complete');
-    await details.getByRole('button',{name:'Request changes',exact:true}).click();
-    const changes = details.getByRole('textbox',{name:'Requested changes',exact:true}), sendChanges = details.getByRole('button',{name:'Send changes',exact:true});
-    assert.ok(await changes.evaluate(n=>n===document.activeElement));
-    assert.equal(await sendChanges.isDisabled(),true);
-    await changes.fill('Also verify macOS');
-    await details.getByRole('button',{name:'Cancel',exact:true}).click();
-    assert.equal(await changes.count(),0);
-    await details.getByRole('button',{name:'Accept & mark Done',exact:true}).waitFor();
-    await details.getByRole('button',{name:'Request changes',exact:true}).click();
-    assert.equal(await changes.inputValue(),'Also verify macOS');
-    await sendChanges.click();
-    await row(review).waitFor({state:'detached'});
-    await filter('assigned');
-    await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
-    await copy(review).waitFor();
-    assert.equal(task(review).agent_feedback,'Also verify macOS');
+    await writeFile(join(root,'merged'),''); // Read at the next check of the PRs, 10 seconds after the last one: meanwhile, another task.
     await filter('all');
-    await row(follow).locator('.agent-status').click();
-    await details.getByRole('button',{name:'Unassign',exact:true}).click();
-    await details.waitFor({state:'detached'});
-    await row(follow).locator('[data-row-element="edit"]').waitFor();
-    const manual = task(follow);
-    assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
-    assert.equal(await copy(follow).count(),0);
-    worker(review,'work');
-    await row(review).locator('.agent-status.working').waitFor();
-    await selectTaskAction(page,review,'Force complete');
-    await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
-    await row(review).waitFor({state:'detached'});
-    assert.equal(task(review),undefined);
-    assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
+    const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
     // A sidecar settlement alone (no task edit) must refresh the open page.
     const workerStore = new Store(database), workerInbox = LocalStore.open(database, true);
     const checkWorkerEstimate = async () => {
@@ -789,14 +659,141 @@ try {
       await row(id).waitFor({state:'detached'});
       await checkWorkerEstimate();
     } finally { workerInbox.close(); workerStore.close(); }
-    // The unsharded run continues with other workflows on this same database.
-    if (!handoffOnly && !part) {
-      for (const id of [suggested,follow]) {
-        const note = task(id);
-        call('transition',{id,revision:note.updated_at,state:note.state,action:'rm'});
-      }
-      for (const id of [suggested,follow]) await row(id).waitFor({state:'detached'});
+    await filter('complete');
+    await row(review).waitFor({timeout:30000});
+    await checkBadge(review,'Agent complete','eye','Review');
+    await checkManagerRow(review);
+    await checkManagerMenu(review,true);
+    await selectTaskAction(page,review,'Force complete');
+    assert.match(await prompt(review).innerText(),/without accepting the report/);
+    await page.keyboard.press('Escape');
+    await prompt(review).waitFor({state:'detached'});
+    assert.equal(task(review).agent_status,'complete');
+    await resize(420);
+    const expand = async () => {
+      await row(review).locator('.agent-status').waitFor();
+      if (!await details.isVisible()) await row(review).locator('.agent-status').click();
+      await details.filter({hasText:'Patch verified on Linux'}).waitFor();
+    };
+    await expand();
+    await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
+    const duration = await metrics.locator('.run-time.final').textContent();
+    assert.match(duration,/^\d+:\d\d:\d\d$/);
+    assert.deepEqual(await metrics.locator(':scope > span:not([hidden])').allTextContents(),[duration,'2','×2']);
+    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
+    assert.equal(await draft.isVisible(),false);
+    assert.equal(await row(review).isVisible(),false);
+    const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
+    await pr.getByText('Merged').waitFor({timeout:15000});
+    assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
+    assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
+    const table = details.locator('.report-body > .table-scroll table');
+    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
+    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
+    const paragraphs = details.locator('.agent-review p');
+    assert.ok((await paragraphs.first().textContent()).includes('Patch verified on Linux. Results'));
+    assert.deepEqual(await details.locator('.report-body strong').allTextContents(),['Results','tests'],'The whole report is Markdown');
+    assert.equal(await paragraphs.nth(1).textContent(),'Ran tests | tee log | build | all passed','A row that does not fit its table keeps its text');
+    assert.equal((await details.locator('.report-body pre').first().textContent()).trim(),'A | B\n---|---\n1 | 2');
+    assert.deepEqual(await details.locator('.report-body li td').allTextContents(),['1','2']);
+    assert.match(await details.locator('.report-body li p').last().textContent(),/^\| 3 \| 4 \| extra cell \|$/,'An uneven row inside a list keeps its text');
+    assert.equal(await details.locator('.report-body blockquote p').textContent(),'5 | 6 | quoted cell');
+    const reportLinks = details.locator('.agent-review a');
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
+    for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
+      await details.getByRole('button',{name,exact:true}).click();
+      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
     }
+    await back.focus();
+    await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
+    for (const width of [280,420,Math.min(1024,await page.evaluate(()=>screen.width))]) {
+      await resize(width);
+      assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
+      assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
+      const sidebar = await details.locator('aside').boundingBox(), report = await details.locator('.review-report').boundingBox();
+      assert.equal(sidebar.x > report.x,width>=720);
+      const shown = await accept.boundingBox();
+      assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
+      assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
+      const title = details.locator('header h2'), heading = await title.boundingBox();
+      assert.ok((await metrics.boundingBox()).y >= heading.y + heading.height,'Metrics below the title');
+      if (width >= 720) assert.ok(await title.evaluate(t => t.scrollWidth <= t.clientWidth),'Full title fits');
+      if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
+      await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
+      await chip.hover();
+      await tip.waitFor();
+      const card = await tip.locator(':scope > div').boundingBox(), trigger = await chip.boundingBox();
+      assert.ok(card.x >= 0 && card.x + card.width <= width && card.y >= trigger.y + trigger.height && card.y + card.height <= 360);
+      assert.ok(await tip.evaluate(n => n.firstChild.scrollWidth <= n.firstChild.clientWidth));
+      await page.screenshot({path:join(root,`task-cost-${width}.png`)});
+      await back.hover();
+      await tip.waitFor({state:'hidden'});
+    }
+    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
+    await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor({state:'detached'});
+    assert.ok((await paragraphs.first().textContent()).includes(reportTable+'\n'+afterTable));
+    await rm(gui);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor();
+    // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
+    const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
+    const config = await readFile(settingsPath,'utf8');
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
+    await details.locator('aside li[data-color=muted]').first().waitFor();
+    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
+    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
+    await resize(420);
+    await back.click();
+    await row(review).locator('.task-title').click();
+    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    assert.equal(await metrics.locator('.run-time.final').textContent(),duration);
+    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
+    await writeFile(settingsPath,config);
+    assert.equal(await row(follow).count(),0);
+    await accept.click();
+    const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
+    await undo.waitFor();
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n => n.id === review).state,'done');
+    await undo.click();
+    await expand();
+    assert.equal(task(review).agent_status,'complete');
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
+    const changes = details.getByRole('textbox',{name:'Requested changes',exact:true}), sendChanges = details.getByRole('button',{name:'Send changes',exact:true});
+    assert.ok(await changes.evaluate(n=>n===document.activeElement));
+    assert.equal(await sendChanges.isDisabled(),true);
+    await changes.fill('Also verify macOS');
+    await details.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal(await changes.count(),0);
+    await details.getByRole('button',{name:'Accept & mark Done',exact:true}).waitFor();
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
+    assert.equal(await changes.inputValue(),'Also verify macOS');
+    await sendChanges.click();
+    await row(review).waitFor({state:'detached'});
+    await filter('assigned');
+    await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
+    await copy(review).waitFor();
+    assert.equal(task(review).agent_feedback,'Also verify macOS');
+    await filter('all');
+    await row(follow).locator('.agent-status').click();
+    await details.getByRole('button',{name:'Unassign',exact:true}).click();
+    await details.waitFor({state:'detached'});
+    await row(follow).locator('[data-row-element="edit"]').waitFor();
+    const manual = task(follow);
+    assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
+    assert.equal(await copy(follow).count(),0);
+    worker(review,'work');
+    await row(review).locator('.agent-status.working').waitFor();
+    await selectTaskAction(page,review,'Force complete');
+    await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
+    await undo.waitFor(); await skipUndo(page);
+    await row(review).waitFor({state:'detached'});
+    assert.equal(task(review),undefined);
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
   };
   await page.locator('.task-row').first().waitFor();
   if (handoffOnly) {
@@ -842,8 +839,7 @@ try {
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   assert.deepEqual(await page.locator('.tag-choice').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Work: 101 tasks, 1 in progress','Empty filter: 0 tasks','No tag: 2 tasks']);
   await page.keyboard.press('Escape');
-  // Run layout and editor checks together in part 3, in parallel with the agent queue (part 2).
-  if (part === undefined || part === '3') {
+  if (runs('rows')) {
   // Waits for `count` observed idle refreshes (each one renders the rows, then rewrites the toolbar count),
   // so a check that polling keeps something spans real redraws, not an assumed sleep duration.
   const refreshes = async count => {
@@ -868,6 +864,7 @@ try {
         return size;
       }, {width,height});
       await page.waitForFunction(({width,height}) => innerWidth === width && innerHeight === height, target);
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))); // The toolbar fits itself a frame later.
     };
     await resize(580,620);
     await filter.click();
@@ -987,10 +984,10 @@ try {
     assert.ok(await page.locator('#toolbar button').evaluateAll(nodes=>nodes.every(node=>{const r=node.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})),'Every compact toolbar control must fit');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),280);
     assert.ok(await page.locator('#pinned .badge').evaluate(badge=>{
-      const label=badge.querySelector('span'), count=badge.querySelector('.tag-progress');
+      const label=badge.querySelector('span'), count=badge.nextElementSibling;
       const name=label.textContent, original=count.textContent;
       label.textContent='pinote'; count.textContent='100';
-      const fits=label.scrollWidth<=label.clientWidth && badge.scrollWidth<=badge.clientWidth;
+      const fits=label.scrollWidth<=label.clientWidth && count.matches('.tag-progress') && count.scrollWidth<=count.clientWidth;
       label.textContent=name; count.textContent=original;
       return fits;
     }),'A short tag must fit beside a three-digit progress count in the compact layout');
@@ -1122,10 +1119,8 @@ try {
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
     assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Pin to top','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Delete'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
-    const actionName=row.locator('.task-action-name');
-    assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');
-    await bar.getByRole('button',{name:'Delete',exact:true}).hover();
-    assert.equal(await actionName.textContent(),'Delete','Hover names an action at once');
+    assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).every(n=>{ const text=n.querySelector('span'); return text.textContent===n.getAttribute('aria-label').replace(/…$/,'') && text.checkVisibility() && text.scrollWidth<=text.clientWidth; })),'Every action shows its name');
+    assert.ok(await bar.evaluate(n=>n.scrollWidth<=n.clientWidth),'Actions wrap instead of scrolling');
     await page.screenshot({path:join(root,'inline-actions-archive.png')}); await page.mouse.move(-20,-20);
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
@@ -1204,14 +1199,11 @@ try {
     call('edit',{id:first,revision:current.updated_at,text:current.text+'\nExternal update'});
     await bar.waitFor({state:'detached'});
     await focusReturns(title);
-    // Resizing an open toolbar must keep all default controls on one line inside the row.
+    // Resizing an open toolbar wraps its controls inside the row.
     await actions.click();
-    const openHeight=(await row.boundingBox()).height;
     for(const width of [280,580,420]) {
       await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,360),width);
       await page.waitForFunction(w=>innerWidth===w,width);
-      const box=await row.boundingBox();
-      assert.equal(box.height,openHeight);
       const clipped = await bar.getByRole('button').evaluateAll(nodes=>nodes.flatMap(n=>{
         const r=n.getBoundingClientRect(),p=n.closest('.task-row').getBoundingClientRect();
         return r.left>=p.left && r.right<=p.right && r.top>=p.top && r.bottom<=p.bottom ? []
@@ -1255,9 +1247,12 @@ try {
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
     const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'];
-    const defaultRow = primary => [primary,'task-tag','task-text','run-state','agent-status','more-lines','preview','pin','actions'], when = {pin:'active'};
-    // Only an in-progress row shows whose turn it is.
-    const idle = row => row.filter(id=>id!=='run-state'), idleRow = primary => idle(defaultRow(primary));
+    const fields = ['field:Worktrees','field:PRs'], defaultRow = primary => [primary,'preset','task-id','task-tag','progress','task-text','run-state','slash','agent-status','origin','more-lines',...fields,'preview','pin','judge','actions'], when = {pin:'active'};
+    // A preview leaves out what is switched off, and what its state or its sample task does not have.
+    const absent = {active:['run-state','agent-status'],assigned:['start','run-state','origin','judge'],in_progress:['agent-status'],marked:['run-state','judge']};
+    const previewRow = (primary, state='active') => defaultRow(primary).filter(id=>!['preset','task-id',...fields,...absent[state]].includes(id)), idle = row => row.filter(id=>!['preset','task-id',...fields,...absent.active].includes(id));
+    // A new button joins before what ends the row.
+    const joined = (row, id) => row.toSpliced(row.indexOf(row.includes('judge') ? 'judge' : 'actions'),0,id);
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start'),when},
       assigned:{order:current,hidden:[],row:defaultRow('start'),when},
@@ -1306,19 +1301,19 @@ try {
     },original);
     await page.reload(); await row.waitFor(); await resize(580);
     await openSettings();
-    assert.deepEqual(await rowOrder(),idleRow('start'));
+    assert.deepEqual(await rowOrder(),previewRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),idleRow('start').slice(1));
+    assert.deepEqual(await rowOrder(),previewRow('start','assigned'));
     assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
     assert.equal(await inRow('Unassign').count(),1);
     assert.equal(await inRow('Start').count(),0);
     await page.keyboard.press('ArrowRight');
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
-    assert.deepEqual(await rowOrder(),defaultRow('done'));
+    assert.deepEqual(await rowOrder(),previewRow('done','in_progress'));
     await tab('In progress').click(); await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','A chosen state keeps the focus');
-    assert.deepEqual(await rowOrder(),idleRow('unmark'));
+    assert.deepEqual(await rowOrder(),previewRow('unmark','marked'));
     await tab('Tasks').click();
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true','Tasks chosen again keeps the state');
     await page.keyboard.press('End');
@@ -1352,19 +1347,36 @@ try {
       assert.equal(await settings.locator('.layout-preview[data-state]:not([inert])').getAttribute('data-state'),'marked');
     }
     await resize(580); await tab('All states').click();
-    const orderNote = settings.getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');
+    // Cancel deletion mark moves in the menu of Marked, the only one with it. An item moves in every row.
+    await settings.getByRole('button',{name:'Reorder Cancel deletion mark',exact:true}).press('ArrowDown');
+    const unmarked = await saveOpen(); assert.deepEqual(unmarked.marked.order.slice(0,2),['edit','unmark']); assert.deepEqual(unmarked.active,reached.active);
+    await tab('Marked for deletion').click(); for (let i=0;i<2;i++) await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).press('ArrowUp');
+    await tab('All states').click(); await settings.getByRole('button',{name:'Reorder Cancel deletion mark',exact:true}).press('ArrowDown');
+    assert.deepEqual((await saveOpen()).marked.order.slice(0,3),['tag','unmark','edit'],'It moves as shown, also where Marked has another order');
+    await tab('Marked for deletion').click(); for (let i=0;i<2;i++) await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).press('ArrowDown'); await tab('All states').click();
+    await settings.getByRole('button',{name:'Reorder Tag',exact:true}).press('ArrowDown');
+    for (const [state, { row }] of Object.entries(await saveOpen())) assert.equal(row.indexOf('task-tag'),row.indexOf('progress')+1,state);
+    const orderNote = settings.locator('.headings:has(+ .action-settings-list)').getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');
     await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Reset all states',exact:true}).getByRole('button',{name:'Reset all states',exact:true}).click();
     await orderNote.waitFor({state:'detached'});
     await save(); assert.deepEqual(await load(),defaults);
-    // A trailing command has a compact name and keeps its arguments in the tooltip.
+    // A trailing command shows its name and arguments, unless the settings keep only its icon or hide it.
     const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});
     const commandRow = page.locator(`[data-id="${commandTask.id}"]`), chip = commandRow.locator('.command-chip');
     await chip.waitFor();
-    assert.equal(await chip.textContent(),'review');
+    assert.equal(await chip.textContent(),'review src/main.ts');
     assert.equal(await chip.getAttribute('title'),'/review src/main.ts');
-    await openSettings(); await tab('Not started').click(); await remove('Slash command');
-    assert.equal(await settings.locator('.layout-preview .command-chip').count(),0);
+    await openSettings(); await tab('Not started').click();
+    const commandStyle = settings.getByRole('combobox',{name:'Slash command style',exact:true}), sampleChip = settings.locator('.layout-preview:not([inert]) .command-chip');
+    assert.equal(await commandStyle.inputValue(),'both');
+    await commandStyle.selectOption({label:'Icon only'}); assert.equal(await sampleChip.textContent(),'');
+    const drawn = () => sampleChip.evaluate(node=>getComputedStyle(node,'::before').display!=='none');
+    assert.ok(await drawn()); await commandStyle.selectOption({label:'Text only'}); assert.equal(await sampleChip.textContent(),'review src/main.ts'); assert.equal(await drawn(),false);
+    await save(); assert.deepEqual((await load()).active.styles,{slash:'text'}); assert.equal(await chip.textContent(),'review src/main.ts');
+    await openSettings(); await tab('Not started').click(); await settings.locator('.row-items-list').getByText('Slash command',{exact:true}).click();
+    assert.equal(await inRow('Slash command').isChecked(),false,'A click on the name switches its checkbox');
+    assert.equal(await sampleChip.count(),0);
     await save(); await page.reload(); await commandRow.waitFor();
     assert.equal(await chip.count(),0);
     const commandRevision = call('snapshot',{view:'active'}).notes.find(n=>n.id===commandTask.id).updated_at;
@@ -1379,8 +1391,8 @@ try {
       }});
     },{original});
     await page.reload(); await row.waitFor(); await openSettings();
-    assert.deepEqual(await rowOrder(),idleRow('copy'));
-    await tab('In progress').click(); assert.deepEqual(await rowOrder(),defaultRow('start'));
+    assert.deepEqual(await rowOrder(),previewRow('copy'));
+    await tab('In progress').click(); assert.deepEqual(await rowOrder(),previewRow('start','in_progress'));
     await tab('Marked for deletion').click();
     assert.deepEqual(await menuOrder(),['unmark',...current]);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
@@ -1393,7 +1405,7 @@ try {
     // The task ID is optional: it joins before the tag, shows in both list modes and gives way on narrow rows.
     assert.equal(await inRow('Task ID').isChecked(),false);
     await add('Task ID');
-    assert.deepEqual(await rowOrder(),['start','task-id',...idleRow('start').slice(1)]);
+    assert.deepEqual(await rowOrder(),['start','task-id',...previewRow('start').slice(1)]);
     await page.screenshot({path:join(root,'task-id-settings.png')});
     await save();
     assert.equal(await action('task-id').textContent(),`#${first}`);
@@ -1407,23 +1419,27 @@ try {
     await action('task-id').waitFor();
     await openSettings(); await tab('Not started').click(); await remove('Task ID');
     await save(); assert.deepEqual(await load(),defaults); await openSettings(); await tab('Not started').click();
-    assert.deepEqual(await rowOrder(),idleRow('start'));
-    // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
-    for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
+    assert.deepEqual(await rowOrder(),previewRow('start'));
+    // The task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys there or on their handle in the list.
+    assert.equal(await inRow('Task text').count(),0);
     await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});
-    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','agent-status','more-lines','preview','pin','actions']);
+    const rest = previewRow('start').slice(4);
+    assert.deepEqual(await rowOrder(),['task-tag','start','progress','task-text',...rest]);
     await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).focus();
-    await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
-    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','pin','actions']);
+    for(let i=0;i<3;i++) await page.keyboard.press('ArrowLeft');
+    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','progress',...rest]);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
-    const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
+    const itemOrder = () => settings.locator('.row-items-list [data-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.element));
+    assert.deepEqual((await itemOrder()).slice(0,4),['task-text','task-tag','preset','task-id'],'The list follows the preview, with the items that are off');
+    await settings.getByRole('button',{name:'Reorder Agent origin',exact:true}).focus();
+    for(let i=0;i<7;i++) await page.keyboard.press('ArrowUp');
+    assert.deepEqual((await itemOrder()).slice(0,2),['origin','task-text']);
     const count = settings.getByRole('button',{name:'Reorder Body character count in row'});
-    assert.equal(await count.textContent(),'+7');
-    await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
-    await count.press('ArrowLeft');
-    await remove('Open task'); await remove('Pin to top'); await remove('Actions');
+    assert.equal(await count.textContent(),'+19');
+    for(let i=0;i<3;i++) await count.press('ArrowLeft');
+    await remove('Open task'); await remove('Pin to top'); await remove('Actions button');
     for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Delete','Edit text…','Later or reminder…','Change tag…','Open task','Pin to top']) await add(label);
-    await add('Actions');
+    await add('Actions button');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
@@ -1432,7 +1448,7 @@ try {
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
-    assert.deepEqual(customRow,['agent-status','task-text','task-tag','more-lines','start','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','pin','actions']);
+    assert.deepEqual(customRow,['origin','task-text','task-tag','more-lines','start','progress','slash','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','pin','judge','actions']);
     // The preview shows every element, wrapping instead of hiding what does not fit, and its buttons run nothing.
     assert.equal(await settings.locator('.layout-preview [data-row-element]:visible').count(),customRow.length);
     await settings.locator('.layout-preview [data-row-element="start"]').click();
@@ -1453,18 +1469,18 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
-    assert.deepEqual({...persisted.active,row:idle(persisted.active.row)},{order:customMenu.toSpliced(current.indexOf('focus'),0,'focus'),hidden:customMenu,row:customRow,when});
+    assert.deepEqual({...persisted.active,row:idle(persisted.active.row)},{order:customMenu.toSpliced(customMenu.indexOf('launch'),0,'focus'),hidden:customMenu,row:customRow,when});
     assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
-    const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status' && id!=='pin');
+    const untagged = customRow.filter(id=>!['task-tag','progress','slash','origin','judge','pin'].includes(id));
     assert.deepEqual(await liveOrder(),untagged);
     const body = '🚀  launch\n' + 'x'.repeat(2110);
     const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
-    const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
+    const movedBadge = suggestion.locator('[data-row-element="origin"]');
     await movedBadge.waitFor();
     const characterCount = suggestion.locator('.agent-status + .task-title + .character-count');
     assert.equal(await characterCount.textContent(),'+2.1k');
@@ -1534,7 +1550,7 @@ try {
     await openSettings();
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'280px settings must not clip horizontally');
     await page.screenshot({path:join(root,'task-actions-settings-narrow.png')});
-    await remove('Actions'); await save();
+    await remove('Actions button'); await save();
     await row.locator('[data-overflow-menu]').click(); assert.ok(await bar.isVisible()); await page.keyboard.press('Escape');
     await resize(1100); assert.deepEqual(await liveOrder(),untagged.filter(id=>id!=='actions'));
     assert.equal(await row.locator('[data-overflow-menu]').isVisible(),false);
@@ -1550,7 +1566,7 @@ try {
     await closeSettings(page,true);
     assert.deepEqual((await load()).in_progress,defaults.in_progress);
     assert.deepEqual((await load()).marked,defaults.marked);
-    assert.deepEqual(idle((await load()).active.row),customRow.filter(id=>id!=='actions'));
+    assert.deepEqual(idle((await load()).active.row),customRow); assert.deepEqual((await load()).active.shown,{actions:false});
     assert.deepEqual((await load()).assigned,defaults.assigned);
     await openSettings();
     for(const name of stateTabs) {
@@ -1560,8 +1576,8 @@ try {
     await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).uncheck();
     await tab('Marked for deletion').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).uncheck();
-    await tab('Not started').click(); assert.deepEqual(await rowOrder(),idleRow('start')); await save();
-    assert.deepEqual((await load()).in_progress.row,[...defaultRow('done'),'start']);
+    await tab('Not started').click(); assert.deepEqual(await rowOrder(),previewRow('start')); await save();
+    assert.deepEqual((await load()).in_progress.row,joined(defaultRow('done'),'start'));
     const progressRow=page.locator(`[data-id="${progress}"]`);
     await checkRowDecoration(progressRow);
     assert.match(await progressRow.locator('[data-row-element="start"]').getAttribute('title'),/: Reset progress;/);
@@ -1577,7 +1593,8 @@ try {
     await page.keyboard.press('Tab'); assert.ok(await complete.evaluate(n=>n===document.activeElement)); assert.equal(await ring(),false);
     await complete.evaluate(n=>n.blur()); assert.equal(await ring(),true);
     await complete.hover(); assert.equal(await ring(),false);
-    await complete.click(); await completeRow.waitFor({state:'detached'});
+    await complete.click(); await completeRow.and(page.locator('.undoable')).waitFor();
+    await skipUndo(page); await completeRow.waitFor({state:'detached'});
     // A task completed elsewhere leaves with a checkmark, not the ring.
     const elsewhere=call('add',{text:'Complete elsewhere',tag:null}).id, revision=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===elsewhere).updated_at;
     call('transition',{id:elsewhere,revision:revision(),state:'active',action:'start'});
@@ -1606,11 +1623,11 @@ try {
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
     await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply to all states',exact:true}).click();
-    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),[...idleRow('start').slice(1),'copy']);
+    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),joined(previewRow('start','assigned'),'copy'));
     assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
-    await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
+    await tab('In progress').click(); assert.deepEqual(await rowOrder(),joined(previewRow('done','in_progress'),'copy'));
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
-    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...idleRow('unmark'),'copy']);
+    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),joined(previewRow('unmark','marked'),'copy'));
     assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
     await page.screenshot({path:join(root,'task-actions-applied.png')});
     await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
@@ -1625,6 +1642,9 @@ try {
     await page.screenshot({path:join(root,'preview.png')});
     await dismissPreview(preview);
   }
+  }
+  if (runs('settings')) {
+  await setAutosave(page,false); // The Save buttons come first.
   // Composer preference: native settings, new-draft lifecycle, source styling and recovery.
   {
     const composer = page.getByRole('textbox',{name:'Add a task…',exact:true});
@@ -2057,12 +2077,8 @@ try {
     assert.equal(await page.locator('#toolbar .compact').count(),1,'Only Template has no text by default');
   }
   }
-  if (part === undefined || part === '2') await checkAgentQueue();
-  if (part === '2') {
-    // Part 1 checks these invariants later, in its own processes.
-    assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
-    assert.deepEqual(pageErrors,[]);
-  } else {
+  if (runs('queue')) await checkAgentQueue();
+  if (runs('tasks','editor','tags','recovery')) {
   await page.getByRole('textbox',{name:'Add a task…',exact:true}).fill('Electron lifecycle ☘\nsecond line');
   await page.keyboard.press('Enter');
   await page.locator('.task-title').filter({hasText:/^Electron lifecycle ☘$/}).waitFor();
@@ -2070,7 +2086,7 @@ try {
   const added = call('snapshot',{view:'active'}).notes.find(n=>n.text.startsWith('Electron lifecycle'));
   // One integrated Markdown source regression: real textbox keys, undo, paste,
   // storage, compact title, reload and explicit draft copy.
-  if (part !== '3') {
+  if (runs('tasks')) {
     const checkBulletIndent = async textbox => {
       const source = '# Indentation\n- Parent\n- Child';
       await textbox.fill(source); await textbox.press('Control+End');
@@ -2357,8 +2373,8 @@ try {
   await page.keyboard.press('Control+Enter');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,'Edited from Electron ☘\nkeeps ID and history');
-  // Part 3. Autosave owns a revision chain across typing, tag changes and detached editors.
-  if (part !== '1') {
+  // Autosave owns a revision chain across typing, tag changes and detached editors.
+  if (runs('editor')) {
     const original='Edited from Electron ☘\nkeeps ID and history';
     const snapshot=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
     const editDialog=page.getByRole('dialog',{name:`Task ${added.id}`,exact:true});
@@ -2574,11 +2590,7 @@ try {
     await text.fill(original); await saved();
     await page.keyboard.press('Escape');
   }
-  if (part === '3') {
-    // Part 1 checks these invariants later, in its own processes.
-    assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
-    assert.deepEqual(pageErrors,[]);
-  } else {
+  if (runs('tasks')) {
   await selectTaskAction(page, added.id, 'Start');
   await page.waitForFunction(id => document.querySelector(`[data-id="${id}"]`)?.classList.contains('progress'), added.id);
   // Queue a refresh behind completion so clearing busy renders the old snapshot.
@@ -2825,7 +2837,7 @@ try {
     await row.locator('[data-row-element="start"]').focus(); await page.keyboard.press('Enter');
     await focused('.progress [data-row-element="done"]'); await page.keyboard.press('Enter');
     await focused('.undoable button');
-    await row.waitFor({state:'detached'});
+    await skipUndo(page); await row.waitFor({state:'detached'});
   }
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   {
@@ -2846,6 +2858,11 @@ try {
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
   }
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,null);
+  }
+  const stateDir=join(env.XDG_DATA_HOME,'pinote/electron'), closedText='Private draft before failed close — still writable; app close flushes';
+  if (runs('tags')) {
+  call('create_tag',{name:'Side project',folder:null}); call('add',{text:'Tagged Electron task',tag:null});
+  const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
   {
     const data = page.locator('#settings-pane-data'), stats = call('stats',{});
@@ -3206,7 +3223,6 @@ try {
   await selectTaskAction(page, added.id, 'Edit text…');
   const failedCloseEditor=page.locator('.cm-content[aria-label="Task text"]');
   await failedCloseEditor.fill('Private draft before failed close');
-  const stateDir=join(env.XDG_DATA_HOME,'pinote/electron');
   await chmod(stateDir,0o500);
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
   await page.getByText(/Could not finish closing:/).waitFor();
@@ -3219,7 +3235,7 @@ try {
   await chmod(stateDir,0o700);
   await page.getByRole('button',{name:'Retry saving changes (Ctrl+S)',exact:true}).click();
   await page.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
-  await failedCloseEditor.fill('Private draft before failed close — still writable; app close flushes');
+  await failedCloseEditor.fill(closedText);
   await page.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Created at app close');
   await page.getByRole('button',{name:'Create tag “Created at app close”…',exact:true}).click();
@@ -3228,7 +3244,8 @@ try {
   await writeFile(faultFile,'slow-create-tag');
   await page.getByRole('button',{name:'Create tag',exact:true}).click();
   let creationCommitted=false;
-  for(let i=0;i<200;i++) { if(await readFile(createTagMarker,'utf8').catch(()=>null)==='committed') {creationCommitted=true;break;} await new Promise(r=>setTimeout(r,10)); }
+  // The edit and refreshes queued before it can take seconds on a busy machine.
+  for(let i=0;i<1000;i++) { if(await readFile(createTagMarker,'utf8').catch(()=>null)==='committed') {creationCommitted=true;break;} await new Promise(r=>setTimeout(r,10)); }
   assert.ok(creationCommitted,'Tag creation must commit while its acknowledgement is delayed');
   const closed = app.waitForEvent('close');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
@@ -3237,20 +3254,18 @@ try {
   assert.equal(saved.draft,'Unfinished draft preserved');
   const afterClose=call('snapshot',{view:'active'});
   const savedAtClose=afterClose.notes.find(n=>n.id===added.id);
-  assert.equal(savedAtClose.text,'Private draft before failed close — still writable; app close flushes','App close must drain a fresh edit before quitting');
+  assert.equal(savedAtClose.text,closedText,'App close must drain a fresh edit before quitting');
   assert.equal(savedAtClose.tag,'Created at app close','App close must retain the accepted tag assignment, not just create a registry tag');
   assert.equal(afterClose.tags.find(t=>t.name==='Created at app close').folder,root);
   assert.equal(saved.edits[String(added.id)],undefined);
-  await writeFile(faultFile,'');
-  call('tag',{id:added.id,revision:savedAtClose.updated_at,tag:null}); call('delete_tag',{name:'Created at app close'});
-  assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
-  assert.deepEqual(pageErrors,[]);
+  }
+  if (runs('recovery')) {
   // Submit in the same event-loop turn as paste: no debounce may be required for safety.
-  const reopen=async(collapsed=false)=>{app=await _electron.launch({executablePath:createRequire(import.meta.url)('electron'),args:[resolve('dist/main.cjs')],env,chromiumSandbox:true,timeout:20000});const p=await app.firstWindow();await p.locator(collapsed?'#draft':'.task-row').first().waitFor();await installNativeMenuProbe();return p;};
+  const reopen=async(collapsed=false)=>{app=await launchApp({args:[],env});const p=await app.firstWindow();await p.locator(collapsed?'#draft':'.task-row').first().waitFor();await installNativeMenuProbe();return p;};
   const close=async()=>{const done=app.waitForEvent('close');await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());await done;app=undefined;};
   // Instead of a sleep: the renderer has the new size and main reports the requested bounds.
   const setBounds=async b=>{
-    // The app takes a resize within 150 ms of its own for its own, and fits the window to its content again: let it settle first.
+    // The app ignores a resize while it places its new window, and one within 150 ms of its own that a window manager could have made: let it settle first.
     for(let i=0,same=0,last='';same<30;i++) {
       const now=JSON.stringify(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds()));
       same=now===last?same+1:0; last=now;
@@ -3266,6 +3281,8 @@ try {
   };
   // The renderer has handled the scroll and main holds the state the next close saves.
   const scrollSaved=()=>untilInPage(reopened,async()=>(await window.pinote.loadState()).scroll?.ordinary===document.getElementById('ordinary').scrollTop,undefined,'The scroll position must reach the saved state');
+  const {revision}=call('edit',{id:added.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).updated_at,text:closedText});
+  call('transition',{id:added.id,revision,state:'active',action:'start'}); await close();
   let reopened=await reopen();
   // Restore working state together, not just text: the draft must retain its tag.
   {
@@ -3329,6 +3346,7 @@ try {
     await reopened.waitForTimeout(350);
     assert.equal((await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds())).y,0);
     await reopened.getByRole('button',{name:'Expand checklist',exact:true}).click();
+    await reopened.locator('.task-row').first().waitFor(); // The first list returns to the saved scroll position.
     // Clearing the creation tag and selecting All must survive another restart too.
     await reopened.getByRole('button',{name:'New-task tag: Work',exact:true}).click({button:'right'});
     await reopened.getByRole('button',{name:/^Filter by tag:/}).click();
@@ -3343,7 +3361,7 @@ try {
     // Window settings: fixed start-up position and size replace the last ones; Remember last restores them.
     {
       const settings=()=>reopened.locator('#settings-pane-window');
-      const group=name=>settings().getByRole('radiogroup',{name,exact:true});
+      const group=name=>settings().getByRole('radiogroup',{name,exact:true}), sort=name=>settings().getByRole('group',{name:'Sort tasks',exact:true}).getByRole('combobox',{name,exact:true});
       const open=async()=>{await openSettingsTab(reopened,'window');await settings().locator('input[name="window-size"]:checked').waitFor();};
       const save=async()=>{await settings().getByRole('button',{name:'Save window settings',exact:true}).click();await settingsSaved(reopened,'Window');await closeSettings(reopened);};
       const bounds=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
@@ -3358,8 +3376,8 @@ try {
       await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).check();
       assert.equal(await group('Pinned tasks position').getByRole('radio',{name:'Above tasks',exact:true}).isChecked(),true);
       await group('Pinned tasks position').getByRole('radio',{name:'Top of window',exact:true}).check();
-      assert.equal(await group('Sort tasks').getByRole('radio',{name:'Oldest first',exact:true}).isChecked(),true);
-      await group('Sort tasks').getByRole('radio',{name:'Newest first',exact:true}).check();
+      assert.deepEqual([await sort('Not started').inputValue(),await sort('In progress').inputValue()],['oldest','oldest']);
+      await sort('Not started').selectOption('newest'); await sort('In progress').selectOption('turn');
       await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).check();
       await group('Starting position').getByRole('radio',{name:'Fixed',exact:true}).check();
       await reopened.waitForFunction(()=>document.querySelector('[data-key="y"]')?.value!=='');
@@ -3370,7 +3388,7 @@ try {
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('100');
       await settings().getByRole('button',{name:'Save window settings',exact:true}).click();
       await reopened.waitForFunction(()=>!document.querySelector('#settings-pane-window [data-key=width]').disabled);
-      assert.equal(await reopened.evaluate(async()=>(await window.pinote.loadState()).taskSort),'newest');
+      assert.deepEqual(await reopened.evaluate(async()=>{const {taskSort,progressSort}=await window.pinote.loadState();return [taskSort,progressSort];}),['newest','turn']);
       assert.equal(await settings().getByRole('button',{name:'Save window settings',exact:true}).isDisabled(),true,'Sizes below the window minimum are rejected, but do not hold up the task order');
       await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('360');
       await settings().getByRole('spinbutton',{name:'Height',exact:true}).fill('300');
@@ -3386,7 +3404,7 @@ try {
       assert.equal(await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).isChecked(),true,'The image setting survives a restart');
       assert.equal(await group('Pinned tasks position').getByRole('radio',{name:'Top of window',exact:true}).isChecked(),true,'The pinned tasks position survives a restart');
       {
-        assert.equal(await group('Sort tasks').getByRole('radio',{name:'Newest first',exact:true}).isChecked(),true,'The task order survives a restart');
+        assert.deepEqual([await sort('Not started').inputValue(),await sort('In progress').inputValue()],['newest','turn'],'The task orders survive a restart');
         await closeSettings(reopened);
         const shown=()=>reopened.locator('#ordinary [data-id]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)));
         const wanted=(ids,byTag)=>{
@@ -3400,7 +3418,7 @@ try {
         await reopened.locator('#ordinary').getByText('Joins its tag',{exact:true}).waitFor();
         const joined=await shown(); assert.equal(joined.length,grouped.length+1); assert.deepEqual(joined,wanted(joined,true));
         await open();
-        await group('Sort tasks').getByRole('radio',{name:'Oldest first',exact:true}).check(); await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).uncheck();
+        await sort('Not started').selectOption('oldest'); await sort('In progress').selectOption('oldest'); await settings().getByRole('checkbox',{name:'Group by tag',exact:true}).uncheck();
         await save(); assert.deepEqual(await shown(),wanted(joined,false)); await open();
       }
       assert.equal(await reopened.locator('#app.pins-top').count(),1);
@@ -3419,6 +3437,16 @@ try {
       assert.equal(fitted.x,40);
       assert.equal(fitted.y,Math.min(top,area.y+area.height-fitted.height),'Fitted windows keep the fixed top while they fit on screen');
       assert.ok(fitted.height<Math.min(800,area.height),'The content fit still applies');
+      // Resizes while a fit settles: one the window manager could have made keeps the fit, any other is the user's and stays.
+      const fitThenResize=async size=>{
+        await app.evaluate(({BrowserWindow},[width,height])=>{const win=BrowserWindow.getAllWindows()[0];win.once('resize',()=>setImmediate(()=>win.setSize(width,height)));},size);
+        await reopened.evaluate(height=>window.pinote.fit(height),fitted.height+60);
+        await reopened.waitForTimeout(350);
+        await reopened.evaluate(height=>window.pinote.fit(height),fitted.height);
+        const {width,height}=await bounds(); return [width,height];
+      };
+      assert.deepEqual(await fitThenResize([fitted.width,fitted.height+30]),[fitted.width,fitted.height],'An adjusted fit does not count as a resize by the user');
+      assert.deepEqual(await fitThenResize([600,450]),[600,450],'A resize just after a fit is kept');
       await open();
       await group('Starting position').getByRole('radio',{name:'Remember last',exact:true}).check();
       await save(); await setAutosave(reopened,true);
@@ -3432,18 +3460,19 @@ try {
     await close(); call('delete_tag',{name:'Restart-only tag'}); reopened=await reopen();
     assert.equal(await reopened.getByRole('button',{name:'New-task tag: No tag',exact:true}).count(),1);
   }
+  // Unchanged tasks are read again only after 8.5 seconds, or when the window takes focus and no read is under way.
+  const polls=async(count=8)=>{for(let i=0;i<count;i++) {await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));await reopened.waitForTimeout(250);}};
   // One busy poll recovers by itself. The next poll records its recovery after the busy reply was handled.
-  await writeFile(faultFile,'busy-snapshot-once');
+  await writeFile(faultFile,'busy-snapshot-once'); await polls(1);
   for(let i=0;await readFile(faultFile,'utf8')!=='busy-snapshot-recovered';i++) { assert.ok(i<750,'Polling must continue after a busy reply'); await new Promise(r=>setTimeout(r,20)); }
   assert.equal(await reopened.getByText('busy: Injected brief contention').count(),0,'One busy poll must not leave a notice');
   // A lasting refresh error is shown once, and goes away with the next successful refresh.
   const refreshError=reopened.getByText('busy: Injected rapid failure',{exact:true});
-  const polls=async(count=8)=>{for(let i=0;i<count;i++) {await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));await reopened.waitForTimeout(250);}};
-  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await writeFile(faultFile,'snapshot'); await polls(2); await refreshError.waitFor();
   await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).click();
   await polls(); assert.equal(await reopened.locator('#notice').isHidden(),true,'A dismissed refresh error must not return');
   await writeFile(faultFile,''); await polls(4);
-  await writeFile(faultFile,'snapshot'); await polls(); await refreshError.waitFor();
+  await writeFile(faultFile,'snapshot'); await polls(2); await refreshError.waitFor();
   await writeFile(faultFile,''); await polls(1); await refreshError.waitFor({state:'hidden'});
   // Before the first load, adding keeps the text and says to try again.
   await close(); await writeFile(faultFile,'snapshot'); reopened=await reopen(true);
@@ -3459,7 +3488,7 @@ try {
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
   await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).waitFor();
-  await writeFile(faultFile,'snapshot');
+  await writeFile(faultFile,'snapshot'); await polls(2);
   await reopened.getByText('busy: Injected rapid failure',{exact:true}).waitFor();
   assert.equal(await reopened.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).count(),1);
   assert.equal(await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).count(),0);
@@ -3505,7 +3534,7 @@ try {
   const submitted=JSON.parse(await readFile(join(stateDir,'state.json'),'utf8'));
   assert.equal(submitted.edits[String(added.id)].text,'Rapid uncertain edit draft');
   assert.ok(!call('snapshot',{view:'active'}).notes.some(n=>n.text==='Rapid uncertain add draft'));
-  assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,'Private draft before failed close — still writable; app close flushes');
+  assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,closedText);
   await writeFile(faultFile,''); reopened=await reopen();
   // A renderer crash cannot wait forever for a reply from the dead renderer or replay its draft.
   const crashed=app.waitForEvent('close');
@@ -3727,6 +3756,8 @@ try {
   } finally { await chmod(stateDir,0o700); }
   }
   }
+  assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
+  assert.deepEqual(pageErrors,[]);
   console.log(`Electron UI validation artifacts: ${root}`);
   }
 } catch(error) { console.error(logs.join('\n')); await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }

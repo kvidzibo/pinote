@@ -153,6 +153,10 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
   status, for a custom `tab_bar.py`: `failing`, `pending`, `passing`, `merged`,
   `unknown` (no current status: not checked yet, outdated or unavailable) or
   `closed`, in that order. Unset without a PR.
+- **`pinote_alerts`** user variable: marks the pane of the
+  [alert session](../docs/electron.md#alert-session), for a custom `tab_bar.py`.
+  `2` means two queued alerts, `2:7` that task 7 is in work too, or waits for your
+  answer. Cleared when Pi quits; a killed Pi leaves it behind.
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
 prefills an empty editor with its **Draft prompt**, or sends the separate
@@ -375,7 +379,10 @@ in Pi**) applies after you complete an ordinary task, or mark it as failed, from
   control to identify the pane; otherwise only Pi exits.
 - `keep-open`: keep the conversation and editor.
 
-Outside the dispatched worker acceptance described above, external completion
+**Settings → Pi → Sessions → Accept closes Pi** in Electron also closes Pi after **Accept & mark Done** there,
+with its pane for `close-pane`.
+
+Outside that setting and the dispatched worker acceptance described above, external completion
 and failed or uncertain completion never close Pi. Completion itself runs
 no Git commands, but an enabled watcher such as
 [Worktree cleanup](FIELD_EVENTS.md#worktree-cleanup) can.

@@ -4,9 +4,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { settingsSaved } from './autosave.mjs';
@@ -35,7 +34,6 @@ const open = Array.from({length:4},(_,i)=>add(`Open task ${i+1}\nMore about it`,
 const started = Array.from({length:8},(_,i)=>{ const id = add(`Started task ${i+1}`); start(id); return id; });
 
 let app, page, passed = false;
-const options = { executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 };
 const row = id => page.locator(`#checklist .task-row[data-id="${id}"]`), title = id => row(id).locator('.task-title');
 const resize = async (width, height) => {
   await app.evaluate(({BrowserWindow},[width,height])=>BrowserWindow.getAllWindows()[0].setContentSize(width,height),[width,height]);
@@ -57,7 +55,7 @@ const setting = async (tab, change) => {
   await shot('settings-'+tab); await page.keyboard.press('Escape');
 };
 try {
-  app = await _electron.launch(options);
+  app = await launchApp({ env });
   page = await app.firstWindow(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await row(open[0]).waitFor();
   await resize(880,900);
 
@@ -137,7 +135,7 @@ try {
   assert.equal(await above(),1); assert.equal(await top(open[1]),filtered); assert.ok(bar.y>=await bottom() && bar.y+bar.height<=await top(open[3]),JSON.stringify(bar));
   await page.keyboard.press('Escape'); await page.getByRole('button',{name:'Show all tasks',exact:true}).click(); await row(open[0]).waitFor();
   // In the default order new tasks belong below the others, and wait there.
-  await setting('window',async pane=>{ await pane.getByRole('radio',{name:'Oldest first',exact:true}).check(); await page.keyboard.press('Control+s'); });
+  await setting('window',async pane=>{ await pane.getByRole('combobox',{name:'Not started',exact:true}).selectOption('oldest'); await page.keyboard.press('Control+s'); });
   await title(open[1]).click(); await pageOf(open[1]).waitFor(); await pointerOut(); const oldest = await places();
   const last = add('Added by an agent 3'); await row(last).waitFor(); await page.waitForTimeout(300); await shot('oldest'); assert.deepEqual(await places(),oldest);
   // Cancel drops the next task, even when the window became too short meanwhile.

@@ -1,6 +1,6 @@
 {
   "name": "pinote-electron",
-  "version": "0.213.0",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "Isolated desktop frontend with Pinote's bundled Node backend",
@@ -18,7 +18,8 @@
     "test:e2e": "npm run build && node tests/run-e2e.mjs",
     "test:package": "node tests/package-smoke.mjs",
     "test:macos": "node tests/macos-smoke.mjs",
-    "package": "npm run build && node package.mjs"
+    "package": "npm run build && node package.mjs",
+    "package:staged": "npm run build && node package.mjs out.next"
   },
   "overrides": {
     "glob": "14.0.4",

@@ -4,9 +4,10 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { LocalStore } from '../../pi/extension/local-store.ts';
+import { bridgeCaller } from './bridge-call.mjs';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -36,7 +37,7 @@ const notes = () => note('agent','get',String(task.id)).agent_notes;
 
 let app, passed = false; const errors = [];
 try {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -117,7 +118,7 @@ try {
   await dialog.getByRole('button',{name:'Open Pi footer layout',exact:true}).click();
   const pi = page.locator('#settings-pane-kitty'), maxFields = pi.getByRole('spinbutton',{name:'Max fields',exact:true});
   const piSave = pi.getByRole('button',{name:'Save Pi settings',exact:true}), savePi = async () => { await piSave.click(); await settingsSaved(page,'Kitty'); };
-  await pi.locator('input[type="number"]:enabled').first().waitFor();
+  await pi.locator('section[aria-label="Footer layout"] input[type="number"]:enabled').first().waitFor();
   await page.waitForFunction(() => {
     const pane = document.querySelector('#settings-pane-kitty').getBoundingClientRect(), box = document.querySelector('section[aria-label="Footer layout"]').getBoundingClientRect();
     return box.top >= pane.top && box.top < pane.bottom - 100;
@@ -303,7 +304,7 @@ try {
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const actions = page.locator('#settings-pane-actions'), previewRow = actions.locator('.layout-preview[data-state="active"]');
   const engineStyle = actions.getByRole('combobox',{name:'Engine field style'});
-  assert.equal(await engineStyle.count(),0);
+  const engineShown = actions.getByRole('checkbox',{name:'Show Engine in row',exact:true}); assert.equal(await engineShown.isChecked(),false);
   await page.getByRole('tab',{name:'Fields',exact:true}).click();
   await dialog.getByRole('checkbox',{name:'Show in task list',exact:true}).check();
   await dialog.getByRole('checkbox',{name:'Show icon',exact:true}).check();
@@ -311,8 +312,18 @@ try {
   await page.screenshot({path:join(root,'fields-custom-760.png')});
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const rowEngine = previewRow.getByRole('button',{name:'Reorder Engine in row'});
-  await rowEngine.waitFor();
+  await rowEngine.waitFor(); assert.ok(await engineShown.isChecked());
   await until(async () => (await engineStyle.inputValue()) === 'both','Actions inherits Show icon');
+  // Actions hides it in one state. The switch in Fields then turns it off, and on again, in every state.
+  const listed = dialog.getByRole('checkbox',{name:'Show in task list',exact:true}), perState = async () => { const { taskActions } = JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')); return ['active','assigned','in_progress','marked'].map(state => taskActions[state].shown?.['field:Engine']); };
+  await actions.getByRole('tab',{name:'In progress',exact:true}).click(); await engineShown.uncheck(); await settingsSaved(page,'Actions');
+  assert.deepEqual(await perState(),[undefined,undefined,false,undefined]);
+  for (const on of [false,true]) {
+    await page.getByRole('tab',{name:'Fields',exact:true}).click(); assert.equal(await listed.isChecked(),!on); await listed.setChecked(on);
+    await until(async () => !!(await model())?.taskList === on && !(await perState()).some(shown => shown !== undefined),'Every state follows the field');
+    await page.getByRole('tab',{name:'Actions',exact:true}).click(); assert.equal(await engineShown.isChecked(),on);
+  }
+  await actions.getByRole('tab',{name:'All states',exact:true}).click();
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
   await page.locator('#draft').click(); await page.keyboard.type('Engine task'); await page.keyboard.press('Enter');
   const row = page.locator('.task-row',{hasText:'Engine task'});
@@ -400,11 +411,11 @@ try {
   await engineStyle.selectOption({label:'Text only'});
   assert.equal(await rowEngine.locator('img').count(),0);
   await engineStyle.selectOption({label:'Icon only'});
-  await actions.getByRole('combobox',{name:'Tag style'}).selectOption({label:'Icon only'});
+  await actions.getByRole('combobox',{name:'Tag style',exact:true}).selectOption({label:'Icon only'});
   await rowEngine.dragTo(previewRow.locator('[data-row-element="task-tag"]'),{targetPosition:{x:2,y:10}});
-  await rowEngine.press('ArrowRight');
+  await rowEngine.press('ArrowRight'); await rowEngine.press('ArrowRight');
   assert.deepEqual(await previewRow.locator('[data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement)),
-    ['start','task-tag','field:Engine','task-text','agent-status','more-lines','preview','pin','actions']);
+    ['start','task-tag','progress','field:Engine','task-text','slash','origin','more-lines','preview','pin','judge','actions']);
   await settingsSaved(page,'Actions');
   await resize(420);
   await page.screenshot({path:join(root,'task-row-styles.png')});
@@ -421,7 +432,9 @@ try {
   await settingsSaved(page,'Actions');
   // Two long list values share the original field budget, even when placed before the title.
   const changed = await saved();
-  for (const field of changed.footer.fields) if (['Links','PRs'].includes(field.name)) field.taskList = true;
+  changed.footer.fields.find(field => field.name === 'Links').taskList = true;
+  changed.footer.fields.push({name:'Files',type:'list',taskList:true});
+  note('agent','update',String(firstId),'--expected-updated-at',note('agent','get',String(firstId)).updated_at,'--set-json',JSON.stringify({ Files:pulls }));
   await writeFile(settingsFile,JSON.stringify(changed));
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   const lists = page.locator(`[data-id="${firstId}"] .task-content`);
@@ -432,7 +445,7 @@ try {
       content.querySelector('.task-title').clientWidth > content.clientWidth * .4;
   }), 'Long fields leave space for the title');
   const styled = page.locator('.task-row',{hasText:other.text});
-  const fieldIcon = styled.locator('.badge + .task-field:has(+ .task-title)');
+  const fieldIcon = styled.locator('.badge + [data-row-element="progress"] + .task-field:has(+ .task-title)');
   await fieldIcon.waitFor();
   assert.equal(await fieldIcon.textContent(),'');
   assert.match(await iconOf(fieldIcon),/icons\/lucide-brain-circuit\.svg$/);
@@ -444,7 +457,7 @@ try {
   const first = note('agent','get',String(firstId));
   note('agent','update',String(firstId),'--expected-updated-at',first.updated_at,'--set-json',JSON.stringify({ Links:['a'] }));
   await lists.getByText('a',{exact:true}).waitFor();
-  assert.ok(await lists.evaluate(content => content.querySelector('[data-row-element="field:PRs"]').clientWidth > content.clientWidth * .24),
+  assert.ok(await lists.evaluate(content => content.querySelector('[data-row-element="field:Files"]').clientWidth > content.clientWidth * .24),
     'The longer field uses space left by a short value');
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
@@ -463,6 +476,39 @@ try {
   assert.equal(note('agent','get',String(chosen)).state,'done');
   assert.equal(note('agent','get',String(firstId)).state,'active');
 
+  // The PRs field counts the PRs that pass, from what a stand-in watcher reports.
+  const beforePRs = await readFile(settingsFile,'utf8'), watcher = join(root,'pr-states.mjs'), states = join(root,'pr-states.json');
+  const [passing, pending, failed, closed] = [11,12,13,14].map(number => `https://github.com/owner/repo/pull/${number}`);
+  const report = values => writeFile(states,JSON.stringify(values));
+  await report({[passing]:'passing',[pending]:'pending',[failed]:'failed',[closed]:'closed'});
+  await writeFile(watcher,`#!${process.execPath}
+import fs from 'node:fs';
+const { value } = JSON.parse(fs.readFileSync(0,'utf8')), states = JSON.parse(fs.readFileSync(${JSON.stringify(states)},'utf8'));
+console.log(JSON.stringify({items:(value??'').split('\\n').filter(url=>states[url]).map(url=>({url,...(states[url]==='draft'?{state:'pending',summary:'PR #12 is a draft'}:{state:states[url]})})),recheckAfterSeconds:10}));
+`,{mode:0o700});
+  const withPRs = JSON.parse(beforePRs);
+  withPRs.footer.fields.find(field => field.name === 'PRs').taskList = true;
+  withPRs.fieldWatchers = [{path:watcher,enabled:true,fields:['PRs']}];
+  const { database } = bridgeCaller(env.PINOTE_BRIDGE_COMMAND,[],env)('handshake',{}), turn = name => page.locator('.task-row',{hasText:name}).locator('.run-state').textContent();
+  const prTask = (text, urls) => { const made = note('add','--json','--',text); note('agent','update',String(made.id),'--expected-updated-at',made.updated_at,'--set-json',JSON.stringify({PRs:urls})); execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','start',String(made.id)],{env});
+    LocalStore.recordRun(database,{id:`run-${made.id}`,task:made.id,file:join(root,`run-${made.id}.jsonl`),started:Date.now()-5*60_000,finished:Date.now(),usd:null}); return page.locator(`.task-row[data-id="${made.id}"] .pr-status`); };
+  const waiting = prTask('Pending PR',[passing,pending,closed]), broken = prTask('Failed PR',[pending,failed]);
+  await writeFile(settingsFile,JSON.stringify(withPRs));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const colored = async (chip, color, text) => { await chip.and(page.locator(`[data-color="${color}"]`)).waitFor({timeout:30000}); assert.equal(await chip.textContent(),text); };
+  await colored(waiting,'warning','1/2'); await colored(broken,'error','0/2');
+  // A stopped agent waits for the checks, not for you, unless another one failed.
+  assert.equal(await turn('Pending PR'),'CI running'); assert.match(await turn('Failed PR'),/^Your turn · /);
+  assert.equal(await waiting.getAttribute('title'),'PRs: 1 of 2 passing or merged\nrepo#11 Passing\nrepo#12 Pending\nrepo#14 Closed, not counted');
+  await page.screenshot({path:join(root,'pr-status.png')});
+  await report({[passing]:'passing',[pending]:'passing',[failed]:'failed',[closed]:'closed'});
+  await colored(waiting,'success','2/2'); await broken.filter({hasText:'1/2'}).waitFor({timeout:30000}); await colored(broken,'error','1/2');
+  assert.match(await turn('Pending PR'),/^Your turn · /);
+  await report({[passing]:'passing',[pending]:'draft',[closed]:'closed'});
+  await colored(waiting,'warning','1/2'); assert.match(await turn('Pending PR'),/^Your turn · /,'A draft is not running checks');
+  await writeFile(settingsFile,beforePRs); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waiting.waitFor({state:'detached'});
+
   // F21: the task stays unchanged while each external setting invalidates its expanded preview.
   await resize(760);
   await page.getByRole('button',{name:'Settings',exact:true}).click();
@@ -472,6 +518,8 @@ try {
   await page.keyboard.press('Escape');
   const sample = note('add','--json','--',`Refresh preview\n\n**Formatted**\n\n${'Long paragraph.\n\n'.repeat(40)}`);
   note('agent','update',String(sample.id),'--expected-updated-at',sample.updated_at,'--set-json',JSON.stringify({Notes:'External field'}));
+  // The app may show the task before its field is added. Moving that version would be refused.
+  await page.locator(`.task-row[data-id="${sample.id}"]`).getByRole('button',{name:/^Unread agent update/}).waitFor();
   const config = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
   await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
   const definitions = await saved(), asList = structuredClone(definitions);
@@ -563,7 +611,7 @@ try {
   // A read-only window: every footer says so, and Fields and Watchers cannot be edited.
   await writeFile(settingsFile,JSON.stringify({ footer:{ fields:[{name:'Notes'}] } }));
   assert.ok(await closeApp(app)); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'{');
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const locked = await app.firstWindow(); locked.on('pageerror',e=>errors.push(String(e)));
   await locked.getByRole('button',{name:'Settings',exact:true}).click();
   for (const id of ['tags','templates','fields','actions','editor','window','data','kitty','watchers','phone']) {

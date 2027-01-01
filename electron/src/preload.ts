@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BackendApi, PinoteApi } from './protocol.ts';
 
-const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','command_history','focus_kitty','save_chain','remove_chain','image_add','image_prune'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
+const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','command_history','judge_log','judge_try','focus_kitty','save_chain','remove_chain','image_add','image_prune','judge_check'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
 const api: PinoteApi = {
   ...backend,
   manager: params => ipcRenderer.invoke('manager', params),
@@ -17,8 +17,9 @@ const api: PinoteApi = {
   fieldSettings: () => ipcRenderer.invoke('field-settings'),
   saveFieldSettings: (footer, raw) => ipcRenderer.invoke('save-field-settings', footer, raw),
   watcherAlerts: () => ipcRenderer.invoke('watcher-alerts'), wakeAgent: (id, alerts) => ipcRenderer.invoke('wake-agent', id, alerts),
-  sendAlerts: (id, alerts) => ipcRenderer.invoke('send-alerts', id, alerts), unqueueAlert: id => ipcRenderer.invoke('unqueue-alert', id), openAlertSession: () => ipcRenderer.invoke('open-alert-session'),
+  sendAlerts: (alerts, all) => ipcRenderer.invoke('send-alerts', alerts, all), unqueueAlert: id => ipcRenderer.invoke('unqueue-alert', id), openAlertSession: () => ipcRenderer.invoke('open-alert-session'),
   reviewPRs: (id, prs) => ipcRenderer.invoke('review-prs', id, prs),
+  prStates: tasks => ipcRenderer.invoke('pr-states', tasks),
   popupMenu: request => ipcRenderer.invoke('popup-menu', request),
   dataVersion: () => ipcRenderer.invoke('data-version'),
   loadState: () => ipcRenderer.invoke('load-state'),
@@ -46,6 +47,7 @@ const api: PinoteApi = {
   chooseActionIcon: () => ipcRenderer.invoke('choose-action-icon'),
   actionFolder: task => ipcRenderer.invoke('action-folder', task),
   duplicateOpen: target => ipcRenderer.invoke('duplicate-open', target),
+  requestChanges: request => ipcRenderer.invoke('request-changes', request),
   startChain: ids => ipcRenderer.invoke('start-chain', ids),
   runAction: (action, target) => ipcRenderer.invoke('run-action', action, target),
   previewAction: (command, target, startInKitty) => ipcRenderer.invoke('expand-action', command, target, startInKitty),
@@ -56,6 +58,9 @@ const api: PinoteApi = {
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
   onPhoneReceived: callback => { ipcRenderer.removeAllListeners('phone-received'); ipcRenderer.on('phone-received', (_event, report, warning) => callback(report, warning)); },
+  onNotice: callback => { ipcRenderer.removeAllListeners('notice'); ipcRenderer.on('notice', (_event, text) => callback(text)); },
+  judgeNow: () => ipcRenderer.invoke('judge-now'),
+  onJudge: callback => { ipcRenderer.removeAllListeners('judge-live'); ipcRenderer.on('judge-live', (_event, live) => callback(live)); },
   onPhoneStatus: callback => { ipcRenderer.removeAllListeners('phone-status'); ipcRenderer.on('phone-status', (_event, status) => callback(status)); },
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: unsaved => ipcRenderer.invoke('finish-close', unsaved),

@@ -1,17 +1,14 @@
 // Custom actions in the running desktop: defined in Settings, confirmed natively, run in the background and in a Kitty tab.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { DatabaseSync } from 'node:sqlite';
 import { saveFailure } from './diagnostics.mjs';
-import { _electron } from 'playwright';
+import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
-import { LocalStore } from '../../pi/extension/local-store.ts';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -30,7 +27,6 @@ await chmod(join(bin,'kitty'),0o700); await writeFile(env.TEST_KITTY_LS,'[]');
 // Programs named without a folder are found on Pinote's PATH before the tab is asked for.
 await writeFile(join(bin,'show'),'#!/bin/sh\n',{mode:0o700});
 await writeFile(join(bin,'pi'),`#!/bin/sh
-if [ "$1" = "--mode" ]; then echo "$*" > '${join(root,'pi-args')}'; cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
 [ "$*" = "--list-models" ] && [ "$PWD" = "$HOME" ] && [ -z "$PINOTE_LAUNCH_TASK" ] || exit 1
 echo 'extension diagnostic'
 echo 'provider   model       context  max-out  thinking  images'
@@ -63,7 +59,7 @@ const other = note('agent','create','--text=Elsewhere','--tag=misc');
 
 let app, holder, passed = false, exitedItself = false; const errors = [];
 try {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await launchApp({ env });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -239,7 +235,7 @@ try {
   await retagDuringStart();
   // A persistent launch preference, not a field of the already-created task or an option for other actions.
   await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
-  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'Review this task.');
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'---\nargument-hint: "[--cl] [scope]"\n---\nReview this task.');
   await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','test.md'),'Test this task.');
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
@@ -248,7 +244,9 @@ try {
   const addStart = page.locator('#toolbar').getByRole('button',{name:'Enter adds and starts in Kitty',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
   assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
   const catIs = async (background,border,message) => assert.deepEqual(await addStart.evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }),[background,border],message);
-  await catIs('rgb(53, 76, 107)','rgb(137, 180, 250)','The button is blue while Enter only adds');
+  await catIs('rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)','The button is plain while Enter only adds');
+  // Off, the next task only, on: a mouse click each.
+  const turnOn = async button => { await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'mixed'); await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'true'); };
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'false','A right-click does not switch Enter');
   await launchModel.click();
@@ -261,7 +259,8 @@ try {
   await startCommand.click();
   const commandPicker = page.getByRole('dialog',{name:'Start command',exact:true});
   await commandPicker.getByRole('searchbox').fill('/rev');
-  await commandPicker.getByRole('button',{name:'/review',exact:true}).waitFor();
+  assert.equal(await commandPicker.getByRole('button',{name:'/review',exact:true}).textContent(),'/review [--cl] [scope]','The picker shows arguments');
+  await page.screenshot({path:join(root,'start-command-arguments.png')});
   await page.keyboard.press('Enter');
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
   await page.screenshot({path:join(root,'launch-options.png')});
@@ -360,7 +359,7 @@ try {
   await writeFile(kittyLog,'');
   await page.locator('#toolbar .creation-tag').click();
   await page.getByRole('dialog').getByRole('button',{name:/work/}).first().click();
-  await addStart.click();
+  await turnOn(addStart);
   await page.keyboard.press('Enter');
   await draft.fill('Straight from the editor');
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
@@ -399,8 +398,7 @@ try {
   const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   await draft.focus(); assert.deepEqual(await editorColours(),normal);
-  await addStart.click();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await turnOn(addStart);
   assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
   await catIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours the button');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
@@ -439,7 +437,7 @@ try {
   assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
   await draft.fill('');
   // Clicking the green button turns the mode off without submitting the draft.
-  await addStart.click();
+  await turnOn(addStart);
   await draft.fill('Keep this draft');
   const beforeClick = tasks().length;
   await addStart.click();
@@ -460,7 +458,7 @@ try {
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
   // The choice is also in Settings, so it stays while the button is hidden.
-  await addStart.click();
+  await turnOn(addStart);
   const showAddStart = async shown => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
     await page.getByLabel('When to show Enter adds and starts in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
@@ -517,8 +515,8 @@ try {
   await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
   const max = page.locator('.draft-options .next-action'), hint = page.locator('.composer-hint');
   assert.equal(await max.count(),0,'Hidden while Enter only adds');
-  await addStart.click(); await max.click();
-  assert.equal(await max.getAttribute('aria-pressed'),'true');
+  await turnOn(addStart); await max.click();
+  assert.equal(await max.getAttribute('aria-pressed'),'mixed');
   assert.equal(await hint.textContent(),'Enter starts · Max · Shift+Enter newline');
   await shot('next-task-on');
   const nextSummary = page.locator('.draft-options .summary');
@@ -535,7 +533,7 @@ try {
   // Even in add-only mode the task keeps the override. No Kitty launch.
   await max.click(); await addStart.click();
   assert.match(await nextSummary.textContent(),/^Next only: Max/);
-  const plain = await enter('Added in blue'); await addStart.click();
+  const plain = await enter('Added in blue'); await turnOn(addStart);
   assert.equal(await launches(),1);
   assert.equal(await max.getAttribute('aria-pressed'),'false');
   await until(async()=>!!(await saved()).taskLaunch[plain.id],'Add-only override saved');
@@ -546,10 +544,10 @@ try {
   await models.getByRole('button',{name:'example/org/astra',exact:true}).click();
   await page.keyboard.press('Escape');
   await max.dblclick();
-  await until(async()=>(await saved()).pinnedPreset===nextId,'Double-click pins');
+  await until(async()=>(await saved()).pinnedPreset===nextId,'Two fast clicks turn it on');
   assert.equal((await saved()).modelHistory[0].model,'other/mini','A cancelled edit did not reorder the models');
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
-  assert.match(await nextSummary.textContent(),/Pinned: Max/);
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
+  assert.match(await nextSummary.textContent(),/On: Max/);
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   assert.equal(await max.count(),0,'Assigning means Enter only adds');
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
@@ -566,11 +564,11 @@ try {
   const once = await enter('Command for one task');
   await until(async()=>await launches()===2,'One-shot launch');
   assert.deepEqual((await saved()).taskLaunch[once.id].options,{kittyStartCommand:'test'});
-  assert.match(await nextSummary.textContent(),/Pinned: Max/);
-  const pinned = await enter('Pin resumed');
-  await until(async()=>await launches()===3,'Pinned launch');
+  assert.match(await nextSummary.textContent(),/On: Max/);
+  const pinned = await enter('On resumed');
+  await until(async()=>await launches()===3,'Launch with the preset that is on');
   assert.deepEqual((await saved()).taskLaunch[pinned.id].options,(await saved()).taskLaunch[strong.id].options);
-  await addStart.click(); assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await max.click(); await until(async()=>!(await saved()).pinnedPreset,'A click turns the preset off'); assert.equal(await addStart.getAttribute('aria-pressed'),'true','The cat stays on');
   await check.click({button:'right'}); await card.getByRole('button',{name:'Remove Check',exact:true}).click();
   await page.getByRole('button',{name:'Remove preset',exact:true}).click();
   await until(async()=>(await saved()).toolbar.next.length===1,'Only the command preset is removed');
@@ -669,26 +667,26 @@ try {
   await rowLaunch.waitFor(); await shot('row-launch-active');
   await showLaunch('inactive'); await rowLaunch.waitFor({state:'detached'});
   await showLaunch();
-  // Off by default, the start button can show the matching preset, and its options then have a Save button.
-  const startIcons = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="kitty"] img`);
+  // Off by default, the preset can stand beside the start button. The options always have a Save button.
+  const startButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="kitty"]`), presetButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="preset"]`), presetIcon = presetButton.locator('img');
   const showPreset = async () => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
-    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), preset = actionsPane.getByRole('checkbox',{name:'Show Preset icon in row',exact:true}), on = !await preset.isChecked();
+    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), preset = actionsPane.getByRole('checkbox',{name:'Show Preset in row',exact:true}), on = !await preset.isChecked();
     await actionsPane.getByRole('checkbox',{name:'Show Start in Kitty… in row',exact:true}).setChecked(on); await preset.setChecked(on); await shot('preset-icon-setting'); await page.keyboard.press('Control+s');
-    await until(async()=>!!(await saved()).taskActions.active.launchIcon===on,'The preset icon setting is saved');
+    await until(async()=>!!(await saved()).taskActions.active.shown?.preset===on,'The preset icon setting is saved');
     await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
   };
-  await showPreset(); await until(async()=>await startIcons.count()===2,'The start button shows the launch options');
-  const kittyCalls = await readFile(kittyLog,'utf8'), startButton = startIcons.first().locator('..');
-  assert.match(await startButton.getAttribute('title'),/Start in Kitty… · Launch thinking: off; right-click for launch options$/);
+  await showPreset(); await presetButton.waitFor();
+  const kittyCalls = await readFile(kittyLog,'utf8');
+  assert.match(await presetButton.getAttribute('title'),/: Launch options · .*no thinking · Launch thinking: off$/); await presetButton.click(); await ownDialog.waitFor(); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   const pickAndSave = async (name) => {
     await startButton.click({button:'right'}); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click();
     await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name,exact:true}).click();
     await shot('launch-save'); await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
     await until(()=>startButton.evaluate(node=>node===document.activeElement),'Saving returns the focus to the start button');
   };
-  await pickAndSave('Use default: low'); await until(async()=>await startIcons.count()===1 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
-  await pickAndSave('off'); await until(async()=>await startIcons.count()===2 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
+  await pickAndSave('Use default: low'); await until(async()=>await presetButton.count()===0 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
+  await pickAndSave('off'); await until(async()=>await presetButton.count()===1 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
   assert.equal(await readFile(kittyLog,'utf8'),kittyCalls); await shot('preset-icon-row');
   // Like a start, Save keeps no picks for a task changed meanwhile.
   const otherText = tasks().find(note=>note.id===other.id).text, otherTitle = text => page.locator(`.task-row[data-id="${other.id}"] .task-title`,{hasText:text}).waitFor();
@@ -700,17 +698,17 @@ try {
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),otherText],{env}); await otherTitle(otherText.split('\n')[0]);
   // A preset that the options match gives its icon as soon as it exists.
-  const launchIconSrc = await startIcons.last().getAttribute('src');
+  const launchIconSrc = await presetIcon.getAttribute('src');
   await page.locator('#toolbar .launch-drop').click(); await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
   await card.getByLabel('Name',{exact:true}).fill('No thinking'); await card.getByRole('button',{name:/^Launch thinking:/}).click();
   await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:'off',exact:true}).click();
   await card.getByRole('button',{name:'Create preset'}).click(); await card.waitFor({state:'detached'});
-  assert.match(await startButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off; /); assert.notEqual(await startIcons.last().getAttribute('src'),launchIconSrc);
+  assert.match(await presetButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off$/); assert.notEqual(await presetIcon.getAttribute('src'),launchIconSrc);
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   await page.locator('#toolbar .next-action').last().click({button:'right'}); await card.getByRole('button',{name:'Remove No thinking',exact:true}).click();
   await page.getByRole('button',{name:'Remove preset',exact:true}).click(); await card.waitFor({state:'detached'});
-  assert.equal(await startIcons.last().getAttribute('src'),launchIconSrc);
-  await showPreset(); await startIcons.first().waitFor({state:'detached'});
+  assert.equal(await presetIcon.getAttribute('src'),launchIconSrc);
+  await showPreset(); await presetButton.waitFor({state:'detached'});
   assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
   const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
   assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
@@ -739,7 +737,7 @@ try {
     await openTag(from); await settings.getByLabel('Tag name',{exact:true}).fill(to); await settings.getByRole('button',{name:'Rename tag',exact:true}).click();
     await settings.getByRole('heading',{name:to,exact:true}).waitFor(); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
   };
-  await showPreset(); await until(async()=>await startIcons.count()===1,'Following Default shows no second icon');
+  await showPreset(); await startButton.waitFor(); assert.equal(await presetButton.count(),0,'Following Default shows no preset');
   await openTag(tag); await settings.getByRole('button',{name:'Launch model: Use default (example/org/astra)',exact:true}).click();
   await models.getByRole('button',{name:'other/mini',exact:true}).click(); await settings.getByRole('button',{name:/^Launch model: other\/mini/}).waitFor();
   await shot('tag-launch'); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
@@ -748,8 +746,8 @@ try {
   assert.ok(level && level!=='low','The model brings its last thinking level');
   assert.deepEqual(await expanded(other.id),['pi','other/mini',level]);
   // The row shows the preset that the tag's options match, or that they come from the tag.
-  await until(async()=>/ · Preset: .+ · From tag /.test(await startButton.getAttribute('title')),'The matching preset is shown');
-  assert.doesNotMatch(await startIcons.last().getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
+  await until(async()=>/ · Preset: .+ · From tag /.test(await presetButton.getAttribute('title',{timeout:1000}).catch(()=>'')),'The matching preset is shown');
+  assert.doesNotMatch(await presetIcon.getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
   await selectTaskAction(page,other.id,'Launch options…'); await ownDialog.getByRole('button',{name:`Launch thinking: Use tag default (${level})`,exact:true}).waitFor(); await shot('tag-launch-task');
   await pickOwn('Launch thinking','off'); await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The task has its own level');
   assert.deepEqual(await expanded(other.id),['pi','other/mini','off']);
@@ -758,8 +756,8 @@ try {
     await openTag(tag); await settings.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:value,exact:true}).click();
     await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>(await tagLaunch())[tag].launchThinking===value,'The level of the tag is saved');
   };
-  await setLevel('minimal'); await until(async()=>/tag-play/.test(await startIcons.last().getAttribute('src')),'Without a match the row shows the tag icon');
-  assert.match(await startButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal; `)); await shot('tag-launch-row');
+  await setLevel('minimal'); await until(async()=>/tag-play/.test(await presetIcon.getAttribute('src')),'Without a match the row shows the tag icon');
+  assert.match(await presetButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal$`)); await shot('tag-launch-row');
   await setLevel(level);
   assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
   await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
@@ -814,7 +812,7 @@ try {
   await startCommand.click();
   const review = commandPicker.getByRole('button',{name:'/review',exact:true});
   await review.waitFor();
-  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review']);
+  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review [--cl] [scope]']);
   await review.click();
   assert.equal(await thinking.textContent(),'off','The command never changes Thinking');
   await startCommand.click();
@@ -863,89 +861,6 @@ try {
     if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
-  {
-    // Summaries are opt-in.
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
-    const summaries = kittyPane.getByRole('checkbox',{name:'Task summaries',exact:true});
-    await until(async()=>!await summaries.isDisabled(),'Agent task settings load');
-    assert.equal(await summaries.isChecked(),false); await summaries.check();
-    await kittyPane.getByRole('button',{name:'Summary model: None',exact:true}).click();
-    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('ASTRA');
-    const summaryModels = page.getByRole('dialog',{name:'Summary model',exact:true});
-    await summaryModels.getByRole('button',{name:/Choose example\/org\/astra and set thinking/}).click();
-    const levels = page.getByRole('dialog',{name:'Summary thinking',exact:true});
-    await levels.getByRole('button',{name:'high',exact:true}).click();
-    const level = kittyPane.getByLabel('Summary thinking',{exact:true});
-    assert.equal(await level.inputValue(),'high');
-    await page.keyboard.press('Control+s');
-    await until(async()=>{ const s=await saved(); return s.taskSummaries===true&&s.summaryModel==='example/org/astra'&&s.summaryThinking==='high'; },'Summary model and thinking saved together');
-    await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
-    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
-  }
-  {
-    // Work on an ordinary task is timed and summarized when its preview opens.
-    const worked = note('agent','create','--text=Summarize me','--tag=work'), file = join(root,'worked.jsonl'), at = Date.now()-60_000;
-    await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
-    LocalStore.recordRun(call('handshake',{}).database,{id:'run',task:worked.id,file,started:at-845_000,finished:at,usd:0.123});
-    await page.locator(`.task-row[data-id="${worked.id}"]`).waitFor();
-    await selectTaskAction(page,worked.id,'Open task');
-    const details = page.locator('.review-page');
-    const retry = details.getByRole('button',{name:'Retry summary',exact:true}); await retry.waitFor();
-    assert.match(await details.locator('.run-time.final').textContent(),/^00:14:05 · finished /);
-    assert.equal(await details.locator('.run-cost').textContent(),'≈$0.123');
-    await writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Build fixed.\n\nVerification: tests pass\n'}]}})+'\n');
-    await retry.click(); await details.getByText('Build fixed.').waitFor();
-    await details.locator('.summary-status').waitFor({state:'detached'});
-    assert.match(await readFile(join(root,'pi-args'),'utf8'),/--thinking high/);
-    await shot('ordinary-summary');
-    await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
-    const { id, updated_at: revision } = note('agent','get',String(worked.id));
-    call('transition',{id,revision,state:'active',action:'rm'});
-  }
-  {
-    // A task with Judge on is judged once its agent stopped.
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
-    const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
-    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); await judgeRow.click();
-    await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
-    await page.keyboard.press('Control+s');
-    await until(async()=>(await saved()).judgeModel==='example/org/astra','Judge model saved');
-    await kittyPane.locator('.setting-row',{hasText:'Judge model'}).scrollIntoViewIfNeeded(); await shot('judge-model');
-    await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
-    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
-    const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
-    call('transition',{id:judged.id,revision:judged.updated_at,state:'active',action:'start'});
-    await writeFile(file, JSON.stringify({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',stopReason:'stop',content:'All fixed.'}})+'\n');
-    await page.locator(`.task-row[data-id="${judged.id}"]`).waitFor();
-    await selectTaskAction(page,judged.id,'Launch options…');
-    const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), judge = own.getByRole('button',{name:/^Judge: /});
-    assert.equal(await judge.getAttribute('aria-label'),'Judge: Use default (Off)');
-    await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: On/);
-    await judge.click(); assert.match(await judge.getAttribute('aria-label'),/^Judge: Off/);
-    await judge.click(); await shot('judge-switch'); await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
-    await until(async()=>(await saved()).taskLaunch?.[judged.id]?.options.launchJudge===true,'The switch is saved');
-    // Pi also tries again while the database is locked.
-    const record = run => until(async()=>{ LocalStore.recordRun(database,run); return true; },'The run is recorded');
-    const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
-    await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
-    await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
-    const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict`); await icon.waitFor();
-    assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
-    await shot('judge-row'); await says('All fixed.');
-    await selectTaskAction(page,judged.id,'Open task');
-    const line = page.locator('.review-page .verdict-line'); await line.waitFor();
-    assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
-    assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
-    assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
-    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
-    await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
-    await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
-    await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null});
-    const { updated_at: revision } = note('agent','get',String(judged.id));
-    call('transition',{id:judged.id,revision,state:'in_progress',action:'rm'});
-  }
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.
   holder = spawn('sleep',['600'],{env,stdio:'ignore'});
@@ -968,7 +883,7 @@ try {
       await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
       await page.getByRole('tab',{name:'In progress',exact:true}).click();
       await page.getByRole('checkbox',{name:'Show Task ID in row',exact:true}).setChecked(on); await page.keyboard.press('Control+s');
-      await until(async()=>!!(await saved()).taskActions?.in_progress.row.includes('task-id')===on,'The task number setting is saved');
+      await until(async()=>!!(await saved()).taskActions?.in_progress.shown?.['task-id']===on,'The task number setting is saved');
       await page.keyboard.press('Escape'); await page.getByRole('tab',{name:'In progress',exact:true}).waitFor({state:'detached'});
     };
     await showId(true); await writeFile(kittyLog,'');
@@ -1095,8 +1010,10 @@ try {
     const row = page.locator('.task-row',{hasText:text});
     const id = await row.getAttribute('data-id');
     await page.locator('#draft .cm-placeholder').waitFor();
-    if (child) note('agent','update',id,'--expected-updated-at',note('agent','get',id).updated_at,'--set-json',JSON.stringify({ Child:'--pi-child' }));
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    if (child) {
+      note('agent','update',id,'--expected-updated-at',note('agent','get',id).updated_at,'--set-json',JSON.stringify({ Child:'--pi-child' }));
+      await row.getByRole('button',{name:/^Unread agent update/}).waitFor(); // Starting the version without the field would be refused.
+    }
     await writeFile(kittyLog,'');
     // A saved pre-picker Start command gets the overrides for this launch only.
     const before = (await saved()).customActions, confirmed = (await confirmations()).length;
@@ -1126,21 +1043,21 @@ try {
   }
   // Resume uses the selected session, not the edited Start command, and hands it this task without a prompt.
   const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
-  const resumeTask = (...sessions) => {
+  const resumeTask = async (...sessions) => {
     let item = note('agent','create','--text=Resume me','--tag=work');
     for (const session of sessions) item = note('agent','start',String(item.id),'--expected-updated-at',item.updated_at,'--pi-session-id',session);
+    // Resuming an older version would be refused: only after the started one was shown must an ordinary row be the final one.
+    await page.locator(`.task-row.progress[data-id="${item.id}"]`).waitFor();
     call('transition',{id:item.id,revision:item.updated_at,state:item.state,action:'reset'});
+    await page.locator(`.task-row:not(.progress)[data-id="${item.id}"]`).waitFor();
     return note('agent','get',String(item.id));
   };
   await thinking.click();
   await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
-  const single = resumeTask(one), multiple = resumeTask(one,two);
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-  // A poll during the external fixture writes can show a still-working
-  // revision. Wait for both resets before choosing an action on that snapshot.
-  for (const item of [single, multiple]) await page.locator(`.task-row:not(.progress)[data-id="${item.id}"]`).waitFor();
+  // Not the same session: it cannot be resumed again until the first resume has ended.
+  const single = await resumeTask(two), multiple = await resumeTask(one,two);
   const picker = page.getByRole('dialog',{name:'Resume in Kitty',exact:true});
-  for (const item of [single, multiple]) {
+  for (const [item, session] of [[single, two], [multiple, one]]) {
     await writeFile(kittyLog,'');
     await selectTaskAction(page,item.id,'Resume in Kitty…');
     if (item === multiple) {
@@ -1155,166 +1072,16 @@ try {
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Resume in Kitty asked for a tab');
     const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
     assert.equal(launches.length,1);
-    assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+one]);
+    assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+session]);
     assert.ok(launches[0].includes('--cwd='+project));
     assert.deepEqual(JSON.parse(launches[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)),
-      { task_id:item.id,updated_at:item.updated_at,resume:one });
+      { task_id:item.id,updated_at:item.updated_at,resume:session });
     assert.deepEqual(note('agent','get',String(item.id)),item);
-  }
-  // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
-  const lostTask = note('agent','start',String(multiple.id),'--expected-updated-at',multiple.updated_at);
-  const carried = 'c1234567-89ab-4cde-8fab-0123456789ab';
-  const openTask = (pid,moved=false) => {
-    const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
-    db.exec('PRAGMA busy_timeout=2000');
-    db.exec('DELETE FROM task_sessions');
-    for (const [session,used] of [[carried,2],[one,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(lostTask.id,session,iconFile,pid,used);
-    if (moved) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,3)').run(single.id,carried,iconFile,process.pid);
-    db.close();
-  };
-  LocalStore.open(join(env.XDG_DATA_HOME,'pinote/notes.db'),true).close();
-  openTask(process.pid);
-  const plug = page.locator('.lost-session'), lostRow = page.locator(`.task-row.progress[data-id="${lostTask.id}"]`);
-  await lostRow.waitFor(); assert.equal(await plug.count(),0);
-  // A running Pi moved the session to another task: a second copy opens only when confirmed.
-  openTask(2147483647,true);
-  await lostRow.getByRole('button',{name:`Pi session still open without task ${lostTask.id} — resume in Kitty…`,exact:true}).waitFor();
-  await writeFile(kittyLog,'');
-  await plug.click();
-  const second = page.getByRole('dialog',{name:'Session still open',exact:true});
-  await second.getByRole('button',{name:'Open second copy',exact:true}).waitFor();
-  await shot('live-session');
-  await page.keyboard.press('Escape'); await second.waitFor({state:'detached'});
-  assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
-  openTask(2147483647);
-  await lostRow.getByRole('button',{name:`Pi session closed — resume task ${lostTask.id} in Kitty`,exact:true}).waitFor();
-  assert.equal(await plug.count(),1);
-  assert.equal(await plug.getAttribute('aria-label'),`Pi session closed — resume task ${lostTask.id} in Kitty`);
-  await until(()=>plug.locator('img').evaluate(img=>img.naturalWidth>0),'plug icon loaded');
-  assert.ok(await lostRow.locator('.task-content').evaluate(content=>content.scrollWidth<=content.clientWidth),'the plug fits a narrow row');
-  await shot('lost-session');
-  await writeFile(kittyLog,'');
-  await plug.click();
-  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the plug asked for a tab');
-  assert.equal(await picker.count(),0);
-  const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
-  assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
-  openTask(process.pid);
-  await plug.waitFor({state:'detached'});
-  // A watcher alert waits on the row. Its icon hands it to the running Pi, or resumes a closed one without a draft.
-  {
-    const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), settings = await readFile(settingsFile,'utf8'), script = join(root,'build-status.mjs');
-    await writeFile(script,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({state:'failed',notification:{key:'build'+value,message:'Build failed'}}));\n`,{mode:0o700});
-    await writeFile(settingsFile,JSON.stringify({...JSON.parse(settings),fieldWatchers:[{path:script,enabled:true,fields:['Build']}]}));
-    const flagged = note('agent','get',String(lostTask.id));
-    note('agent','update',String(flagged.id),'--expected-updated-at',flagged.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
-    const alertIcon = text => lostRow.getByRole('button',{name:`Build failed — ${text} · task ${lostTask.id}`,exact:true}), nobody = alertIcon('nobody works on it, choose an agent');
-    const choose = async (icon,name) => { await icon.click(); await page.locator('.alert-choice',{hasText:name}).click(); };
-    await nobody.waitFor({timeout:45_000}); await shot('watcher-alert');
-    // An agent still in its turn may be fixing it already: the alert waits for the turn to end.
-    const turn = working => LocalStore.recordTurn(join(env.XDG_DATA_HOME,'pinote/notes.db'),working);
-    turn(true); await nobody.waitFor({state:'detached'});
-    turn(false); await nobody.waitFor();
-    // The first use asks for a model, then opens the alert session once and queues the alert.
-    await writeFile(kittyLog,'');
-    await choose(nobody,'Send to alert session');
-    const alertModels = page.getByRole('dialog',{name:'Alert session model',exact:true});
-    await alertModels.getByRole('button',{name:/Choose example\/org\/astra and set thinking · high/}).click();
-    await page.getByRole('dialog',{name:'Alert session thinking',exact:true}).getByRole('button',{name:'minimal',exact:true}).click();
-    await shot('alert-setup');
-    await page.getByRole('dialog',{name:'Alert session',exact:true}).getByRole('button',{name:'Send alert',exact:true}).click();
-    const queued = alertIcon('next in the alert session’s queue'); await queued.waitFor();
-    const logged = async command => (await readFile(kittyLog,'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(args=>args.includes(command));
-    await until(async()=>(await logged('launch')).length===1,'the alert session opened in Kitty');
-    const [session] = await logged('launch');
-    assert.ok(session.includes('--tab-title=Pinote alerts') && session.includes(':PINOTE_ALERT_SESSION=1') && session.includes(`:XDG_STATE_HOME=${env.XDG_STATE_HOME}`) && session.includes(':--model'),session.join(' '));
-    assert.equal(session[session.indexOf(':--thinking')+1],':minimal');
-    assert.equal((await saved()).summaryThinking,'high','Alert thinking does not change Summary');
-    // Its Pi takes the alert and asks: the line above the composer leads to its tab.
-    const states = join(env.XDG_STATE_HOME), store = (await readdir(states,{recursive:true})).find(name=>/field-events\/[^/]+\/state\.db$/.test(name));
-    const db = new DatabaseSync(join(states,store)); db.exec('PRAGMA busy_timeout=5000');
-    db.prepare('UPDATE fw_alert_session SET pid=?,identity=NULL,starting=0').run(process.pid);
-    db.exec("UPDATE fw_alert_jobs SET state='needs_you',note='Keep which side?'"); db.close();
-    const listing = await readFile(env.TEST_KITTY_LS,'utf8').catch(()=>undefined);
-    await writeFile(env.TEST_KITTY_LS,JSON.stringify([{tabs:[{windows:[{id:42,foreground_processes:[{pid:process.pid,cmdline:['pi']}]}]}]}]));
-    await page.locator('.alert-part',{hasText:'asks you'}).waitFor(); await shot('alert-asks');
-    await page.getByRole('button',{name:'Answer the alert session in Kitty',exact:true}).click();
-    await until(async()=>(await logged('focus-window')).some(args=>args.includes('--match=id:42')),'the line opened the session');
-    if (listing === undefined) await rm(env.TEST_KITTY_LS); else await writeFile(env.TEST_KITTY_LS,listing);
-    // The user gives it to the task's own agent instead.
-    await writeFile(kittyLog,'');
-    await choose(alertIcon('the alert session needs your answer'),'Wake the task’s own agent');
-    await lostRow.getByRole('button',{name:`Build failed — waiting for the agent on task ${lostTask.id}`,exact:true}).and(page.locator(':disabled')).waitFor(); await shot('watcher-alert-waiting');
-    assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
-    openTask(2147483647);
-    await choose(nobody,'Wake the task’s own agent');
-    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
-    const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-    assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
-    // 'Send all alerts' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
-    const sendAll = async () => {
-      await page.getByRole('button',{name:'Settings',exact:true}).first().click(); await page.locator('#settings-tab-kitty').click(); await page.locator('#pi-tab-3').click();
-      await page.locator('.setting-row',{hasText:'Send all alerts'}).locator('input').first().click({force:true});
-      await page.getByText('Autosave on: all changes saved.').filter({visible:true}).waitFor(); await page.keyboard.press('Escape'); await page.locator('#settings-tab-kitty').waitFor({state:'detached'});
-    };
-    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
-    const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
-    // Except those of a task with Judge on: its own agent gets it back from the judge.
-    const switchJudge = async on => {
-      await selectTaskAction(page,lostTask.id,/^Launch options…/);
-      const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
-      await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
-      await until(async()=>!!(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===on,'The Judge switch is saved');
-    };
-    await switchJudge(true); await sendAll(); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[]);
-    build('second'); await nobody.waitFor({timeout:45_000}); await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Judge is on');
-    await switchJudge(false); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
-    await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
-    await page.waitForTimeout(6000); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
-    await writeFile(settingsFile,settings); openTask(process.pid);
-    await plug.waitFor({state:'detached'});
-  }
-  // One button resumes every closed session. One that cannot start does not stop the others and is named.
-  {
-    call('create_tag',{name:'unplaced',folder:null});
-    const closed = ['d','e','e','f'].map((letter,index)=>{
-      const item = note('agent','create',`--text=Closed ${index}`,`--tag=${index ? 'work' : 'unplaced'}`);
-      return { ...note('agent','start',String(item.id),'--expected-updated-at',item.updated_at), session:`${letter}1234567-89ab-4cde-8fab-0123456789ab` };
-    });
-    const [noFolder,,shared,last] = closed;
-    await app.evaluate(({dialog})=>{ dialog.showOpenDialog = async()=>({canceled:true,filePaths:[]}); });
-    await writeFile(kittyLog,'');
-    const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
-    db.exec('PRAGMA busy_timeout=2000');
-    for (const {id,session} of closed) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,1)').run(id,session,iconFile,2147483647);
-    db.close();
-    const all = page.getByRole('button',{name:'Resume 3 closed Pi sessions in Kitty',exact:true});
-    await all.waitFor(); await shot('resume-all');
-    await all.click();
-    await page.locator('#notice').getByText(`Not resumed: #${noFolder.id}: no folder chosen`,{exact:true}).waitFor();
-    const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'))
-      .map(args=>JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)));
-    assert.deepEqual(launches.map(({task_id,resume,draft})=>({task_id,resume,draft})).sort((a,b)=>a.task_id-b.task_id),
-      [shared,last].map(({id,session})=>({task_id:id,resume:session,draft:'continue'})),'A session shared by two tasks opens once');
-    await page.locator('.resume-all').waitFor({state:'detached'});
-    // A Pi that opens the session on its task again while the folder is picked keeps it: no second copy.
-    await app.evaluate(({dialog},folder)=>{ dialog.showOpenDialog = ()=>new Promise(resolve=>{ globalThis.pickFolder = ()=>resolve({canceled:false,filePaths:[folder]}); }); },project);
-    await writeFile(kittyLog,'');
-    await page.locator(`.task-row[data-id="${noFolder.id}"] .lost-session`).click();
-    await until(()=>app.evaluate(()=>!!globalThis.pickFolder),'The folder is asked for');
-    const opened = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
-    opened.exec('PRAGMA busy_timeout=2000');
-    opened.prepare('UPDATE task_sessions SET pid=? WHERE task_id=?').run(process.pid,noFolder.id);
-    opened.close();
-    await app.evaluate(()=>globalThis.pickFolder());
-    await page.locator('#notice').getByText(`conflict: Task #${noFolder.id} not resumed: its session was opened meanwhile`,{exact:true}).waitFor();
-    assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
   }
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
     await window.pinote.actionFolder(id);
     return window.pinote.runAction({session},{id,revision:updated_at});
-  },{...single,session:two});
+  },{...single,session:one});
   assert.equal(invalid.error.code,'invalid','A renderer cannot choose an unrelated session');
 
   // Even a renderer that loaded history can fill the entire 1 MiB draft budget.
@@ -1366,7 +1133,7 @@ try {
     assert.ok(await draft.evaluate(node=>node===document.activeElement),'The draft comes next');
     await until(async()=>(await saved()).creationTag?.length===2,'The tags are saved');
     await reload(); await several.waitFor(); await shot('new-task-tags-picked');
-    if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();
+    if (await addStart.getAttribute('aria-pressed')==='false') await turnOn(addStart);
     await app.evaluate(({ipcMain})=>{
       const run = ipcMain._invokeHandlers.get('run-action');
       ipcMain.removeHandler('run-action');
@@ -1406,7 +1173,7 @@ try {
   }
   // Closing while a task is being added still gives it the model of the next-task action.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
-  if (await addStart.getAttribute('aria-pressed')==='false') await addStart.click();
+  if (await addStart.getAttribute('aria-pressed')==='false') await turnOn(addStart);
   // A failed add gives the action back with the text.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');
@@ -1418,9 +1185,8 @@ try {
     });
   });
   await max.click(); await draft.fill('Fails once'); await page.keyboard.press('Enter');
-  await until(async()=>await draft.textContent()==='Fails once' && await max.getAttribute('aria-pressed')==='true','The action returns with the text');
-  await max.click(); await draft.fill('');
-  await max.click(); await holdAdd();
+  await until(async()=>await draft.textContent()==='Fails once' && await max.getAttribute('aria-pressed')==='mixed','The action returns with the text');
+  await draft.fill(''); await holdAdd();
   await draft.fill('Added while closing'); await page.keyboard.press('Enter');
   await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
   const exited = new Promise(resolve=>app.once('close',resolve));
