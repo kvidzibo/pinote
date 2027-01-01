@@ -534,11 +534,12 @@ export class FieldAutomation {
       const statuses = this.savedStatuses(task).filter(({ field }) => field === 'PRs' || field === 'PR').sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''));
       for (const { value, result, stale } of statuses) {
         const links = result.items ? [] : watcherPullRequests(value);
-        for (const { url, state } of result.items ?? (links.length === 1 ? [{ url: links[0].url, state: result.state }] : [])) {
+        for (const { url, state, summary } of result.items ?? (links.length === 1 ? [{ url: links[0].url, state: result.state, summary: result.summary }] : [])) {
           // Another watcher's summary of the field is no PR state.
           if (!state || !Object.hasOwn(PR_COLORS, state)) continue;
           if (!stale && state !== 'error') usable.add(url); else if (usable.has(url)) continue;
-          states.set(url, stale ? 'stale' : state);
+          // The Forgejo watcher calls a draft pending once its checks are done.
+          states.set(url, stale ? 'stale' : state === 'pending' && summary?.endsWith(' is a draft') ? 'draft' : state);
         }
       }
       return { id: task.id, states: Object.fromEntries(states) };
