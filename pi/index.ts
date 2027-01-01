@@ -302,8 +302,8 @@ export default function pinote(pi: ExtensionAPI): void {
       if (!back) return;
       if (back.compact !== undefined) { compactFirst(ctx, task, back.compact); return; }
       watcherDispatchPending = true;
-      // The desktop, and so the user's settings, decided about a cache miss: Pi Cache Guard need not ask.
-      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, back.reason, back.followUps), details: { cacheMissDecided: true } }, { triggerTurn: true, deliverAs: 'followUp' }); }
+      // If the desktop, and so the user's settings, decided about a cache miss, Pi Cache Guard need not ask.
+      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, back.reason, back.followUps), ...(back.weighed && { details: { cacheMissDecided: true } }) }, { triggerTurn: true, deliverAs: 'followUp' }); }
       catch (error) { watcherDispatchPending = false; back.undo(); throw error; }
     } catch { /* The desktop asks again while the reason waits. */ }
   };

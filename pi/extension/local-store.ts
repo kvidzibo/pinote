@@ -139,8 +139,8 @@ export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs'> & { at: number; out
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
  * `followUps` whether the agent may save follow-up tasks without asking: as the judge was told, or as its agent is once sent back,
- * `complete` whether nothing is left but the user's review. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; followUps: boolean; sends: number; touched: boolean; complete: boolean };
+ * `compacting` whether a session compacts before it takes the reason, `complete` whether nothing is left but the user's review. */
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; followUps: boolean; sends: number; touched: boolean; compacting: boolean; complete: boolean };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
@@ -188,6 +188,8 @@ const MAY = ':may';
 /** Begins the content of a verdict whose session has to be compacted before it takes the reason, followed by the claim of the process that does so. A Pi that does not know this takes it for another task's. */
 const COMPACT = 'compact', COMPACTS = /^compact(?:-([^:]+))?:/;
 const plainContent = (content: unknown) => String(content).replace(COMPACTS, '').split(':')[0];
+/** Follows the content once the desktop weighed the session's prompt cache before it sent the reason. One that does not know this never did. */
+const WEIGHED = ':weighed';
 /** One process compacting the session for one send-back. */
 export type CompactClaim = { run: string; token: string };
 const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: CompactClaim) => sent !== null && taken === null && COMPACTS.exec(String(content))?.[1] === token;
@@ -465,7 +467,7 @@ export class LocalStore {
   static openVerdicts(database: string, tasks: number[]): OpenVerdict[] {
     return LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
       task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), ...judgedPRs(row), content: plainContent(row.content), followUps: mayFollowUp(row),
-      file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched, complete: !!row.complete })), 'verdict_acts') ?? [];
+      file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched, compacting: !!COMPACTS.exec(String(row.content))?.[1], complete: !!row.complete })), 'verdict_acts') ?? [];
   }
 
   /** Changes an open verdict; false when it no longer counts. */
@@ -485,11 +487,11 @@ export class LocalStore {
   /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. `compact`: once that session is compacted. */
   static sendBack(database: string, run: string, followUps: boolean, compact = false): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
-      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), (compact ? COMPACT + ':' : '') + plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
+      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), (compact ? COMPACT + ':' : '') + plainContent(row.content) + WEIGHED + (followUps ? '' : ASKS), run).changes);
   }
-  /** Takes a reason back that no session has taken yet. */
-  static takeBack(database: string, run: string): boolean {
-    return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
+  /** Takes a reason back that no session has taken yet. `unclaimed`: nor compacts for. */
+  static takeBack(database: string, run: string, unclaimed = false): boolean {
+    return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched && !(unclaimed && COMPACTS.exec(String(row.content))?.[1]) &&
       !!db.prepare('UPDATE verdict_acts SET sent=NULL,content=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(plainContent(row.content) + (mayFollowUp(row) ? MAY : ''), run).changes);
   }
   /** A session that compacts before it takes the reason still works on it: the five minutes start again. False once the reason was withdrawn, also if it was sent anew, or the user typed: it must not count as sent after that. */
@@ -507,8 +509,8 @@ export class LocalStore {
     if (changed) LocalStore.addStep(database, run, { at: Date.now(), step: 'changed', verdict: 'needs_user', why });
   }
   /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. Only `compact`, a claim nobody else gets, if the session has to be compacted first. Ask again with that `claim` afterwards.
-   * `compacted`: it is already. */
-  static takeSentBack(database: string, task: number, file: string, compacted = false, claim?: CompactClaim): { reason: string; followUps: boolean; compact?: undefined; undo(): void } | { compact: CompactClaim; reason?: undefined; followUps?: undefined } | undefined {
+   * `compacted`: it is already. `weighed`: the desktop decided about a cache miss. */
+  static takeSentBack(database: string, task: number, file: string, compacted = false, claim?: CompactClaim): { reason: string; followUps: boolean; weighed: boolean; compact?: undefined; undo(): void } | { compact: CompactClaim; reason?: undefined; followUps?: undefined; weighed?: undefined } | undefined {
     const waiting = LocalStore.judged(database, db => db.prepare(openVerdict(db) + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
     const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
     if (!waiting || waiting.touched || !inTime()) return;
@@ -528,7 +530,7 @@ export class LocalStore {
     const take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
-    if (take(Date.now())) return { reason: String(waiting.reason), followUps: mayFollowUp(waiting), undo: () => { take(null); } };
+    if (take(Date.now())) return { reason: String(waiting.reason), followUps: mayFollowUp(waiting), weighed: String(waiting.content).includes(WEIGHED), undo: () => { take(null); } };
   }
   /** When the judge sent this session's agent back to the task it has open, unless the user sent something since. */
   static sentBackAt(database: string, session: string): number | undefined {

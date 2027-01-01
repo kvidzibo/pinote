@@ -191,10 +191,14 @@ test('an agent sent back to a large expired session goes on once that is compact
   await fire('input', { source: 'interactive', text: 'go on' }); await back(); await look(); client.setIdle(true); client.compactions.at(-1)!.onError(new Error('Compaction failed: no answer\nat once')); await rest(); await look();
   assert.deepEqual(counts(), [3, 1]); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not compacted (Compaction failed: no answer at once): Tests are missing.']);
 
+  // A desktop that knows nothing of the cache decided nothing about it.
+  await back(); const local = new DatabaseSync(database + '.local.db'); local.exec("UPDATE verdict_acts SET content=replace(replace(content,'compact:',''),':weighed','')"); local.close();
+  await look(); assert.deepEqual(counts(), [3, 2]); assert.equal(told()[1].details, undefined);
+
   // A resumed session does the same.
   await back(); await fire('session_shutdown', { reason: 'quit' }); const { updated_at } = cli('agent', 'get', String(task.id));
-  client = await open({ task_id: task.id, updated_at, resume: session }, client.entries, 'startup', '', 'tui', session); assert.deepEqual(counts(), [1, 1]);
-  await compacted(); assert.deepEqual(counts(), [1, 2]);
+  client = await open({ task_id: task.id, updated_at, resume: session }, client.entries, 'startup', '', 'tui', session); assert.deepEqual(counts(), [1, 2]);
+  await compacted(); assert.deepEqual(counts(), [1, 3]);
 });
 
 test('changes to a completed task go to its session, which selects it again when idle', async t => {

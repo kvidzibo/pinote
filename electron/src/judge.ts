@@ -215,7 +215,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.sent !== null && now() - open.sent <= TAKE_MS && !open.touched && !revoked(open, own, note));
     });
     if (!failed) return;
-    if (LocalStore.takeBack(database, run)) record(run, { step: 'withdrawn', why: `its Pi session was not resumed: ${failed}` });
+    if (LocalStore.takeBack(database, run, true)) record(run, { step: 'withdrawn', why: `its Pi session was not resumed: ${failed}` });
+    // The user opened it meanwhile, and it compacts already.
+    else if (LocalStore.openVerdicts(database, [task]).some(open => open.run === run && open.compacting)) { pauses.set(run, now() + NOTIFY_MS); return; }
     const then = settings();
     if (then?.sendsSince !== undefined && !then.resumes && then.on(note)) return closed();
     blocked.set(run, blocked.get(run) ?? begun);
