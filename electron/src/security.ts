@@ -1,4 +1,4 @@
-import { validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { ALERT_LIMITS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, PROGRESS_SORTS, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -270,7 +270,8 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'judgeModel') && !validLaunchModel(value.judgeModel) || Object.hasOwn(value, 'judgeThinking') && !validLaunchThinking(value.judgeThinking)) return false;
   if (Object.hasOwn(value, 'alertSession')) {
     const own = value.alertSession;
-    if (!record(own) || !Object.keys(own).every(key => ['auto','model','thinking','tabTitle'].includes(key)) || Object.hasOwn(own, 'auto') && typeof own.auto !== 'boolean' ||
+    if (!record(own) || !Object.keys(own).every(key => ['auto','model','thinking','tabTitle','ownTokens','cacheMinutes','tries'].includes(key)) || Object.hasOwn(own, 'auto') && typeof own.auto !== 'boolean' && own.auto !== 'judge' ||
+      !(Object.entries(ALERT_LIMITS) as [string, readonly [number, number]][]).every(([key, [min, max]]) => !Object.hasOwn(own, key) || count(own[key]) && Number(own[key]) >= min && Number(own[key]) <= max) ||
       !launchOptions.launchModel(own.model) || !launchOptions.launchThinking(own.thinking) || Object.hasOwn(own, 'tabTitle') && (typeof own.tabTitle !== 'string' || !validKittyTabTitle(own.tabTitle))) return false;
   }
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;

@@ -1,7 +1,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { LocalStore } from './extension/local-store.ts';
-import { FieldAutomation, prDisplay, type PublishReview, type SendMode } from './field-events.ts';
+import { FieldAutomation, prDisplay, type PublishReview, type SendMode, type SendOptions } from './field-events.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
 import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskAdditions, parseTaskCompletion, parseAgentsCompleteTasks, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT } from './footer-config.ts';
@@ -26,7 +26,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
   const automation = await FieldAutomation.open({
     publishReview: options.publishReview,
     // Pi sessions watch this file, not the database: lease renewals must not refresh them.
-    decided: (line) => { options.log?.(`conflict order: ${line}`); record(`conflict order: ${line}`); },
+    decided: (line) => { options.log?.(`watcher alerts: ${line}`); record(`watcher alerts: ${line}`); },
     changed: () => { if (changes) try { writeFileSync(changes, `${Date.now()}\n`, { mode: 0o600 }); } catch { options.log?.('watcher change marker write failed'); } },
     log: (failure) => {
       if ('operation' in failure) { failures.log(`field automation check failed; will retry ${JSON.stringify(failure)}`); return; }
@@ -48,12 +48,13 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
       return alerts.filter(({ taskId, session }) => !working?.has(taskId) || session && session.state !== 'unsolved')
         .map((alert) => ({ ...alert, open: open.has(alert.taskId), agentBusy: !!working?.has(alert.taskId) }));
     },
-    wake: (id: number, ids: string[]) => automation.wake(id, ids),
+    wake: (id: number, ids: string[], follow?: boolean) => automation.wake(id, ids, follow),
     alertQueue: automation.queue,
     refreshSessions: () => automation.changed(),
-    sendToSession: (id: number, ids: string[], mode?: SendMode, due?: boolean) => automation.sendToSession(id, ids, mode, due),
+    sendToSession: (id: number, ids: string[], mode?: SendMode, options?: SendOptions) => automation.sendToSession(id, ids, mode, options),
+    handOver: (id: number) => automation.handOver(id),
     compareConflicts: (ids: string[], auto: boolean) => automation.compareConflicts(ids, auto),
-    dueConflicts: (auto: boolean) => automation.dueConflicts(auto),
+    dueConflicts: (automatic: (id: number) => boolean) => automation.dueConflicts(automatic),
     takeOut: (id: number) => automation.takeOut(id),
     linkedPRs: (id: number, fields: Record<string, string | string[]>) => automation.linkedPRs({ id, agent_notes: fields }),
     prStates: (tasks: { id: number; agent_notes: Record<string, string> }[]) => automation.prStates(tasks),

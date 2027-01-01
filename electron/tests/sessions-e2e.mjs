@@ -25,7 +25,7 @@ for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELE
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 await mkdir(bin); await mkdir(project);
 // Kitty only records what it was asked to do.
-await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`,{mode:0o700});
+await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`,{mode:0o700});
 await writeFile(env.TEST_KITTY_LS,'[]');
 await writeFile(join(bin,'pi'),`#!/bin/sh
 if [ "$1" = "--mode" ]; then echo "$*" > '${join(root,'pi-args')}'; cat > /dev/null; [ -e '${join(root,'answer')}' ] && exec cat '${join(root,'answer')}'; exit 1; fi
@@ -243,7 +243,7 @@ try {
     turn(false); await nobody.waitFor();
     const agentTasks = async change => {
       await page.getByRole('button',{name:'Settings',exact:true}).first().click(); await page.locator('#settings-tab-kitty').click(); await page.locator('#pi-tab-3').click();
-      await change(name => page.locator('.setting-row',{hasText:name}).locator('input').first());
+      await change(name => page.locator('.setting-row',{hasText:name}).locator('input').first(),name => page.getByRole('radio',{name,exact:true}));
       await page.getByText('Autosave on: all changes saved.').filter({visible:true}).waitFor(); await page.keyboard.press('Escape'); await page.locator('#settings-tab-kitty').waitFor({state:'detached'});
     };
     await agentTasks(async input => { assert.equal(await input('Alert tab name').inputValue(),'Pinote alerts'); await input('Alert tab name').fill('[alerts] Watcher'); await shot('alert-tab-name'); });
@@ -283,8 +283,8 @@ try {
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the alert resumed the closed session');
     const woken = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
-    // 'Send all alerts' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
-    const sendAll = () => agentTasks(input => input('Send all alerts').click({force:true}));
+    // 'Alert session' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
+    const alertMode = (name,then=()=>{}) => agentTasks(async (_input,radio) => { await radio(name).check({force:true}); await then(); });
     const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
     // Also for a task with Judge on: the judge leaves its problems to the alerts.
@@ -292,10 +292,19 @@ try {
     const own = page.getByRole('dialog',{name:'Launch options for this task',exact:true}); await own.getByRole('button',{name:/^Judge: /}).click();
     await page.keyboard.press('Escape'); await own.waitFor({state:'detached'});
     await until(async()=>(await saved()).taskLaunch?.[lostTask.id]?.options.launchJudge===true,'The Judge switch is saved');
-    await sendAll(); await page.waitForTimeout(2500); assert.deepEqual(jobs(),[]);
+    await alertMode('Alert session'); assert.equal((await saved()).alertSession.auto,true,'As Send all alerts was saved'); await page.waitForTimeout(2500); assert.deepEqual(jobs(),[]);
     build('second'); await alertIcon('next in the alert session’s queue').waitFor({timeout:45_000});
-    await sendAll(); build('third'); await nobody.waitFor({timeout:45_000});
+    await alertMode('Only mark'); build('third'); await nobody.waitFor({timeout:45_000});
     await page.waitForTimeout(2500); assert.deepEqual(jobs(),[],'Nothing is sent once it is off'); assert.equal(await nobody.count(),1);
+    // 'Judge decides' resumes the task's own closed session while that is small and its cache lasts.
+    const database = join(env.XDG_DATA_HOME,'pinote/notes.db'), file = join(root,'own-session.jsonl'), ended = Date.now()-60_000;
+    { const db = new DatabaseSync(database+'.local.db'); db.exec('PRAGMA busy_timeout=2000'); db.prepare('UPDATE task_sessions SET file=? WHERE session=?').run(file,carried); db.close(); }
+    await writeFile(file,`{"type":"session","id":"s"}\n${JSON.stringify({type:'message',id:'a',parentId:null,message:{role:'assistant',provider:'example',model:'large',stopReason:'stop',timestamp:ended,usage:{totalTokens:50_000}}})}\n`);
+    LocalStore.recordRun(database,{id:'own-run',task:lostTask.id,file,started:ended-60_000,finished:ended,usd:null}); await writeFile(kittyLog,'');
+    await alertMode('Judge decides',async()=>{ await page.getByRole('radiogroup',{name:'Watcher alerts',exact:true}).evaluate(group=>group.scrollIntoView({block:'center'})); await shot('alert-judge'); });
+    await alertIcon('the task’s own agent gets it next').waitFor({timeout:45_000}); await shot('alert-own-next');
+    await until(async()=>(await logged('kitten')).length===1,'its own session was resumed in the background'); assert.deepEqual(jobs(),[],'Not the alert session'); assert.match(await readFile(kittyLog,'utf8'),/:--session/);
+    await alertMode('Only mark'); build('fourth'); await nobody.waitFor({timeout:45_000});
     // Of two conflicts that may overlap, 'send all' sends one. Without a clone Git cannot tell, so the other waits for its merge.
     const conflicts = join(root,'pr-conflicts.mjs');
     await writeFile(conflicts,`#!${process.execPath}\nimport {readFileSync} from 'node:fs'; const {value}=JSON.parse(readFileSync(0,'utf8'));\nconsole.log(JSON.stringify({items:value.split('\\n').map(url=>({url,state:'conflict',notification:{key:url,message:'PR has merge conflicts'}}))}));\n`,{mode:0o700});
