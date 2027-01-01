@@ -66,9 +66,9 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
     work = mine.catch(() => {}); return mine;
   };
   /** Whether alerts of this task are sent without the user. */
-  const automatic = (judges = settings().auto === 'judge' ? judged() : undefined) => (task: number) => settings().auto === true || !!judges?.has(task);
+  const automatic = (task: number) => settings().auto === true || settings().auto === 'judge' && judged().has(task);
   /** Differs once the user or a session did something about a task's alerts. */
-  const place = (id: number) => host()?.alertQueue.job(id)?.changed ?? null;
+  const place = (id: number) => host()?.alertQueue.mark(id);
   /** Puts alerts into the alert session's queue, and opens the session when it is closed. */
   const queue = async <T>(watching: AlertHost, put: () => T, queued: (result: T) => boolean): Promise<T> => {
     const { model, thinking } = settings();
@@ -93,7 +93,7 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
   /** Resumes the closed session that alerts were left for. */
   const wake = async (id: number, session: string) => {
     const closed = () => { const stop = LocalStore.lastStop(database, id); return !!stop && !stop.working && LocalStore.sessionState(database, id, stop.file).state === 'closed'; };
-    const task = judged().get(id), { failed: why } = task ? await resume(task, session, () => settings().auto === 'judge' && judged().has(id) && host()?.alertQueue.job(id)?.state === 'own' && closed()) : { failed: 'Judge is off' };
+    const task = judged().get(id), { failed: why } = task ? await resume(task, session, () => settings().auto === 'judge' && judged().has(id) && !!host()?.alertQueue.own(id).some(({ failed }) => !failed) && closed()) : { failed: 'Judge is off' };
     // One the user opened meanwhile takes the alert.
     if (why && closed()) await handOver(id, `its own session was not resumed, ${why}`);
   };
@@ -102,7 +102,7 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
     const auto = mode === 'auto';
     if (mode) await host()?.compareConflicts(ids, auto); // Git may take a while: a click on another alert need not wait for it.
     const session = await turn(async watching => {
-      if (auto && !automatic()(id)) return; // Turned off while this waited for its turn.
+      if (auto && !automatic(id)) return; // Turned off while this waited for its turn.
       if (mode && place(id) !== before) { log(`Watcher alerts of task ${id} not sent: the task's place in the alert queue changed meanwhile`); return; }
       const { auto: decides, tries } = settings(), choice = auto && decides === 'judge' ? chooseAgent(database, id, settings(), now()) : undefined;
       if (choice?.agent === 'wait') return;
@@ -123,14 +123,15 @@ export function alertRouter({ database, host, settings, ready, judged, open, res
     if (routing || !watching || !ready() || !settings().model) return;
     routing = true;
     try {
-      const judges = settings().auto === 'judge' ? judged() : undefined, sends = automatic(judges), due = await watching.dueConflicts(sends);
+      // As it is now: what was held for the setting is no request of the user once that changes.
+      const mode = settings().auto, judges = mode === 'judge' ? judged() : undefined, sends = (id: number) => mode === true || !!judges?.has(id), due = await watching.dueConflicts(sends);
       const alerts = watching.alerts(), choices = new Map<number, AgentChoice>();
       for (const id of waiting.keys()) if (!judges?.has(id) || !alerts.some(({ taskId }) => taskId === id)) waiting.delete(id);
       if (judges) for (const { taskId, session, waiting: left } of alerts) if (judges.has(taskId)) {
-        const choice = chooseAgent(database, taskId, settings(), now()), job = session?.state === 'own' && left ? watching.alertQueue.job(taskId) : undefined;
+        const choice = chooseAgent(database, taskId, settings(), now());
         choices.set(taskId, choice);
         // While the user is at it, or its agent in a turn, the alert waits for its idle agent.
-        if (job && !job.why && now() - Math.max(job.changed, choice.stopped ?? 0) > TAKE_MS && choice.agent !== 'wait') await handOver(taskId, 'its own session did not take it');
+        if (session?.since && !session.asked && left && now() - Math.max(session.since, choice.stopped ?? 0) > TAKE_MS && choice.agent !== 'wait') await handOver(taskId, 'its own session did not take it');
       }
       // The cache that ends first goes first, as an overlapping conflict waits for each one before it. The others stay in order: the oldest conflict first.
       const ends = (id: number) => choices.get(id)?.expires ?? Number.MAX_SAFE_INTEGER;

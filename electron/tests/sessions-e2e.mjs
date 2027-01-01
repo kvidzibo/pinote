@@ -292,7 +292,7 @@ try {
     LocalStore.recordRun(database,{id:'own-run',task:lostTask.id,file,started:ended-60_000,finished:ended,usd:null}); await writeFile(kittyLog,'');
     await alertMode('Judge decides',async()=>{ await page.getByRole('radiogroup',{name:'Watcher alerts',exact:true}).evaluate(group=>group.scrollIntoView({block:'center'})); await shot('alert-judge'); });
     await alertIcon('the task’s own agent gets it next').waitFor({timeout:45_000}); await shot('alert-own-next');
-    await until(async()=>(await logged('kitten')).length===1,'its own session was resumed in the background'); assert.deepEqual(jobs(),['own']); assert.match(await readFile(kittyLog,'utf8'),/:--session/);
+    await until(async()=>(await logged('kitten')).length===1,'its own session was resumed in the background'); assert.deepEqual(jobs(),[],'Not the alert session'); assert.match(await readFile(kittyLog,'utf8'),/:--session/);
     await alertMode('Only mark'); build('fourth'); await nobody.waitFor({timeout:45_000});
     // Of two conflicts that may overlap, 'send all' sends one. Without a clone Git cannot tell, so the other waits for its merge.
     const conflicts = join(root,'pr-conflicts.mjs');
@@ -305,9 +305,9 @@ try {
     await page.locator('.alert-part',{hasText:'2 alerts'}).waitFor({timeout:45_000});
     await page.locator('.alert-bar').getByRole('button',{name:/^Send all 2 alerts/}).click();
     const holds = page.getByRole('button',{name:/^PR #7\d has merge conflicts — Waits for PR #7\d to merge · task \d+$/}); await holds.waitFor(); await shot('alert-held');
-    const sent = () => jobs().filter(state=>state==='queued').length; assert.equal(sent(),1); assert.equal(await page.locator('.alert-part',{hasText:'1 held'}).count(),1);
+    assert.equal(jobs().length,1); assert.equal(await page.locator('.alert-part',{hasText:'1 held'}).count(),1);
     await holds.click(); await page.locator('.alert-choice',{hasText:'Send to alert session'}).waitFor(); await shot('alert-held-menu');
-    await page.locator('.alert-choice',{hasText:'Send to alert session'}).click(); await holds.waitFor({state:'detached'}); assert.equal(sent(),2,'Chosen alone, it goes out');
+    await page.locator('.alert-choice',{hasText:'Send to alert session'}).click(); await holds.waitFor({state:'detached'}); assert.equal(jobs().length,2,'Chosen alone, it goes out');
     for (const id of pulls) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','done',String(id)],{env});
     await until(async()=>await page.locator('.watcher-alert').and(page.getByRole('button',{name:/^PR #7\d/})).count()===0,'done tasks have no alert');
     await writeFile(settingsFile,settings); openTask(process.pid);
