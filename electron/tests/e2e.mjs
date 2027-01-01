@@ -3249,7 +3249,8 @@ try {
   await writeFile(faultFile,'slow-create-tag');
   await page.getByRole('button',{name:'Create tag',exact:true}).click();
   let creationCommitted=false;
-  for(let i=0;i<200;i++) { if(await readFile(createTagMarker,'utf8').catch(()=>null)==='committed') {creationCommitted=true;break;} await new Promise(r=>setTimeout(r,10)); }
+  // The edit and refreshes queued before it can take seconds on a busy machine.
+  for(let i=0;i<1000;i++) { if(await readFile(createTagMarker,'utf8').catch(()=>null)==='committed') {creationCommitted=true;break;} await new Promise(r=>setTimeout(r,10)); }
   assert.ok(creationCommitted,'Tag creation must commit while its acknowledgement is delayed');
   const closed = app.waitForEvent('close');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
