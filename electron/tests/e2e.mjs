@@ -187,8 +187,11 @@ const searchListKeys = async (page, search, list, manager) => {
     await search.press('Enter'); await focused(buttons.first(),'Enter only focuses'); assert.deepEqual(await pressed(),before);
   } else {
     await focused(search,'Typing returns to the search'); assert.equal(await search.inputValue(),'q');
-    await search.fill(''); await search.press('ArrowDown'); await page.evaluate(()=>{ document.querySelector('input[aria-label="Search tags"]').value='qw'; });
-    await page.keyboard.press('Backspace'); await focused(search,'Backspace returns to the search'); assert.equal(await search.inputValue(),'q');
+    // In one step: a background refresh between the two redraws the list for "qw", without the focused row.
+    await search.fill(''); await search.press('ArrowDown'); await search.evaluate(node=>{
+      node.value='qw'; document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}));
+    });
+    await focused(search,'Backspace returns to the search'); assert.equal(await search.inputValue(),'q');
   }
   if (manager) {
     await search.fill('no-such-row'); await buttons.first().waitFor({state:'detached'});
