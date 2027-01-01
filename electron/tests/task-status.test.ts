@@ -21,10 +21,10 @@ const status = (facts: StatusFacts) => { const found = situationOf(facts); retur
 
 test('each situation belongs to one status, also in lists saved before or after it', () => {
   const where = (saved: TaskStatus[]) => { const list = taskStatuses(saved), all = list.flatMap(({ on }) => on).filter(id => id in SITUATIONS); assert.deepEqual([...all].sort(), [...SITUATION_IDS].sort()); return (id: Situation) => statusFor(id, list).id; };
-  const [turn, review, , wait, work] = defaultStatuses(), own = { ...review, id: 'own-1', name: 'CI', on: ['ci'] };
+  const [turn, review, , , wait, work] = defaultStatuses(), own = { ...review, id: 'own-1', name: 'CI', on: ['ci'] };
   assert.equal(where(defaultStatuses())('ci'), 'wait'); assert.deepEqual(taskStatuses(undefined), defaultStatuses());
   // One that is missing joins its default status, which comes back if the list has it no more.
-  assert.deepEqual(['ci', 'judge', 'works', 'judging'].map(id => where([turn, own, { ...wait, on: [] }])(id as Situation)), ['own-1', 'wait', 'work', 'judge']);
+  assert.deepEqual(['ci', 'judge', 'works', 'judging', 'judge-next'].map(id => where([turn, own, { ...wait, on: [] }])(id as Situation)), ['own-1', 'wait', 'work', 'judging', 'judge']);
   const full = [turn, review, wait, work, ...Array.from({ length: 26 }, (_, at) => newStatus(`own-${at}`))]; assert.equal(where(full)('judging'), 'wait', 'A full list takes no other one');
   // What a newer version knows is kept.
   const newer = taskStatuses([{ ...work, color: 'teal', on: ['reviewed', ...work.on] }]).find(({ id }) => id === 'work')!; assert.equal(statusInk(newer.color), 'grey'); assert.deepEqual([savedStatuses([newer])![0].color, savedStatuses([newer])![0].on[0]], ['teal', 'reviewed']);
@@ -40,7 +40,7 @@ test('saved statuses are checked, but may name what a newer version knows', () =
 
 test('icons chosen before statuses could be set carry over', () => {
   const state = { ...initialState(), icons: { 'agent-assigned': 'rocket', 'agent-origin': 'cat' } }; assert.ok(adoptStatusIcons(state));
-  assert.deepEqual(state.icons, { 'agent-origin': 'cat' }); assert.deepEqual(state.statuses?.map(({ icon }) => icon), ['message-square', 'eye', 'gavel', 'rocket', 'orbit']); assert.ok(validState(state)); assert.ok(!adoptStatusIcons(state));
+  assert.deepEqual(state.icons, { 'agent-origin': 'cat' }); assert.deepEqual(state.statuses?.map(({ icon }) => icon), ['message-square', 'eye', 'gavel', 'gavel', 'rocket', 'orbit']); assert.ok(validState(state)); assert.ok(!adoptStatusIcons(state));
 });
 
 test('what is empty in the text of a status takes its separator along', () => {
@@ -89,9 +89,9 @@ test('a task has one status: who is next on it', () => {
     ['The same before the main process answers', { finished: stopped, closed: true }, undefined],
     ['READ ONLY, Judge off, aborted stop, judge gave up', ended({ gaveUp: true }), 'Your turn', 'stopped', 'kitty'],
     ['Draft PR, or a PR no watcher checks', ended(), 'Your turn', 'stopped', 'kitty'],
-    ['Judge reads it', ended({ next: { why: 'the judge reads it now', judge: 'reads' } }), 'Judge', 'judging', 'kitty'],
-    ['Judge at its usage limit', ended({ next: { why: 'the judge waits for its usage limit', judge: 'waits', until: 5000 } }), 'Judge', 'judge-next', 'kitty'],
-    ['Another commit after the verdict', { ...ended({ next: { why: 'the judge reads it again', judge: 'waits' } }), verdict: verdict('finished') }, 'Judge', 'judge-next', 'page'],
+    ['Judge reads it', ended({ next: { why: 'the judge reads it now', judge: 'reads' } }), 'Judging', 'judging', 'kitty'],
+    ['Judge at its usage limit', ended({ next: { why: 'the judge waits for its usage limit', judge: 'waits', until: 5000 } }), 'Judge · waiting', 'judge-next', 'kitty'],
+    ['Another commit after the verdict', { ...ended({ next: { why: 'the judge reads it again', judge: 'waits' } }), verdict: verdict('finished') }, 'Judge · waiting', 'judge-next', 'page'],
     ['Agent works, old verdict', { running: 2000, outlook: { task: 1, works: 2000 }, verdict: verdict('needs_user', true) }, 'Working', 'works', 'kitty'],
     ['Own agent and alert session at work at once', { running: 2000, outlook: { task: 1, works: 2000 }, alert: session('working', { agentBusy: true }) }, 'Your turn', 'fix', 'alert'],
     ['Alert session at work while a background job will wake the own agent', { running: 2000, outlook: { task: 1, works: 2000 }, alert: session('working') }, 'Your turn', 'fix', 'alert'],
@@ -133,7 +133,7 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
 
   assert.deepEqual(outlook(), [], 'No agent yet');
   ++stop; agent(null); assert.deepEqual(outlook(), [{ task: 1, works: now }]); agent();
-  assert.deepEqual(shown(), ['Judge', 'the judge reads it next']);
+  assert.deepEqual(shown(), ['Judge · waiting', 'the judge reads it next']);
   linked = [pr('passing', now - 1)]; assert.equal(shown()[0], 'Waiting', 'Not checked since'); on = false; linked = [pr('passing', now)]; assert.deepEqual(shown(), ['Your turn', undefined], 'Judge is off');
   linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting', 'Checks run, also without Judge'); assert.equal(outlook()[0].reads, undefined); on = true; assert.equal(outlook()[0].reads, true); on = false; own = undefined; assert.equal(shown()[0], 'Waiting', 'And without watchers that judge');
   own = {}; on = true; linked = [pr('pending', now, { draft: true })]; assert.deepEqual(shown(), ['Your turn', undefined], 'The judge never comes for a draft'); linked = [pr(undefined, 0, { planned: undefined })]; assert.deepEqual(shown(), ['Your turn', undefined], 'Nobody checks it');
@@ -141,7 +141,7 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   linked = []; task.started = new Date(now + 1).toISOString(); assert.deepEqual(outlook(), [], 'Started again since'); task.started = new Date(now - 5).toISOString();
 
   await judged('limit'); { const { next } = outlook()[0]; assert.deepEqual(next, { until: now - 10 + 60_000, judge: 'waits', why: 'the judge waits for its usage limit' }); } pass(60_000);
-  await judged('fails'); assert.deepEqual(shown(), ['Judge', 'the judge failed, and tries again (2 of 3)']); pass(60_000); await tick(); pass(300_000); await tick(); assert.deepEqual(shown(), ['Your turn', undefined]); assert.equal(outlook()[0].gaveUp, true); linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting'); assert.equal(outlook()[0].reads, undefined, 'It gave up');
+  await judged('fails'); assert.deepEqual(shown(), ['Judge · waiting', 'the judge failed, and tries again (2 of 3)']); pass(60_000); await tick(); pass(300_000); await tick(); assert.deepEqual(shown(), ['Your turn', undefined]); assert.equal(outlook()[0].gaveUp, true); linked = [pr('pending', now)]; assert.equal(shown()[0], 'Waiting'); assert.equal(outlook()[0].reads, undefined, 'It gave up');
 
   await judged('needs_user'); assert.equal(shown()[0], 'Your turn');
   // Finished: a merge needs permission from before the verdict, completing the task none.
@@ -149,7 +149,7 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   await judged('finished', [green]); assert.deepEqual(shown(), ['Your turn', 'merging approved PRs is off']); own = { mergesSince: now }; assert.deepEqual(shown(), ['Your turn', 'it is from before merging approved PRs was turned on']);
   await judged('finished', [green], { mergesSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1 after another check']); assert.deepEqual(step(), ['PR #1 merges after a check', false]); linked = [pr('passing', now)]; assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1']); assert.deepEqual(step(), ['PR #1 merges next', false]);
   await tick(); assert.deepEqual(merging, ['Merging PR #1', true]); assert.deepEqual(step(), ['PR #1 merge on hold', false]); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1: https://github.com/a/b/pull/1 cannot be merged yet: its checks run again']);
-  linked = [pr('closed', now)]; assert.deepEqual(shown(), ['Your turn', 'a PR was closed without a merge']); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(shown(), ['Judge', 'the judge reads it again, as a PR has another commit']);
+  linked = [pr('closed', now)]; assert.deepEqual(shown(), ['Your turn', 'a PR was closed without a merge']); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(shown(), ['Judge · waiting', 'the judge reads it again, as a PR has another commit']);
   await judged('finished', [green], { mergesSince: since }); merges = { refused: 'It is a draft.' } as MergeResult; linked = [pr('passing', now)]; await tick(); assert.equal(shown()[0], 'Your turn', 'Refused');
   // Agent can go on.
   await judged('send_back'); assert.deepEqual(shown(), ['Your turn', 'sending agents back is off in the settings']); own = { sendsSince: now }; assert.equal(shown()[0], 'Your turn', 'Allowed after the verdict');

@@ -93,7 +93,7 @@ try {
   // One that goes on now opens by itself, first without a thought, then as the model writes.
   await writeFile(join(root,live+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The bar is in the list.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(now-1000+i).toISOString(),message})).join('\n')+'\n');
   stop('live',live,Date.now()); const going = row('Show upload'); await going.getByText('Waiting for the answer').waitFor();
-  assert.deepEqual((await groups())[0],'Now · 1'); assert.match(await going.locator('.judge-when').textContent(),/^Judging · \d+ s$/); await says(does,/^Judging · \d+ s Show upload progress$/); await status(live,'Judge · reading'); await shot('judge-strip-judging');
+  assert.deepEqual((await groups())[0],'Now · 1'); assert.match(await going.locator('.judge-when').textContent(),/^Judging · \d+ s$/); await says(does,/^Judging · \d+ s Show upload progress$/); await status(live,'Judging'); await shot('judge-strip-judging');
   await allow('think'); await until(async()=>await going.locator('.judge-thought.writing').textContent()==='The task asks for a progress bar. ','The first thought');
   await going.getByRole('button',{name:'Messages · 2',exact:true}).click();
   assert.deepEqual(await going.locator('.judge-message').allTextContents(),['Yougo','AgentThe bar is in the list.']); await going.getByText(/^As the judge got them: without tool calls/).waitFor();

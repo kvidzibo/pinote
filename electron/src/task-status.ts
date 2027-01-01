@@ -36,7 +36,8 @@ export const STATUS_LIMITS = { count: 30, name: 64, text: 64 } as const;
 export const defaultStatuses = (): TaskStatus[] => [
   { id: 'turn', name: 'Your turn', text: '{name} · {time}', icon: 'message-square', color: 'amber', on: ['asks', 'fix', 'needs-you', 'closed', 'stopped'] },
   { id: 'review', name: 'Review', text: '{name}', icon: 'eye', color: 'green', on: ['complete'] },
-  { id: 'judge', name: 'Judge', text: '{name} · {reason}', icon: 'gavel', color: 'grey', on: ['judging', 'judge-next'] },
+  { id: 'judging', name: 'Judging', text: '{name}', icon: 'gavel', color: 'blue', on: ['judging'] },
+  { id: 'judge', name: 'Judge · waiting', text: '{name}', icon: 'gavel', color: 'grey', on: ['judge-next'] },
   { id: 'wait', name: 'Waiting', text: '{name}', icon: 'clock', color: 'grey', on: ['ci', 'judge', 'fix-queued'] },
   { id: 'work', name: 'Working', text: '{name} · {time}', icon: 'orbit', color: 'blue', on: ['works', 'fixing'] },
 ];

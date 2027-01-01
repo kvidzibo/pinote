@@ -64,7 +64,7 @@ try {
   await pane().getByRole('button',{name:'New status',exact:true}).click();
   await page.keyboard.type('Checks'); await line('Checks').getByRole('textbox',{name:'Text',exact:true}).fill('{name}: {cause}');
   await pane().getByRole('alert').filter({hasText:'The text takes only {name}, {reason} and {time}.'}).waitFor();
-  await page.waitForTimeout(900); assert.equal((await load()).statuses?.length,5,'A wrong text is not saved, only the icon that was taken over'); await shot('wrong');
+  await page.waitForTimeout(900); assert.equal((await load()).statuses?.length,6,'A wrong text is not saved, only the icon that was taken over'); await shot('wrong');
   await line('Checks').getByRole('textbox',{name:'Text',exact:true}).fill('{name}: {reason} · {time}');
   await line('Checks').getByRole('combobox').selectOption('green');
   await line('Checks').getByRole('button',{name:'Change icon: Checks',exact:true}).click();
@@ -77,7 +77,7 @@ try {
   await shows(built.id,'Checks: CI · 12m',file64,'green'); await badge(stopped.id).waitFor({state:'detached'}); await shot('row');
   assert.match(await badge(built.id).getAttribute('title'),/^Checks for 12m: the checks of its PRs run/);
   await closeApp(app); app = undefined;
-  assert.deepEqual((await load()).statuses.map(({name,hidden,on})=>[name,!!hidden,on.includes('ci')]),[['Your turn',true,false],['Review',false,false],['Judge',false,false],['Waiting',false,false],['Checks',false,true],['Working',false,false]]);
+  assert.deepEqual((await load()).statuses.map(({name,hidden,on})=>[name,!!hidden,on.includes('ci')]),[['Your turn',true,false],['Review',false,false],['Judging',false,false],['Judge · waiting',false,false],['Waiting',false,false],['Checks',false,true],['Working',false,false]]);
 
   await launch(); await shows(built.id,'Checks: CI · 12m',file64,'green');
   assert.equal((await readdir(join(stateDir,'action-icons'))).length,1,'The start keeps the icon file of a status');
