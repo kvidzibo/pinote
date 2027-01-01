@@ -13,7 +13,7 @@
       "key": "wakeOnMerge",
       "label": "Flag task when all PRs merge",
       "type": "boolean",
-      "help": "Shows the wake-agent icon on the task once every linked PR is merged. Managed tasks alert their Manager instead."
+      "help": "Shows the wake-agent icon on the task once every linked PR is merged."
     }
   ]
 }

@@ -347,7 +347,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.deepEqual(releasedNotices(automation, task, [currentNotices[0].id]).filter((notice) => ['PR', 'PRs'].includes(notice.field)), []);
     await setMode({ state: 'error' }); forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
-    assert.ok(!releasedNotices(automation, task).some((notice) => ['PR', 'PRs'].includes(notice.field)), 'Unavailable failures never trigger workers');
+    assert.ok(!releasedNotices(automation, task).some((notice) => ['PR', 'PRs'].includes(notice.field)), 'Unavailable failures never trigger turns');
     await setMode({ ...batchResult, notification: { ...batchResult.notification, message: 'PR #43 checks still failing' } });
     forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
@@ -500,25 +500,20 @@ test('a database locked by another process delays checks only by a moment', { ti
   const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME'];
   const previous = names.map((n) => process.env[n]);
   Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir });
-  const real = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
-  const command = join(dir, 'note'), handler = join(dir, 'handler.mjs'), log = join(dir, 'cli.log'), locked = join(dir, 'locked'), ran = join(dir, 'ran');
-  // The second read of history ends once the test holds the lock, so the scheduler meets it before it starts the check.
-  await writeFile(command, `#!/bin/sh\nout=$('${real}' "$@") || exit\necho "$2" >> '${log}'\nif [ "$(grep -c field-events '${log}')" = 2 ]; then while [ ! -e '${locked}' ]; do sleep 0.02; done; fi\nprintf '%s\\n' "$out"\n`, { mode: 0o700 });
+  const command = fileURLToPath(new URL('../../backend/bin/note', import.meta.url)), handler = join(dir, 'handler.mjs'), ran = join(dir, 'ran');
   await writeFile(handler, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(ran)}, '');\nconsole.log('{}');\n`, { mode: 0o700 });
-  const until = async (check: () => Promise<boolean>, text: string) => {
-    for (const end = Date.now() + 8000; !await check();) { assert.ok(Date.now() < end, text); await new Promise((done) => setTimeout(done, 20)); }
-  };
   const store = new Store(join(dir, 'pinote/notes.db')), id = store.add('Locked');
   store.update_agent(id, { Build: '1' }, [], { expected_updated_at: store.get(id).updated_at }); store.close();
-  const writer = new DatabaseSync(join(dir, 'pinote/notes.db')), failures: string[] = [];
+  const failures: string[] = [];
   const automation = await FieldAutomation.open({ path: join(dir, 'state.db'), noteCommand: command,
     watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }),
     log: (failure) => { failures.push(JSON.stringify(failure)); writer.exec('ROLLBACK'); } });
+  const writer = new DatabaseSync(automation.path);
+  (automation as any).db.exec('PRAGMA busy_timeout=0'); // Not the usual five seconds.
   try {
+    writer.exec('BEGIN IMMEDIATE');
     automation.start();
-    await until(async () => (await readFile(log, 'utf8').catch(() => '')) === 'field-events\nfield-events\n', 'history is read twice before the check');
-    writer.exec('BEGIN EXCLUSIVE'); await writeFile(locked, '');
-    await until(() => readFile(ran).then(() => true, () => false), 'the check runs once the database is free');
+    for (const end = Date.now() + 8000; !await readFile(ran).then(() => true, () => false);) { assert.ok(Date.now() < end, 'the check runs once the database is free'); await new Promise((done) => setTimeout(done, 20)); }
     assert.equal(failures.length, 1); assert.match(failures[0], /"step".*errcode=5/);
   } finally {
     await automation.close(); writer.close();

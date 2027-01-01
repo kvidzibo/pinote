@@ -9,7 +9,7 @@ Requires **note 0.25.0+** (task events: **0.27.0+**); in Pi, pi-note **0.47.0+**
 
 > Watchers are **trusted code, not sandboxed**. They run with the desktop user's
 > permissions, environment and credentials. Its alerts only mark the task.
-> Selecting the mark lets the owning Pi worker investigate and fix it within
+> Selecting the mark lets the task's Pi agent investigate and fix it within
 > existing permissions. It never authorizes task selection or completion, PR merging, or
 > bypassing approvals. Watchers UI changes require human confirmation and agent
 > tools cannot configure executable paths, but an enabled path written directly
@@ -236,15 +236,13 @@ must be executable (`chmod u+x`).
   `- ` bullets). The bundled PR watchers check all entries (up to 256 per
   field, with a 512 KiB output limit), including legacy `PR` entries. The
   [footer](README.md#multiple-prs) displays at most 64 distinct links.
-  Invalid entries ignored by the watcher still block an agent report until corrected.
 - Checks repeat at the **Check interval (seconds)** parameter (`interval`,
   default 60, limited to 10–86,400) until every entry is closed or merged.
   When a Pi agent run starts or finishes, its selected task's next check is
   brought forward (pi-note 0.119.0+), at least 10 seconds after the last one.
   The desktop must be running; failed checks keep their retry delay.
-  For managed tasks, reports waiting for merges and **Flag task when all PRs
-  merge**, both PR watchers recheck closed PRs in case they reopen. Only `merged` for every linked
-  PR releases the report for human review. Merging never completes the task.
+  With **Flag task when all PRs merge**, both PR watchers recheck closed PRs in
+  case they reopen. Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts. If the deadline cuts later checks
   short or leaves them queued, the next batch starts with the first affected PR.
@@ -256,27 +254,18 @@ must be executable (`chmod u+x`).
   (`at`), task ID, field, event and 1-based position among GitHub links (`item`).
   No URLs, tokens or command output are logged. At 5 MiB the log rolls over,
   keeping one previous file (`.1`).
-- For managed launches the desktop requests per-PR change metadata
-  (`managerPR: true`). The watcher compares head, base, draft, mergeability,
-  check runs, review requests, comments and decisions using provider data.
-  Comment/review bodies and check names are hashed, not sent to the Manager.
-  Each observed change wakes only the dispatching session, not its worker.
-  This is snapshot-based: a transition between checks may not be observed;
-  optional review data depends on provider access. Use current watcher
-  scripts; an older saved path may provide only aggregate states.
-  For other tasks a result names only the commit (`observation.head`), so the desktop's
+- A result names only the commit (`observation.head`), so the desktop's
   judge can tell when a verdict is about an older one, and the target branch
   (`observation.target`), to find PRs whose conflicts overlap. With `reportMerge: true`, a merged one
   also names its merge commit (`observation.merge`) and counts its checks (`passed`, `failed`,
   `pending`). Schedulers that do not send it reject `merge`.
-- Otherwise each PR has its own durable acknowledgement. New failures, and recovery
+- Each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
 - **Flag task when all PRs merge** (`wakeOnMerge`, off by default,
   pi-note 0.120.0+) marks the task once every linked PR is merged, so you can
   wake the agent for remaining follow-up work. The [alert rules](#delivery-and-reliability) apply.
   With links to both providers, both watchers must be enabled; the setting in
-  either is enough. Changing the set of links allows another alert. Managed tasks and reports
-  waiting for merges are excluded.
+  either is enough. Changing the set of links allows another alert.
 - **Passing** means reported checks passed, not that review or protection rules did.
 - A mergeable PR without checks is pending on the first check and passing once
   the next check of the same head still finds none.
@@ -315,9 +304,7 @@ be enabled.
 Status rules:
 
 - Checks use the head commit's latest commit statuses, including Forgejo Actions
-  jobs. Managed launches use the same Manager events as GitHub; otherwise
-  failures alert the owning worker. Closed PRs are rechecked for managed
-  tasks and saved reports.
+  jobs. Failures alert as for GitHub.
 - A mergeable PR without statuses is passing where Actions are disabled. Where
   enabled, it is pending while a run is queued or running or the runs API is
   unavailable, and passing after two consecutive checks find no run.
@@ -408,14 +395,10 @@ a minute.
 
 **Alerts.**
 
-- Managed PR changes are the exception: visible PR fields wake the owning
-  Manager independently of selection. Unacknowledged changes survive restart;
-  earlier changes for the same PR are marked superseded. Internal fields
-  remain user-only.
 - Since pi-note 0.135.0, an alert waits on the task in the desktop's list. Selecting its
-  icon releases the task's current alerts to Pi, which starts one worker turn per alert;
-  several PR alerts arrive as one group. Busy workers defer delivery until idle, then
-  recheck selection and status. Any open Pi showing the task can take the alert. With
+  icon releases the task's current alerts to Pi, which starts one agent turn per alert;
+  several PR alerts arrive as one group. While the agent works, delivery waits until it is idle, then
+  rechecks selection and status. Any open Pi showing the task can take the alert. With
   none open, the last session is resumed in Kitty.
 - Since pi-note 0.144.0, alerts can go to one separate **alert session** instead: a Pi that
   the desktop opens in Kitty with its own model. It works off a queue, one task at a time,
@@ -444,9 +427,9 @@ a minute.
   Older pi-note versions still start turns by themselves.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not
   delivered later.
-- Worker messages use the **Alert prompt** from **Settings → Pi → Agent tasks**
+- These messages use the **Alert prompt** from **Settings → Pi → Agent tasks**
   (`watcherPrompt`) plus explicitly untrusted observations.
-  The worker acts only if the latest Pinote context message, refreshed before
+  The agent acts only if the latest Pinote context message, refreshed before
   its turn, still shows the task. The `checks` section includes current alerts,
   failures (`failed`), conflicts (`conflict`) and results marked with error or
   warning colours, except ordinary amber `pending` checks. Batches are filtered

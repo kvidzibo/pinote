@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getAgentDir } from '../config-path.js';
 import { instancePull, instanceURL, parseInstances } from '../forgejo-instances.js';
-import { CheckError, checkPRBatch, headOnly, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
+import { CheckError, checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 import { watcherPullRequests } from '../pull-requests.js';
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -15,9 +15,6 @@ const sha = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i;
 const states = new Set(['pending', 'success', 'error', 'failure', 'warning', 'skipped']);
 const failures = new Set(['error', 'failure', 'warning']);
 const fullSHA = (value) => typeof value === 'string' && sha.test(value) ? value.toLowerCase() : undefined;
-const digest = (rows) => createHash('sha256').update(JSON.stringify(rows.map((row) => JSON.stringify(row)).sort())).digest('hex');
-const scalar = (value) => ['string', 'number', 'boolean'].includes(typeof value) ? value : null;
-const fields = (row, ...keys) => keys.map((key) => scalar(row[key]));
 
 async function instances() {
   try {
@@ -57,7 +54,6 @@ export async function handleFieldEvent(event) {
     || typeof event.eventId !== 'string'
     || (event.previousResult !== undefined && !object(event.previousResult))) throw new Error('Invalid event');
   if (!['PR', 'PRs'].includes(event.field) || event.event === 'removed') return {};
-  const manager = event.managerPR === true;
   const value = event.value?.trim() ?? '';
   if (event.field === 'PRs' || value.includes('\n')) {
     const parsed = watcherPullRequests(value);
@@ -65,20 +61,18 @@ export async function handleFieldEvent(event) {
     const trusted = await instances();
     const requests = parsed.filter((request) => instancePull(request.url, trusted));
     if (!requests.length) return {};
-    const batch = await checkPRBatch(event, requests, (request, signal) => checkPR(instancePull(request.url, trusted),
-      event.previousResult?.items?.find((item) => item.url === request.url), manager, event.reportMerge === true, signal), errorResult);
-    if (!manager) batch.items = batch.items.map(headOnly);
-    return batch;
+    return checkPRBatch(event, requests, (request, signal) => checkPR(instancePull(request.url, trusted),
+      event.previousResult?.items?.find((item) => item.url === request.url), event.reportMerge === true, signal), errorResult);
   }
   const entry = value.replace(/^-\s+/, '');
   const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(entry)?.[1] ?? entry;
   // Preserve legacy validation before loading configuration.
   try { instanceURL(raw); } catch { return {}; }
   const request = instancePull(raw, await instances());
-  return request ? withInterval(event, await checkPR(request, event.previousResult, manager, event.reportMerge === true)) : {};
+  return request ? withInterval(event, await checkPR(request, event.previousResult, event.reportMerge === true)) : {};
 }
 
-async function commitStatuses(request, head, manager) {
+async function commitStatuses(request, head) {
   const checks = [];
   const contexts = new Set();
   // JSON total_count/state describe only the current page on some Forgejo versions.
@@ -96,32 +90,11 @@ async function commitStatuses(request, head, manager) {
       if (!object(check) || typeof check.context !== 'string' || !check.context || check.context.length > 1000
         || !states.has(check.status) || contexts.has(check.context)) throw new CheckError('invalid response', 'Invalid status');
       contexts.add(check.context);
-      checks.push({ context: check.context, status: check.status,
-        ...(manager && { attempt: fields(check, 'id', 'created_at', 'updated_at', 'run_id', 'run_attempt', 'attempt', 'rerun_count', 'target_url') }) });
+      checks.push({ context: check.context, status: check.status });
     }
   }
   return checks;
 }
-
-async function metadataList(request, path) {
-  const rows = new Map();
-  for (let page = 1; page <= 20; page++) {
-    const list = await request(`${path}?page=${page}&limit=50`);
-    if (!Array.isArray(list) || list.length > 50) throw new Error('Invalid metadata page');
-    if (!list.length) return [...rows.values()];
-    for (const row of list) {
-      if (!object(row) || !Number.isSafeInteger(row.id) || row.id < 1 || rows.has(row.id)) throw new Error('Invalid metadata row');
-      rows.set(row.id, row);
-    }
-  }
-  throw new Error('Too many metadata pages');
-}
-
-const commentFields = (comment) => fields(comment, 'id', 'body', 'created_at', 'updated_at');
-const reviewer = (actor) => object(actor) ? fields(actor, 'id', 'login', 'name').find((value) => value !== null) ?? null : null;
-const requested = (review) => review.state === 'REQUEST_REVIEW';
-const active = (review) => review.stale !== true && review.dismissed !== true;
-const submitted = (review) => typeof review.submitted_at === 'string' ? Date.parse(review.submitted_at) || 0 : 0;
 
 function counts(statuses) {
   const pending = statuses.filter(({ status }) => status === 'pending').length;
@@ -129,85 +102,9 @@ function counts(statuses) {
   return { pending, failed, passed: statuses.length - pending - failed };
 }
 
-async function observePR(request, number, pr, checks, terminal) {
-  const head = fullSHA(pr.head?.sha);
-  const base = fullSHA(pr.base?.sha);
-  const observation = {
-    ...(head && { head }), ...(base && { base }),
-    ...(typeof pr.base?.ref === 'string' && { target: pr.base.ref.slice(0, 256) }),
-    ...(typeof pr.draft === 'boolean' && { draft: pr.draft }),
-    mergeable: pr.mergeable === true ? 'yes' : pr.mergeable === false ? 'no' : 'unknown',
-  };
-  // A separate, shared budget lets optional metadata fail without discarding status or merge evidence.
-  const deadline = AbortSignal.timeout(2_000);
-  const get = (path) => request(path, deadline);
-  const pull = `pulls/${number}`;
-  const [statuses, comments, reviews] = await Promise.all([
-    checks ?? (terminal && head ? commitStatuses(get, head, true).catch(() => undefined) : undefined),
-    metadataList(get, `issues/${number}/comments`).catch(() => undefined),
-    metadataList(get, `${pull}/reviews`).catch(() => undefined),
-  ]);
-  if (statuses) {
-    const { pending, failed, passed } = counts(statuses);
-    const attempts = statuses.map(({ context, status, attempt }) => [context, status, attempt]);
-    Object.assign(observation, { pending, failed, passed, checks: digest(attempts) });
-    if (failed) observation.failures = digest(attempts.filter(([, status]) => failures.has(status)));
-  }
-  if (comments) observation.comments = digest(comments.map(commentFields));
-  if (comments?.length) observation.hasFeedback = true;
-
-  const requests = [];
-  for (const [type, actors] of [['user', pr.requested_reviewers], ['team', pr.requested_reviewers_teams ?? pr.requested_teams]]) {
-    if (Array.isArray(actors)) requests.push(actors.map((actor) => [type, reviewer(actor)]));
-  }
-  if (reviews) {
-    requests.push(reviews.filter((review) => requested(review) && active(review))
-      .map((review) => [review.id, reviewer(review.user), reviewer(review.team), scalar(review.submitted_at)]));
-    const decisions = new Map();
-    for (const review of [...reviews].sort((a, b) => submitted(b) - submitted(a) || b.id - a.id)) {
-      if (!['APPROVED', 'REQUEST_CHANGES', 'DISMISSED'].includes(review.state)) continue;
-      const user = reviewer(review.user), team = reviewer(review.team);
-      const key = JSON.stringify([user, team, user === null && team === null ? review.id : null]);
-      if (!decisions.has(key)) decisions.set(key, review);
-    }
-    // A summary of visible reviews, not a branch-protection or merge authorization decision.
-    // A push may invalidate an approval, but isn't dismissal of requested changes.
-    const effective = [...decisions.values()].filter(review => review.official !== false && !review.dismissed
-      && (!review.stale || review.state === 'REQUEST_CHANGES'));
-    observation.decision = effective.some((review) => review.state === 'REQUEST_CHANGES') ? 'changes_requested'
-      : effective.some((review) => review.state === 'APPROVED') ? 'approved'
-        : requests.some((source) => source.length) ? 'review_required' : 'none';
-
-    const submittedReviews = reviews.filter((review) => !requested(review));
-    const withFeedback = submittedReviews.filter((review) => Number.isSafeInteger(review.comments_count) && review.comments_count > 0);
-    if (withFeedback.length || submittedReviews.some(review => review.body || review.state === 'COMMENT')) observation.hasFeedback = true;
-    if (withFeedback.length <= 20) {
-      try {
-        const inline = [];
-        // Sort local work too so the deadline does not favor the server's response order.
-        for (const review of withFeedback.sort((a, b) => a.id - b.id)) {
-          // Unlike the reviews list, Forgejo serves a review's inline comments as one response.
-          const feedback = await get(`${pull}/reviews/${review.id}/comments`);
-          if (!Array.isArray(feedback) || !feedback.every(object)) throw new Error('Invalid review feedback');
-          inline.push([review.id, digest(feedback.map(commentFields))]);
-        }
-        observation.inline = digest(inline);
-      } catch { /* Never fingerprint a partial scan of inline feedback. */ }
-    }
-    observation.reviews = digest(submittedReviews.map((review) => [
-      // A push can toggle stale and updated_at without new human feedback.
-      fields(review, 'id', 'state', 'body', 'commit_id', 'submitted_at', 'dismissed', 'official', 'comments_count'),
-      reviewer(review.user), reviewer(review.team),
-    ]));
-    // A partial set without REQUEST_REVIEW rows cannot be compared with a complete scan.
-    observation.requests = digest(requests.flat());
-  }
-  return observation;
-}
-
 // Forgejo's API reduces conflicts, merge-check errors and checking to mergeable=false, and Actions may not have
 // queued its runs yet. Only the same ambiguous observation on two consecutive checks is treated as final.
-async function checkPR({ instance, owner, repo, number }, previous, manager, reportMerge, batchSignal) {
+async function checkPR({ instance, owner, repo, number }, previous, reportMerge, batchSignal) {
   const headers = { Accept: 'application/json' };
   if (instance.tokenEnv !== undefined) {
     const token = process.env[instance.tokenEnv];
@@ -241,10 +138,10 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, rep
     if (current.state === 'closed') return { state: 'closed', summary: `${summary} closed`, ...prDiff(current), display: { strikethrough: false, color: 'muted' } };
   }
   const done = terminal(pr);
-  if (done) return finish(done, pr, !manager && reportMerge && pr.merged && fullSHA(pr.head?.sha)
+  if (done) return finish(done, pr, reportMerge && pr.merged && fullSHA(pr.head?.sha)
     // How the checks ended is only shown: a merge counts without it.
-    ? await commitStatuses((path) => request(path, AbortSignal.timeout(5_000)), pr.head.sha, false).catch(() => undefined) : undefined);
-  const checks = await commitStatuses(request, pr.head.sha, manager);
+    ? await commitStatuses((path) => request(path, AbortSignal.timeout(5_000)), pr.head.sha).catch(() => undefined) : undefined);
+  const checks = await commitStatuses(request, pr.head.sha);
   // Failures here matter only if the final snapshot still needs this evidence; their own
   // deadlines leave time for the final read.
   let repository, runs;
@@ -261,9 +158,10 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, rep
   const finished = terminal(current);
   if (finished) return finish(finished, current, sameHead ? checks : undefined);
   function finish(result, snapshot, statuses) {
-    return manager ? observePR(request, number, snapshot, statuses, ['merged', 'closed'].includes(result.state))
-      .then((observation) => ({ ...result, observation })) : headOnly({ ...result, observation: { head: fullSHA(snapshot.head?.sha), ...(typeof snapshot.base?.ref === 'string' && { target: snapshot.base.ref.slice(0, 256) }),
-        ...(reportMerge && { merge: fullSHA(snapshot.merge_commit_sha), ...(statuses && counts(statuses)) }) } });
+    const head = fullSHA(snapshot.head?.sha), merge = reportMerge ? fullSHA(snapshot.merge_commit_sha) : undefined;
+    return { ...result, ...((head || merge) && { observation: {
+      ...(head && { head }), ...(typeof snapshot.base?.ref === 'string' && { target: snapshot.base.ref.slice(0, 256) }),
+      ...(merge && { merge, ...(statuses && counts(statuses)) }) } }) };
   }
   const resultForHead = (result) => finish(result, current, sameHead ? checks : undefined);
   const pending = (text) => resultForHead({ state: 'pending', summary: `${summary} ${text}`, ...prDiff(current), display: { strikethrough: false, color: 'warning' }, recheckAfterSeconds: 60 });

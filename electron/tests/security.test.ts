@@ -17,14 +17,10 @@ test('Kitty autostart command settings enforce prefix limits', () => {
   for (const prefix of ['', 'a', '/ ', '/\n', '/'.repeat(11)]) assert.ok(!validKittyCommandPrefix(prefix));
 });
 
-test('adding tasks and releasing a review accept only their own parameters', () => {
-  const target = { id: 1, revision: 'rev' };
+test('adding tasks accepts only its own parameters', () => {
   assert.ok(validParams('add', { text: 'do this', tag: null }) && validParams('add', { text: 'do this', tags: ['Work', 'Home'], link: true }));
   for (const params of [{}, { tag: null, link: true }, { tag: null, assign: true }, { tags: ['Work', 'Home'], link: 1 }, { tag: null, tags: ['Work'] }, ...[[], [''], [null], Array(2), 'Work', Array(33).fill('Work')].map(tags => ({ tags }))])
     assert.ok(!validParams('add', { text: 'do this', ...params }));
-  const merged = Array.from({ length: 512 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`);
-  assert.ok(validParams('pr_review', { ...target, database: '/notes.db', merged }));
-  assert.ok(!validParams('pr_review', { ...target, database: '/notes.db', merged: [...merged, merged[0]] }));
 });
 
 test('a state saved with controls for assigning tasks loads without them, and keeps its other settings', () => {

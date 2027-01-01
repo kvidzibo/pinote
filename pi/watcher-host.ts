@@ -1,7 +1,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { LocalStore } from './extension/local-store.ts';
-import { FieldAutomation, prDisplay, type PublishReview, type SendMode, type SendOptions } from './field-events.ts';
+import { FieldAutomation, prDisplay, type SendMode, type SendOptions } from './field-events.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
 import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskAdditions, parseTaskCompletion, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT } from './footer-config.ts';
@@ -16,7 +16,7 @@ export const settingsPath = () => join(getAgentDir(), 'pi-note.json');
 /** Run the field-watcher scheduler for as long as the hosting process (the desktop) lives.
  * Pi sessions only read the results it saves. Failure details go to watchers.log beside the
  * watcher state, where Pi points to them; no task text, values or tokens are logged. */
-export async function startFieldWatchers(options: { log?: (event: string) => void; publishReview?: PublishReview } = {}) {
+export async function startFieldWatchers(options: { log?: (event: string) => void } = {}) {
   let logPath = '', changes = '';
   const record = (line: string) => {
     try { appendFileSync(logPath, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); }
@@ -25,7 +25,6 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
   // A broken scheduler fails the same way on every retry.
   const failures = countRepeats((line) => { options.log?.(line); record(line); });
   const automation = await FieldAutomation.open({
-    publishReview: options.publishReview,
     // Pi sessions watch this file, not the database: lease renewals must not refresh them.
     decided: (line) => { options.log?.(`watcher alerts: ${line}`); record(`watcher alerts: ${line}`); },
     changed: () => { if (changes) try { writeFileSync(changes, `${Date.now()}\n`, { mode: 0o600 }); } catch { options.log?.('watcher change marker write failed'); } },

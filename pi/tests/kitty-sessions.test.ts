@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { judgedContent, LocalStore } from '../extension/local-store.ts';
@@ -356,66 +356,21 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   lock.exec('ROLLBACK');
   for (let i = 0; i < 40 && lost()?.[other.id]; i++) await new Promise(done => setTimeout(done, 50));
   assert.equal(lost()?.[other.id], undefined, 'the selection is written once the lock clears');
-  // A worker's exit is final for its Manager, but its session still holds the task.
-  const inbox = LocalStore.open(database)!, id = notes.add('Delegated', { assign: true }), launch_id = crypto.randomUUID();
-  t.after(() => inbox.close());
-  const updated_at = notes.get(id).updated_at;
-  notes.reserveDispatch(id, updated_at, launch_id, 'manager');
-  inbox.reserve(launch_id, Number(id), updated_at, 'manager', true);
-  const worker = await open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
-  const key = worker.ctx.sessionManager.getSessionId();
-  writeFileSync(worker.ctx.sessionManager.getSessionFile(), '');
-  assert.equal(lost()?.[String(id)], undefined);
-  await quit(worker);
-  assert.equal(lost()?.[String(id)], key);
-  const again = await open(undefined, structuredClone(worker.entries), 'startup', '', 'tui', key);
-  assert.equal(again.selection().selectedId, Number(id));
-  assert.equal(notes.get(id).agent_status, 'working');
-  assert.equal(lost()?.[String(id)], undefined);
-  assert.ok(inbox.exited(Number(id), launch_id, 'manager', key));
 });
 
-test('Electron Unassign keeps only the current worker selected, live and on resume, without its manager', async t => {
-  const { cli, temp, open } = kittySession(t);
-  const { Store } = await import('../../backend/src/store.ts');
-  const database = join(temp, 'data/pinote/notes.db');
-  const notes = new Store(database), inbox = LocalStore.open(database, true)!;
-  t.after(() => { notes.close(); inbox.close(); });
-  const id = notes.add('Continue without the manager', { assign: true }), manager = crypto.randomUUID();
-  const revision = () => notes.get(id).updated_at;
-  const dispatch = async () => {
-    const launch_id = crypto.randomUUID(), updated_at = revision();
-    notes.reserveDispatch(id, updated_at, launch_id, manager);
-    inbox.reserve(launch_id, Number(id), updated_at, manager, true);
-    return open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
-  };
-  const prior = await dispatch();
-  notes.agentAction(id, 'requeue', revision());
-  const current = await dispatch();
-  const worker = current.ctx.sessionManager.getSessionId();
-  const saved = structuredClone(current.entries);
-  const bridge = join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend');
-  const input = JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: Number(id), revision: revision(), action: 'unassign' } });
-  assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
-  assert.deepEqual(cli('agent', 'executions').tasks, []);
-  assert.equal(notes.managerCounts().occupied, 0);
-  const unassigned = revision();
-  await current.choose(); // Refresh the open tab without selecting anything.
-  const check = (client: typeof current) => {
-    const { selectedId, dispatchedId, worker } = client.selection();
-    assert.deepEqual([selectedId, dispatchedId, worker], [Number(id), undefined, undefined]);
-    assert.equal(client.entries.filter(e => e.options?.triggerTurn).length, 1, 'no new turn');
-  };
-  check(current);
-  assert.equal(revision(), unassigned);
-  notes.transition(id, 'reset');
-  notes.transition(id, 'start');
-  const restarted = revision();
-  const resumed = await open(undefined, structuredClone(saved), 'startup', '', 'tui', worker);
-  check(resumed);
-  assert.equal(resumed.cards().at(-1)?.id, Number(id));
-  assert.equal(revision(), restarted);
-  assert.equal(inbox.notifications(manager).some(e => e.launch_id === saved.find(e => e.customType === 'pinote-launch').data.launch_id), false);
-  assert.equal((await open(undefined, saved, 'fork')).selection().selectedId, null);
-  assert.equal((await open(undefined, prior.entries, 'startup', '', 'tui', prior.ctx.sessionManager.getSessionId())).selection().selectedId, null);
+test('a session of a former worker resumes as an ordinary one, and a dispatched launch starts nothing', async t => {
+  const { cli, open } = kittySession(t);
+  const task = cli('agent', 'create', '--text=Once dispatched', '--tag=Project'), launch_id = randomUUID(), session = randomUUID();
+  const { updated_at } = cli('agent', 'assign', String(task.id), '--expected-updated-at', task.updated_at);
+  const turns = (client: Awaited<ReturnType<typeof open>>) => client.entries.filter(entry => entry.options?.triggerTurn).length;
+  const launched = await open({ task_id: task.id, updated_at, dispatch: true, launch_id });
+  assert.deepEqual([launched.selection().selectedId ?? null, turns(launched)], [null, 0]);
+  assert.equal(cli('agent', 'get', String(task.id)).agent_status, 'assigned');
+  const saved = () => [{ type: 'custom', customType: 'pinote-remote-v1', data: { scope: 'local', contextId: 'worker',
+    state: { selectedId: task.id, dispatchedId: task.id, worker: { launch: launch_id, session } } } }];
+  const resume = () => open(undefined, saved(), 'startup', '', 'tui', session);
+  assert.equal((await resume()).selection().selectedId, null, 'The CLI still has it assigned');
+  cli('agent', 'unassign', String(task.id), '--expected-updated-at', updated_at);
+  const resumed = await resume();
+  assert.deepEqual([resumed.selection(), turns(resumed)], [{ selectedId: task.id }, 0]);
 });
