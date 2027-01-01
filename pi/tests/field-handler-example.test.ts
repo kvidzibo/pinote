@@ -70,7 +70,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run(base, { event: 'check', previousResult: none }).output.state, 'passing');
   assert.equal(run({ ...base, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: none }).output.state, 'pending', 'A new head is confirmed afresh');
   assert.equal(run({ ...base, mergeable: 'UNKNOWN' }, { event: 'check', previousResult: awaiting }).output.state, 'pending');
-  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
+  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions']);
   const diff = { additions: 12, deletions: 0 };
   assert.deepEqual(run({ ...base, ...diff }).output, { ...awaiting, diff });
   for (const additions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -282,8 +282,8 @@ if (args[0] === 'api') {
   assert.deepEqual(calls[1], ['api', 'repos/owner/repo/pulls/42/comments?per_page=100', '--hostname', 'github.com', '--paginate', '--jq', '.[] | [.node_id, .pull_request_review_id, .updated_at, .body] | @json']);
   for (const managerPR of [undefined, false, 'true', 1]) {
     const result = run(snapshot, { managerPR });
-    assert.deepEqual(result.output, { ...ordinary, observation: { head: observation.head } }, 'Only the commit');
-    assert.deepEqual(result.calls, [[...calls[0].slice(0, 6), 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']]);
+    assert.deepEqual(result.output, { ...ordinary, observation: { head: observation.head, target: observation.target } }, 'Only the commit and its target branch');
+    assert.deepEqual(result.calls, [[...calls[0].slice(0, 6), 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions']]);
   }
   assert.deepEqual(run({ ...snapshot, comments: [...snapshot.comments].reverse(), reviews: [...snapshot.reviews].reverse(),
     reviewRequests: [...snapshot.reviewRequests].reverse(), statusCheckRollup: [...snapshot.statusCheckRollup].reverse() }, {}, [...inline].reverse()).output.observation, observation);
@@ -334,7 +334,7 @@ if (args[0] === 'api') {
   const deferred = { ...event, field: 'PRs', value: url(1), previousResult };
   assert.deepEqual(await handleFieldEvent(deferred), { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: previousResult.items });
   assert.deepEqual(await handleFieldEvent({ ...deferred, managerPR: false }),
-    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [{ ...batch.items[0], observation: { head: observation.head } }] });
+    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [{ ...batch.items[0], observation: { head: observation.head, target: observation.target } }] });
 });
 
 test('PR parser canonicalizes safe bounded links and combines notes without mutation', () => {

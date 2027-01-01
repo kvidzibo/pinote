@@ -849,7 +849,7 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .lost-session, .resume-all { background: #50402d; }
 /* Who has a watcher alert: amber is nobody, blue the alert session, solid amber a question, red not fixed. */
 .watcher-alert[data-state="working"] { background: #2f4a72; border-color: #89b4fa; }
-.watcher-alert[data-state="queued"] { background: none; border-color: #55739f; }
+.watcher-alert:is([data-state="queued"], [data-state="held"]) { background: none; border-color: #55739f; }
 .watcher-alert[data-state="needs_you"] { background: #ffd399; border-color: #ffd399; }
 .watcher-alert[data-state="unsolved"] { background: #4d2b37; border-color: #f38ba8; }
 .alert-bar { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-top: 4px; padding: 2px 3px 2px 4px; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }

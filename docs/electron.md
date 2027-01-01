@@ -98,6 +98,12 @@ pi-note 0.144.0+ in Pi.
   time, Pinote asks for the model. **Send all** in the line above the task editor
   sends every waiting alert. **Settings → Pi → Agent tasks → Send all alerts**
   sends new ones too, without asking.
+- **Conflicts that overlap:** when merging one PR would put another in conflict again,
+  **Send all** and **Send all alerts** send the oldest only. The others wait until it is
+  merged: their icon is a clock, and its tooltip says **Waits for PR #12 to merge**.
+  They no longer wait if that PR is closed, not fixed or needs your answer. To fix one
+  sooner, select its icon and choose an agent. This needs the tag folder to be a clone of
+  the repository; otherwise all conflicts with the same branch wait for each other.
 - **Follow it:** alerts queue and are handled one at a time. The icon shows blue for
   in work, a clock for queued, solid amber for a question and red for not fixed. The
   line above the task editor sums this up, and opens the Kitty tab. A custom Kitty tab
@@ -106,9 +112,10 @@ pi-note 0.144.0+ in Pi.
 - **Answer it** in Kitty. The queue waits for your answer.
 - **Take an alert back:** choose the task's own agent, or take it out of the queue.
   Stop the session in Kitty first if it is working on that alert.
-- **Close the tab** to stop it: its unfinished alerts wait for you, and only a new
-  alert opens the session again. **Send all alerts** sends each alert once, and
-  at most 3 per task a day.
+- **Close the tab** to stop it: its unfinished alerts, and conflicts held behind them,
+  wait for you. Only a new alert opens the session again, or a merge that a held
+  conflict waited for once the fix was done. **Send all alerts** sends each alert once,
+  and at most 3 times a day per task.
 - The queue runs on while Pinote is closed, but fixes are checked, and new alerts
   found, only while it is open.
 - The session starts in your home folder and gets each task's folder, text and

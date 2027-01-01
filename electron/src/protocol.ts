@@ -660,7 +660,9 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
   /** The alert session has it. 'needs_you': it asked the question in `note`; 'unsolved': it stopped, for the reason in `note`. */
   session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved'; position?: number; note?: string };
   /** The alert session had it: it was closed, it never started, or the user took the alert out of its queue. */
-  returned?: 'closed' | 'missing' | 'removed' | 'earlier' };
+  returned?: 'closed' | 'missing' | 'removed' | 'earlier';
+  /** Numbers of the PRs that must be merged before 'send all' sends these conflicts. */
+  waitsFor?: string[] };
 /** The one Pi session for watcher alerts. `auto`: it gets every alert without a click, once it has a model. */
 export type AlertSession = { auto?: boolean; model?: string; thinking?: string; tabTitle?: string };
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
@@ -775,7 +777,8 @@ export type PinoteApi = BackendApi & {
   /** Releases the alerts shown on the task to its agent. */
   wakeAgent(id: number, alerts: string[]): Promise<void>;
   /** Hands the alerts to the alert session, which opens in Kitty when it is closed. */
-  sendAlerts(id: number, alerts: string[]): Promise<void>;
+  /** `all`: not chosen for this alert alone, so a conflict that overlaps with one sent before waits for its merge. */
+  sendAlerts(alerts: { taskId: number; ids: string[] }[], all?: boolean): Promise<void>;
   unqueueAlert(id: number): Promise<void>;
   /** Brings the alert session to the front, or reopens it. */
   openAlertSession(): Promise<void>;
