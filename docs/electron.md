@@ -171,13 +171,13 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   tasks separately. Both offer **Oldest first** (default), **Newest first** and **Last
   changed first**, which counts edits, tag changes, starts, due reminders and agent
   updates. An order saved before they were separate applies to both. **In progress** adds:
-  - **Your turn first:** by [status](#who-is-next): **Your turn**, **Review**, **Waiting**,
-    **Working**, in each the latest first, then the rest by last change.
+  - **By status** (**Your turn first** before): in the order of [your statuses](#your-own-statuses), as shipped
+    **Your turn**, **Review**, **Waiting**, **Working**, in each the latest first, then the rest by last change.
   - **Last started first:** agent updates do not move a task. An external backend needs
     Pinote 0.128.0+.
 
   Pinned tasks are sorted like the not-started ones. Agent-managed tasks come after the
-  in-progress ones you started, except with **Your turn first**. **Group by tag** comes before the chosen
+  in-progress ones you started, except with **By status**. **Group by tag** comes before the chosen
   order: tags A to Z in every list, tasks without a tag last. Linked tasks stay together.
   Later, Archive and other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
@@ -827,7 +827,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     clicking it runs **Go to Kitty tab**.
   - **In-progress count** is the amber number of started tasks with the tag. The tag's tooltip has it too.
   - **Status** says [who is next](#who-is-next): you, Pinote or an agent. **Not started** rows have none.
-    Its four icons can be changed here.
+    Its icon here opens the **Status** tab, where you set [what each status is called and looks like](#your-own-statuses).
   - **Slash command** shows the command when the last line of a task
     starts with one, such as `/review src/main.ts`, also during multi-select. Hover for the full line. Long
     arguments are cut short. Windows up to 420 px
@@ -897,6 +897,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Start** or **Expand** after **Collapse**. Hover over an icon to see what it is for.
 - An icon applies to every task state, and wherever that item is shown. The toolbar, row, selection
   toolbar and Archive each keep their own.
+- A [status](#your-own-statuses) has its icon in **Settings → Actions → Status**.
 - Status badges, the judge's marks and the slash command take only the shape of an icon and keep
   their colours, so a file for them needs a transparent background.
 - The icon of a preset or [custom action](#custom-actions) belongs to it: the icon of a custom action,
@@ -1250,6 +1251,8 @@ Pinote 0.94.0+. Earlier work is not measured.
 A task you started or assigned has one status. It says who is next, and hovering it says why, what
 else is true of the task and what a click does.
 
+These are the shipped statuses. You can [change them](#your-own-statuses).
+
 | Status | Shown when |
 | --- | --- |
 | **Your turn · 12m** (amber) | An agent asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
@@ -1279,10 +1282,30 @@ A click goes where you can act: to the task page for a review, a question of the
 resumes, and otherwise to the task's Kitty tab. The task page shows the alert and the verdict as well, and opens the alert's menu.
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
-and the time, but always **Review**, and a full row leaves out **Working** and **Waiting**. An agent whose turn ended while a
+and the time. A status of yours without a time, such as **Review**, keeps its words. A full row leaves out the words where you have
+nothing to do, as in **Working** and **Waiting**. An agent whose turn ended while a
 [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
 counts as working (pi-note 0.147.1+). Hide the status in **Settings → Actions**. The **Status** filter in the
 tag filter applies to both lists and resets on restart.
+
+#### Your own statuses
+
+**Settings → Actions → Status** sets what each status is called, how it looks and what it shows for. Rows, tooltips, the
+task page, the **Status** filter and the order **By status** follow it.
+
+- **Icon**, **Name** and **Colour** (amber, green, grey, blue or red).
+- **Text** is what a row says: any words with `{name}`, `{reason}` and `{time}`. The reason is a word or two, such
+  as `CI` or `question`. One that is empty takes its separator along, so `{name} · {time}` is only the name
+  while the time is unknown. Nothing is saved while a name is empty or the text has another placeholder.
+- **Show** hides a status in rows. The task page, the filter and the order still have it.
+- Under each status is what it shows for. Click one, such as **CI running**, to move it to another status.
+- Drag a handle, or press **↑/↓** on it, to change the order of **By status**.
+- **New status** adds one, up to 30. Deleting one asks where its situations go; the last one stays.
+  **Restore default statuses…** brings back the four shipped ones and deletes yours.
+
+Which situation counts, and where a click goes, is fixed: in another order, a status could be false. The tab
+lists both. Icons you chose for **Status** before this tab existed are kept. Once you change a status,
+older versions of Pinote cannot read `electron/state.json` and open read-only.
 
 An alert is listed only once the agent has finished its turn (needs pi-note 0.138.2+). Its menu lets you choose who
 fixes it: the [alert session](#alert-session) or the task's own agent. An open Pi gets the alert once idle. A closed Pi session is resumed

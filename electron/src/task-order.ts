@@ -6,7 +6,7 @@ export type TaskSort = typeof TASK_SORTS[number];
 /** The order of the tasks in progress. */
 export const PROGRESS_SORTS = ['turn', 'started', 'changed', 'newest', 'oldest'] as const;
 export type ProgressSort = typeof PROGRESS_SORTS[number];
-/** Where a task's status stands in "Your turn first", and since when it has it. */
+/** Where a task's status stands in their list, and since when it has it. */
 export type Turn = { rank: number; since: number };
 
 const tagOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });

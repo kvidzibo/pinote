@@ -161,7 +161,7 @@ try {
     const says = text => writeFile(join(root,'answer'),JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{cost:{total:0.015}},content:[{type:'text',text}]}})+'\n');
     await says('{"reason":"The person has to choose a color.","verdict":"needs_user"}');
     await record({id:'judged',task:judged.id,file,started:at-1000,finished:at,usd:0.1}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'judged'); return true; },'The stop is recorded');
-    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status.${status}[title*="${text}"]`), icon = mark('turn','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
+    const mark = (status,text) => page.locator(`.task-row[data-id="${judged.id}"] .task-status[data-status=${status}][title*="${text}"]`), icon = mark('turn','Judge: Needs you. The person has to choose a color.'); await icon.waitFor(); await planned.waitFor({state:'detached'});
     assert.match(await icon.getAttribute('title'),/^Your turn for \S+: .+\nJudge: Needs you\. The person has to choose a color\.\nClick: opens the task page$/);
     await shot('judge-row'); await says('All fixed.');
     await selectTaskAction(page,judged.id,'Open task');
@@ -225,7 +225,7 @@ try {
       await until(async()=>LocalStore.recordVerdict(database,id,run,{verdict:'finished',reason:'Nothing is left.',model:'example/org/astra',thinking:'low',usd:0.01,commits:{}},content),'The verdict is recorded');
       if (closesPi) { const store = new Store(database); store.suggest(BigInt(id),run,[{title:'From the ring',text:'It was ticked.',important:true}]); store.close(); }
       await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await until(async()=>{ LocalStore.openTask(database,one,file,id); return true; },'This process has the task');
-      await row.locator('.task-status.review').waitFor();
+      await row.locator('.task-status[data-status=review]').waitFor();
       const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done${closesPi ? ' + 1 task' : ''}; right-click reset`,exact:true}); await ring.click();
       await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it'); assert.equal(call('snapshot',{view:'active'}).notes.filter(({text})=>text===`From the ring\n\nIt was ticked.\n\nFollow-up of #${id}: Accept me`).length,closesPi ? 1 : 0);
       assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);

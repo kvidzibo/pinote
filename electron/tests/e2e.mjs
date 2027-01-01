@@ -536,7 +536,7 @@ try {
     const afterTable = 'Ran **tests** | tee log | build | all passed\n\n```\nA | B\n---|---\n1 | 2\n```';
     worker(review,'complete','Patch verified on Linux. **Results**\n\n'+reportTable+'\n'+afterTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example')+'\n\n- Nested\n\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n  | 3 | 4 | extra cell |\n\n> | C | D |\n> |---|---|\n> 5 | 6 | quoted cell');
-    await row(review).locator('.task-status.wait').waitFor(); await checkBadge(review,'Waiting','clock','its agent has reported, and the report comes once its PRs are merged');
+    await row(review).locator('.task-status[data-status=wait]').waitFor(); await checkBadge(review,'Waiting','clock','its agent has reported, and the report comes once its PRs are merged');
     await row(review).locator('.agent-status').click();
     // FieldAutomation backs off for 30s after a failed read. Allow one retry
     // plus the usual 15s for both providers to publish their initial results.
@@ -570,10 +570,10 @@ try {
         workerStore.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
         const first = manager === 'original';
         if (first) {
-          await target.locator('.agent-status.work').waitFor();
+          await target.locator('.task-status[data-status=work]').waitFor();
           await target.locator('.task-title').click();
         }
-        await details.locator('.task-status.work').waitFor();
+        await details.locator('.task-status[data-status=work]').waitFor();
         await checkCost(first ? '—' : '≥$1.000');
         const revision = rev();
         if (first) {
@@ -601,7 +601,7 @@ try {
         assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
         workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
-        await details.locator('.task-status.review').waitFor();
+        await details.locator('.task-status[data-status=review]').waitFor();
         await checkCost(total);
         if (!first) {
           await resize(Math.min(997,await page.evaluate(()=>screen.width)));
@@ -625,7 +625,7 @@ try {
           await accept.waitFor();
           await checkCost(total);
           workerStore.agentAction(id, 'changes', rev(), 'Try again');
-          await details.locator('.task-status.wait').waitFor();
+          await details.locator('.task-status[data-status=wait]').waitFor();
           await checkCost(total); // Queued changes still belong to the original worker.
           workerInbox.finish(key, 'exited');
           workerStore.executions(undefined, workerInbox);
@@ -642,7 +642,7 @@ try {
       const forced = workerStore.add('Keep the report',{assign:true}), id = Number(forced);
       const working = workerStore.agentAction(forced,'work',workerStore.get(forced).updated_at);
       workerStore.agentAction(forced,'complete',working.updated_at,'Ready to ship');
-      await row(id).locator('.agent-status.review').waitFor();
+      await row(id).locator('.task-status[data-status=review]').waitFor();
       await selectTaskAction(page,id,'Force complete');
       await prompt(id).getByRole('button',{name:'Force complete',exact:true}).click();
       await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).click();
@@ -790,7 +790,7 @@ try {
     assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
     assert.equal(await copy(follow).count(),0);
     worker(review,'work');
-    await row(review).locator('.agent-status.work').waitFor();
+    await row(review).locator('.task-status[data-status=work]').waitFor();
     await selectTaskAction(page,review,'Force complete');
     await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
     await undo.waitFor(); await skipUndo(page);
@@ -1311,7 +1311,7 @@ try {
     // Before Status, these had their badge after the command.
     const badgeLast = row => row.toSpliced(row.indexOf('status'),2,'slash','status');
     assert.deepEqual(await rowOrder(),badgeLast(previewRow('start','assigned')));
-    assert.ok(await settings.locator('.layout-preview .agent-status.wait').isVisible());
+    assert.ok(await settings.locator('.layout-preview .task-status[data-status=wait]').isVisible());
     assert.equal(await inRow('Unassign').count(),1);
     assert.equal(await inRow('Start').count(),0);
     await page.keyboard.press('ArrowRight');

@@ -8,12 +8,13 @@ export const SETTING_NOTES: Record<string, {
   /** Came with the version that started to mark settings, so users of an older one have not seen it. */
   first?: true;
 }> = {
+  'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Reason length': { first: true },
   'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen.' },
   'kitty/Send agent back': { first: true },
   'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
-  'window/Sort tasks': { changed: 'In-progress tasks now have their own order. Your turn first follows the new Status.' },
+  'window/Sort tasks': { changed: 'In-progress tasks now have their own order. By status was Your turn first, and follows the order of Actions → Status.' },
   'window/Usage limit shows': { changed: 'Active agents now counts only those not idle. Minutes counted no longer decides who is active.' },
 };

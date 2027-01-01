@@ -151,7 +151,7 @@ try {
   const taskOrder = async () => { const ids = await page.locator('#pinned .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id))); return ids.filter(id=>[waiting,working,assigned,plain].includes(id)).join(); };
   const pointer = type => page.evaluate(type=>{ document.documentElement.dispatchEvent(new PointerEvent(type)); },type);
   await pointer('pointerleave'); worker('work'); await until(async()=>await taskOrder()===[working,waiting,assigned,plain].join(),'An assigned agent works');
-  await pointer('pointerenter'); worker('needs-input','--message','Which bank?'); await row(assigned).locator('.task-status.turn').waitFor();
+  await pointer('pointerenter'); worker('needs-input','--message','Which bank?'); await row(assigned).locator('.task-status[data-status=turn]').waitFor();
   assert.equal(await taskOrder(),[working,waiting,assigned,plain].join(),'The pointer holds the rows');
   await pointer('pointerleave'); await until(async()=>await taskOrder()===[assigned,working,waiting,plain].join(),'Its question is your turn');
   call('agent_action',{id:assigned,revision:revision(),action:'reply',message:'The second'}); worker('complete','--message','Imported'); await until(async()=>await taskOrder()===[working,waiting,assigned,plain].join(),'Its report comes after that');

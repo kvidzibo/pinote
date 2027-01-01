@@ -829,14 +829,16 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 }
 .warning { color: #e8bc78; }
 .agent-status { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; font-size: 11px; min-height: 22px; padding: 2px 5px; margin-inline: 3px; border-radius: 4px; }
-.agent-status::before { content: ''; flex: none; width: 16px; height: 16px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--agent-icon) center/contain no-repeat; }
+:is(.agent-status, .status-look)::before { content: ''; flex: none; width: 16px; height: 16px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--agent-icon) center/contain no-repeat; }
 .agent-status.text-only::before { display: none; }
-.agent-status.wait { --agent-icon: var(--icon-agent-assigned, url(icons/lucide-clock.svg)); background: #3a4250; color: #c0c9da; }
-.agent-status.work { --agent-icon: var(--icon-agent-working, url(icons/lucide-orbit.svg)); color: #8adafa; }
+/* The colours a status can have. Blue has no background, which leaves its icon more room. */
+:is(.task-status, .status-look, .status-color)[data-ink=amber] { background: #50402d; color: #ffd399; }
+:is(.task-status, .status-look, .status-color)[data-ink=green] { background: #234740; color: #a0efda; }
+:is(.task-status, .status-look, .status-color)[data-ink=grey] { background: #3a4250; color: #c0c9da; }
+:is(.task-status, .status-look, .status-color)[data-ink=blue] { color: #8adafa; }
+:is(.task-status, .status-look, .status-color)[data-ink=red] { background: #4d2b37; color: #ff9196; }
 .agent-status.origin { --agent-icon: var(--icon-agent-origin, url(icons/lucide-bot.svg)); color: #c0c9da; }
-.agent-status.turn { --agent-icon: var(--icon-agent-needs_input, url(icons/lucide-message-square.svg)); background: #50402d; color: #ffd399; }
-.agent-status.review { --agent-icon: var(--icon-agent-complete, url(icons/lucide-eye.svg)); background: #234740; color: #a0efda; }
-.agent-status:is(.turn, .review, .wait)::before { width: 14px; height: 14px; }
+.task-status:not([data-ink=blue])::before { width: 14px; height: 14px; }
 .verdict { flex: none; width: 16px; height: 16px; margin-inline: 6px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--verdict-icon) center/contain no-repeat; }
 .verdict.finished { --verdict-icon: var(--icon-judge-finished, url(icons/lucide-circle-check-big.svg)); }
 .verdict.send_back { --verdict-icon: var(--icon-judge-send_back, url(icons/lucide-undo-2.svg)); }
@@ -905,8 +907,8 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .task-status:has(> span:not([hidden], :empty))::before { margin-right: 5px; }
 .status-words[hidden] + .status-time .status-separator { display: none; }
 @media (max-width: 699px) {
-  .task-row .task-status:not(.text-only, .review) :is(.status-words, .status-separator) { display: none; }
-  .task-row .task-status.wait:not(.text-only)::before { margin-right: 0; }
+  .task-row .task-status:not(.text-only, .keeps-words) :is(.status-words, .status-separator) { display: none; }
+  .task-row .task-status:not(.text-only, .keeps-words, :has(> .status-time:not([hidden])))::before { margin-right: 0; }
 }
 .preview { overflow-wrap: anywhere; line-height: 1.55; user-select: text; }
 .preview h1 { font-size: 1.3em; margin: .3em 0 .8em; }
@@ -1249,12 +1251,17 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
   .section-tabs button[aria-selected="true"] { flex: 0 1 auto; min-width: 0; }
   .section-tabs button[aria-selected="true"] span { overflow: hidden; text-overflow: ellipsis; }
 }
-/* These three always have room for their names. */
+/* These four have room for their names, until the page is narrow. */
 .action-layout > .section-tabs { padding-top: 0; }
 .action-layout > .section-tabs button.labelled { flex: 0 0 auto; padding-inline: 10px; }
 .action-layout > .section-tabs button span:not(.check-count) { display: inline; }
 .action-layout > .section-tabs button .check-count { display: inline-flex; position: static; }
-@media (max-width: 340px) { .action-layout > .section-tabs button.labelled { padding-inline: 3px; gap: 3px; font-size: 11px; } .action-layout > .section-tabs button .check-count { position: absolute; left: 6px; bottom: 1px; } }
+@container (max-width: 470px) {
+  .action-layout > .section-tabs button.labelled { flex: 1; padding-inline: 6px; }
+  .action-layout > .section-tabs button[aria-selected="true"] { flex: 0 0 auto; }
+  .action-layout > .section-tabs button[aria-selected="false"] span:not(.check-count) { display: none; }
+  .action-layout > .section-tabs button[aria-selected="false"] .check-count { position: absolute; left: min(50% + 2px, 100% - 17px); bottom: 2px; }
+}
 .settings-list { margin: 0; padding-left: 18px; color: #b6bfce; font-size: 11px; line-height: 1.7; }
 /* A row: the label on the left, its control and hints on the right. Narrow windows stack them. */
 .setting-row { --label-top: 6px; display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; align-items: start; }
@@ -1595,6 +1602,41 @@ span.change-note { display: block; }
 .archive-row > .preview { margin-left: 22px; }
 .archive-preview .archive-row:hover { background: none; }
 .archive-layout .headings { margin-top: 10px; }
+/* Settings → Actions → Status: one line per status, with its situations under it until there is room beside it. */
+.action-layout .status-settings .action-setting { grid-template-columns: 28px 30px minmax(0, 1fr) minmax(0, 1.2fr) 84px 40px 28px; padding-block: 4px; }
+.status-settings .status-chips { grid-area: 2 / 3 / auto / -1; }
+.status-settings .status-problem { grid-column: 3 / -1; margin: 0; font-size: 12px; }
+.action-layout .status-settings .headings > span { display: block; text-align: left; }
+.action-layout .status-settings .headings > span:nth-child(6) { text-align: center; }
+.action-layout .status-settings .headings > span:nth-child(7) { display: none; }
+.status-settings .action-name { overflow: visible; white-space: nowrap; }
+.status-settings :is(input:not(.check), select) { width: 100%; min-width: 0; min-height: 28px; padding: 3px 7px; font-size: 13px; }
+.status-settings .status-color option { background: #1c212a; color: #f3f5f8; }
+.status-look { background-color: transparent; }
+button.status-look { display: inline-flex; align-items: center; justify-content: center; border-color: transparent; }
+.status-settings .status-delete { min-width: 26px; min-height: 26px; padding: 0; border-color: transparent; background: none; }
+.status-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.status-chips button { min-height: 24px; padding: 2px 9px; border: 1px solid #55617a; border-radius: 12px; background: #2f3744; color: #d5dbe6; font-size: 12px; }
+.status-chips button:hover:enabled { border-color: #89b4fa; }
+.status-settings .action-create { margin-block: 10px; }
+.status-settings .settings-heading { margin-top: 16px; }
+.status-rules { margin: 6px 0 0; padding-left: 26px; font-size: 12px; line-height: 1.8; color: #d5dbe6; }
+.status-rules strong { font-weight: 600; color: #f3f5f8; }
+.status-choices { display: flex; flex-direction: column; gap: 4px; }
+.status-choices button { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; }
+.status-choices .status-look { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; border-radius: 4px; }
+@container (min-width: 1000px) {
+  .action-layout .status-settings .action-setting { grid-template-columns: 28px 30px minmax(90px, 140px) minmax(110px, 170px) 84px 40px minmax(0, 1fr) 28px; }
+  .status-settings .status-chips { grid-area: 1 / 7; }
+  .status-settings .status-delete { grid-area: 1 / 8; }
+  .action-layout .status-settings .headings > span:nth-child(7) { display: block; }
+}
+@container (max-width: 480px) {
+  .action-layout .status-settings .action-setting { grid-template-columns: 24px 28px minmax(0, 1fr) 76px 28px 26px; }
+  .status-settings .status-text { grid-area: 2 / 3 / auto / -1; }
+  .status-settings .status-chips { grid-row: 3; }
+  .action-layout .status-settings .headings > span:nth-child(4) { display: none; }
+}
 .panel .archive-hint { margin: 2px 0 6px 36px; }
 .archive-sample { padding-bottom: 6px; background: #232832; }
 .archive-sample.sticky { position: sticky; top: 0; z-index: 1; }

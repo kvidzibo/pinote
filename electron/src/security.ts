@@ -1,6 +1,7 @@
 import { OLD_ROW_ITEMS, ALERT_LIMITS, EXPIRED_CACHE, EXPIRED_TOKENS, JUDGE_SENDS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, PROGRESS_SORTS, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order.ts';
+import { statusProblem, STATUS_LIMITS } from './task-status.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { JudgeProgress } from '../../backend/src/judge-task.ts';
@@ -222,8 +223,16 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 256) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 const validSeenSettings = (seen: unknown) => Array.isArray(seen) && seen.length <= 10000 && [...seen].every(id => str(id, 512) && id) && new Set(seen).size === seen.length;
+// A newer version may know more situations and colors: their names only have to be well-formed.
+function validStatuses(list: unknown): boolean {
+  if (!Array.isArray(list) || !list.length || list.length > STATUS_LIMITS.count) return false;
+  const named = (v: unknown) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(v), unique = (values: unknown[]) => new Set(values).size === values.length;
+  return [...list].every(one => exact(one, ['id','name','text','icon','color','on', ...(record(one) && Object.hasOwn(one, 'hidden') ? ['hidden'] : [])]) && named(one.id) && typeof one.name === 'string' && typeof one.text === 'string' &&
+    !statusProblem({ name: one.name, text: one.text }) && typeof one.icon === 'string' && validActionIcon(one.icon) && named(one.color) && (one.hidden === undefined || one.hidden === true) && Array.isArray(one.on) && one.on.length <= 100 && [...one.on].every(named)) &&
+    unique(list.map(({ id }) => id)) && unique(list.flatMap(({ on }) => on));
+}
 export function validState(value: unknown, saving = false): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','progressSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','judgeStartsNext','judgeResumes','judgeReason','judgeSendsSince','judgeSends','judgeExpired','judgeExpiredTokens','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','seenSettings','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','statuses','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','progressSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','judgeStartsNext','judgeResumes','judgeReason','judgeSendsSince','judgeSends','judgeExpired','judgeExpiredTokens','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','seenSettings','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && !tagNames(Array.isArray(value.creationTag) ? value.creationTag : [value.creationTag])) return false;
   // Saved by versions with new-task field pickers.
@@ -305,6 +314,7 @@ export function validState(value: unknown, saving = false): value is UIState {
   // Slots are part of CSS names, and may name items removed since.
   if (Object.hasOwn(value, 'icons') && (!record(value.icons) || Object.keys(value.icons).length > 200 ||
     !Object.entries(value.icons).every(([slot, icon]) => /^[a-z][a-zA-Z_-]{0,63}$/.test(slot) && typeof icon === 'string' && validActionIcon(icon)))) return false;
+  if (Object.hasOwn(value, 'statuses') && !validStatuses(value.statuses)) return false;
   if (Object.hasOwn(value, 'rowToggles') && !validRowToggles(value.rowToggles)) return false;
   if (!str(value.draft, 65536) || !str(value.warning, 4096)) return false;
   if (value.filters !== null && (!Array.isArray(value.filters) || value.filters.length > 10000 || !value.filters.every(v => str(v, 256)))) return false;

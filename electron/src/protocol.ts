@@ -14,6 +14,7 @@ import type { ChildUsage, FinishedTask, JudgeStep, TaskCosts, TaskRun, TaskVerdi
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, ProgressSort, TaskSort } from './task-order.ts';
+import type { TaskStatus } from './task-status.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -689,6 +690,8 @@ export type UIState = LaunchSelection & {
   rowToggles?: { last?: string; was: Record<string, Partial<Record<TaskActionState, TaskRowElementId[]>>> };
   bulkActions?: BulkActions;
   icons?: IconChoices;
+  /** What each status is called, how it looks and when it shows; the defaults until changed. */
+  statuses?: TaskStatus[];
   /** What the Archive's rows show; the default until changed. */
   archiveLayout?: ArchiveLayout;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
