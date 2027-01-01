@@ -87,24 +87,35 @@ try {
   await page.keyboard.type('    '); await release();
   await until(async () => await lines() === 'Failed\n\n    ', 'Leading spaces of the next task stay');
 
-  // A text returning while an image is stored leaves the image in its place, and cancels the add waiting for it.
+  // A text that fails while the next task waits for its image comes back alone. Only that task gets its image, and nothing typed since.
   await clear(); await page.keyboard.type('Before'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
   await page.keyboard.type('leftright'); for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
-  await hold('image_add');
-  await composer.evaluate(async node => {
+  const pastePicture = () => composer.evaluate(async node => {
     const canvas = new OffscreenCanvas(8,8); canvas.getContext('2d').fillRect(0,0,8,8);
     const data = new DataTransfer(); data.items.add(new File([await canvas.convertToBlob({type:'image/png'})],'dot.png',{type:'image/png'}));
     node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
   });
+  await hold('image_add'); await pastePicture();
   await held(2); await page.keyboard.press('Enter');
+  assert.equal(await lines(), '', 'Enter takes the text at once'); await page.keyboard.type('Third');
   await app.evaluate(() => globalThis.__gate.held.shift()());
-  await page.waitForFunction(() => document.querySelector('#draft').textContent.startsWith('Before'));
   await release();
   const draft = async () => (await page.evaluate(() => window.pinote.loadState())).draft;
-  await until(async () => /pinote:sha256-/.test(await draft()), 'The image is stored');
-  assert.match(await draft(), /^Before\n\nleft\n+!\[image\]\(pinote:sha256-[0-9a-f]+\)\n+right$/);
-  await page.waitForTimeout(300);
-  assert.equal(await page.locator('.task-row').filter({hasText:'Before'}).count(), 0, 'The waiting add is cancelled');
+  await until(async () => await draft() === 'Before\n\nThird', 'The failed text comes back above the newer one');
+  assert.equal(await page.locator('.task-row').filter({hasText:'Before'}).count(), 0);
+  const notes = await page.evaluate(async () => (await window.pinote.snapshot({ view: 'active' })).result.notes.map(note => note.text));
+  assert.equal(notes.filter(text => /^left\n+!\[image\]\(pinote:sha256-[0-9a-f]+\)\n+right$/.test(text)).length, 1, 'The task with the image holds its own text');
+
+  // A picture that cannot be stored brings its text back above newer text, without one only the notice. The task entered after it waits its turn.
+  const lost = page.getByText('Not added: a picture could not be stored. Paste it again, or press Enter to add the task without it.',{exact:true});
+  for (const [text, back] of [['Broken ', 'Broken \n\nNewest'], ['', 'Newest']]) {
+    await clear(); await page.keyboard.type(text); await hold('image_add','invalid'); await pastePicture(); await held(); await page.keyboard.press('Enter');
+    const good = `After ${text || 'nothing'}`; await page.keyboard.type(good); await page.keyboard.press('Enter'); await page.keyboard.type('Newest');
+    await page.waitForTimeout(300); assert.equal(await page.locator('.task-row').filter({hasText:good}).count(), 0, 'Tasks keep their order');
+    await release(); await lost.waitFor(); await page.locator('.task-row').filter({hasText:good}).waitFor();
+    await until(async () => await lines() === back, 'The text returns above the newer one'); await until(async () => await draft() === back, 'It is saved there');
+    await page.getByRole('button',{name:'Dismiss notice',exact:true}).click(); await composer.click();
+  }
 
   // A reload while an add is unconfirmed restores its text.
   await page.keyboard.press('Control+A'); await page.keyboard.type('Interrupted');

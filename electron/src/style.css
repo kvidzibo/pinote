@@ -20,7 +20,8 @@ textarea { resize: none; line-height: 1.5; }
 #notice > span { grid-column: 2; padding: 5px 0; }
 #notice > span:first-of-type { grid-row: 1; }
 #notice > button { grid-row: 1; position: sticky; top: 0; margin-left: -4px; }
-#notice > .unlock { grid-area: auto / 2; position: static; justify-self: start; margin: 2px 0 4px; background: #34445c; border-color: #7096c9; }
+.notice-actions { grid-area: auto / 2; display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px; }
+.notice-actions > button:first-child { background: #34445c; border-color: #7096c9; }
 /* The lock warning is never cut off: a window too short for it scrolls. Over a dialog it keeps its limit. */
 body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 #app:has(#notice.locked:not([hidden])) { overflow-y: auto; }
@@ -337,6 +338,9 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .task-content > .badge:has(+ .tag-progress) { flex-shrink: 0; min-width: 39px; max-width: max(69px, 24% - 19px); }
 .badge + .tag-progress { margin: 0 3px 0 -1px; }
 .task-content > .task-title { min-width: 64px; }
+/* The title is as high as its row, so a click above or below its text opens the task too. */
+.task-row > .task-content { align-self: stretch; }
+.task-content > .task-title { align-self: stretch; align-content: center; }
 .task-content:has(.task-field) > .task-title { flex-basis: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
 .task-field:not(.icon-only) { max-width: var(--field-limit, 32%); }

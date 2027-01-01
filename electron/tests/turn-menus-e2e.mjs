@@ -118,6 +118,12 @@ try {
   await find.fill('a'); const rows = await page.locator('#checklist .task-row').count();
   assert.equal(Number((await count.innerText()).split(' ')[0]),rows);
   await resize(690,700); await tagButton().waitFor({state:'detached'}); assert.equal(await find.inputValue(),'a');
+  // What is not in the list can be in the archive.
+  await find.fill('no such task'); await page.getByRole('button',{name:'Search the archive',exact:true}).click();
+  const archive = page.getByRole('searchbox',{name:'Find in archive',exact:true}); await archive.waitFor(); assert.equal(await archive.inputValue(),'no such task'); await shot('find-archive');
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'no such task','Typing replaces it');
+  await page.getByText('No archived tasks match',{exact:false}).waitFor();
+  await page.keyboard.press('Escape'); await archive.waitFor({state:'detached'}); assert.equal(await find.inputValue(),'no such task');
   await find.press('Escape');
   assert.match(await badge(waiting).innerText(),/^1\dm$/);
   for (const [width,height] of [[560,380],[280,360],[280,120],[880,1000]]) {

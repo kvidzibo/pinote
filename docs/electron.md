@@ -191,6 +191,8 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   completed step to its **Actions** button;
   **Escape** or the field's close button brings the list back. The search is
   not kept across restarts, and a fitted window keeps its height while it is open.
+  Without a match, **Search the archive** opens the [Archive](#archive) with the same search. While Find is open,
+  **Archive** in the toolbar and the menu does too.
 - **Menus** for tags, templates, launch options, reminders and alerts open directly above or
   below the control you clicked, on the side with more room, and scroll when they
   don't fit. Menus of a task open beside its row, at the right edge. With less than
@@ -561,7 +563,10 @@ once and shown on its own line; the text keeps a short
 - **Editing:** the picture behaves as one character: **Backspace** or **Delete**
   removes it and **Undo** restores it while the editor stays open.
 - **Failures:** a new task whose image could not be stored stays in the editor when you
-  press **Enter**. Paste the image again, or press **Enter** once more to add the task without it.
+  press **Enter**, or returns there above anything typed since. Paste the image again, or press **Enter** once more to add the task without it.
+- **While an image is stored**, you can press **Enter** and go on: the task is added once its image is ready. What you
+  type meanwhile is for the next task, like the tags, presets and **Next only** choices you pick. A changed default, such
+  as the model, counts for both.
 - **Deletion:** an image is deleted from the database when no task, draft or
   template uses it. Archived tasks keep their images; task history does not, so older text may
   show **Image unavailable**.
@@ -1109,8 +1114,13 @@ entries appear as chips in the field's format, including a value still saved as 
     for both does the same.
 - Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
   them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
-- The footer shows the status and the next action: **Launch options**, **Assign to agent**, and **Start** or
+- The footer shows the status and the next action: **Launch options**, **Assign to agent**, and a start button or
   **Complete**. Tasks assigned to an agent show their [review actions](#agent-tasks) instead.
+  - The start button does what the first one in the task's row does: **Start in Kitty** or **Start**, whichever
+    comes first in **Settings → Actions**. Start in Kitty is skipped where it is not available for the task's tag.
+    **Start** only marks the task in progress; it stays in the task's actions too.
+  - **Assign to agent** is left out while the toolbar hides both **Assign next task to agent** and **Queue manager**.
+    It stays in the task's actions.
 - Wide windows show the text and any agent report on the left, fields and Pi sessions on the right.
   In narrower windows they stack. **Created by agent** is below the text.
 - The whole title is at the top of the text. The header shows it after you scroll past it.
@@ -1197,9 +1207,10 @@ always, when red (default) or never. Collapsed windows and those under 160 pixel
 a filter) leave it out. **Usage limit shows** sets what follows the used share:
 
 - **Pace**, **Safe pace**, **Forecast and reset**, **Active agents** and **Models**: all on by default.
-  Models, then agents, are left out where they do not fit; the tooltip has them all.
+  Models, then agents, are left out where they do not fit; the tooltip has them all. Agents are active while they
+  work or need input. The Usage page also lists idle ones with a share of the minutes counted.
 - **Models named**: 1 to 5 of the most used models, 2 by default.
-- **Minutes counted**: how far back short-window pace, active agents and models count, here
+- **Minutes counted**: how far back short-window pace, models and the agents' shares count, here
   and on the Usage page. 5 to 300, 30 by default. Another value needs backend 0.110.0+
   if you use an external one, as do the models.
 
@@ -1584,8 +1595,8 @@ Start in Kitty uses the tag's project
 folder, or opens a directory chooser. Electron marks the task in progress
 before launching; on failure, progress is retained and the error names the
 cause. A `pi` that exits with a non-zero status keeps its tab open until you
-press **Enter**. If the error says the outcome is
-uncertain, check for a new Kitty tab or window before retrying.
+press **Enter**. If Kitty does not confirm the new tab, the task may or may not have started: Pinote locks
+and [names it](#shared-tasks-separate-ui-state-and-recovery).
 
 Requirements:
 
@@ -1797,7 +1808,8 @@ Recovery:
   preserving recoverable drafts; do not discard it as a generic reset.
 - **An uncertain write** blocks further writes and is **never automatically
   retried**. Inspect saved tasks and any new Kitty tab first, then use
-  “I checked, unlock Pinote”. Until then the new-task field is locked;
+  “I checked, unlock Pinote”. After a start or resume that Kitty did not confirm, the warning names the task and what
+  Kitty said, and **Go to Kitty tab** looks for it. `app.log` has the task number and the kind of failure. Until then the new-task field is locked;
   its text, including a task whose add was uncertain, can still be copied. Unlocking does not
   replay the operation.
 - If the renderer fails and recovery cannot be saved, a native dialog keeps the

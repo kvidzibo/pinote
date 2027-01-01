@@ -21,7 +21,7 @@ import { changesMessage } from '../../pi/extension/changes-message.ts';
 import { validStartCommand } from '../../pi/config-path.js';
 import { start_in_kitty, open_in_kitty, focus_task_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty, start_alerts_in_kitty, focus_pid_in_kitty } from './kitty.ts';
 export const PROTOCOL = 1, MAX_ID = 9007199254740991;
-export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
+export class BridgeError extends Error { readonly code: string; readonly reason?: string; constructor(code: string, message: string, reason?: string) { super(message); this.code = code; this.reason = reason; } }
 const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge request.'); };
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
@@ -267,7 +267,7 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   catch (error) {
     // NoteError: nothing was launched. Otherwise a tab or window may exist.
     if (error instanceof NoteError) throw error;
-    throw new BridgeError('unknown', `Kitty launch outcome is uncertain${error instanceof UncertainLaunch ? ` (${error.message})` : ''}. Check the tab or new window before retrying.`);
+    throw new BridgeError('unknown', `Kitty launch outcome is uncertain${error instanceof UncertainLaunch ? ` (${error.message})` : ''}. Check the tab or new window before retrying.`, error instanceof UncertainLaunch ? error.reason : '');
   }
 }
 
@@ -503,13 +503,13 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   }
 }
 function failure(error: any): any {
-  let code = 'internal', message = 'Backend operation failed.';
-  if (error instanceof BridgeError) { code = error.code; message = error.message; }
+  let code = 'internal', message = 'Backend operation failed.', reason: string | undefined;
+  if (error instanceof BridgeError) { code = error.code; message = error.message; reason = error.reason; }
   else if (error instanceof BusyError) { code = 'busy'; message = 'Another frontend is busy. Try again shortly.'; }
   else if (error instanceof NoteError) { code = /^(This task changed|No note with ID)/.test(error.message) ? 'conflict' : 'invalid'; message = error.message; }
   else if (error instanceof ConfigError) { code = 'invalid'; message = 'Invalid GUI configuration. Check config.toml.'; }
   else if (error?.code === 'ERR_SQLITE_ERROR') { code = [5, 6].includes(Number(error.errcode) & 255) ? 'busy' : 'internal'; message = code === 'busy' ? 'Database is busy.' : 'Database operation failed.'; }
-  return { protocol: PROTOCOL, ok: false, error: { code, message } };
+  return { protocol: PROTOCOL, ok: false, error: { code, message, ...(reason !== undefined && { reason }) } };
 }
 export async function respond(request: unknown, paths?: Paths): Promise<any> {
   try { const [op, params] = validate(request); return { protocol: PROTOCOL, ok: true, result: await dispatch(op, params, paths ?? discoverPaths()) }; }

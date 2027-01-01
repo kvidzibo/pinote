@@ -1108,7 +1108,8 @@ try {
     await expectClipboard(dragged);
     assert.equal(await editor.count(),0,'Dragging selects text instead of opening the task');
     // A click, also one inside that selection, and Enter open the editor; a double click must not close it again.
-    for (const open of [()=>title.click(firstWord),()=>title.press('Enter'),()=>title.dblclick(firstWord)]) {
+    const edges=await row.evaluate((node,x)=>{ const box=node.getBoundingClientRect(); return [box.top+2,box.bottom-3].map(y=>({x,y})); },wordBox.x+12);
+    for (const open of [...edges.map(({x,y})=>()=>page.mouse.click(x,y)),()=>title.click(firstWord),()=>title.press('Enter'),()=>title.dblclick(firstWord)]) {
       await open(); await editor.waitFor();
       await page.waitForTimeout(100); assert.equal(await editor.count(),1);
       await page.keyboard.press('Escape'); await editor.waitFor({state:'detached'});

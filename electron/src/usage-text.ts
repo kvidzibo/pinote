@@ -51,7 +51,10 @@ export const outcome = (limit: UsageLimit, now: number): string => {
   }
 };
 
-export const activeAgents = (usage: Dashboard) => usage.agents.filter(agent => agent.state !== 'idle' || agent.share > 0);
+/** Agents the Usage page lists: busy ones, and idle ones with a share of the minutes counted. */
+export const listedAgents = (usage: Dashboard) => usage.agents.filter(agent => agent.state !== 'idle' || agent.share > 0);
+/** Agents that are busy now. */
+export const activeAgents = (usage: Dashboard) => usage.agents.filter(agent => agent.state !== 'idle');
 /** Words of the shortest limit at the top of the window: what is used, then what follows. Marked parts leave narrower windows, 'wide' ones first; 'extra' ones, from the last, when the words do not fit. */
 export type StripPart = string | [text: string, hides: 'wide' | 'mid' | 'extra'];
 export function limitWords(usage: Dashboard, content: LimitContent): [StripPart[], StripPart[]] {
