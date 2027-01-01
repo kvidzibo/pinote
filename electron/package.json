@@ -14,7 +14,7 @@
     "build": "node build.mjs",
     "check": "tsc --noEmit",
     "start": "npm run build && electron --class=pinote-electron dist/main.cjs",
-    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "test": "node --import ../pi/tests/clean-env.mjs --test --experimental-strip-types tests/*.test.ts",
     "test:e2e": "npm run build && node tests/run-e2e.mjs",
     "test:package": "node tests/package-smoke.mjs",
     "test:macos": "node tests/macos-smoke.mjs",
