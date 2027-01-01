@@ -9,6 +9,7 @@ export const SETTING_NOTES: Record<string, {
   first?: true;
 }> = {
   'actions/Tasks/#status': { changed: 'Its icons moved to the new Status tab, where you also set names, texts, colours and when each shows.' },
+  'actions/Status/#statuses': { changed: 'New status: Judge, while the judge reads a task or has yet to. These tasks were Waiting before.' },
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Judge model': { changed: 'The judge settings moved here from Agent tasks, with Cache lifetime.' },
