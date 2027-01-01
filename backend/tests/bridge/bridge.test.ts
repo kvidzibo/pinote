@@ -208,7 +208,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.128.1', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.129.1', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -540,6 +540,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.ok(readFileSync(asked, 'utf8').includes(`"worktrees":[{"path":"${repo}","merged":false}]`), 'Uncommitted work');
   assert.ok(!existsSync(ran), 'Nothing from the repository ran');
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
+  assert.match(readFileSync(asked, 'utf8'), /"reason": "one to three sentences: what is left/); assert.doesNotMatch(readFileSync(asked, 'utf8'), /agreed in advance/);
   const input = JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!);
   assert.deepEqual(input.work.pull_requests, [{ url, state: 'open', checks: 'passed', title: 'Fix it', description: 'Because', diff }]);
   assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'attached.md', text: 'Wish' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'docs/文.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
@@ -548,7 +549,7 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
   // Only what is approved while Pinote may merge can be merged.
   const read = () => Object.keys(LocalStore.openVerdicts(paths.database, [id])[0].diffs); assert.deepEqual(read(), []);
-  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true })).changed); assert.deepEqual(read(), [url]);
+  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true, length: 'short', acceptsTasks: true })).changed); assert.match(readFileSync(asked, 'utf8'), /agreed in advance to every follow-up task.*"reason": "at most 15 words, /s); assert.deepEqual(read(), [url]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.

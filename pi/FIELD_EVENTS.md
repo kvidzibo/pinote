@@ -427,9 +427,9 @@ a minute.
 - Since pi-note 0.151.0, a repeat alert of a task also tells the alert session how its last
   attempt on that task ended, or that it was closed before it reported, and where that
   transcript is. This is forgotten once the task is no longer in progress.
-- **Send all alerts** fills that queue without a click. It sends one task at most 3 times a
-  day; then, and after you close the session, alerts wait for you.
-- Since pi-note 0.156.0, **Send all alerts** and **Send all** hold back a merge conflict
+- **Watcher alerts → Alert session** fills that queue without a click. It sends one task at most 3 times a
+  day, unless set otherwise; then, and after you close the session, alerts wait for you.
+- Since pi-note 0.156.0, this and **Send all** hold back a merge conflict
   that overlaps with one already sent, until that PR is merged. Only PRs of one repository
   and target branch are compared, with Git 2.38+: each is merged with the target branch,
   then those two results with each other. This needs a clone in the task's folder, with a
@@ -437,7 +437,9 @@ a minute.
   changes no branch, tag or file. If Git cannot compare them, the alert waits too. The
   others no longer wait once that PR is closed, or its fix is unsolved or needs the user.
   Failed checks are never held back, nor are alerts you give to an agent one by one. The
-  reasons are in `watchers.log`, as `conflict order`.
+  reasons are in `watchers.log`, as `watcher alerts`.
+- Since pi-note 0.157.0, **Watcher alerts → Judge decides** can leave an alert for the task's own
+  agent, as if you had chosen it. Its alert then stays until a later PR check finds it fixed or not.
 - Each alert is delivered once, even if another conversation selects the task later.
   Older pi-note versions still start turns by themselves.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not

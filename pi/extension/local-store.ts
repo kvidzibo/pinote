@@ -147,7 +147,7 @@ export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'faile
 export type FinishedTask = { run: string; at: number; reason: string; model: string | null; thinking: string | null; usd: number | null; verdicts: number;
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
-export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'done' | 'started' | 'not_started';
+export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'done' | 'started' | 'not_started' | 'alert';
   why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string;
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
@@ -490,6 +490,12 @@ export class LocalStore {
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
   }
+  /** When the judge sent this session's agent back to the task it has open, unless the user sent something since. */
+  static sentBackAt(database: string, session: string): number | undefined {
+    const row = LocalStore.judged(database, db => hasTable(db, 'task_input') ? db.prepare(`SELECT MAX(a.taken) AS at FROM task_sessions s JOIN verdict_acts a ON a.task_id=s.task_id JOIN task_runs r ON r.id=a.run AND r.file=s.file
+      LEFT JOIN task_input i ON i.task_id=s.task_id WHERE s.session=? AND s.open=1 AND a.taken>coalesce(i.sent,0)`).get(session) : undefined, 'verdict_acts');
+    return row?.at == null ? undefined : Number(row.at);
+  }
   /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. With `review`, it is left to the user as Agent complete, and `complete` only tells whether it still may. */
   static finish(database: string, task: number, run: string, content: string, prs: MergedPR[], complete: () => boolean, review = false): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && !row.complete && row.content === content &&
@@ -638,6 +644,16 @@ export class LocalStore {
       store.write(() => store.db.prepare(`INSERT INTO task_input VALUES(?,?,?)
         ON CONFLICT(task_id) DO UPDATE SET typed=max(typed,excluded.typed),sent=max(sent,excluded.sent)`).run(task, at, sent ? at : 0), true);
     } finally { store.close(); }
+  }
+  /** The last run of the task's own agent: still at work, also while a background job will wake it, or when it ended and whether the user typed or sent something since. */
+  static lastStop(database: string, task: number): { run: string; file: string; working: boolean; at: number; touched: boolean } | undefined {
+    return LocalStore.judged(database, db => {
+      const row = db.prepare('SELECT * FROM task_runs WHERE task_id=? ORDER BY finished IS NULL AND NOT gone(pid,identity) DESC,coalesce(finished,started) DESC,rowid DESC LIMIT 1').get(task);
+      if (!row) return;
+      const ended = LocalStore.runEnd(database, db, row), at = ended ?? Number(row.started);
+      const input = hasTable(db, 'task_input') && db.prepare('SELECT max(typed,sent) AS at FROM task_input WHERE task_id=?').get(task)?.at;
+      return { run: String(row.id), file: String(row.file), working: ended === null, at, touched: Number(input || 0) >= at };
+    }, 'task_runs');
   }
   /** The session saved in this file: open with the task, closed, or gone with its file. `elsewhere`: a running Pi has the session
    * open without the task, or the task open in another session. */
