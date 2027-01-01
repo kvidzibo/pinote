@@ -39,7 +39,7 @@ test('one failed check is only logged; two in a row notify once, then clear once
       session.onChange();
     };
     const item = (state: string, cause?: string) => ({ state: 'multiple', items: [{ url, state, ...(cause && { cause }) }], recheckAfterSeconds: 60 });
-    const failing = 'Pinote watchers failing: GitHub PR [PRs].', cleared = 'Pinote watcher failures cleared.';
+    const failing = 'Pinote watchers failing: GitHub PR [PRs].', both = 'Pinote watchers failing: GitHub PR [PRs], Deploy [URL, +2 fields].', cleared = 'Pinote watcher failures cleared.';
     writeFileSync(mode, JSON.stringify(item('passing')));
     await automation.tick(); await automation.tick();
     // Failed items, failed invocations and their combination count alike.
@@ -54,8 +54,11 @@ test('one failed check is only logged; two in a row notify once, then clear once
       await check(second); await check(second);
       for (const missing of [undefined, base]) { session.view = missing; session.onChange(); }
       assert.deepEqual(notices, [failing], 'A view without watcher data is not recovery');
+      session.view = { ...base, watcherDiagnostics: { logPath: '/log', failures: [...automation.failures(), { watcherId: 'deploy', name: 'Deploy', fields: ['URL'], moreFields: 2 }] } };
+      session.onChange();
+      assert.deepEqual(notices, [failing, both], 'Another failing watcher is reported');
       await check(item('passing')); await check(item('passing'));
-      assert.deepEqual(notices, [failing, cleared]);
+      assert.deepEqual(notices, [failing, both, cleared]);
       assert.equal(logged.length, 4);
     }
     logged.length = 0;
