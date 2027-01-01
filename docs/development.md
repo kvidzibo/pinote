@@ -94,8 +94,10 @@ in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
 and `test-load.ts`. When the two `Test shard` steps drift more than 20 seconds
 apart, move files between them in `tests.yml`. The import drops inherited `PI_*`
 and `PINOTE*` variables, so keep it when running single files inside a Pi
-session. Only files run in parallel, five at a time in CI, and nearly all of
-their time is spent in `note` processes: keep a file below about 30 seconds.
+session. `npm test` in `electron/` uses the same file: there, pass
+`--import ../pi/tests/clean-env.mjs`. Only files run in parallel, five at a time
+in CI, and nearly all of their time is spent in `note` processes: keep a file
+below about 30 seconds.
 
 `electron/tests/run-e2e.mjs` lists the Electron E2E suites, longest first, and
 runs each on its own Xvfb server and D-Bus session. Add a new suite there: CI
