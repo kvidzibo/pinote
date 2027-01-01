@@ -167,6 +167,36 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   assert.ok(await back(undefined, false)); await look(); assert.equal(told().length, 4); assert.doesNotMatch(told()[3].content, /follow-up|drafts/, 'Not allowed in the settings');
 });
 
+test('an agent sent back to a large expired session goes on once that is compacted, unless the user typed meanwhile or it failed', async t => {
+  const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db'), task = cli('agent', 'create', '--text=Judged', '--tag=Project'), session = randomUUID(), notes = notesVersion(database); notes.read(); t.after(() => notes.close());
+  let client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' }, [], 'startup', '', 'tui', session);
+  const told = () => client.entries.filter(entry => entry.customType === 'pinote-judge'), rest = () => new Promise(setImmediate);
+  const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  /** The agent replies and stops, and is sent back. */
+  const back = async () => {
+    await fire('agent_start'); client.entries.push({ type: 'message', message: { role: 'assistant' } }); t.mock.timers.tick(1000); await fire('agent_settled'); t.mock.timers.tick(1000);
+    const [{ run }] = LocalStore.stops(database, [task.id]);
+    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, judgedContent(notes.ownTasks()[0]));
+    assert.ok(LocalStore.sendBack(database, run, true, true));
+  };
+  const look = async () => { await client.choose(); await rest(); }, verdict = () => { const { verdict, reason } = LocalStore.verdicts(database)[task.id]; return [verdict, reason]; };
+  const compacted = async () => { client.entries.push({ type: 'compaction' }); client.setIdle(true); client.compactions.at(-1)!.onComplete(); await rest(); }, counts = () => [client.compactions.length, told().length];
+  await back(); await look(); await look(); assert.deepEqual(counts(), [1, 0]);
+  t.mock.timers.tick(299_000); await compacted(); await look(); assert.deepEqual(counts(), [1, 1]);
+  assert.match(told()[0].content, /Tests are missing/); assert.deepEqual(told()[0].details, { cacheMissDecided: true }); assert.deepEqual(told()[0].options, { triggerTurn: true, deliverAs: 'followUp' });
+
+  await back(); await look(); client.type('wait'); await compacted(); await look(); assert.deepEqual(counts(), [2, 1], 'The user comes first'); assert.equal(verdict()[0], 'send_back');
+
+  await fire('input', { source: 'interactive', text: 'go on' }); await back(); await look(); client.setIdle(true); client.compactions.at(-1)!.onError(new Error('Compaction failed: no answer\nat once')); await rest(); await look();
+  assert.deepEqual(counts(), [3, 1]); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not compacted (Compaction failed: no answer at once): Tests are missing.']);
+
+  // A resumed session does the same.
+  await back(); await fire('session_shutdown', { reason: 'quit' }); const { updated_at } = cli('agent', 'get', String(task.id));
+  client = await open({ task_id: task.id, updated_at, resume: session }, client.entries, 'startup', '', 'tui', session); assert.deepEqual(counts(), [1, 1]);
+  await compacted(); assert.deepEqual(counts(), [1, 2]);
+});
+
 test('changes to a completed task go to its session, which selects it again when idle', async t => {
   const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
   const task = cli('agent', 'create', '--text=Judged', '--tag=Project'), session = randomUUID();

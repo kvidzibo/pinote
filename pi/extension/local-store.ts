@@ -149,7 +149,7 @@ export type FinishedTask = { run: string; at: number; reason: string; model: str
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
 export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'done' | 'started' | 'not_started' | 'alert';
-  why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks. */ asks?: true;
+  why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks. */ asks?: true; /** Its session is compacted first, for this reason. */ compacts?: string;
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
 export type JudgeTry = { run: string; task: number; stopped: number; started: number; ended: number | null; model: string | null; thinking: string | null; usd: number | null;
@@ -185,7 +185,10 @@ const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND 
 const ASKS = ':asks';
 /** The same while it may save them, until it is sent back: the judge was told so. */
 const MAY = ':may';
-const plainContent = (content: unknown) => String(content).split(':')[0];
+/** Begins the content of a verdict whose session has to be compacted before it takes the reason. A Pi that does not know this takes it for another task's. */
+const COMPACT = 'compact:';
+const compacts = (content: unknown) => String(content).startsWith(COMPACT);
+const plainContent = (content: unknown) => String(content).slice(compacts(content) ? COMPACT.length : 0).split(':')[0];
 const mayFollowUp = ({ content, sent }: Record<string, unknown>) => sent === null ? String(content).endsWith(MAY) : !String(content).endsWith(ASKS);
 /** In `outdated`: a pull request got another commit, or the judge has to leave follow-up tasks to the user now, so the same stop is judged again. */
 const JUDGE_AGAIN = 2;
@@ -476,18 +479,32 @@ export class LocalStore {
   static changeVerdict(database: string, run: string, verdict: Verdict['verdict'], reason: string): boolean {
     return LocalStore.actOn(database, run, db => !!db.prepare('UPDATE task_verdicts SET verdict=?,reason=? WHERE run=?').run(verdict, reason.slice(0, 1000), run).changes);
   }
-  /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. */
-  static sendBack(database: string, run: string, followUps: boolean): boolean {
+  /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. `compact`: once that session is compacted. */
+  static sendBack(database: string, run: string, followUps: boolean, compact = false): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
-      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
+      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), (compact ? COMPACT : '') + plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
   }
   /** Takes a reason back that no session has taken yet. */
   static takeBack(database: string, run: string): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       !!db.prepare('UPDATE verdict_acts SET sent=NULL,content=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(plainContent(row.content) + (mayFollowUp(row) ? MAY : ''), run).changes);
   }
-  /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
-  static takeSentBack(database: string, task: number, file: string): { reason: string; followUps: boolean; undo(): void } | undefined {
+  /** A session that compacts before it takes the reason still works on it: the five minutes start again. False once the reason was withdrawn. */
+  static compacting(database: string, run: string): boolean {
+    return LocalStore.actOn(database, run, db => !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(Date.now(), run).changes);
+  }
+  /** That session could not be compacted, so the task needs the user, unless the reason was withdrawn meanwhile. */
+  static notCompacted(database: string, run: string, cause: string) {
+    let why = '';
+    const changed = LocalStore.actOn(database, run, (db, row) => {
+      if (row.verdict !== 'send_back' || row.sent === null) return false;
+      why = `Its Pi session was not compacted (${cause}): ${row.reason}`.slice(0, 1000);
+      return !!db.prepare("UPDATE task_verdicts SET verdict='needs_user',reason=? WHERE run=?").run(why, run).changes;
+    });
+    if (changed) LocalStore.addStep(database, run, { at: Date.now(), step: 'changed', verdict: 'needs_user', why });
+  }
+  /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. Only `compact`, the run it is about, while the session has to be `compacted` before that. */
+  static takeSentBack(database: string, task: number, file: string, compacted = false): { reason: string; followUps: boolean; compact?: undefined; undo(): void } | { compact: string; reason?: undefined; followUps?: undefined } | undefined {
     const waiting = LocalStore.judged(database, db => db.prepare(openVerdict(db) + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
     const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
     if (!waiting || waiting.touched || !inTime()) return;
@@ -497,6 +514,7 @@ export class LocalStore {
       const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
       if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== plainContent(waiting.content)) return;
     } finally { notes.close(); }
+    if (compacts(waiting.content) && !compacted) return { compact: String(waiting.run) };
     const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);

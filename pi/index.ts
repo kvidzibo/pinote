@@ -16,6 +16,7 @@ import { launchDescription } from './extension/task-images.ts';
 import { withoutAppended } from './task-additions.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
+import { describeFailure } from './failure-cause.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
 import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
@@ -288,17 +289,41 @@ export default function pinote(pi: ExtensionAPI): void {
   /** Leaving the conversation says nothing about the task. Anything else may. */
   const saysSomething = (text: string) => !!text.trim() && !['/quit', '/new', '/resume', '/reload'].some(command => command.startsWith(text.trim()));
   const noteTyping = (ctx: ExtensionContext, text: string) => { if (saysSomething(text)) recordInput(ctx, false); };
+  /** While the session is compacted for the judge. */
+  let compacting: ReturnType<typeof setInterval> | undefined;
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {
     const task = ordinaryTask(ctx), file = ctx.sessionManager.getSessionFile();
-    if (!ready || running || local.waiting || watcherDispatchPending || task === undefined || !file || !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
+    if (!ready || compacting || running || local.waiting || watcherDispatchPending || task === undefined || !file || !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
     try {
-      const back = LocalStore.takeSentBack(database(), task, file);
+      // Compacted already, by the user or for this reason, if no reply followed.
+      const last = [...ctx.sessionManager.getBranch()].reverse().find(entry => entry.type === 'compaction' || entry.type === 'message' && entry.message.role === 'assistant');
+      const back = LocalStore.takeSentBack(database(), task, file, last?.type === 'compaction');
       if (!back) return;
+      if (back.compact !== undefined) { compactFirst(ctx, task, back.compact); return; }
       watcherDispatchPending = true;
-      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, back.reason, back.followUps) }, { triggerTurn: true, deliverAs: 'followUp' }); }
+      // The desktop, and so the user's settings, decided about a cache miss: Pi Cache Guard need not ask.
+      try { pi.sendMessage({ customType: JUDGE, display: true, content: sentBack(task, back.reason, back.followUps), details: { cacheMissDecided: true } }, { triggerTurn: true, deliverAs: 'followUp' }); }
       catch (error) { watcherDispatchPending = false; back.undo(); throw error; }
     } catch { /* The desktop asks again while the reason waits. */ }
+  };
+  /** Compacts the session, as its prompt cache expired, and then takes the reason, unless the user typed or it was withdrawn meanwhile. */
+  const compactFirst = (ctx: ExtensionContext, task: number, back: string) => {
+    logLine(`task ${task} sent back: compacting its session first`);
+    compacting = setInterval(() => { try { LocalStore.compacting(database(), back); } catch { /* Busy: the next one is in time. */ } }, 60_000).unref();
+    const ended = (result: string) => { clearInterval(compacting); compacting = undefined; logLine(`task ${task} sent back: ${result}`); };
+    ctx.compact({
+      onComplete: () => {
+        ended('its session is compacted');
+        // Compacting can end right before the next beat was due, and what the user queued meanwhile goes first.
+        writeLocal(`compaction for task ${task}`, () => { LocalStore.compacting(database(), back); });
+        setImmediate(() => { try { takeSentBack(ctx); } catch { /* Another session is open. */ } });
+      },
+      onError: error => {
+        ended(`its session was not compacted: ${describeFailure(error)}`);
+        writeLocal(`failed compaction for task ${task}`, () => LocalStore.notCompacted(database(), back, clean(error.message).replace(/\s+/g, ' ').trim().slice(0, 200)));
+      },
+    });
   };
   /** Goes on with a completed task the user wants changed: selects it again, then sends the user's text. At rest only, and never over other work. */
   let selecting = false;
@@ -679,6 +704,7 @@ export default function pinote(pi: ExtensionAPI): void {
     children = undefined;
     // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
     clearTimeout(trackRetry); opened = undefined;
+    clearInterval(compacting); // Its reason then runs out, unless the compaction still tells how it ended.
     alerts.stop();
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
     const saved = session?.snapshot();

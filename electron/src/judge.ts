@@ -1,7 +1,8 @@
 // Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeProgress, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
-import { JUDGE_SENDS, judgeable, type JudgeNow } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, judgeable, type ExpiredCache, type JudgeNow } from './protocol.ts';
+import { cacheFacts, cacheGone, cacheWritePrice, minutes, sessionUse, thousands } from './session-cache.ts';
 import { judgedContent, LocalStore, TAKE_MS, type JudgeStep, type JudgeTry, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
 export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; tag: string | null; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
@@ -11,8 +12,8 @@ export type JudgeRunner = {
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
    * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them.
    * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, saving follow-up tasks without asking, also those they ask about (`acceptsTasks`), and how often without a message from the user.
-   * `length`: of the reasons. */
-  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; followUps?: boolean; acceptsTasks?: boolean; length?: JudgeRequest['length']; sends?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
+   * `expired`: what to do before that with a session of `expiredTokens` or more that was not used for `cacheMinutes`; it is compacted first without this. `length`: of the reasons. */
+  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; followUps?: boolean; acceptsTasks?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
@@ -162,6 +163,17 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** Why a reason may not wait for its session any longer. */
   const revoked = ({ task, at, sends, followUps }: OpenVerdict, own: NonNullable<ReturnType<typeof settings>>, note: JudgeTask) => !own.on(note) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT
     : followUps && !own.followUps ? 'saving follow-up tasks is off in the settings' : sends > (own.sends ?? JUDGE_SENDS.default) ? 'it was sent back often enough' : alerted(task) ? 'the alert session works on it' : undefined;
+  /** A large session whose prompt cache expired, and what the settings say about it. Nothing for one that goes on as it is. */
+  const expiredCache = ({ task, file }: OpenVerdict, { expired, expiredTokens = EXPIRED_TOKENS.default, cacheMinutes = ALERT_DEFAULTS.cacheMinutes }: NonNullable<ReturnType<typeof settings>>, state: string): { ask?: string; compacts?: string } | undefined => {
+    const use = sessionUse(file), at = now(), costly = !!use?.tokens && use.tokens >= expiredTokens && cacheGone(use, cacheMinutes, at), choice = !costly ? 'send' : expired ?? 'compact';
+    log(`Cache of task ${task} before it is sent back: ${state} session, ${use ? cacheFacts(use, expiredTokens, cacheMinutes, at) : 'no complete reply'}; setting ${expired ?? 'compact'}; ${{ send: 'goes on as it is', ask: 'asks the user', compact: 'compacts first' }[choice]}`);
+    if (!costly || choice === 'send') return;
+    const { tokens, usedAt, changed } = use!, size = `${thousands(tokens!)} tokens, idle for ${minutes(at - usedAt)} min`;
+    if (choice === 'compact') return { compacts: size };
+    // The price of another model says nothing about the next request.
+    const price = use!.otherModel ? undefined : cacheWritePrice(file);
+    return { ask: `Its prompt cache ${changed ? `no longer counts, as ${changed}` : 'expired'} (${size}${price ? `, about $${(tokens! * price).toFixed(2)} for the first request` : ''})` };
+  };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
     const { task, run, reason, sent, followUps } = item, own = settings();
     if (own?.sendsSince === undefined || own.sendsBarred) return hold(run, task, own?.sendsBarred ?? NOT_SENT);
@@ -188,9 +200,11 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (state === 'gone' || !session) return change(item, 'needs_user', `Its Pi session is gone: ${reason}`, 'its session is gone');
     const closed = () => change(item, 'needs_user', `Its Pi session is closed: ${reason}`, 'its session is closed, and resuming it is off in the settings');
     if (state === 'closed' && !own.resumes) return closed();
-    if (!LocalStore.sendBack(database, run, !!own.followUps)) return;
+    const { ask, compacts } = expiredCache(item, own, state) ?? {};
+    if (ask) return change(item, 'needs_user', `${ask}: ${reason}`, 'its prompt cache expired, and the settings say to ask');
+    if (!LocalStore.sendBack(database, run, !!own.followUps, !!compacts)) return;
     log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${most}, ${own.followUps ? 'and may save follow-up tasks' : 'without permission for follow-up tasks: off in the settings'}`);
-    record(run, { step: 'sent_back', count: item.sends + 1, of: most, why: state, ...(!own.followUps && { asks: true }) });
+    record(run, { step: 'sent_back', count: item.sends + 1, of: most, why: state, ...(!own.followUps && { asks: true }), ...(compacts && { compacts }) });
     if (state === 'open') { pauses.set(run, now() + NOTIFY_MS); notify(); return; }
     // The user may open it, or type something, while this waits for its turn. After too long the session would not take the reason.
     const begun = now();

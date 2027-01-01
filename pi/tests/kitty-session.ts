@@ -64,7 +64,9 @@ export function kittySession(t: TestContext) {
     pinote(pi);
     assert.equal(process.env.PINOTE_LAUNCH_TASK, undefined);
     const editor = { text: draft, writes: [] as string[] };
-    const ctx: any = { cwd: temp, mode, hasUI: mode === 'tui', isIdle: () => idle, shutdown: () => { shutdowns++; },
+    /** Compactions this session was asked for. It stays busy until the test ends one. */
+    const compactions: { onComplete(result?: unknown): void; onError(error: Error): void }[] = [];
+    const ctx: any = { cwd: temp, mode, hasUI: mode === 'tui', isIdle: () => idle, compact: (options: any) => { compactions.push(options); idle = false; }, shutdown: () => { shutdowns++; },
       sessionManager: { getBranch: () => entries, getEntries: () => entries, getSessionId: () => sessionId, getLeafId: () => 'leaf', getSessionFile: () => join(temp, `${sessionId}.jsonl`),
         buildSessionProjection: () => ({ messages: entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' })) }) },
       ui: { theme: { fg: (_color: string, text: string) => text }, setWidget() {}, setStatus() {}, getEditorComponent() {}, setEditorComponent: (component: any) => { createEditor = component; },
@@ -121,7 +123,7 @@ export function kittySession(t: TestContext) {
       const input = createEditor({ terminal: { rows: 40, columns: 120 }, requestRender() {} }, { borderColor: (text: string) => text, selectList: {} }, getKeybindings());
       for (const key of text) input.handleInput(key);
     };
-    const client = { type, handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
+    const client = { type, compactions, handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };
