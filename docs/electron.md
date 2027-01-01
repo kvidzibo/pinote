@@ -509,7 +509,7 @@ last tabs. Settings reopens on the tab used last.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
   For **PRs** it shows how many linked PRs pass their checks or are merged, such as
   `1/2`, with a pull request icon unless you choose another or clear **Show icon**. Red
-  means a PR failed its checks or has a conflict, otherwise amber means one is pending,
+  means a PR failed its checks or has a conflict, otherwise amber means one is pending or a draft,
   grey one was not checked or is unavailable, green all pass and blue all are merged.
   Closed PRs do not count; when all are closed, it says **closed**. Hover for each PR's
   state. It needs an enabled PR [watcher](#field-watchers). The Archive shows the links instead.
@@ -675,8 +675,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   A grey robot alone marks an agent-created task with no current assignment.
 - On a task you started yourself, amber **Your turn · 12m** means its agent stopped that
   long ago and waits for you. The orbit with a time, such as **4m**, means the
-  agent has been working that long. Click either to go to its Kitty tab. Windows narrower than
-  700 px show only the icon and the time. The badge comes from Pi's
+  agent has been working that long. While checks of its linked PRs are pending and none
+  has failed or has a conflict, a stopped agent shows **CI running** instead of **Your turn**. This
+  needs an enabled PR [watcher](#field-watchers). Click any of them to go to its Kitty tab. Windows
+  narrower than 700 px show only the icon and, except for **CI running**, the time. The badge comes from Pi's
   recorded agent runs, so a task without one shows nothing. An agent whose turn ended while a
   [pi-job](https://github.com/kvidzibo/pi-job) command or pi-delegate child will wake it
   counts as working (pi-note 0.147.1+). Hide the badge in **Settings → Actions**.
