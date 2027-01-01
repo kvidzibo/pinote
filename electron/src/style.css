@@ -134,17 +134,16 @@ body:not(:has(.overlay)) #app #notice.locked { max-height: none; }
 .chain-footer { align-items: center; }
 .chain-footer .tag-hint { flex: 1; }
 .task-content, .task-actions { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
-.task-actions { background: #343c49; overflow-x: auto; scrollbar-width: none; }
-.task-actions::-webkit-scrollbar { display: none; }
-.task-actions button { flex: 0 1 34px; min-width: 19px; padding-inline: 0; }
+.task-actions { flex-wrap: wrap; padding: 3px; background: #343c49; }
+.task-actions button.labelled { max-width: 100%; padding-inline: 7px; white-space: nowrap; }
+.task-actions button.labelled span { overflow: hidden; text-overflow: ellipsis; }
 .task-actions .group-start { position: relative; margin-left: 9px; }
 .task-actions .group-start::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; border-left: 1px solid #66758b; pointer-events: none; }
-.task-actions [data-group="archive"] { background: #44313a; border-color: #88525e; }
-.task-actions [data-group="archive"]:hover { background: #5b3540; border-color: #c0616f; }
+.task-actions button.labelled[data-group="archive"] { background: #44313a; border-color: #88525e; }
+.task-actions button.labelled[data-group="archive"]:hover { background: #5b3540; border-color: #c0616f; }
 /* Only the hidden Close button follows it. */
 .task-actions [data-group="archive"]:has(+ [hidden]:last-child) { margin-left: auto; }
 .task-actions [data-group="archive"].group-start::before { display: none; }
-.task-action-name { flex: 1 0 100%; min-width: 0; height: 20px; padding: 0 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #2b313c; color: #dbe4f0; font-size: 11px; line-height: 20px; }
 /* Open actions sit under their task, which stays readable. */
 .task-row.acting { flex-wrap: wrap; row-gap: 0; background: #2b313c; }
 .task-row.acting::after { display: none; }
@@ -517,7 +516,7 @@ button.badge { box-sizing: content-box; justify-content: flex-start; min-height:
 .launch-picker span:empty { display: none; }
 .launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 .launch-row { justify-content: flex-start; gap: 9px; min-height: 34px; padding: 4px 8px; border-color: #4b5563; }
-.launch-row.chosen, .own-launch { background: #354c6b; border-color: #89b4fa; }
+.launch-row.chosen, .own-launch, .task-actions button.labelled.own-launch { background: #354c6b; border-color: #89b4fa; }
 .launch-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; color: #b6bfce; }
 /* Judge, the cat, presets and the arrow for hidden ones: blue with a 1 for the next task only, green while on. */
 :is(#toolbar, .toolbar-preview, .draft-options) > [data-step="next"] { position: relative; background: #354c6b; border-color: #89b4fa; color: #fff; }
@@ -960,9 +959,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .task-row.undoable button.labelled:hover { background: rgb(0 0 0 / 38%); }
 .leaving { pointer-events: none; animation: leaving .4s ease forwards; }
 @keyframes leaving { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
-/* The default task actions stay on one line at 280px. */
-@media (max-width: 310px) { .task-actions button { min-width: 18px; } .task-actions .group-start { margin-left: 7px; } .task-actions .group-start::before { left: -4px; } }
-@media (max-width: 310px) { .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
+@media (max-width: 310px) { .composer-field { min-width: 25px; } #toolbar { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
 @media (max-height: 485px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }
 

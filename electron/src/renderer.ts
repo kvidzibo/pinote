@@ -201,7 +201,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden ? 0 : 36) + (kept.childElementCount ? 5 : 0) + $('composer').offsetHeight + (bulkBar.hidden ? 0 : bulkBar.offsetHeight + 5) + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
+  const height = list + (filterBar.hidden ? 0 : 34) + (alertBar.hidden ? 0 : 36) + (kept.childElementCount ? 5 : 0) + $('composer').offsetHeight + (bulkBar.hidden ? 0 : bulkBar.offsetHeight + 5) + shownNotice + (usage.strip.hidden ? 0 : 39) + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'review' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file' || l.kind === 'archive') ? 560 + beside
     : laterOpen || paged ? 320 + beside : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -2934,7 +2934,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
       const b = withText(button(id === 'preview' && unread(task) ? actionIcons.unread : pinnedCheck ? actionIcons.pinned : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id)),
-        (sample ? actionChoice(id, taskActionState(task)) : action).label.replace(/…$/, ''), style);
+        actionText((sample ? actionChoice(id, taskActionState(task)) : action).label), style);
       b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
       if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
@@ -4369,7 +4369,7 @@ function closeTaskActions(restoreFocus = true): void {
   if (!opened) return;
   taskActions = undefined;
   const row = rowNodes.get(opened.task.id);
-  for (const node of row?.querySelectorAll('.task-actions, .task-action-name') ?? []) node.remove(); row?.classList.remove('acting');
+  for (const node of row?.querySelectorAll('.task-actions') ?? []) node.remove(); row?.classList.remove('acting');
   for (const opener of row?.querySelectorAll('[data-row-element="actions"], [data-overflow-menu]') ?? []) opener.removeAttribute('aria-expanded');
   renderSelected(); fitWindow();
   if (restoreFocus && !closing) {
@@ -4408,11 +4408,14 @@ function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, i
   const row = rowNodes.get(task.id);
   if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
   closeTaskActions(false);
-  const bar = el('div', undefined, 'task-actions'), name = el('div', undefined, 'task-action-name'); name.setAttribute('aria-hidden', 'true');
+  const bar = el('div', undefined, 'task-actions');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
+  // With its name beside the icon, a button's tooltip has only what the name leaves out.
+  for (const b of items) {
+    const label = b.getAttribute('aria-label')!, text = actionText(label); labelled(b, text);
+    b.title = [label.startsWith(text + '… · ') && label, b.getAttribute('aria-description')].filter(Boolean).join('; ');
+  }
   bar.append(...items);
-  // The name shows at once in the line below, in place of the delayed tooltip.
-  for (const b of bar.querySelectorAll('button')) b.title = '';
   const closer = button('close', 'Close task actions', () => closeTaskActions()); bar.append(closer);
   // Dividers need every group in one run: a custom order that mixes them stays plain.
   const groups = Array.from(bar.querySelectorAll<HTMLElement>('[data-group]'), b => b.dataset.group).filter(group => group !== 'custom'), grouped = groups.filter((group, index) => group !== groups[index - 1]).length === new Set(groups).size;
@@ -4437,10 +4440,7 @@ function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, i
   };
   syncOverflow();
   taskActions = { task, source, syncOverflow };
-  const show = (target: EventTarget | null) => { const b = target instanceof Element ? target.closest('button') : null; if (b && bar.contains(b)) name.textContent = [b.getAttribute('aria-label'), b.getAttribute('aria-description')?.replace(/^R/, 'r')].filter(Boolean).join('; '); };
-  bar.addEventListener('focusin', e => { for (const b of enabled) b.tabIndex = b === e.target ? 0 : -1; show(e.target); });
-  bar.addEventListener('pointerover', e => show(e.target));
-  bar.addEventListener('pointerleave', () => show(document.activeElement));
+  bar.addEventListener('focusin', e => { for (const b of enabled) b.tabIndex = b === e.target ? 0 : -1; });
   bar.addEventListener('keydown', e => {
     const index = enabled.indexOf(document.activeElement as HTMLButtonElement);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? enabled.length - 1 : e.key === 'ArrowRight' ? (index + 1) % enabled.length : e.key === 'ArrowLeft' ? (index + enabled.length - 1) % enabled.length : undefined;
@@ -4449,7 +4449,7 @@ function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, i
   bar.addEventListener('contextmenu', e => e.preventDefault());
   // Under the task, which stays readable; its Actions button closes them again.
   for (const opener of row.querySelectorAll('[data-row-element="actions"], [data-overflow-menu]')) opener.setAttribute('aria-expanded', 'true');
-  row.classList.add('acting'); row.append(bar, name); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
+  row.classList.add('acting'); row.append(bar); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
   row.scrollIntoView({ block: 'nearest' });
 }
 type TaskAction = TaskActionId | 'reset' | 'force_done';
@@ -4522,6 +4522,8 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
   if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
+/** An action's name as its button shows it, without the options a task has. */
+const actionText = (label: string) => label.replace(/…( · .*)?$/, '');
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
   if (id === 'focus') return !isProgress(task);

@@ -1119,10 +1119,8 @@ try {
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
     assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Pin to top','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Delete'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
-    const actionName=row.locator('.task-action-name');
-    assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');
-    await bar.getByRole('button',{name:'Delete',exact:true}).hover();
-    assert.equal(await actionName.textContent(),'Delete','Hover names an action at once');
+    assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).every(n=>{ const text=n.querySelector('span'); return text.textContent===n.getAttribute('aria-label').replace(/…$/,'') && text.checkVisibility() && text.scrollWidth<=text.clientWidth; })),'Every action shows its name');
+    assert.ok(await bar.evaluate(n=>n.scrollWidth<=n.clientWidth),'Actions wrap instead of scrolling');
     await page.screenshot({path:join(root,'inline-actions-archive.png')}); await page.mouse.move(-20,-20);
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
