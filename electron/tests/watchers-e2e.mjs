@@ -130,52 +130,6 @@ try {
   assert.ok(existsSync(join(dirty,'unsaved.txt')),'A changed worktree is kept');
   assert.match(git('-C',repo,'branch','--list','task').toString(),/task/,'The branch is kept');
 
-  // A worker's report is not a completion. Only accepting it through Electron releases the worktree.
-  const delegated = join(worktrees,'delegated');
-  git('-C',repo,'worktree','add','-q','--detach',delegated);
-  const {id} = withField('Review before cleanup',{Worktrees:delegated});
-  const current = () => note('agent','get',String(id));
-  const human = async (action,message) => {
-    const response = await page.evaluate(params=>window.pinote.agent_action(params),
-      {id,revision:current().updated_at,action,...(message ? {message} : {})});
-    assert.equal(response.ok,true,response.error?.message);
-  };
-  const report = message => {
-    note('agent','work',String(id),'--expected-updated-at',current().updated_at);
-    note('agent','complete',String(id),'--expected-updated-at',current().updated_at,'--message',message);
-    const task = current();
-    assert.equal(task.state,'in_progress','Reporting completion leaves the task in progress');
-    assert.equal(task.agent_status,'complete');
-  };
-  const completions = () => note('events','--after','0').events.filter(event=>event.task_id===id);
-  const archiveEvents = () => note('task-events','--after','0').events.filter(event=>event.taskId===id && ['completed','removed'].includes(event.event));
-  const stillOpen = async stage => {
-    // Wait for the same watcher to process a later completion before checking for premature cleanup.
-    const barrier = join(worktrees,stage);
-    git('-C',repo,'worktree','add','-q','--detach',barrier);
-    finishOrdinary(barrier);
-    await untilWatcher(()=>!existsSync(barrier),`Watcher must process the ordinary completion after ${stage}`);
-    assert.ok(existsSync(join(delegated,'.git')),`The delegated worktree must survive ${stage}`);
-    assert.deepEqual(completions(),[]);
-    assert.deepEqual(archiveEvents(),[]);
-  };
-  await human('assign');
-  report('Ready for review');
-  assert.throws(()=>execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','agent','done',String(id),'--expected-updated-at',current().updated_at],{env,stdio:'pipe'}),
-    error=>error.status===1,'The worker cannot bypass review with done');
-  await stillOpen('report');
-  await human('changes','Add a regression test');
-  assert.equal(current().agent_status,'assigned','Requesting changes returns the task to the queue');
-  await stillOpen('changes');
-  report('Regression test added');
-  await stillOpen('revised-report');
-  await human('accept');
-  await untilWatcher(()=>!existsSync(delegated),'Human acceptance must clean up the delegated worktree');
-  assert.equal(current().state,'done');
-  const completed = completions();
-  assert.equal(completed.length,1);
-  assert.deepEqual(archiveEvents(),[{id:completed[0].id,taskId:id,event:'completed',fields:{Worktrees:delegated}}]);
-
   // Custom script: a required parameter blocks enabling; fields are suggested from the configured footer fields.
   await dialog.getByRole('button',{name:'Add watcher script…',exact:true}).click();
   await dialog.getByRole('heading',{name:'Deploy status',exact:true}).waitFor();

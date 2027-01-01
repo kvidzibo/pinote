@@ -23,7 +23,7 @@ test('pull requests are ready once each is green, merged or closed since the sto
   for (const waiting of [pr('passing', 5), pr('failed'), pr('conflict'), pr('pending'), pr('error'), pr(undefined), pr('closed', 5), pr('passing', 20, { head: undefined })]) assert.equal(typeof finishedPRs([pr('passing'), waiting], 10), 'string');
 });
 
-test('Judge follows the task, then Default, and skips assigned tasks and those for an answer, told by a line and not by a mention', () => {
+test('Judge follows the task, then Default, and skips tasks for an answer, told by a line and not by a mention', () => {
   const judgeModel = 'bridge/large', launchJudge = true, task = { id: 1, created_at: 'then' }, own = (launchJudge: true | null, created = 'then') => ({ taskLaunch: { 1: { created, options: { launchJudge } } } });
   assert.equal(judgeSource({ judgeModel, ...own(true) }, task), 'own');
   assert.equal(judgeSource({ judgeModel, launchJudge, ...own(null) }, task), undefined, 'Its own Off wins');
@@ -31,7 +31,7 @@ test('Judge follows the task, then Default, and skips assigned tasks and those f
   assert.equal(judgeSource({ judgeModel, launchJudge, ...own(null, 'before') }, task), 'default', 'Options of another database');
   assert.equal(judgeSource({ judgeModel }, task), undefined);
   assert.equal(judgeSource({ launchJudge, ...own(true) }, task), undefined, 'No judge model');
-  assert.ok(judgeable({ text: 'Fix', agent_status: null })); assert.ok(!judgeable({ text: 'Fix', agent_status: 'assigned' }));
+  assert.ok(judgeable({ text: 'Fix' }));
   for (const text of ['Why?\n\nREAD ONLY', '# READ ONLY: Why?', 'Why?\n- READ ONLY']) assert.ok(!judgeable({ text }), text);
   for (const text of ['Why?', 'Judge tasks\nREADME ONLY', 'Judge tasks\n- Skip READ ONLY tasks']) assert.ok(judgeable({ text }), text);
 });

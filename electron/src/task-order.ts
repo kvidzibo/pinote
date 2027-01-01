@@ -28,16 +28,14 @@ export const agentTime = (run: Pick<TaskRun, 'worked' | 'running'>) => run.runni
 
 /** Archived tasks, given latest archived first, in the chosen order. */
 export function sortArchive<T extends Pick<Task, 'id' | 'text' | 'tag' | 'created_at'>>(tasks: T[], sort: ArchiveSort,
-  { taskRuns, workerTimes, workerCosts }: Pick<Snapshot, 'taskRuns' | 'workerTimes' | 'workerCosts'>, title: (text: string) => string): T[] {
+  { taskRuns }: Pick<Snapshot, 'taskRuns'>, title: (text: string) => string): T[] {
   if (sort === 'archived') return tasks;
   return sortByKey(tasks, ({ id, text, tag, created_at }) => {
     if (sort === 'created') return Date.parse(created_at);
     if (sort === 'title') return title(text);
     if (sort === 'tag') return tag;
-    // As the rows show it: the agent's own work and an assigned agent's together.
-    const run = taskRuns?.[id], worker = sort === 'time' ? workerTimes?.[id] : workerCosts?.[id];
-    const own = sort === 'time' ? run && agentTime(run) : run?.usd;
-    return own == null && worker == null ? null : (own ?? 0) + (worker ?? 0);
+    const run = taskRuns?.[id];
+    return sort === 'time' ? run && agentTime(run) : run?.usd;
   });
 }
 

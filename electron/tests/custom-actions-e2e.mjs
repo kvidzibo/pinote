@@ -1,4 +1,5 @@
 // Custom actions in the running desktop: defined in Settings, confirmed natively, run in the background and in a Kitty tab.
+// Also what a start in Kitty is given: launch options, presets and, for the new tasks of the composer, Enter's choice.
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,9 +10,15 @@ import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
+import { defaultToolbar } from '../src/protocol.ts';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+// Each part checks one area, in an application of its own.
+const PARTS = ['actions', 'composer', 'launch'];
+const part = process.argv.find(arg => arg.startsWith('--part='))?.slice('--part='.length);
+assert.ok(PARTS.includes(part), `Use --part=${PARTS.join('|')}`);
+const runs = (...parts) => parts.includes(part);
 const root = await mkdtemp(join(tmpdir(), 'pinote-actions-e2e-'));
 const bin = join(root,'bin'), project = join(root,'project'), kittyLog = join(root,'kitty.log');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
@@ -76,8 +83,58 @@ try {
   const confirmations = () => app.evaluate(()=>globalThis.__confirmations);
   const shot = name => page.screenshot({path:join(root,`${name}.png`)});
 
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  // For every part.
   const pane = page.locator('#settings-pane-actions');
+  const startCommand = page.getByRole('button',{name:/^Start command:/});
+  const launchModel = page.getByRole('button',{name:/^Launch model:/});
+  const thinking = page.getByRole('button',{name:/^Launch thinking:/});
+  // Model, thinking and command share one menu: right-click the cat button.
+  const addStart = page.locator('#toolbar').getByRole('button',{name:'Enter adds and starts in Kitty',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
+  // Off, the next task only, on: a mouse click each.
+  const turnOn = async button => { await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'mixed'); await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'true'); };
+  const models = page.getByRole('dialog',{name:'Launch model',exact:true});
+  const commandPicker = page.getByRole('dialog',{name:'Start command',exact:true});
+  const kittyPane = page.locator('#settings-pane-kitty'), tabName = kittyPane.getByRole('textbox',{name:'Tab name',exact:true});
+  const draft = page.getByRole('textbox',{name:'Add a task…',exact:true});
+  const tasks = () => call('snapshot',{view:'active'}).notes;
+  const launches = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(line=>line.includes('"launch"')).length;
+  const withOptions = (args,id) => {
+    const request = JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
+    assert.deepEqual(args.slice(-5),[`:${join(bin,'pi')}`,':--model',':example/org/astra',':--thinking',':low']);
+    assert.deepEqual([request.task_id,request.startCommand],[id,'review']);
+    assert.equal(request.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
+  };
+  const card = page.getByRole('dialog',{name:/^(New|Edit) preset$/});
+  const duplicates = kittyPane.getByRole('checkbox',{name:'Duplicate open tasks',exact:true});
+  const setDuplicates = async on => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    await until(async()=>!await duplicates.isDisabled(),'Kitty settings load');
+    assert.equal(await duplicates.isChecked(),!on);
+    await duplicates.setChecked(on); await page.keyboard.press('Control+s');
+    await until(async()=>(await saved()).kittyDuplicateOpen===(on||undefined),'The duplicate setting is saved');
+    if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  };
+  const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
+  // Its environment names the database, as Pi's does.
+  if (runs('actions','launch')) holder = spawn('sleep',['600'],{env,stdio:'ignore'});
+  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{id:7,user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
+  // The launch options that the composer part picks, for the parts that only use them. Their pickers are in the toolbar.
+  const pickers = { toolbar:{...defaultToolbar(),corner:[]}, kittyStartCommand:'review', launchModel:'example/org/astra', launchThinking:'low',
+    modelHistory:[{model:'example/org/astra',thinking:'low'}] };
+  const seed = async changes => {
+    // A save that the page still had pending can undo this one: then once more.
+    await until(async()=>{
+      await page.evaluate(async changes=>window.pinote.saveState({...await window.pinote.loadState(),...changes}),changes);
+      await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+      return (await saved()).kittyStartCommand===changes.kittyStartCommand;
+    },'The launch options are saved');
+  };
+  await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'---\nargument-hint: "[--cl] [scope]"\n---\nReview this task.');
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','test.md'),'Test this task.');
+  if (runs('actions')) {
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   // One page: the lists of the task states, and the editor in their place in this narrow window.
   await pane.getByRole('button',{name:'New custom action…',exact:true}).click();
   const editor = page.getByRole('region',{name:'New custom action',exact:true});
@@ -190,19 +247,11 @@ try {
   };
   const editing = page.getByRole('region',{name:'Edit Fail loudly',exact:true});
   await editAction();
-  const queued = editing.getByRole('checkbox',{name:'Assigned to manager',exact:true});
-  const handoff = editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/});
-  await queued.check();
-  await handoff.check();
-  assert.ok(await queued.isDisabled());
-  await handoff.uncheck();
-  assert.ok(await queued.isEnabled());
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
-  assert.ok(await queued.isDisabled());
-  await editing.getByRole('checkbox',{name:'All supported states',exact:true}).check();
+  await editing.getByRole('checkbox',{name:'All states',exact:true}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   await editing.waitFor({state:'detached'});
-  await until(async()=>{ const placed = (await saved()).taskActions; return ['active','assigned','in_progress','marked'].filter(state=>placed[state].row.includes(id)).join()==='active,in_progress,marked'; },'The row placements are saved in every supported state');
+  await until(async()=>{ const placed = (await saved()).taskActions; return ['active','in_progress','marked'].every(state=>placed[state].row.includes(id)); },'The row placements are saved in every state');
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await retagDuringStart();
@@ -233,78 +282,8 @@ try {
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await until(()=>rowButton.locator('img').evaluate(image=>/action-icons\/[0-9a-f]{64}\.svg$/.test(image.src) && image.naturalWidth>0),'The icon file is shown');
   await retagDuringStart();
-  // A persistent launch preference, not a field of the already-created task or an option for other actions.
-  await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
-  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'---\nargument-hint: "[--cl] [scope]"\n---\nReview this task.');
-  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','test.md'),'Test this task.');
-  const startCommand = page.getByRole('button',{name:/^Start command:/});
-  const launchModel = page.getByRole('button',{name:/^Launch model:/});
-  const thinking = page.getByRole('button',{name:/^Launch thinking:/});
-  // Model, thinking and command share one menu: right-click the cat button.
-  const addStart = page.locator('#toolbar').getByRole('button',{name:'Enter adds and starts in Kitty',exact:true}), launchDialog = page.getByRole('dialog',{name:'Launch options',exact:true});
-  assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
-  const catIs = async (background,border,message) => assert.deepEqual(await addStart.evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }),[background,border],message);
-  await catIs('rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)','The button is plain while Enter only adds');
-  // Off, the next task only, on: a mouse click each.
-  const turnOn = async button => { await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'mixed'); await button.click(); assert.equal(await button.getAttribute('aria-pressed'),'true'); };
-  await addStart.click({button:'right'});
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false','A right-click does not switch Enter');
-  await launchModel.click();
-  const models = page.getByRole('dialog',{name:'Launch model',exact:true});
-  await models.getByRole('searchbox').fill('astra');
-  await models.getByRole('button',{name:'example/org/astra',exact:true}).waitFor();
-  await page.keyboard.press('Enter');
-  await thinking.click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
-  await startCommand.click();
-  const commandPicker = page.getByRole('dialog',{name:'Start command',exact:true});
-  await commandPicker.getByRole('searchbox').fill('/rev');
-  assert.equal(await commandPicker.getByRole('button',{name:'/review',exact:true}).textContent(),'/review [--cl] [scope]','The picker shows arguments');
-  await page.screenshot({path:join(root,'start-command-arguments.png')});
-  await page.keyboard.press('Enter');
-  await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
-  await page.screenshot({path:join(root,'launch-options.png')});
-  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  // The composer's corner shows compact global choices over its top edge.
-  const summary = page.locator('#draft-host').getByRole('button',{name:'Launch options · Add only · Enter only adds · Start command: /review · Launch model: example/org/astra · Launch thinking: low · Judge: Off',exact:true});
-  assert.deepEqual(await summary.locator('span > span').allTextContents(),['/review','org/astra','low']);
-  const editorBox = await page.locator('#draft-host').boundingBox(), summaryBox = await summary.boundingBox();
-  const textBox = await page.locator('#draft .cm-line').first().boundingBox();
-  assert.ok(summaryBox.y >= editorBox.y && Math.abs(textBox.y+textBox.height/2-editorBox.y-editorBox.height/2)<2,'The text keeps the middle');
-  assert.ok(Math.abs(editorBox.x+editorBox.width-summaryBox.x-summaryBox.width)<8);
-  await summary.click(); await launchDialog.waitFor();
-  for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
-  assert.equal(await page.locator('.draft-options').count(),0,'Clearing the last option hides the summary');
-  for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
-  assert.ok(await summary.isVisible(),'Restoring the options restores their summary');
-  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  // A typed prompt shows its own text.
-  await summary.click(); await startCommand.click();
-  await commandPicker.getByRole('button',{name:'Prompt…',exact:true}).click();
-  const promptText = page.getByRole('textbox',{name:'Prompt',exact:true});
-  await promptText.fill('Check the\nedge cases'); await promptText.press('Control+Enter');
-  const command = page.locator('.draft-options .kittyStartCommand');
-  assert.equal(await command.textContent(),'Check the edge cases');
-  await page.screenshot({path:join(root,'launch-prompt.png')});
-  await startCommand.click(); await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
-  await until(async()=>(await saved()).kittyStartCommand==='review','The command replaces the prompt');
-  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  // Launch values can stand in the toolbar instead, as separate pickers.
-  const place = async (name,corner) => {
-    const inCorner = () => page.locator('.toolbar-settings-list').evaluate((list,label)=>{
-      const rows=[...list.children]; return rows.indexOf(list.querySelector(`[aria-label="${label}"]`).closest('[data-element]'))<rows.findIndex(row=>row.dataset.element==='#toolbar');
-    },`Reorder ${name}`);
-    await page.getByRole('button',{name:`Reorder ${name}`,exact:true}).focus();
-    while (await inCorner()!==corner) await page.keyboard.press(corner?'ArrowUp':'ArrowDown');
-  };
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  for (const name of ['Start command','Launch model','Launch thinking','Judge']) await place(name,false);
-  await until(async()=>(await saved()).toolbar?.corner.length===0,'The pickers are saved in the toolbar');
-  await page.keyboard.press('Escape');
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
-  assert.equal(await startCommand.textContent(),'/review');
-  assert.equal(await launchModel.textContent(),'org/astra');
-  assert.equal(await thinking.textContent(),'low');
+  // A persistent launch preference is no option of a custom action, but fills its placeholders.
+  await seed(pickers);
   const example = await page.evaluate(target=>window.pinote.previewAction(
     ['pi','--model','{launch:model|sonnet}','--thinking','{launch:thinking|high}','{field:Model}'],target),{id:task.id,revision:current().updated_at});
   assert.deepEqual(example.command,['pi','--model','example/org/astra','--thinking','low','one/opus:high']);
@@ -319,597 +298,7 @@ try {
   assert.ok(launch.some(arg=>arg.startsWith('--tab-title=')),'The tab is named as it opens');
   await until(async()=>current().state==='in_progress','The task is started first');
 
-  // Start in Kitty as shipped runs Pi with the task, under the saved tab name and draft prompt, placeholders filled.
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-  const kittyPane = page.locator('#settings-pane-kitty'), tabName = kittyPane.getByRole('textbox',{name:'Tab name',exact:true});
-  await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
-  const startPrompt = 'Ticket {field:Ticket}; hidden: {field:Hidden|none}';
-  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Draft prompt',exact:true}).fill(startPrompt);
-  await page.keyboard.press('Control+s');
-  await until(async()=>(await saved()).kittyStartPrompt===startPrompt,'The Kitty settings are saved');
-  await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
-  // The task turns each global option off for itself.
-  const ownDialog = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), rowBar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)});
-  const own = async () => (await saved()).taskLaunch?.[task.id]?.options;
-  const pickOwn = async (row,choice) => {
-    await ownDialog.getByRole('button',{name:new RegExp(`^${row}:`)}).click();
-    const picker = page.getByRole('dialog',{name:row,exact:true}); await picker.getByRole('button',{name:choice,exact:true}).click(); await picker.waitFor({state:'detached'});
-  };
-  await selectTaskAction(page,task.id,'Launch options…');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','Default: low','Default: Off']);
-  await pickOwn('Start command','None'); await pickOwn('Launch model','Pi default'); await pickOwn('Launch thinking','Model default');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Pi default','Model default','Default: Off']);
-  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  await until(async()=>Object.values(await own()??{}).filter(value=>value===null).length===3,'The options are saved with the task');
-  await writeFile(kittyLog,'');
-  await selectTaskAction(page,task.id,'Start in Kitty…');
-  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
-  const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`,'None on the task turns the global launch options off');
-  assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
-  const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
-  assert.equal(shippedRequest.startCommand,undefined);
-  assert.match(shippedRequest.prompt,/^Ticket T-1; hidden: /);
-  assert.equal(current().text,'Run me');
-
-  // While green, Enter turns the draft into a task in progress with a Kitty tab; an empty draft adds nothing.
-  const draft = page.getByRole('textbox',{name:'Add a task…',exact:true});
-  const tasks = () => call('snapshot',{view:'active'}).notes;
-  const count = tasks().length;
-  await writeFile(kittyLog,'');
-  await page.locator('#toolbar .creation-tag').click();
-  await page.getByRole('dialog').getByRole('button',{name:/work/}).first().click();
-  await turnOn(addStart);
-  await page.keyboard.press('Enter');
-  await draft.fill('Straight from the editor');
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  assert.ok(await addStart.isDisabled(),'Assigning and starting exclude each other');
-  await addStart.click({button:'right',force:true}); await launchDialog.waitFor();
-  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  await shot('add-and-start');
-  await draft.press('Enter');
-  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab from the editor');
-  assert.equal(tasks().length,count+1);
-  const direct = tasks().find(note=>note.text==='Straight from the editor');
-  assert.deepEqual([direct.state,direct.tag,direct.agent_status??null],['in_progress','work',null]);
-  const directLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
-  assert.equal(directLaunch.length,1);
-  const withOptions = (args,id) => {
-    const request = JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
-    assert.deepEqual(args.slice(-5),[`:${join(bin,'pi')}`,':--model',':example/org/astra',':--thinking',':low']);
-    assert.deepEqual([request.task_id,request.startCommand],[id,'review']);
-    assert.equal(request.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
-  };
-  withOptions(directLaunch[0],direct.id);
-  assert.equal(await draft.textContent(),'Add a task…');
-  // The button switches whether Enter also starts the task, also after a restart.
-  const launches = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(line=>line.includes('"launch"')).length;
-  const enter = async text => {
-    await draft.fill(text); await page.keyboard.press('Enter');
-    await until(async()=>tasks().some(note=>note.text===text),`Enter adds ${text}`);
-    await until(async()=>await draft.textContent()==='Add a task…' && !await page.getByRole('button',{name:'Assign next task to agent',exact:true}).isDisabled(),'The add is finished');
-    return tasks().find(note=>note.text===text);
-  };
-  const beforeToggle = tasks().length;
-  await writeFile(kittyLog,'');
-  await addStart.click();
-  const editorColours = () => page.locator('#draft-host .cm-editor').evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.outlineColor,getComputedStyle(node.querySelector('.cm-content')).outlineColor]; });
-  const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-  await draft.focus(); assert.deepEqual(await editorColours(),normal);
-  await turnOn(addStart);
-  assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
-  await catIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours the button');
-  assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
-  assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the click');
-  assert.equal(tasks().length,beforeToggle,'A click adds nothing');
-  await shot('enter-starts');
-  await draft.fill('Typed'); assert.deepEqual(await editorColours(),green); await shot('enter-starts-typed'); await draft.fill('');
-  await until(async()=>(await saved()).enterStarts===true,'The Enter choice is saved');
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
-  await page.locator('.task-row').first().waitFor(); // Adding needs the loaded tasks.
-  const entered = await enter('Started with Enter');
-  await until(async()=>await launches()===1,'Enter asked Kitty for a tab');
-  await until(async()=>tasks().find(note=>note.id===entered.id).state==='in_progress','Enter started the task');
-  // While the button is off, Enter only adds.
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-  assert.deepEqual(await editorColours(),normal,'The editor is not green while Enter only adds');
-  await enter('Assigned with Enter');
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
-  await addStart.click();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-  // Double-clicking blank editor space switches the mode; on text it selects the word.
-  await draft.dblclick();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking the empty editor turns the mode on');
-  await draft.fill('Select these words');
-  const { width, height } = await draft.boundingBox();
-  await draft.dblclick({position:{x:20,y:height/2}});
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking text keeps the mode');
-  assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'Select');
-  await page.locator('#draft-host .cm-editor').click({position:{x:5,y:10}});
-  assert.ok(await page.evaluate(()=>getSelection().isCollapsed),'Clicking beside the options places the caret instead of keeping the selected word');
-  await draft.dblclick({position:{x:width-20,y:height/2}});
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false','Double-clicking beside text turns the mode off');
-  await page.keyboard.type('!');
-  assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
-  await draft.fill('');
-  // Clicking the green button turns the mode off without submitting the draft.
-  await turnOn(addStart);
-  await draft.fill('Keep this draft');
-  const beforeClick = tasks().length;
-  await addStart.click();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-  assert.equal(await draft.textContent(),'Keep this draft');
-  assert.ok(await draft.evaluate(node=>node===document.activeElement));
-  assert.deepEqual(await editorColours(),normal);
-  assert.equal(tasks().length,beforeClick);
-  assert.equal((await enter('Only added with Enter')).state,'active');
-  assert.equal(await launches(),1,'Only one Enter started a task');
-  await until(async()=>(await saved()).enterStarts===false,'The cleared Enter choice is saved');
-  const setKitty = async (label,on,key) => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-    const toggle = kittyPane.getByRole('checkbox',{name:label,exact:true});
-    await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
-    assert.equal(await toggle.isChecked(),!on); await toggle.setChecked(on);
-    await until(async()=>!!(await saved())[key]===on,`${label} is saved`);
-    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
-  };
-  // The choice is also in Settings, so it stays while the button is hidden.
-  await turnOn(addStart);
-  const showAddStart = async shown => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-    await page.getByLabel('When to show Enter adds and starts in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
-    await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
-    await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  };
-  // The arrow hides without the cat, whose right-click still opens the same dialog.
-  const arrow = page.locator('#toolbar .launch-drop');
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  const arrowShow = page.getByLabel('When to show Launch options',{exact:true});
-  await arrowShow.selectOption('hidden'); await until(async()=>await arrow.count()===0,'The arrow is hidden');
-  await shot('launch-arrow-hidden');
-  assert.equal(await addStart.count(),1);
-  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  await addStart.click({button:'right'}); await launchDialog.waitFor(); await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  await arrowShow.selectOption('always'); await until(async()=>await arrow.count()===1,'The arrow is back');
-  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  await showAddStart(false);
-  assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
-  await draft.focus(); assert.deepEqual(await editorColours(),green,'The editor stays green with the button hidden');
-  await setKitty('Enter adds and starts',false,'enterStarts');
-  assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds · Shift+Enter newline');
-  assert.equal((await enter('Added with the button hidden')).state,'active');
-  await showAddStart(true);
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-  assert.equal(await launches(),1);
-  await setKitty('Enter adds and starts',true,'enterStarts');
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
-  await setKitty('Enter adds and starts',false,'enterStarts');
-  // A next-task action gives one task its own model and thinking level, then turns off.
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  const createPreset = page.getByRole('button',{name:'New preset',exact:true});
-  const card = page.getByRole('dialog',{name:/^(New|Edit) preset$/});
-  await createPreset.click(); await card.waitFor();
-  await page.keyboard.press('Escape'); await card.waitFor({state:'detached'});
-  assert.equal(await page.locator('.toolbar-settings-list .action-edit').count(),0);
-  await createPreset.click(); await card.getByLabel('Name',{exact:true}).fill('Max');
-  await card.getByRole('button',{name:/^Launch model:/}).click();
-  await models.getByRole('button',{name:'other/mini',exact:true}).click();
-  await card.getByRole('button',{name:/^Launch thinking:/}).click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'max',exact:true}).click();
-  await card.getByRole('button',{name:'Create preset'}).click();
-  await place('Max',true);
-  await page.getByLabel('When to show Max',{exact:true}).selectOption('starts');
-  await shot('next-task-action');
-  await place('Launch model',true);
-  await until(async()=>(await saved()).toolbar.starts?.length===1 && (await saved()).toolbar.corner.length===2,'The action is saved in the corner');
-  const { id: nextId, ...nextSaved } = (await saved()).toolbar.next[0];
-  assert.deepEqual(nextSaved,{icon:'rocket',name:'Max',launchThinking:'max',launchModel:'other/mini'});
-  await page.getByRole('button',{name:'Edit Max',exact:true}).click();
-  await card.getByLabel('Name',{exact:true}).focus(); await page.keyboard.press('Escape');
-  assert.ok(await page.getByRole('button',{name:'Edit Max',exact:true}).evaluate(node=>node===document.activeElement),'Escape closes the editor first');
-  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  const max = page.locator('.draft-options .next-action'), hint = page.locator('.composer-hint');
-  assert.equal(await max.count(),0,'Hidden while Enter only adds');
-  await turnOn(addStart); await max.click();
-  assert.equal(await max.getAttribute('aria-pressed'),'mixed');
-  assert.equal(await hint.textContent(),'Enter starts · Max · Shift+Enter newline');
-  await shot('next-task-on');
-  const nextSummary = page.locator('.draft-options .summary');
-  assert.equal(await nextSummary.textContent(),'Next only: Maxmini▾');
-  assert.match(await nextSummary.getAttribute('aria-label'),/Next only: Max .*Launch model: other\/mini · Launch thinking: max · Judge: Off · Then: Default$/);
-  await writeFile(kittyLog,'');
-  const strong = await enter('Needs the strong model');
-  await until(async()=>await launches()===1,'The task starts');
-  assert.deepEqual(JSON.parse((await readFile(kittyLog,'utf8')).trim().split('\n').find(line=>line.includes('"launch"'))).slice(-4),[':--model',':other/mini',':--thinking',':max']);
-  await until(async()=>!!(await saved()).taskLaunch?.[strong.id],'The task keeps them for later starts');
-  assert.deepEqual((await saved()).taskLaunch[strong.id].options,{launchModel:'other/mini',launchThinking:'max'});
-  assert.equal(await max.getAttribute('aria-pressed'),'false','It is off after one task');
-  assert.doesNotMatch(await nextSummary.getAttribute('aria-label'),/other\/mini/);
-  // Even in add-only mode the task keeps the override. No Kitty launch.
-  await max.click(); await addStart.click();
-  assert.match(await nextSummary.textContent(),/^Next only: Max/);
-  const plain = await enter('Added in blue'); await turnOn(addStart);
-  assert.equal(await launches(),1);
-  assert.equal(await max.getAttribute('aria-pressed'),'false');
-  await until(async()=>!!(await saved()).taskLaunch[plain.id],'Add-only override saved');
-  assert.deepEqual((await saved()).taskLaunch[plain.id].options,(await saved()).taskLaunch[strong.id].options);
-  await max.click({button:'right'}); await card.waitFor();
-  assert.equal(await card.getByLabel('Name',{exact:true}).inputValue(),'Max');
-  await card.getByRole('button',{name:/^Launch model:/}).click();
-  await models.getByRole('button',{name:'example/org/astra',exact:true}).click();
-  await page.keyboard.press('Escape');
-  await max.dblclick();
-  await until(async()=>(await saved()).pinnedPreset===nextId,'Two fast clicks turn it on');
-  assert.equal((await saved()).modelHistory[0].model,'other/mini','A cancelled edit did not reorder the models');
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
-  assert.match(await nextSummary.textContent(),/On: Max/);
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  assert.equal(await max.count(),0,'Assigning means Enter only adds');
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  await page.locator('#toolbar .launch-drop').click();
-  await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
-  await card.getByLabel('Name',{exact:true}).fill('Check');
-  await card.getByRole('button',{name:/^Start command:/}).click();
-  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
-  await card.getByRole('button',{name:'Create preset'}).click();
-  await card.waitFor({state:'detached'}); await page.keyboard.press('Escape');
-  const check = page.locator('#toolbar .next-action');
-  await check.click();
-  assert.match(await nextSummary.getAttribute('aria-label'),/Next only: Check .*Then: Max/);
-  const once = await enter('Command for one task');
-  await until(async()=>await launches()===2,'One-shot launch');
-  assert.deepEqual((await saved()).taskLaunch[once.id].options,{kittyStartCommand:'test'});
-  assert.match(await nextSummary.textContent(),/On: Max/);
-  const pinned = await enter('On resumed');
-  await until(async()=>await launches()===3,'Launch with the preset that is on');
-  assert.deepEqual((await saved()).taskLaunch[pinned.id].options,(await saved()).taskLaunch[strong.id].options);
-  await max.click(); await until(async()=>!(await saved()).pinnedPreset,'A click turns the preset off'); assert.equal(await addStart.getAttribute('aria-pressed'),'true','The cat stays on');
-  await check.click({button:'right'}); await card.getByRole('button',{name:'Remove Check',exact:true}).click();
-  await page.getByRole('button',{name:'Remove preset',exact:true}).click();
-  await until(async()=>(await saved()).toolbar.next.length===1,'Only the command preset is removed');
-  assert.deepEqual((await saved()).taskLaunch[once.id].options,{kittyStartCommand:'test'});
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
-  await place('Launch model',false); await until(async()=>(await saved()).toolbar.corner.join()===nextId,'Only the action stays in the corner');
-  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
-  // Another client's edit right after the add is not launched.
-  const holdAdd = () => app.evaluate(({ipcMain})=>{
-    const backend = ipcMain._invokeHandlers.get('backend');
-    ipcMain.removeHandler('backend');
-    ipcMain.handle('backend',async(event,op,params)=>{
-      const reply = await backend(event,op,params);
-      if (op==='add') {
-        ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend);
-        await new Promise(resolve=>{globalThis.__releaseAdd=resolve;});
-      }
-      return reply;
-    });
-  });
-  await holdAdd();
-  await writeFile(kittyLog,'');
-  await draft.fill('Retagged while adding'); await draft.press('Enter');
-  await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
-  const raced = tasks().find(note=>note.text==='Retagged while adding');
-  call('tag',{id:raced.id,revision:raced.updated_at,tag:'misc'});
-  await app.evaluate(()=>{globalThis.__releaseAdd(); delete globalThis.__releaseAdd;});
-  await page.locator('#notice').getByText(/was added but not started/).waitFor();
-  assert.equal(tasks().find(note=>note.id===raced.id).state,'active');
-  assert.equal(await readFile(kittyLog,'utf8'),'');
-  await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
-  await addStart.click(); // Later adds must not start by themselves.
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-
-  // One option set on the task wins; the others follow the global ones. The editor opens the same dialog.
-  await selectTaskAction(page,task.id,'Edit text…');
-  const taskEditor = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
-  for (const row of await ownDialog.locator('.launch-row').all()) await row.click({button:'right'});
-  await pickOwn('Launch thinking','high');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high','Default: Off']);
-  await shot('task-launch-options');
-  await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
-  await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
-  await page.keyboard.press('Escape'); await taskEditor.waitFor({state:'detached'});
-  // A right-click on Start in Kitty holds picks until its dialog starts the task.
-  const startWithOptions = async () => {
-    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-    await rowBar.getByRole('button',{name:'Start in Kitty…',exact:true}).click({button:'right'}); await ownDialog.waitFor();
-  };
-  await startWithOptions(); await pickOwn('Launch thinking','off');
-  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','off','Default: Off']);
-  await shot('task-start-options'); await ownDialog.getByRole('button',{name:'Cancel',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
-  assert.equal(await launches(),0,'Cancel starts nothing');
-  await startWithOptions(); assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high','Default: Off'],'Cancel drops the picks');
-  // A task changed meanwhile, here its title, neither starts nor saves picks.
-  await pickOwn('Launch thinking','off'); const title = current().text;
-  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),'Run something else'],{env});
-  await page.locator(`.task-row[data-id="${task.id}"] .task-title`,{hasText:'Run something else'}).waitFor();
-  await ownDialog.getByRole('button',{name:'Start in Kitty',exact:true}).click();
-  await page.locator('#notice').getByText('Task changed while its launch options were open.').waitFor();
-  assert.equal(await launches(),0); assert.deepEqual(await own(),{launchThinking:'high'});
-  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),title],{env});
-  await page.locator(`.task-row[data-id="${task.id}"] .task-title`,{hasText:title}).waitFor(); await startWithOptions();
-  await page.keyboard.press('Control+Enter'); await ownDialog.waitFor({state:'detached'});
-  await until(async()=>await launches()===1,'The task starts with its own thinking level');
-  const ownLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(ownLaunch.slice(-4),[':--model',':example/org/astra',':--thinking',':high']);
-  await writeFile(kittyLog,'');
-  const ownButton = rowBar.getByRole('button',{name:'Launch options… · Launch thinking: high',exact:true});
-  // A refresh after the start can close the bar.
-  await until(async()=>{
-    if (!await rowBar.count()) await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-    return await ownButton.evaluate(node=>getComputedStyle(node).backgroundColor,undefined,{timeout:1000}).catch(()=>'')==='rgb(53, 76, 107)';
-  },'Options of its own highlight the button');
-  await shot('task-launch-action');
-  // Commands with the placeholders take the task's own options too, except on a task assigned to an agent.
-  const expanded = id => page.evaluate(async target=>(await window.pinote.previewAction(['pi','{launch:model}','{launch:thinking}'],target)).command,{id,revision:tasks().find(note=>note.id===id).updated_at});
-  assert.deepEqual(await expanded(task.id),['pi','example/org/astra','high']);
-  // The row can show an icon only while its action is active, or only while it is not.
-  const rowLaunch = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="launch"]`);
-  const showLaunch = async when => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
-    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), inRow = actionsPane.getByRole('checkbox',{name:'Show Launch options… in row',exact:true});
-    const condition = actionsPane.getByRole('combobox',{name:'When to show Launch options… in row',exact:true});
-    if (when === undefined) { await condition.selectOption(''); await inRow.uncheck(); assert.ok(await condition.isHidden()); }
-    else { await inRow.check(); await condition.selectOption(when); await condition.scrollIntoViewIfNeeded(); await shot(`row-condition-${when}`); }
-    await page.keyboard.press('Control+s');
-    await until(async()=>{ const { row, when: saves } = (await saved()).taskActions.active; return row.includes('launch')===(when!==undefined) && saves?.launch===when; },'The row condition is saved');
-    await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
-  };
-  await showLaunch('active'); await rowLaunch.waitFor({state:'detached'});
-  await selectTaskAction(page,other.id,'Launch options…'); await pickOwn('Launch thinking','off');
-  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The other task has its own options');
-  await rowLaunch.waitFor(); await shot('row-launch-active');
-  await showLaunch('inactive'); await rowLaunch.waitFor({state:'detached'});
-  await showLaunch();
-  // Off by default, the preset can stand beside the start button. The options always have a Save button.
-  const startButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="kitty"]`), presetButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="preset"]`), presetIcon = presetButton.locator('img');
-  const showPreset = async () => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
-    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), preset = actionsPane.getByRole('checkbox',{name:'Show Preset in row',exact:true}), on = !await preset.isChecked();
-    await actionsPane.getByRole('checkbox',{name:'Show Start in Kitty… in row',exact:true}).setChecked(on); await preset.setChecked(on); await shot('preset-icon-setting'); await page.keyboard.press('Control+s');
-    await until(async()=>!!(await saved()).taskActions.active.shown?.preset===on,'The preset icon setting is saved');
-    await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
-  };
-  await showPreset(); await presetButton.waitFor();
-  const kittyCalls = await readFile(kittyLog,'utf8');
-  assert.match(await presetButton.getAttribute('title'),/: Launch options · .*no thinking · Launch thinking: off$/); await presetButton.click(); await ownDialog.waitFor(); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  const pickAndSave = async (name) => {
-    await startButton.click({button:'right'}); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click();
-    await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name,exact:true}).click();
-    await shot('launch-save'); await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
-    await until(()=>startButton.evaluate(node=>node===document.activeElement),'Saving returns the focus to the start button');
-  };
-  await pickAndSave('Use default: low'); await until(async()=>await presetButton.count()===0 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
-  await pickAndSave('off'); await until(async()=>await presetButton.count()===1 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
-  assert.equal(await readFile(kittyLog,'utf8'),kittyCalls); await shot('preset-icon-row');
-  // Like a start, Save keeps no picks for a task changed meanwhile.
-  const otherText = tasks().find(note=>note.id===other.id).text, otherTitle = text => page.locator(`.task-row[data-id="${other.id}"] .task-title`,{hasText:text}).waitFor();
-  await startButton.click({button:'right'}); await pickOwn('Launch thinking','high');
-  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),'Changed while open'],{env}); await otherTitle('Changed while open');
-  await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click();
-  await page.locator('#notice').getByText('Task changed while its launch options were open.').waitFor();
-  assert.equal((await saved()).taskLaunch[other.id].options.launchThinking,'off');
-  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),otherText],{env}); await otherTitle(otherText.split('\n')[0]);
-  // A preset that the options match gives its icon as soon as it exists.
-  const launchIconSrc = await presetIcon.getAttribute('src');
-  await page.locator('#toolbar .launch-drop').click(); await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
-  await card.getByLabel('Name',{exact:true}).fill('No thinking'); await card.getByRole('button',{name:/^Launch thinking:/}).click();
-  await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:'off',exact:true}).click();
-  await card.getByRole('button',{name:'Create preset'}).click(); await card.waitFor({state:'detached'});
-  assert.match(await presetButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off$/); assert.notEqual(await presetIcon.getAttribute('src'),launchIconSrc);
-  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  await page.locator('#toolbar .next-action').last().click({button:'right'}); await card.getByRole('button',{name:'Remove No thinking',exact:true}).click();
-  await page.getByRole('button',{name:'Remove preset',exact:true}).click(); await card.waitFor({state:'detached'});
-  assert.equal(await presetIcon.getAttribute('src'),launchIconSrc);
-  await showPreset(); await presetButton.waitFor({state:'detached'});
-  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
-  const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
-  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
-  // Seen assigned first: otherwise the row from before `assign` passes for the unassigned one.
-  const startOther = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="start"]`);
-  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
-  // A duplicate gets a copy.
-  const known = new Set(tasks().map(note=>note.id));
-  await selectTaskAction(page,other.id,'Duplicate task');
-  await until(async()=>{ const copy = tasks().find(note=>!known.has(note.id)); return copy && (await saved()).taskLaunch?.[copy.id]?.options.launchThinking==='off'; },'The duplicate has the same options');
-  for (const id of [other.id,tasks().find(note=>!known.has(note.id)).id]) {
-    await selectTaskAction(page,id,'Launch options… · Launch thinking: off'); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click({button:'right'});
-    await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  }
-  await selectTaskAction(page,task.id,'Launch options… · Launch thinking: high');
-  await pickOwn('Launch thinking','Use default: low');
-  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  await until(async()=>!(await own()) && !(await saved()).taskLaunch[other.id],'Following the default leaves the preset tasks untouched');
-  // A tag's own model and thinking level replace the global ones for its tasks, and give way to a task's own.
-  const tag = other.tag, settings = page.getByRole('dialog',{name:'Settings',exact:true}), tagLaunch = async () => (await saved()).tagLaunch;
-  const openTag = async name => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Tags',exact:true}).click();
-    await settings.locator('.tag-list').getByRole('button',{name,exact:true}).click();
-  };
-  const renameTag = async (from,to) => {
-    await openTag(from); await settings.getByLabel('Tag name',{exact:true}).fill(to); await settings.getByRole('button',{name:'Rename tag',exact:true}).click();
-    await settings.getByRole('heading',{name:to,exact:true}).waitFor(); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
-  };
-  await showPreset(); await startButton.waitFor(); assert.equal(await presetButton.count(),0,'Following Default shows no preset');
-  await openTag(tag); await settings.getByRole('button',{name:'Launch model: Use default (example/org/astra)',exact:true}).click();
-  await models.getByRole('button',{name:'other/mini',exact:true}).click(); await settings.getByRole('button',{name:/^Launch model: other\/mini/}).waitFor();
-  await shot('tag-launch'); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
-  await until(async()=>!!(await tagLaunch())?.[tag],'The tag has launch options');
-  const { launchThinking: level } = (await tagLaunch())[tag]; assert.deepEqual(await tagLaunch(),{[tag]:{launchModel:'other/mini',launchThinking:level}});
-  assert.ok(level && level!=='low','The model brings its last thinking level');
-  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]);
-  // The row shows the preset that the tag's options match, or that they come from the tag.
-  await until(async()=>/ · Preset: .+ · From tag /.test(await presetButton.getAttribute('title',{timeout:1000}).catch(()=>'')),'The matching preset is shown');
-  assert.doesNotMatch(await presetIcon.getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
-  await selectTaskAction(page,other.id,'Launch options…'); await ownDialog.getByRole('button',{name:`Launch thinking: Use tag default (${level})`,exact:true}).waitFor(); await shot('tag-launch-task');
-  await pickOwn('Launch thinking','off'); await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The task has its own level');
-  assert.deepEqual(await expanded(other.id),['pi','other/mini','off']);
-  await pickOwn('Launch thinking',`Use tag default: ${level}`); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
-  const setLevel = async value => {
-    await openTag(tag); await settings.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:value,exact:true}).click();
-    await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>(await tagLaunch())[tag].launchThinking===value,'The level of the tag is saved');
-  };
-  await setLevel('minimal'); await until(async()=>/tag-play/.test(await presetIcon.getAttribute('src')),'Without a match the row shows the tag icon');
-  assert.match(await presetButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal$`)); await shot('tag-launch-row');
-  await setLevel(level);
-  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
-  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
-  await renameTag(tag,'renamed'); await until(async()=>!!(await tagLaunch())?.renamed && !(await tagLaunch())[tag],'A renamed tag keeps its launch options');
-  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]); await renameTag('renamed',tag);
-  await openTag(tag); for (const row of ['model','thinking']) await settings.getByRole('button',{name:new RegExp(`^Launch ${row}:`)}).click({button:'right'});
-  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>await tagLaunch()===undefined,'Without options the tag follows Default');
-  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low']);
-  await showPreset();
-  // An existing task starts with the global launch options too.
-  await selectTaskAction(page,task.id,'Start in Kitty…');
-  await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
-  const optionsLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  withOptions(optionsLaunch,task.id);
-
-  // Successful commands and explicit model picks have independent histories.
-  await startCommand.click();
-  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
-  assert.equal(await thinking.textContent(),'low','An unused command leaves the overrides alone');
-  await thinking.click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'off',exact:true}).click();
-  await selectTaskAction(page,task.id,'Start in Kitty…');
-  await until(async()=>(await saved()).launchHistory?.[0]?.kittyStartCommand==='test','The command is ranked by successful uses');
-  await launchModel.click();
-  await models.getByRole('button',{name:'other/mini',exact:true}).click();
-  assert.equal(await thinking.textContent(),'max','A preset selection updates the shared model memory');
-  await thinking.click({button:'right'});
-  await selectTaskAction(page,task.id,'Start in Kitty…');
-  await until(async()=>await launches()===3 && (await saved()).modelHistory?.[0]?.model==='other/mini','The new model is launched');
-
-  // A stale task revision reaches the Kitty operation but fails before a tab can open.
-  await startCommand.click();
-  await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
-  await thinking.click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
-  await until(async()=>(await saved()).launchThinking==='high','Overrides for a rejected launch saved');
-  const rejected = await page.evaluate(async id=>{
-    await window.pinote.actionFolder(id);
-    return window.pinote.runAction('start-in-kitty',{id,revision:'old'});
-  },task.id);
-  assert.equal(rejected.error.code,'conflict');
-  // The change to high is remembered even though the launch failed. The rejected command is not promoted.
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
-  await launchModel.click();
-  const astra = models.getByRole('button',{name:'example/org/astra',exact:true});
-  await astra.waitFor();
-  assert.deepEqual(await models.getByRole('group').locator('.tag-choice').evaluateAll(rows=>rows.map(b=>b.ariaLabel)),
-    ['Pi default','other/mini','example/org/astra','example/claude-opus-5-6']);
-  assert.equal(await models.locator('.model-level').first().textContent(),'high');
-  await astra.click();
-  assert.equal(await thinking.textContent(),'off','Astra remembers its latest use across commands');
-  await startCommand.click();
-  const review = commandPicker.getByRole('button',{name:'/review',exact:true});
-  await review.waitFor();
-  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review [--cl] [scope]']);
-  await review.click();
-  assert.equal(await thinking.textContent(),'off','The command never changes Thinking');
-  await startCommand.click();
-  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
-  assert.equal(await launchModel.textContent(),'org/astra');
-  assert.equal(await thinking.textContent(),'off');
-  await startCommand.click(); await review.click();
-  await thinking.click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
-  // A right-click clears a picker; another restores just that picker, also after a restart or a clear with None.
-  await startCommand.click({button:'right'});
-  assert.equal(await startCommand.textContent(),'');
-  await until(async()=>!(await saved()).kittyStartCommand && (await saved()).clearedLaunch?.kittyStartCommand==='review','The cleared command is saved');
-  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
-  await thinking.click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'Model default',exact:true}).click();
-  assert.equal(await thinking.textContent(),'');
-  await startCommand.click({button:'right'});
-  assert.equal(await startCommand.textContent(),'/review');
-  assert.equal(await thinking.textContent(),'','Restoring the command leaves the other pickers alone');
-  await thinking.click({button:'right'});
-  assert.equal(await thinking.textContent(),'low');
-  assert.equal(await launchModel.textContent(),'org/astra');
-  await writeFile(kittyLog,'');
-  assert.equal(current().agent_notes.Model,'one/opus:high');
-  await launchModel.click({button:'right'});
-  await thinking.click();
-  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'Model default',exact:true}).click();
-  await startCommand.click({button:'right'});
-  await selectTaskAction(page,task.id,'Start in Kitty…');
-  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
-  assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');
-  const restored = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(restored.slice(-1),[`:${join(bin,'pi')}`],'Clearing leaves the model to Pi');
-  assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
-  assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
-
-  // Opt-in: a task Pi has open in Kitty stays as it is, and a copy without the agent's fields starts instead.
-  const duplicates = kittyPane.getByRole('checkbox',{name:'Duplicate open tasks',exact:true});
-  const setDuplicates = async on => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-    await until(async()=>!await duplicates.isDisabled(),'Kitty settings load');
-    assert.equal(await duplicates.isChecked(),!on);
-    await duplicates.setChecked(on); await page.keyboard.press('Control+s');
-    await until(async()=>(await saved()).kittyDuplicateOpen===(on||undefined),'The duplicate setting is saved');
-    if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
-    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
-  };
-  const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
-  // Its environment names the database, as Pi's does.
-  holder = spawn('sleep',['600'],{env,stdio:'ignore'});
-  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{id:7,user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
-  {
-    const launched = async () => {
-      await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Start in Kitty…');
-      await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty opens a tab');
-      const args = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-      await until(async()=>await page.locator(`[data-id="${task.id}"] button:disabled`).count()===0,'The launch settles');
-      return { cwd: args.find(arg=>arg.startsWith('--cwd=')), request: JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)), args };
-    };
-    const known = activeIds();
-    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
-    assert.equal((await launched()).request.task_id,task.id,'Off by default');
-    await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Go to Kitty tab');
-    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"focus-window","--match=id:7"'),'Go to Kitty tab focuses the pane holding the task');
-    // A shown task number does the same.
-    const showId = async on => {
-      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
-      await page.getByRole('tab',{name:'In progress',exact:true}).click();
-      await page.getByRole('checkbox',{name:'Show Task ID in row',exact:true}).setChecked(on); await page.keyboard.press('Control+s');
-      await until(async()=>!!(await saved()).taskActions?.in_progress.shown?.['task-id']===on,'The task number setting is saved');
-      await page.keyboard.press('Escape'); await page.getByRole('tab',{name:'In progress',exact:true}).waitFor({state:'detached'});
-    };
-    await showId(true); await writeFile(kittyLog,'');
-    await page.getByRole('button',{name:`Task ${task.id}: Go to Kitty tab`,exact:true}).click();
-    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"focus-window","--match=id:7"'),'The task number focuses the pane');
-    await shot('task-id-focus'); await showId(false);
-    await writeFile(env.TEST_KITTY_LS,'[]'); await selectTaskAction(page,task.id,'Go to Kitty tab');
-    await page.getByText(`Task #${task.id} is not open in a running Pi in Kitty.`).waitFor();
-    await setDuplicates(true);
-    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(other.id)}));
-    assert.equal((await launched()).request.task_id,task.id,'A task open nowhere starts itself');
-    assert.deepEqual(activeIds(),known);
-    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
-    const before = current(), { cwd, request, args } = await launched();
-    assert.equal(activeIds().length,known.length+1);
-    const copy = note('agent','get',String(activeIds().find(id=>!known.includes(id))));
-    assert.deepEqual([request.task_id,request.updated_at,cwd],[copy.id,copy.updated_at,`--cwd=${project}`]);
-    assert.deepEqual([copy.text,copy.tag,copy.state,copy.agent_notes],['Run me','work','in_progress',{Model:'one/opus:high'}]);
-    assert.deepEqual(args.slice(-1),[`:${join(bin,'pi')}`]);
-    assert.deepEqual(current(),before,'The open task is unchanged');
-    await setDuplicates(false);
-    await writeFile(env.TEST_KITTY_LS,'[]');
-    call('transition',{id:copy.id,revision:copy.updated_at,state:copy.state,action:'rm'});
-    await page.locator(`[data-id="${copy.id}"]`).waitFor({state:'detached'});
-  }
-
+  for (const picker of [startCommand,launchModel,thinking]) await picker.click({button:'right'});
   // A saved action is tried from its editor, and duplicated as a new one that is confirmed like any other.
   await editAction();
   await writeFile(kittyLog,'');
@@ -1083,6 +472,297 @@ try {
     return window.pinote.runAction({session},{id,revision:updated_at});
   },{...single,session:one});
   assert.equal(invalid.error.code,'invalid','A renderer cannot choose an unrelated session');
+  }
+  if (runs('composer')) {
+  // A persistent launch preference, not a field of the already-created task or an option for other actions.
+  assert.equal(await launchModel.count(),0,'The pickers are not in the default toolbar');
+  const catIs = async (background,border,message) => assert.deepEqual(await addStart.evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.borderTopColor]; }),[background,border],message);
+  await catIs('rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)','The button is plain while Enter only adds');
+  await addStart.click({button:'right'});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false','A right-click does not switch Enter');
+  await launchModel.click();
+  await models.getByRole('searchbox').fill('astra');
+  await models.getByRole('button',{name:'example/org/astra',exact:true}).waitFor();
+  await page.keyboard.press('Enter');
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
+  await startCommand.click();
+  await commandPicker.getByRole('searchbox').fill('/rev');
+  assert.equal(await commandPicker.getByRole('button',{name:'/review',exact:true}).textContent(),'/review [--cl] [scope]','The picker shows arguments');
+  await page.screenshot({path:join(root,'start-command-arguments.png')});
+  await page.keyboard.press('Enter');
+  await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
+  await page.screenshot({path:join(root,'launch-options.png')});
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  // The composer's corner shows compact global choices over its top edge.
+  const summary = page.locator('#draft-host').getByRole('button',{name:'Launch options · Add only · Enter only adds · Start command: /review · Launch model: example/org/astra · Launch thinking: low · Judge: Off',exact:true});
+  assert.deepEqual(await summary.locator('span > span').allTextContents(),['/review','org/astra','low']);
+  const editorBox = await page.locator('#draft-host').boundingBox(), summaryBox = await summary.boundingBox();
+  const textBox = await page.locator('#draft .cm-line').first().boundingBox();
+  assert.ok(summaryBox.y >= editorBox.y && Math.abs(textBox.y+textBox.height/2-editorBox.y-editorBox.height/2)<2,'The text keeps the middle');
+  assert.ok(Math.abs(editorBox.x+editorBox.width-summaryBox.x-summaryBox.width)<8);
+  await summary.click(); await launchDialog.waitFor();
+  for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
+  assert.equal(await page.locator('.draft-options').count(),0,'Clearing the last option hides the summary');
+  for (const row of [startCommand,launchModel,thinking]) await row.click({button:'right'});
+  assert.ok(await summary.isVisible(),'Restoring the options restores their summary');
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  // A typed prompt shows its own text.
+  await summary.click(); await startCommand.click();
+  await commandPicker.getByRole('button',{name:'Prompt…',exact:true}).click();
+  const promptText = page.getByRole('textbox',{name:'Prompt',exact:true});
+  await promptText.fill('Check the\nedge cases'); await promptText.press('Control+Enter');
+  const command = page.locator('.draft-options .kittyStartCommand');
+  assert.equal(await command.textContent(),'Check the edge cases');
+  await page.screenshot({path:join(root,'launch-prompt.png')});
+  await startCommand.click(); await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
+  await until(async()=>(await saved()).kittyStartCommand==='review','The command replaces the prompt');
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  // Launch values can stand in the toolbar instead, as separate pickers.
+  const place = async (name,corner) => {
+    const inCorner = () => page.locator('.toolbar-settings-list').evaluate((list,label)=>{
+      const rows=[...list.children]; return rows.indexOf(list.querySelector(`[aria-label="${label}"]`).closest('[data-element]'))<rows.findIndex(row=>row.dataset.element==='#toolbar');
+    },`Reorder ${name}`);
+    await page.getByRole('button',{name:`Reorder ${name}`,exact:true}).focus();
+    while (await inCorner()!==corner) await page.keyboard.press(corner?'ArrowUp':'ArrowDown');
+  };
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  for (const name of ['Start command','Launch model','Launch thinking','Judge']) await place(name,false);
+  await until(async()=>(await saved()).toolbar?.corner.length===0,'The pickers are saved in the toolbar');
+  await page.keyboard.press('Escape');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  assert.equal(await startCommand.textContent(),'/review');
+  assert.equal(await launchModel.textContent(),'org/astra');
+  assert.equal(await thinking.textContent(),'low');
+  // While green, Enter turns the draft into a task in progress with a Kitty tab; an empty draft adds nothing.
+  const count = tasks().length;
+  await writeFile(kittyLog,'');
+  await page.locator('#toolbar .creation-tag').click();
+  await page.getByRole('dialog').getByRole('button',{name:/work/}).first().click();
+  await turnOn(addStart);
+  await page.keyboard.press('Enter');
+  await draft.fill('Straight from the editor');
+  await addStart.click({button:'right',force:true}); await launchDialog.waitFor();
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  await shot('add-and-start');
+  await draft.press('Enter');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab from the editor');
+  assert.equal(tasks().length,count+1);
+  const direct = tasks().find(note=>note.text==='Straight from the editor');
+  assert.deepEqual([direct.state,direct.tag,direct.agent_status??null],['in_progress','work',null]);
+  const directLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
+  assert.equal(directLaunch.length,1);
+  withOptions(directLaunch[0],direct.id);
+  assert.equal(await draft.textContent(),'Add a task…');
+  // The button switches whether Enter also starts the task, also after a restart.
+  const enter = async text => {
+    await draft.fill(text); await page.keyboard.press('Enter');
+    await until(async()=>tasks().some(note=>note.text===text),`Enter adds ${text}`);
+    await until(async()=>await draft.textContent()==='Add a task…' && !await page.locator('#toolbar #add-start:disabled').count(),'The add is finished');
+    return tasks().find(note=>note.text===text);
+  };
+  const beforeToggle = tasks().length;
+  await writeFile(kittyLog,'');
+  await addStart.click();
+  const editorColours = () => page.locator('#draft-host .cm-editor').evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.outlineColor,getComputedStyle(node.querySelector('.cm-content')).outlineColor]; });
+  const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  await draft.focus(); assert.deepEqual(await editorColours(),normal);
+  await turnOn(addStart);
+  assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
+  await catIs('rgb(44, 74, 56)','rgb(166, 227, 161)','Enter mode colours the button');
+  assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
+  assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the click');
+  assert.equal(tasks().length,beforeToggle,'A click adds nothing');
+  await shot('enter-starts');
+  await draft.fill('Typed'); assert.deepEqual(await editorColours(),green); await shot('enter-starts-typed'); await draft.fill('');
+  await until(async()=>(await saved()).enterStarts===true,'The Enter choice is saved');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await page.locator('.task-row').first().waitFor(); // Adding needs the loaded tasks.
+  const entered = await enter('Started with Enter');
+  await until(async()=>await launches()===1,'Enter asked Kitty for a tab');
+  await until(async()=>tasks().find(note=>note.id===entered.id).state==='in_progress','Enter started the task');
+  await addStart.click();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  // Double-clicking blank editor space switches the mode; on text it selects the word.
+  await draft.dblclick();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking the empty editor turns the mode on');
+  await draft.fill('Select these words');
+  const { width, height } = await draft.boundingBox();
+  await draft.dblclick({position:{x:20,y:height/2}});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true','Double-clicking text keeps the mode');
+  assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'Select');
+  await page.locator('#draft-host .cm-editor').click({position:{x:5,y:10}});
+  assert.ok(await page.evaluate(()=>getSelection().isCollapsed),'Clicking beside the options places the caret instead of keeping the selected word');
+  await draft.dblclick({position:{x:width-20,y:height/2}});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false','Double-clicking beside text turns the mode off');
+  await page.keyboard.type('!');
+  assert.equal(await draft.textContent(),'Select these words!','Typing afterwards replaces nothing');
+  await draft.fill('');
+  // Clicking the green button turns the mode off without submitting the draft.
+  await turnOn(addStart);
+  await draft.fill('Keep this draft');
+  const beforeClick = tasks().length;
+  await addStart.click();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  assert.equal(await draft.textContent(),'Keep this draft');
+  assert.ok(await draft.evaluate(node=>node===document.activeElement));
+  assert.deepEqual(await editorColours(),normal);
+  assert.equal(tasks().length,beforeClick);
+  assert.equal((await enter('Only added with Enter')).state,'active');
+  assert.equal(await launches(),1,'Only one Enter started a task');
+  await until(async()=>(await saved()).enterStarts===false,'The cleared Enter choice is saved');
+  const setKitty = async (label,on,key) => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    const toggle = kittyPane.getByRole('checkbox',{name:label,exact:true});
+    await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
+    assert.equal(await toggle.isChecked(),!on); await toggle.setChecked(on);
+    await until(async()=>!!(await saved())[key]===on,`${label} is saved`);
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  };
+  // The choice is also in Settings, so it stays while the button is hidden.
+  await turnOn(addStart);
+  const showAddStart = async shown => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+    await page.getByLabel('When to show Enter adds and starts in Kitty',{exact:true}).selectOption(shown?'always':'hidden');
+    await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
+    await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  };
+  // The arrow hides without the cat, whose right-click still opens the same dialog.
+  const arrow = page.locator('#toolbar .launch-drop');
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  const arrowShow = page.getByLabel('When to show Launch options',{exact:true});
+  await arrowShow.selectOption('hidden'); await until(async()=>await arrow.count()===0,'The arrow is hidden');
+  await shot('launch-arrow-hidden');
+  assert.equal(await addStart.count(),1);
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  await addStart.click({button:'right'}); await launchDialog.waitFor(); await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  await arrowShow.selectOption('always'); await until(async()=>await arrow.count()===1,'The arrow is back');
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  await showAddStart(false);
+  assert.equal(await page.locator('.composer-hint').textContent(),'Enter starts · Shift+Enter newline');
+  await draft.focus(); assert.deepEqual(await editorColours(),green,'The editor stays green with the button hidden');
+  await setKitty('Enter adds and starts',false,'enterStarts');
+  assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds · Shift+Enter newline');
+  assert.equal((await enter('Added with the button hidden')).state,'active');
+  await showAddStart(true);
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  assert.equal(await launches(),1);
+  await setKitty('Enter adds and starts',true,'enterStarts');
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await setKitty('Enter adds and starts',false,'enterStarts');
+  // A next-task action gives one task its own model and thinking level, then turns off.
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  const createPreset = page.getByRole('button',{name:'New preset',exact:true});
+  await createPreset.click(); await card.waitFor();
+  await page.keyboard.press('Escape'); await card.waitFor({state:'detached'});
+  assert.equal(await page.locator('.toolbar-settings-list .action-edit').count(),0);
+  await createPreset.click(); await card.getByLabel('Name',{exact:true}).fill('Max');
+  await card.getByRole('button',{name:/^Launch model:/}).click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click();
+  await card.getByRole('button',{name:/^Launch thinking:/}).click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'max',exact:true}).click();
+  await card.getByRole('button',{name:'Create preset'}).click();
+  await place('Max',true);
+  await page.getByLabel('When to show Max',{exact:true}).selectOption('starts');
+  await shot('next-task-action');
+  await place('Launch model',true);
+  await until(async()=>(await saved()).toolbar.starts?.length===1 && (await saved()).toolbar.corner.length===2,'The action is saved in the corner');
+  const { id: nextId, ...nextSaved } = (await saved()).toolbar.next[0];
+  assert.deepEqual(nextSaved,{icon:'rocket',name:'Max',launchThinking:'max',launchModel:'other/mini'});
+  await page.getByRole('button',{name:'Edit Max',exact:true}).click();
+  await card.getByLabel('Name',{exact:true}).focus(); await page.keyboard.press('Escape');
+  assert.ok(await page.getByRole('button',{name:'Edit Max',exact:true}).evaluate(node=>node===document.activeElement),'Escape closes the editor first');
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  const max = page.locator('.draft-options .next-action'), hint = page.locator('.composer-hint');
+  assert.equal(await max.count(),0,'Hidden while Enter only adds');
+  await turnOn(addStart); await max.click();
+  assert.equal(await max.getAttribute('aria-pressed'),'mixed');
+  assert.equal(await hint.textContent(),'Enter starts · Max · Shift+Enter newline');
+  await shot('next-task-on');
+  const nextSummary = page.locator('.draft-options .summary');
+  assert.equal(await nextSummary.textContent(),'Next only: Maxmini▾');
+  assert.match(await nextSummary.getAttribute('aria-label'),/Next only: Max .*Launch model: other\/mini · Launch thinking: max · Judge: Off · Then: Default$/);
+  await writeFile(kittyLog,'');
+  const strong = await enter('Needs the strong model');
+  await until(async()=>await launches()===1,'The task starts');
+  assert.deepEqual(JSON.parse((await readFile(kittyLog,'utf8')).trim().split('\n').find(line=>line.includes('"launch"'))).slice(-4),[':--model',':other/mini',':--thinking',':max']);
+  await until(async()=>!!(await saved()).taskLaunch?.[strong.id],'The task keeps them for later starts');
+  assert.deepEqual((await saved()).taskLaunch[strong.id].options,{launchModel:'other/mini',launchThinking:'max'});
+  assert.equal(await max.getAttribute('aria-pressed'),'false','It is off after one task');
+  assert.doesNotMatch(await nextSummary.getAttribute('aria-label'),/other\/mini/);
+  // Even in add-only mode the task keeps the override. No Kitty launch.
+  await max.click(); await addStart.click();
+  assert.match(await nextSummary.textContent(),/^Next only: Max/);
+  const plain = await enter('Added in blue'); await turnOn(addStart);
+  assert.equal(await launches(),1);
+  assert.equal(await max.getAttribute('aria-pressed'),'false');
+  await until(async()=>!!(await saved()).taskLaunch[plain.id],'Add-only override saved');
+  assert.deepEqual((await saved()).taskLaunch[plain.id].options,(await saved()).taskLaunch[strong.id].options);
+  await max.click({button:'right'}); await card.waitFor();
+  assert.equal(await card.getByLabel('Name',{exact:true}).inputValue(),'Max');
+  await card.getByRole('button',{name:/^Launch model:/}).click();
+  await models.getByRole('button',{name:'example/org/astra',exact:true}).click();
+  await page.keyboard.press('Escape');
+  await max.dblclick();
+  await until(async()=>(await saved()).pinnedPreset===nextId,'Two fast clicks turn it on');
+  assert.deepEqual((await saved()).modelHistory[0],{model:'other/mini',thinking:'max'},'A cancelled edit did not reorder the models');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
+  assert.match(await nextSummary.textContent(),/On: Max/);
+  await page.locator('#toolbar .launch-drop').click();
+  await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
+  await card.getByLabel('Name',{exact:true}).fill('Check');
+  await card.getByRole('button',{name:/^Start command:/}).click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  await card.getByRole('button',{name:'Create preset'}).click();
+  await card.waitFor({state:'detached'}); await page.keyboard.press('Escape');
+  const check = page.locator('#toolbar .next-action');
+  await check.click();
+  assert.match(await nextSummary.getAttribute('aria-label'),/Next only: Check .*Then: Max/);
+  const once = await enter('Command for one task');
+  await until(async()=>await launches()===2,'One-shot launch');
+  assert.deepEqual((await saved()).taskLaunch[once.id].options,{kittyStartCommand:'test'});
+  assert.match(await nextSummary.textContent(),/On: Max/);
+  const pinned = await enter('On resumed');
+  await until(async()=>await launches()===3,'Launch with the preset that is on');
+  assert.deepEqual((await saved()).taskLaunch[pinned.id].options,(await saved()).taskLaunch[strong.id].options);
+  await max.click(); await until(async()=>!(await saved()).pinnedPreset,'A click turns the preset off'); assert.equal(await addStart.getAttribute('aria-pressed'),'true','The cat stays on');
+  await check.click({button:'right'}); await card.getByRole('button',{name:'Remove Check',exact:true}).click();
+  await page.getByRole('button',{name:'Remove preset',exact:true}).click();
+  await until(async()=>(await saved()).toolbar.next.length===1,'Only the command preset is removed');
+  assert.deepEqual((await saved()).taskLaunch[once.id].options,{kittyStartCommand:'test'});
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+  await place('Launch model',false); await until(async()=>(await saved()).toolbar.corner.join()===nextId,'Only the action stays in the corner');
+  await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  // Another client's edit right after the add is not launched.
+  const holdAdd = () => app.evaluate(({ipcMain})=>{
+    const backend = ipcMain._invokeHandlers.get('backend');
+    ipcMain.removeHandler('backend');
+    ipcMain.handle('backend',async(event,op,params)=>{
+      const reply = await backend(event,op,params);
+      if (op==='add') {
+        ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend);
+        await new Promise(resolve=>{globalThis.__releaseAdd=resolve;});
+      }
+      return reply;
+    });
+  });
+  await holdAdd();
+  await writeFile(kittyLog,'');
+  await draft.fill('Retagged while adding'); await draft.press('Enter');
+  await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
+  const raced = tasks().find(note=>note.text==='Retagged while adding');
+  call('tag',{id:raced.id,revision:raced.updated_at,tag:'misc'});
+  await app.evaluate(()=>{globalThis.__releaseAdd(); delete globalThis.__releaseAdd;});
+  await page.locator('#notice').getByText(/was added but not started/).waitFor();
+  assert.equal(tasks().find(note=>note.id===raced.id).state,'active');
+  assert.equal(await readFile(kittyLog,'utf8'),'');
+  await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+  await addStart.click(); // Later adds must not start by themselves.
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  await until(async()=>(await saved()).enterStarts===false,'No save is pending that would replace the next one');
 
   // Even a renderer that loaded history can fill the entire 1 MiB draft budget.
   {
@@ -1149,9 +829,6 @@ try {
     // Linked tasks follow each other in the checked order: only the first starts.
     await openPicker(); await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).check(); await shot('new-task-tags-linked');
     await page.keyboard.press('Escape'); await page.getByRole('button',{name:'New-task tags, linked: work → misc',exact:true}).waitFor();
-    const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
-    await assign.click(); await draft.fill('Linked tasks'); await page.keyboard.press('Enter');
-    await page.locator('#notice').getByText(/^Not added: linked tasks wait for each other/).waitFor(); await assign.click();
     await writeFile(kittyLog,''); await enter('Linked tasks');
     const links = tasks().filter(note=>note.text==='Linked tasks').sort((a,b)=>a.id-b.id);
     assert.deepEqual(links.map(note=>note.tag),['work','misc']);
@@ -1195,16 +872,343 @@ try {
   await app.evaluate(()=>{globalThis.__releaseAdd();}); await exited; exitedItself = true;
   const late = tasks().find(note=>note.text==='Added while closing');
   assert.deepEqual((await saved()).taskLaunch[late.id].options,{launchModel:'other/mini',launchThinking:'max'});
+  }
+  if (runs('launch')) {
+  // Max is a preset for the next task, its model the last one picked.
+  const preset = 'next:000000000001', { order, compact } = pickers.toolbar;
+  await seed({...pickers, modelHistory:[{model:'other/mini',thinking:'max'},...pickers.modelHistory],
+    toolbar:{...pickers.toolbar,order:[preset,...order],corner:[preset],compact:[...compact,preset],starts:[preset],
+      next:[{id:preset,icon:'rocket',name:'Max',launchModel:'other/mini',launchThinking:'max'}]}});
+  // Start in Kitty as shipped runs Pi with the task, under the saved tab name and draft prompt, placeholders filled.
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+  await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
+  const startPrompt = 'Ticket {field:Ticket}; hidden: {field:Hidden|none}';
+  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Draft prompt',exact:true}).fill(startPrompt);
+  await page.keyboard.press('Control+s');
+  await until(async()=>(await saved()).kittyStartPrompt===startPrompt,'The Kitty settings are saved');
+  await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  // The task turns each global option off for itself.
+  const ownDialog = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), rowBar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)});
+  const own = async () => (await saved()).taskLaunch?.[task.id]?.options;
+  const pickOwn = async (row,choice) => {
+    await ownDialog.getByRole('button',{name:new RegExp(`^${row}:`)}).click();
+    const picker = page.getByRole('dialog',{name:row,exact:true}); await picker.getByRole('button',{name:choice,exact:true}).click(); await picker.waitFor({state:'detached'});
+  };
+  await selectTaskAction(page,task.id,'Launch options…');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','Default: low','Default: Off']);
+  await pickOwn('Start command','None'); await pickOwn('Launch model','Pi default'); await pickOwn('Launch thinking','Model default');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Pi default','Model default','Default: Off']);
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>Object.values(await own()??{}).filter(value=>value===null).length===3,'The options are saved with the task');
+  await writeFile(kittyLog,'');
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
+  const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`,'None on the task turns the global launch options off');
+  assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
+  const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
+  assert.equal(shippedRequest.startCommand,undefined);
+  assert.match(shippedRequest.prompt,/^Ticket T-1; hidden: /);
+  assert.equal(current().text,'Run me');
+
+  await writeFile(kittyLog,'');
+  // One option set on the task wins; the others follow the global ones. The editor opens the same dialog.
+  await selectTaskAction(page,task.id,'Edit text…');
+  const taskEditor = page.getByRole('dialog',{name:`Task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
+  for (const row of await ownDialog.locator('.launch-row').all()) await row.click({button:'right'});
+  await pickOwn('Launch thinking','high');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high','Default: Off']);
+  await shot('task-launch-options');
+  await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
+  await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
+  await page.keyboard.press('Escape'); await taskEditor.waitFor({state:'detached'});
+  // A right-click on Start in Kitty holds picks until its dialog starts the task.
+  const startWithOptions = async () => {
+    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
+    await rowBar.getByRole('button',{name:'Start in Kitty…',exact:true}).click({button:'right'}); await ownDialog.waitFor();
+  };
+  await startWithOptions(); await pickOwn('Launch thinking','off');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','off','Default: Off']);
+  await shot('task-start-options'); await ownDialog.getByRole('button',{name:'Cancel',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
+  assert.equal(await launches(),0,'Cancel starts nothing');
+  await startWithOptions(); assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Default: /review','Default: org/astra','high','Default: Off'],'Cancel drops the picks');
+  // A task changed meanwhile, here its title, neither starts nor saves picks.
+  await pickOwn('Launch thinking','off'); const title = current().text;
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),'Run something else'],{env});
+  await page.locator(`.task-row[data-id="${task.id}"] .task-title`,{hasText:'Run something else'}).waitFor();
+  await ownDialog.getByRole('button',{name:'Start in Kitty',exact:true}).click();
+  await page.locator('#notice').getByText('Task changed while its launch options were open.').waitFor();
+  assert.equal(await launches(),0); assert.deepEqual(await own(),{launchThinking:'high'});
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(task.id),title],{env});
+  await page.locator(`.task-row[data-id="${task.id}"] .task-title`,{hasText:title}).waitFor(); await startWithOptions();
+  await page.keyboard.press('Control+Enter'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>await launches()===1,'The task starts with its own thinking level');
+  const ownLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(ownLaunch.slice(-4),[':--model',':example/org/astra',':--thinking',':high']);
+  await writeFile(kittyLog,'');
+  const ownButton = rowBar.getByRole('button',{name:'Launch options… · Launch thinking: high',exact:true});
+  // A refresh after the start can close the bar.
+  await until(async()=>{
+    if (!await rowBar.count()) await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
+    return await ownButton.evaluate(node=>getComputedStyle(node).backgroundColor,undefined,{timeout:1000}).catch(()=>'')==='rgb(53, 76, 107)';
+  },'Options of its own highlight the button');
+  await shot('task-launch-action');
+  // Commands with the placeholders take the task's own options too.
+  const expanded = id => page.evaluate(async target=>(await window.pinote.previewAction(['pi','{launch:model}','{launch:thinking}'],target)).command,{id,revision:tasks().find(note=>note.id===id).updated_at});
+  assert.deepEqual(await expanded(task.id),['pi','example/org/astra','high']);
+  // The row can show an icon only while its action is active, or only while it is not.
+  const rowLaunch = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="launch"]`);
+  const showLaunch = async when => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
+    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), inRow = actionsPane.getByRole('checkbox',{name:'Show Launch options… in row',exact:true});
+    const condition = actionsPane.getByRole('combobox',{name:'When to show Launch options… in row',exact:true});
+    if (when === undefined) { await condition.selectOption(''); await inRow.uncheck(); assert.ok(await condition.isHidden()); }
+    else { await inRow.check(); await condition.selectOption(when); await condition.scrollIntoViewIfNeeded(); await shot(`row-condition-${when}`); }
+    await page.keyboard.press('Control+s');
+    await until(async()=>{ const { row, when: saves } = (await saved()).taskActions.active; return row.includes('launch')===(when!==undefined) && saves?.launch===when; },'The row condition is saved');
+    await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
+  };
+  await showLaunch('active'); await rowLaunch.waitFor({state:'detached'});
+  await selectTaskAction(page,other.id,'Launch options…'); await pickOwn('Launch thinking','off');
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The other task has its own options');
+  await rowLaunch.waitFor(); await shot('row-launch-active');
+  await showLaunch('inactive'); await rowLaunch.waitFor({state:'detached'});
+  await showLaunch();
+  // Off by default, the preset can stand beside the start button. The options always have a Save button.
+  const startButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="kitty"]`), presetButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="preset"]`), presetIcon = presetButton.locator('img');
+  const showPreset = async () => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
+    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), preset = actionsPane.getByRole('checkbox',{name:'Show Preset in row',exact:true}), on = !await preset.isChecked();
+    await actionsPane.getByRole('checkbox',{name:'Show Start in Kitty… in row',exact:true}).setChecked(on); await preset.setChecked(on); await shot('preset-icon-setting'); await page.keyboard.press('Control+s');
+    await until(async()=>!!(await saved()).taskActions.active.shown?.preset===on,'The preset icon setting is saved');
+    await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
+  };
+  await showPreset(); await presetButton.waitFor();
+  const kittyCalls = await readFile(kittyLog,'utf8');
+  assert.match(await presetButton.getAttribute('title'),/: Launch options · .*no thinking · Launch thinking: off$/); await presetButton.click(); await ownDialog.waitFor(); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  const pickAndSave = async (name) => {
+    await startButton.click({button:'right'}); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click();
+    await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name,exact:true}).click();
+    await shot('launch-save'); await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
+    await until(()=>startButton.evaluate(node=>node===document.activeElement),'Saving returns the focus to the start button');
+  };
+  await pickAndSave('Use default: low'); await until(async()=>await presetButton.count()===0 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
+  await pickAndSave('off'); await until(async()=>await presetButton.count()===1 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
+  assert.equal(await readFile(kittyLog,'utf8'),kittyCalls); await shot('preset-icon-row');
+  // Like a start, Save keeps no picks for a task changed meanwhile.
+  const otherText = tasks().find(note=>note.id===other.id).text, otherTitle = text => page.locator(`.task-row[data-id="${other.id}"] .task-title`,{hasText:text}).waitFor();
+  await startButton.click({button:'right'}); await pickOwn('Launch thinking','high');
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),'Changed while open'],{env}); await otherTitle('Changed while open');
+  await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click();
+  await page.locator('#notice').getByText('Task changed while its launch options were open.').waitFor();
+  assert.equal((await saved()).taskLaunch[other.id].options.launchThinking,'off');
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),otherText],{env}); await otherTitle(otherText.split('\n')[0]);
+  // A preset that the options match gives its icon as soon as it exists.
+  const launchIconSrc = await presetIcon.getAttribute('src');
+  await page.locator('#toolbar .launch-drop').click(); await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
+  await card.getByLabel('Name',{exact:true}).fill('No thinking'); await card.getByRole('button',{name:/^Launch thinking:/}).click();
+  await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:'off',exact:true}).click();
+  await card.getByRole('button',{name:'Create preset'}).click(); await card.waitFor({state:'detached'});
+  assert.match(await presetButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off$/); assert.notEqual(await presetIcon.getAttribute('src'),launchIconSrc);
+  await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
+  await page.locator('#toolbar .next-action').last().click({button:'right'}); await card.getByRole('button',{name:'Remove No thinking',exact:true}).click();
+  await page.getByRole('button',{name:'Remove preset',exact:true}).click(); await card.waitFor({state:'detached'});
+  assert.equal(await presetIcon.getAttribute('src'),launchIconSrc);
+  await showPreset(); await presetButton.waitFor({state:'detached'});
+  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
+  // A duplicate gets a copy.
+  const known = new Set(tasks().map(note=>note.id));
+  await selectTaskAction(page,other.id,'Duplicate task');
+  await until(async()=>{ const copy = tasks().find(note=>!known.has(note.id)); return copy && (await saved()).taskLaunch?.[copy.id]?.options.launchThinking==='off'; },'The duplicate has the same options');
+  for (const id of [other.id,tasks().find(note=>!known.has(note.id)).id]) {
+    await selectTaskAction(page,id,'Launch options… · Launch thinking: off'); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click({button:'right'});
+    await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  }
+  await selectTaskAction(page,task.id,'Launch options… · Launch thinking: high');
+  await pickOwn('Launch thinking','Use default: low');
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>!(await own()) && !(await saved()).taskLaunch?.[other.id],'Following the default removes the options');
+  // A tag's own model and thinking level replace the global ones for its tasks, and give way to a task's own.
+  const tag = other.tag, settings = page.getByRole('dialog',{name:'Settings',exact:true}), tagLaunch = async () => (await saved()).tagLaunch;
+  const openTag = async name => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Tags',exact:true}).click();
+    await settings.locator('.tag-list').getByRole('button',{name,exact:true}).click();
+  };
+  const renameTag = async (from,to) => {
+    await openTag(from); await settings.getByLabel('Tag name',{exact:true}).fill(to); await settings.getByRole('button',{name:'Rename tag',exact:true}).click();
+    await settings.getByRole('heading',{name:to,exact:true}).waitFor(); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  };
+  await showPreset(); await startButton.waitFor(); assert.equal(await presetButton.count(),0,'Following Default shows no preset');
+  await openTag(tag); await settings.getByRole('button',{name:'Launch model: Use default (example/org/astra)',exact:true}).click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click(); await settings.getByRole('button',{name:/^Launch model: other\/mini/}).waitFor();
+  await shot('tag-launch'); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  await until(async()=>!!(await tagLaunch())?.[tag],'The tag has launch options');
+  const { launchThinking: level } = (await tagLaunch())[tag]; assert.deepEqual(await tagLaunch(),{[tag]:{launchModel:'other/mini',launchThinking:level}});
+  assert.ok(level && level!=='low','The model brings its last thinking level');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]);
+  // The row shows the preset that the tag's options match, or that they come from the tag.
+  await until(async()=>/ · Preset: .+ · From tag /.test(await presetButton.getAttribute('title',{timeout:1000}).catch(()=>'')),'The matching preset is shown');
+  assert.doesNotMatch(await presetIcon.getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
+  await selectTaskAction(page,other.id,'Launch options…'); await ownDialog.getByRole('button',{name:`Launch thinking: Use tag default (${level})`,exact:true}).waitFor(); await shot('tag-launch-task');
+  await pickOwn('Launch thinking','off'); await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The task has its own level');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini','off']);
+  await pickOwn('Launch thinking',`Use tag default: ${level}`); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  const setLevel = async value => {
+    await openTag(tag); await settings.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:value,exact:true}).click();
+    await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>(await tagLaunch())[tag].launchThinking===value,'The level of the tag is saved');
+  };
+  await setLevel('minimal'); await until(async()=>/tag-play/.test(await presetIcon.getAttribute('src')),'Without a match the row shows the tag icon');
+  assert.match(await presetButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal$`)); await shot('tag-launch-row');
+  await setLevel(level);
+  await renameTag(tag,'renamed'); await until(async()=>!!(await tagLaunch())?.renamed && !(await tagLaunch())[tag],'A renamed tag keeps its launch options');
+  assert.deepEqual(await expanded(other.id),['pi','other/mini',level]); await renameTag('renamed',tag);
+  await openTag(tag); for (const row of ['model','thinking']) await settings.getByRole('button',{name:new RegExp(`^Launch ${row}:`)}).click({button:'right'});
+  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>await tagLaunch()===undefined,'Without options the tag follows Default');
+  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low']);
+  await showPreset();
+  // An existing task starts with the global launch options too.
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
+  const optionsLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  withOptions(optionsLaunch,task.id);
+
+  // Successful commands and explicit model picks have independent histories.
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  assert.equal(await thinking.textContent(),'low','An unused command leaves the overrides alone');
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'off',exact:true}).click();
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await saved()).launchHistory?.[0]?.kittyStartCommand==='test','The command is ranked by successful uses');
+  await launchModel.click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click();
+  assert.equal(await thinking.textContent(),'max','A preset selection updates the shared model memory');
+  await thinking.click({button:'right'});
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>await launches()===3 && (await saved()).modelHistory?.[0]?.model==='other/mini','The new model is launched');
+
+  // A stale task revision reaches the Kitty operation but fails before a tab can open.
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
+  await until(async()=>(await saved()).launchThinking==='high','Overrides for a rejected launch saved');
+  const rejected = await page.evaluate(async id=>{
+    await window.pinote.actionFolder(id);
+    return window.pinote.runAction('start-in-kitty',{id,revision:'old'});
+  },task.id);
+  assert.equal(rejected.error.code,'conflict');
+  // The change to high is remembered even though the launch failed. The rejected command is not promoted.
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await launchModel.click();
+  const astra = models.getByRole('button',{name:'example/org/astra',exact:true});
+  await astra.waitFor();
+  assert.deepEqual(await models.getByRole('group').locator('.tag-choice').evaluateAll(rows=>rows.map(b=>b.ariaLabel)),
+    ['Pi default','other/mini','example/org/astra','example/claude-opus-5-6']);
+  assert.equal(await models.locator('.model-level').first().textContent(),'high');
+  await astra.click();
+  assert.equal(await thinking.textContent(),'off','Astra remembers its latest use across commands');
+  await startCommand.click();
+  const review = commandPicker.getByRole('button',{name:'/review',exact:true});
+  await review.waitFor();
+  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','Prompt…','/test','/review [--cl] [scope]']);
+  await review.click();
+  assert.equal(await thinking.textContent(),'off','The command never changes Thinking');
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  assert.equal(await launchModel.textContent(),'org/astra');
+  assert.equal(await thinking.textContent(),'off');
+  await startCommand.click(); await review.click();
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
+  // A right-click clears a picker; another restores just that picker, also after a restart or a clear with None.
+  await startCommand.click({button:'right'});
+  assert.equal(await startCommand.textContent(),'');
+  await until(async()=>!(await saved()).kittyStartCommand && (await saved()).clearedLaunch?.kittyStartCommand==='review','The cleared command is saved');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'Model default',exact:true}).click();
+  assert.equal(await thinking.textContent(),'');
+  await startCommand.click({button:'right'});
+  assert.equal(await startCommand.textContent(),'/review');
+  assert.equal(await thinking.textContent(),'','Restoring the command leaves the other pickers alone');
+  await thinking.click({button:'right'});
+  assert.equal(await thinking.textContent(),'low');
+  assert.equal(await launchModel.textContent(),'org/astra');
+  await writeFile(kittyLog,'');
+  assert.equal(current().agent_notes.Model,'one/opus:high');
+  await launchModel.click({button:'right'});
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'Model default',exact:true}).click();
+  await startCommand.click({button:'right'});
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
+  assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');
+  const restored = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(restored.slice(-1),[`:${join(bin,'pi')}`],'Clearing leaves the model to Pi');
+  assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
+  assert.equal((await confirmations()).length,0,'Start in Kitty as shipped needs no confirmation');
+
+  // Opt-in: a task Pi has open in Kitty stays as it is, and a copy without the agent's fields starts instead.
+  {
+    const launched = async () => {
+      await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Start in Kitty…');
+      await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty opens a tab');
+      const args = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+      await until(async()=>await page.locator(`[data-id="${task.id}"] button:disabled`).count()===0,'The launch settles');
+      return { cwd: args.find(arg=>arg.startsWith('--cwd=')), request: JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)), args };
+    };
+    const known = activeIds();
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
+    assert.equal((await launched()).request.task_id,task.id,'Off by default');
+    await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Go to Kitty tab');
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"focus-window","--match=id:7"'),'Go to Kitty tab focuses the pane holding the task');
+    // A shown task number does the same.
+    const showId = async on => {
+      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+      await page.getByRole('tab',{name:'In progress',exact:true}).click();
+      await page.getByRole('checkbox',{name:'Show Task ID in row',exact:true}).setChecked(on); await page.keyboard.press('Control+s');
+      await until(async()=>!!(await saved()).taskActions?.in_progress.shown?.['task-id']===on,'The task number setting is saved');
+      await page.keyboard.press('Escape'); await page.getByRole('tab',{name:'In progress',exact:true}).waitFor({state:'detached'});
+    };
+    await showId(true); await writeFile(kittyLog,'');
+    await page.getByRole('button',{name:`Task ${task.id}: Go to Kitty tab`,exact:true}).click();
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"focus-window","--match=id:7"'),'The task number focuses the pane');
+    await shot('task-id-focus'); await showId(false);
+    await writeFile(env.TEST_KITTY_LS,'[]'); await selectTaskAction(page,task.id,'Go to Kitty tab');
+    await page.getByText(`Task #${task.id} is not open in a running Pi in Kitty.`).waitFor();
+    await setDuplicates(true);
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(other.id)}));
+    assert.equal((await launched()).request.task_id,task.id,'A task open nowhere starts itself');
+    assert.deepEqual(activeIds(),known);
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
+    const before = current(), { cwd, request, args } = await launched();
+    assert.equal(activeIds().length,known.length+1);
+    const copy = note('agent','get',String(activeIds().find(id=>!known.includes(id))));
+    assert.deepEqual([request.task_id,request.updated_at,cwd],[copy.id,copy.updated_at,`--cwd=${project}`]);
+    assert.deepEqual([copy.text,copy.tag,copy.state,copy.agent_notes],['Run me','work','in_progress',{Model:'one/opus:high'}]);
+    assert.deepEqual(args.slice(-1),[`:${join(bin,'pi')}`]);
+    assert.deepEqual(current(),before,'The open task is unchanged');
+    await setDuplicates(false);
+    await writeFile(env.TEST_KITTY_LS,'[]');
+    call('transition',{id:copy.id,revision:copy.updated_at,state:copy.state,action:'rm'});
+    await page.locator(`[data-id="${copy.id}"]`).waitFor({state:'detached'});
+  }
+
+  }
   assert.deepEqual(errors,[]);
-  console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
+  console.log(`Custom actions ${part} e2e passed${process.env.PINOTE_E2E_KEEP ? `; screenshots in ${root}` : ''}`); passed = true;
 } catch (error) {
   await saveFailure(app, root);
-  console.error(`Custom actions e2e failed; artifacts in ${root}`);
+  console.error(`Custom actions ${part} e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
   holder?.kill();
   const closed = exitedItself || await closeApp(app);
-  if (passed) await until(async()=>{ try { process.kill(Number(await readFile(join(project,'pid'),'utf8')),0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
+  if (passed && runs('actions')) await until(async()=>{ const pid = Number(await readFile(join(project,'pid'),'utf8')); try { process.kill(pid,0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

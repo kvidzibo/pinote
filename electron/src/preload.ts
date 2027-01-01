@@ -1,10 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BackendApi, PinoteApi } from './protocol.ts';
 
-const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','command_history','judge_log','judge_try','judge_tick','focus_kitty','save_chain','remove_chain','image_add','image_prune','judge_check'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
+const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','command_history','judge_log','judge_try','judge_tick','focus_kitty','save_chain','remove_chain','image_add','image_prune','judge_check'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
 const api: PinoteApi = {
   ...backend,
-  manager: params => ipcRenderer.invoke('manager', params),
   piPromptNames: () => ipcRenderer.invoke('pi-prompt-names'),
   piPrompts: () => ipcRenderer.invoke('pi-prompts'),
   usage: provider => ipcRenderer.invoke('usage', provider),
