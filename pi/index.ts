@@ -18,7 +18,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { describeFailure } from './failure-cause.ts';
 import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
-import { LocalStore, type CommandUse, type OrdinaryRun } from './extension/local-store.ts';
+import { LocalStore, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
 import { changesMessage } from './extension/changes-message.ts';
@@ -290,7 +290,7 @@ export default function pinote(pi: ExtensionAPI): void {
   const saysSomething = (text: string) => !!text.trim() && !['/quit', '/new', '/resume', '/reload'].some(command => command.startsWith(text.trim()));
   const noteTyping = (ctx: ExtensionContext, text: string) => { if (saysSomething(text)) recordInput(ctx, false); };
   /** While the session is compacted for the judge. */
-  let compacting: ReturnType<typeof setInterval> | undefined;
+  let compacting: ReturnType<typeof setInterval> | undefined, compacted: CompactClaim | undefined;
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {
     const task = ordinaryTask(ctx), file = ctx.sessionManager.getSessionFile();
@@ -298,7 +298,7 @@ export default function pinote(pi: ExtensionAPI): void {
     try {
       // Compacted already, by the user or for this reason, if no reply followed.
       const last = [...ctx.sessionManager.getBranch()].reverse().find(entry => entry.type === 'compaction' || entry.type === 'message' && entry.message.role === 'assistant');
-      const back = LocalStore.takeSentBack(database(), task, file, last?.type === 'compaction');
+      const back = LocalStore.takeSentBack(database(), task, file, last?.type === 'compaction', compacted);
       if (!back) return;
       if (back.compact !== undefined) { compactFirst(ctx, task, back.compact); return; }
       watcherDispatchPending = true;
@@ -308,13 +308,13 @@ export default function pinote(pi: ExtensionAPI): void {
     } catch { /* The desktop asks again while the reason waits. */ }
   };
   /** Compacts the session, as its prompt cache expired, and then takes the reason, unless the user typed or it was withdrawn meanwhile. */
-  const compactFirst = (ctx: ExtensionContext, task: number, back: string) => {
+  const compactFirst = (ctx: ExtensionContext, task: number, back: CompactClaim) => {
     logLine(`task ${task} sent back: compacting its session first`);
     compacting = setInterval(() => { try { LocalStore.compacting(database(), back); } catch { /* Busy: the next one is in time. */ } }, 60_000).unref();
     const ended = (result: string) => { clearInterval(compacting); compacting = undefined; logLine(`task ${task} sent back: ${result}`); };
     ctx.compact({
       onComplete: () => {
-        ended('its session is compacted');
+        ended('its session is compacted'); compacted = back;
         // Compacting can end right before the next beat was due, and what the user queued meanwhile goes first.
         writeLocal(`compaction for task ${task}`, () => { LocalStore.compacting(database(), back); });
         setImmediate(() => { try { takeSentBack(ctx); } catch { /* Another session is open. */ } });

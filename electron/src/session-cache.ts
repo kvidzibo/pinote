@@ -51,9 +51,10 @@ export function cacheWritePrice(path: string): number | undefined {
   try {
     let last: string | undefined;
     for (const { message } of branchFromEnd(path)) {
-      if (message?.role !== 'assistant') continue;
+      if (message?.role !== 'assistant' || message.stopReason === 'error' || message.stopReason === 'aborted') continue;
       const { cacheWrite = 0, cost } = message.usage ?? {};
-      if ((last ??= message.model) !== message.model) return;
+      const model = `${message.provider}/${message.model}`;
+      if ((last ??= model) !== model) return;
       if (cacheWrite > 0) return cost?.cacheWrite ? cost.cacheWrite / cacheWrite : undefined;
     }
   } catch { /* Gone meanwhile. */ }

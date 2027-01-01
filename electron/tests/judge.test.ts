@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
-import { LocalStore } from '../../pi/extension/local-store.ts';
+import { LocalStore, type CompactClaim } from '../../pi/extension/local-store.ts';
 import { finishedPRs, judgeRunner, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
 import { judgeable, judgeSource } from '../src/protocol.ts';
 import { validParams } from '../src/security.ts';
@@ -253,7 +253,7 @@ test('a large session whose prompt cache expired is compacted first, left to the
   notes.exec("CREATE TABLE events(note_id,action,occurred_at); CREATE TABLE notes(id,tag,text,agent_notes,state,agent_status); INSERT INTO notes VALUES(1,NULL,'Fix','{}','in_progress',NULL)");
   const MINUTE = 60_000, file = join(root, 'session.jsonl'), task: JudgeTask = { id: 1, started: '', tag: null, created_at: 'then', updated_at: 'now', text: 'Fix', agent_notes: {} };
   let now = Date.now(), stop = 0, own: Partial<ReturnType<JudgeRunner['settings']>> = {}; const lines: string[] = [], did: string[] = []; t.mock.timers.enable({ apis: ['Date'], now });
-  const pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); }, take = (compacted?: boolean) => LocalStore.takeSentBack(database, 1, file, compacted);
+  const pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); }, take = (compacted?: boolean, claim?: CompactClaim) => LocalStore.takeSentBack(database, 1, file, compacted, claim), claim = () => take()!.compact!;
   const { tick, withdraw } = judgeRunner({ ...idle, database, settings: () => ({ model: 'bridge/large', sendsSince: 0, resumes: true, followUps: true, sends: 100, ...own, on: () => true }), tasks: () => [task], prs: () => [], recheck() {}, log: line => lines.push(line), now: () => now,
     judge: async ({ id, run, content }) => ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, content) }),
     resume: async () => { did.push('resume'); return {}; }, notify: () => { did.push('notify'); } });
@@ -268,7 +268,7 @@ test('a large session whose prompt cache expired is compacted first, left to the
   const verdict = () => { const { verdict, reason } = LocalStore.verdicts(database)[1]; return [verdict, reason]; };
   for (const open of [true, false]) {
     const went = open ? 'notify' : 'resume', state = open ? 'open' : 'closed';
-    own = {}; assert.equal(await judged(61, 427_000, open), went); assert.equal(take()?.compact, 'run' + stop, state); assert.match(lines.at(-2)!, new RegExp(`${state} session, size 427k of 100k, idle 61 of 60 min; setting compact; compacts first$`)); assert.ok(take(true)?.reason);
+    own = {}; assert.equal(await judged(61, 427_000, open), went); const own1 = claim(); assert.equal(own1.run, 'run' + stop, state); assert.equal(take(), undefined, 'One process compacts'); assert.equal(take(true), undefined); assert.match(lines.at(-2)!, new RegExp(`${state} session, size 427k of 100k, idle 61 of 60 min; setting compact; compacts first$`)); assert.ok(take(false, own1)?.reason);
     own = { expired: 'ask' }; assert.equal(await judged(61, 427_000, open), ''); assert.deepEqual(verdict(), ['needs_user', 'Its prompt cache expired (427k tokens, idle for 61 min, about $2.67 for the first request): Tests are missing.']); assert.equal(take(true), undefined);
     own = { expired: 'send' }; assert.equal(await judged(61, 427_000, open), went); assert.equal(take()?.reason, 'Tests are missing.');
   }
@@ -277,12 +277,17 @@ test('a large session whose prompt cache expired is compacted first, left to the
   }
   own = { expired: 'ask', expiredTokens: 50_000, cacheMinutes: 30 }; await judged(31, 50_000); assert.equal(verdict()[0], 'needs_user', 'The saved limits count');
   await judged(1, 427_000, true, [{ type: 'model_change', id: 'b', parentId: 'a', provider: 'bridge', modelId: 'other' }]); assert.equal(verdict()[1], 'Its prompt cache no longer counts, as another model was chosen (427k tokens, idle for 1 min): Tests are missing.', 'At an unknown price');
+  const reply = (id: string, parentId: string, more: object) => ({ type: 'message', id, parentId, message: { role: 'assistant', provider: 'bridge', model: 'large', stopReason: 'stop', timestamp: now - 61 * MINUTE, usage: { totalTokens: 427_000 }, ...more } });
+  await judged(61, 427_000, true, [reply('b', 'a', { stopReason: 'error' })]); assert.match(verdict()[1], /about \$2\.67/, 'The price before a failed reply');
+  await judged(61, 427_000, true, [reply('b', 'a', { provider: 'proxy' })]); assert.match(verdict()[1], /idle for 61 min\)/, 'Another provider has its own price');
 
   // While it compacts, the five minutes do not run out. Judge can still be switched off.
-  own = {}; await judged(61, 427_000); const back = 'run' + stop;
-  for (let i = 0; i < 10; i++) { pass(MINUTE); assert.ok(LocalStore.compacting(database, back)); await tick(); } assert.equal(verdict()[0], 'send_back'); assert.ok(take(true)?.reason);
-  await judged(61, 427_000); own = { sendsSince: undefined }; withdraw(); assert.ok(!LocalStore.compacting(database, 'run' + stop)); assert.equal(take(true), undefined); LocalStore.notCompacted(database, 'run' + stop, 'No answer'); assert.equal(verdict()[0], 'send_back');
+  own = {}; await judged(61, 427_000); pass(290_000); let back = claim(); pass(30_000); await tick(); assert.equal(verdict()[0], 'send_back', 'Taken late, it has the whole time');
+  for (let i = 0; i < 10; i++) { pass(MINUTE); assert.ok(LocalStore.compacting(database, back)); await tick(); } assert.equal(verdict()[0], 'send_back'); assert.ok(take(false, back)?.reason);
+  await judged(61, 427_000); back = claim(); own = { sendsSince: undefined }; withdraw(); assert.ok(!LocalStore.compacting(database, back)); assert.equal(take(false, back), undefined);
+  // What it was withdrawn for can send it anew: the old compaction has no say in that.
+  own = { expired: 'send' }; pass(30_000); await tick(); assert.ok(!LocalStore.compacting(database, back)); LocalStore.notCompacted(database, back, 'No answer'); assert.equal(verdict()[0], 'send_back'); assert.ok(take()?.reason);
   own = {}; await judged(61, 427_000); pass(300_001); await tick(); assert.match(verdict()[1], /did not take this/, 'Its session is gone or too old to compact');
-  await judged(61, 427_000); LocalStore.notCompacted(database, 'run' + stop, 'No answer'); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not compacted (No answer): Tests are missing.']); assert.equal(take(true), undefined);
-  await judged(61, 427_000); LocalStore.recordInput(database, 1, now, false); assert.equal(take(true), undefined, 'The user typed meanwhile');
+  await judged(61, 427_000); LocalStore.notCompacted(database, claim(), 'No answer'); assert.deepEqual(verdict(), ['needs_user', 'Its Pi session was not compacted (No answer): Tests are missing.']); assert.equal(take(true), undefined);
+  await judged(61, 427_000); back = claim(); LocalStore.recordInput(database, 1, now, false); assert.equal(take(false, back), undefined, 'The user typed meanwhile');
 });

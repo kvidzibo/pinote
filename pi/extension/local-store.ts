@@ -185,10 +185,12 @@ const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND 
 const ASKS = ':asks';
 /** The same while it may save them, until it is sent back: the judge was told so. */
 const MAY = ':may';
-/** Begins the content of a verdict whose session has to be compacted before it takes the reason. A Pi that does not know this takes it for another task's. */
-const COMPACT = 'compact:';
-const compacts = (content: unknown) => String(content).startsWith(COMPACT);
-const plainContent = (content: unknown) => String(content).slice(compacts(content) ? COMPACT.length : 0).split(':')[0];
+/** Begins the content of a verdict whose session has to be compacted before it takes the reason, followed by the claim of the process that does so. A Pi that does not know this takes it for another task's. */
+const COMPACT = 'compact', COMPACTS = /^compact(?:-([^:]+))?:/;
+const plainContent = (content: unknown) => String(content).replace(COMPACTS, '').split(':')[0];
+/** One process compacting the session for one send-back. */
+export type CompactClaim = { run: string; token: string };
+const claimed = ({ content, sent, taken }: Record<string, unknown>, { token }: CompactClaim) => sent !== null && taken === null && COMPACTS.exec(String(content))?.[1] === token;
 const mayFollowUp = ({ content, sent }: Record<string, unknown>) => sent === null ? String(content).endsWith(MAY) : !String(content).endsWith(ASKS);
 /** In `outdated`: a pull request got another commit, or the judge has to leave follow-up tasks to the user now, so the same stop is judged again. */
 const JUDGE_AGAIN = 2;
@@ -199,7 +201,7 @@ const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commit
 const hasTable = (db: DatabaseSync, name: string) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name);
 // Stops recorded by a Pi that does not tell what the user types have no row in verdict_acts: their verdicts are only shown.
 // A row in judge_done without a time in verdict_acts means Agent complete. The first newer writer creates that table.
-const openVerdict = (db: DatabaseSync) => `SELECT v.*,r.file,a.content,a.sent,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,coalesce(i.sent>=r.finished,0) AS answered,
+const openVerdict = (db: DatabaseSync) => `SELECT v.*,r.file,a.content,a.sent,a.taken,coalesce(max(i.typed,i.sent)>=r.finished,0) AS touched,coalesce(i.sent>=r.finished,0) AS answered,
   ${hasTable(db, 'judge_done') ? 'EXISTS (SELECT 1 FROM judge_done d WHERE d.run=v.run)' : '0'} AS complete,
   (SELECT COUNT(*) FROM verdict_acts s WHERE s.task_id=v.task_id AND s.sent>coalesce(i.sent,0)) AS sends
   FROM task_verdicts v JOIN task_runs r ON r.id=v.run JOIN verdict_acts a ON a.run=v.run LEFT JOIN task_input i ON i.task_id=v.task_id
@@ -482,29 +484,30 @@ export class LocalStore {
   /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. `compact`: once that session is compacted. */
   static sendBack(database: string, run: string, followUps: boolean, compact = false): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
-      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), (compact ? COMPACT : '') + plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
+      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), (compact ? COMPACT + ':' : '') + plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
   }
   /** Takes a reason back that no session has taken yet. */
   static takeBack(database: string, run: string): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       !!db.prepare('UPDATE verdict_acts SET sent=NULL,content=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(plainContent(row.content) + (mayFollowUp(row) ? MAY : ''), run).changes);
   }
-  /** A session that compacts before it takes the reason still works on it: the five minutes start again. False once the reason was withdrawn. */
-  static compacting(database: string, run: string): boolean {
-    return LocalStore.actOn(database, run, db => !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(Date.now(), run).changes);
+  /** A session that compacts before it takes the reason still works on it: the five minutes start again. False once the reason was withdrawn, also if it was sent anew. */
+  static compacting(database: string, claim: CompactClaim): boolean {
+    return LocalStore.actOn(database, claim.run, (db, row) => claimed(row, claim) && !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=?').run(Date.now(), claim.run).changes);
   }
   /** That session could not be compacted, so the task needs the user, unless the reason was withdrawn meanwhile. */
-  static notCompacted(database: string, run: string, cause: string) {
-    let why = '';
+  static notCompacted(database: string, claim: CompactClaim, cause: string) {
+    const { run } = claim; let why = '';
     const changed = LocalStore.actOn(database, run, (db, row) => {
-      if (row.verdict !== 'send_back' || row.sent === null) return false;
+      if (row.verdict !== 'send_back' || !claimed(row, claim)) return false;
       why = `Its Pi session was not compacted (${cause}): ${row.reason}`.slice(0, 1000);
       return !!db.prepare("UPDATE task_verdicts SET verdict='needs_user',reason=? WHERE run=?").run(why, run).changes;
     });
     if (changed) LocalStore.addStep(database, run, { at: Date.now(), step: 'changed', verdict: 'needs_user', why });
   }
-  /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. Only `compact`, the run it is about, while the session has to be `compacted` before that. */
-  static takeSentBack(database: string, task: number, file: string, compacted = false): { reason: string; followUps: boolean; compact?: undefined; undo(): void } | { compact: string; reason?: undefined; followUps?: undefined } | undefined {
+  /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. Only `compact`, a claim nobody else gets, if the session has to be compacted first. Ask again with that `claim` afterwards.
+   * `compacted`: it is already. */
+  static takeSentBack(database: string, task: number, file: string, compacted = false, claim?: CompactClaim): { reason: string; followUps: boolean; compact?: undefined; undo(): void } | { compact: CompactClaim; reason?: undefined; followUps?: undefined } | undefined {
     const waiting = LocalStore.judged(database, db => db.prepare(openVerdict(db) + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
     const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
     if (!waiting || waiting.touched || !inTime()) return;
@@ -514,8 +517,14 @@ export class LocalStore {
       const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
       if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== plainContent(waiting.content)) return;
     } finally { notes.close(); }
-    if (compacts(waiting.content) && !compacted) return { compact: String(waiting.run) };
-    const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
+    const run = String(waiting.run), compact = COMPACTS.exec(String(waiting.content));
+    if (compact && (compact[1] ? compact[1] !== claim?.token : !compacted)) {
+      const token = randomUUID();
+      // Its five minutes start again: the session may have been busy or closed until now.
+      return !compact[1] && LocalStore.actOn(database, run, (db, row) => row.content === waiting.content && row.sent === waiting.sent && !row.touched &&
+        !!db.prepare('UPDATE verdict_acts SET content=?,sent=? WHERE run=?').run(String(row.content).replace(COMPACTS, `${COMPACT}-${token}:`), Date.now(), run).changes) ? { compact: { run, token } } : undefined;
+    }
+    const take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), followUps: mayFollowUp(waiting), undo: () => { take(null); } };
