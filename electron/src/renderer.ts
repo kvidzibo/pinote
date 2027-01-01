@@ -10,7 +10,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { ALERT_DEFAULTS, ALERT_LIMITS, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -2041,15 +2041,16 @@ function configurePi(modal: Pane, select?: string): void {
     return { key, input, read: () => input.valueAsNumber * unit, show: () => { input.value = String((state.alertSession?.[key] ?? ALERT_DEFAULTS[key]) / unit); }, problem: () => !input.checkValidity() && `${name} takes a whole number from ${min / unit} to ${max / unit}.` }; };
   const ownLimit = alertLimit('ownTokens', 'Own agent up to', 1000), cacheLimit = alertLimit('cacheMinutes', 'Cache lifetime'), triesLimit = alertLimit('tries', 'Tries a day'), alertLimits = [ownLimit, cacheLimit, triesLimit];
   const ownRow = settingRow('Own agent up to', ownLimit.input, 'In thousands of tokens. The task’s own agent gets an alert only while its session is smaller. A large session costs more per request, even from the cache.'),
-    cacheRow = settingRow('Cache lifetime', cacheLimit.input, 'In minutes. A session unused for longer no longer counts as cached: the next request would pay for the whole conversation again. Pi’s cache warming counts as use.'),
+    cacheRow = settingRow('Cache lifetime', cacheLimit.input, 'In minutes. A session unused for longer no longer counts as cached: the next request would pay for the whole conversation again. Judge decides and Expired cache, below, go by it. Pi’s cache warming counts as use.'),
     triesRow = settingRow('Tries a day', triesLimit.input, 'How often alerts of one task are sent in a day without you, to both agents together. After that they wait for you.');
+  const usesExpired = () => sendsBack.checked && judgeExpired.chosen() !== 'send';
   const showAlertMode = () => {
     const mode = alertModes.chosen(), money = ' This costs money.';
     alertHint.textContent = !alertChoice ? 'Choose a model for the alert session first. Until then, alerts are only marked.'
       : mode === 'session' ? `Every alert of a task in progress, also those waiting now, runs on ${alertModelName(alertChoice)} without asking you.${money} If you close its Kitty tab, its alerts wait for you, and the next new alert opens it again.`
       : mode === 'judge' ? (judge ? `For tasks with Judge on: wakes the task’s own agent while its session is small and its prompt cache still counts, which costs less than starting over. Otherwise the alert session gets the alert. Rules decide, not a model.${money} Alerts of other tasks are only marked.` : 'Needs a judge model, below. Until then, alerts are only marked.')
       : 'New alerts wait until you choose an agent; queued ones still run. Judge decides needs a judge model too, below.';
-    ownRow.hidden = cacheRow.hidden = mode !== 'judge'; triesRow.hidden = mode === 'mark' || !mode;
+    ownRow.hidden = mode !== 'judge'; cacheRow.hidden = ownRow.hidden && !usesExpired(); triesRow.hidden = mode === 'mark' || !mode;
     // Don't leave a wrong number out of sight.
     for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if (row.hidden && limit.problem()) limit.show();
   };
@@ -2066,13 +2067,18 @@ function configurePi(modal: Pane, select?: string): void {
   const startsNext = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), followUps = settingSwitch(), judgeAccepts = settingSwitch(), judgeSwitches = [startsNext, sendsBack, resumes, followUps, judgeAccepts], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
   const judgeReason = segmented<ReasonLength | 'long'>('Judge reason length', 'judge-reason', [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']]);
   const showJudgeSends = () => { judgeSends.value = String(state.judgeSends ?? JUDGE_SENDS.default); };
+  const judgeExpired = segmented<'compact' | ExpiredCache>('Expired cache', 'judge-expired', [['compact', 'Compact first'], ['ask', 'Ask me'], ['send', 'Continue anyway']]), expiredTokens = el('input');
+  expiredTokens.type = 'number'; expiredTokens.step = '1'; expiredTokens.min = String(EXPIRED_TOKENS.min / 1000); expiredTokens.max = String(EXPIRED_TOKENS.max / 1000); expiredTokens.required = true; expiredTokens.setAttribute('aria-label', 'From size');
+  const showExpiredTokens = () => { expiredTokens.value = String((state.judgeExpiredTokens ?? EXPIRED_TOKENS.default) / 1000); };
   const startsNextRow = settingRow('Start next chain step', startsNext, 'Once Pinote marks a finished task Done, it starts the tasks of the next step in its chain that have Judge on.'),
     acceptsRow = settingRow('Accept suggested tasks', judgeAccepts, 'An agent that only waits for your OK to save follow-up tasks, also after an audit, is sent back to save those it recommends. Off: one that asks waits for you.'),
     sendRows = [settingRow('Resume closed session', resumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
       settingRow('Save follow-up tasks', followUps, 'An agent sent back saves the follow-up tasks it suggested without asking you. They are chained at most to each other, never to this or another existing task, and nothing starts them. Off: it gets no such permission, and a task with nothing else left needs you.'), acceptsRow,
-      settingRow('Most send-backs', judgeSends, 'How often an agent is sent back without a message from you. After that the task needs you.')];
-  judgeSends.addEventListener('input', () => { update(); modal.edited(true); });
-  for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeReason.inputs, ...judgeEnds.inputs, ...judgeSwitches]) control.addEventListener('change', () => {
+      settingRow('Most send-backs', judgeSends, 'How often an agent is sent back without a message from you. After that the task needs you.'),
+      settingRow('Expired cache', judgeExpired.box, 'For a large session that was unused for longer than Cache lifetime, above: going on would pay for the whole conversation again. Compact first: Pi summarizes it, which costs less from about 60k tokens but loses detail. Ask me: the task needs you. Continue anyway: it goes on at full price.')],
+    expiredRow = settingRow('From size', expiredTokens, 'In thousands of tokens. A smaller session goes on as it is.');
+  for (const input of [judgeSends, expiredTokens]) input.addEventListener('input', () => { update(); modal.edited(true); });
+  for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches]) control.addEventListener('change', () => {
     const model = control === alertLevel ? alertChoice : control === summaryLevel ? summary : control === judgeLevel ? judge : undefined;
     if (model) picks.push({ model, thinking: levelOf(control as HTMLSelectElement), selected: false });
     update(); modal.edited(true);
@@ -2086,9 +2092,10 @@ function configurePi(modal: Pane, select?: string): void {
     return { auto: mode === 'judge' ? mode : mode === 'session', model, thinking: thinking as Thinking, tabTitle, ...limits };
   };
   const judgeDraft = (): JudgeActs => {
-    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeResumes, judgeFollowUps, judgeAcceptsTasks] = [startsNext, resumes, followUps, judgeAccepts].map(({ checked }) => checked || undefined);
+    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeResumes, judgeFollowUps, judgeAcceptsTasks] = [startsNext, resumes, followUps, judgeAccepts].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
     return { judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeReason: reasonDraft(),
-      judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber };
+      judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber,
+      judgeExpired: expired === 'compact' ? undefined : expired, judgeExpiredTokens: tokens === EXPIRED_TOKENS.default ? undefined : tokens };
   };
   const judgeActs = () => { const draft = judgeDraft(); return JUDGE_ACTS.some(key => draft[key] !== (state[key] || undefined)); };
   const showSummary = () => {
@@ -2233,7 +2240,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Done: Pinote completes it.'), startsNextRow,
-    settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows),
+    settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows, expiredRow),
   settingSection('Permissions', el('p', 'What agents may do with the pinote command in a Pi session. What you do yourself, in Pi or here, and the judge are not affected.', 'tag-hint'),
     settingRow('Start tasks', agentStart, 'Also selecting and assigning them. Agents can always create tasks without starting them, and dispatch tasks you assigned.'),
     settingRow('Mark tasks Done', agentDone, 'Never a managed task: you accept those.'),
@@ -2263,6 +2270,7 @@ function configurePi(modal: Pane, select?: string): void {
       [alertTab, !validKittyTabTitle(alertTab.value) && 'the alert tab name needs text on one line, at most 256 characters.'],
       ...alertLimits.map(({ input, problem }): [HTMLElement, string | false] => [input, problem()]),
       [judgeSends, !judgeSends.checkValidity() && `Most send-backs takes a whole number from ${JUDGE_SENDS.min} to ${JUDGE_SENDS.max}.`],
+      [expiredTokens, !expiredTokens.checkValidity() && `From size takes a whole number from ${EXPIRED_TOKENS.min / 1000} to ${EXPIRED_TOKENS.max / 1000}.`],
       [alertPrompt, !validKittyStartPrompt(alertPrompt.value) && 'the alert prompt takes at most 4000 characters, without control characters.'],
       [autoPrompt, !validKittyStartPrompt(autoPrompt.value) && 'the autostart prompt takes at most 4000 characters, without control characters.'],
       ...ruleCards.flatMap(({ rule, endings, prepend, append }, index): [HTMLElement, string | false][] => [
@@ -2295,9 +2303,10 @@ function configurePi(modal: Pane, select?: string): void {
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
     for (const input of alertModes.inputs) input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
-    showAlertMode(); judgeMerges.disabled ||= !judge; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeSwitches, judgeSends]) input.disabled = judgeMerges.disabled;
-    startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; acceptsRow.hidden ||= !followUps.checked;
+    showAlertMode(); judgeMerges.disabled ||= !judge; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
+    startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; acceptsRow.hidden ||= !followUps.checked; expiredRow.hidden = !usesExpired();
     if ((sendRows[0].hidden || !judge) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
+    if ((expiredRow.hidden || !judge) && !expiredTokens.validity.valid) showExpiredTokens();
     summaryNotice.hidden = !summaries.checked || !!summary;
     const wrong = problems(), problem = wrong[0]?.[1]; mark(wrong.map(([control]) => control));
     const failed = [problem || failure || (stale ? STALE : ''), loadFailure].filter(Boolean).join(' ');
@@ -2315,7 +2324,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); startsNext.checked = !!state.judgeStartsNext; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; followUps.checked = !!state.judgeFollowUps; judgeAccepts.checked = !!state.judgeAcceptsTasks; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); startsNext.checked = !!state.judgeStartsNext; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; followUps.checked = !!state.judgeFollowUps; judgeAccepts.checked = !!state.judgeAcceptsTasks; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -8646,7 +8655,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
         el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);
   /** One step on the timeline: its icon, title, what stands beside that, and what is below. Nothing for one that says nothing. */
-  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
+  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, compacts, prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
     const icon = (source: IconSource) => iconImage(source), own = (name: string) => icon({ src: customIconUrl(name) }), live = row.now?.state === 'judging' ? row.now : undefined, pi = () => icon({ src: 'icons/pi.svg' });
     const line = (text: string) => { const node = el('p'); node.append(...sentence(text)); return [node]; };
     switch (step) {
@@ -8673,7 +8682,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
       case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
       case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
-        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, !asks))]]])]; }
+        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], ...said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, !asks))]]])]]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
         const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
         const body = el('p'); if (again) body.append('Stopped and judged again at ', again);

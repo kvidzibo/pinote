@@ -1327,8 +1327,9 @@ Each action has its own setting in [Settings → Pi → Agent tasks](#configurat
 | **Save follow-up tasks** | The agent is sent back without permission to save the follow-up tasks it suggested. If nothing else is left, the task **Needs you** |
 | **Accept suggested tasks** | An agent that asks whether to save such tasks waits for you. Needs **Save follow-up tasks** |
 | **Most send-backs** | 3: how often an agent is sent back without a message from you |
+| **Expired cache** | **Compact first**: a large session whose prompt cache expired is [compacted](#expired-cache) before it goes on |
 
-The last four need **Send agent back**, and are only shown with it.
+The last five need **Send agent back**, and are only shown with it.
 
 **All are off until you turn them on, also after an update.** Earlier versions sent agents back, resumed
 their sessions, let them save follow-up tasks and started chain steps by themselves. Now they only
@@ -1355,9 +1356,27 @@ These rules always hold:
   be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
 
+##### Expired cache
+
+Once the prompt cache of a session has expired, its next request pays for the whole conversation again. Right before an agent
+is sent back, Pinote reads from its session how large that is and when it was last used. It goes on as it is if it is smaller than **From size**
+or was used within **Cache lifetime**. Otherwise **Expired cache** decides:
+
+- **Compact first** (default): the session is compacted, then the agent gets the reason. This can take longer than
+  five minutes. If it fails or you cancel it, the task **Needs you**, with the cause. If you type or send something
+  meanwhile, that comes first and the reason is not sent.
+- **Ask me:** the task **Needs you**. The reason names the tokens, the idle time and, if the session tells what its
+  last write to the cache cost, the estimated price of the first request.
+- **Continue anyway:** the agent goes on at full price.
+
+A session whose model was changed since its last reply counts as expired, too. `app.log` has the size, idle time, limits
+and choice each time. [Pi Cache Guard](https://github.com/kvidzibo/pi-cache-guard) 0.10.0+ does not ask about an agent
+Pinote sent back, as these settings decided already. It still asks about watcher alerts. Conflicts and failed checks are
+not part of this: see [Judge decides](#judge-decides).
+
 Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.125.0+. With an
 older pi-note, verdicts are only shown. While **Save follow-up tasks** is off, sending back needs pi-note 0.159.0+:
-an older one doesn't take the reason, and the task **Needs you**. Restart or `/reload` sessions opened before the
+an older one doesn't take the reason, and the task **Needs you**. So it is with **Compact first** and a pi-note before 0.160.0, for a large expired session. Restart or `/reload` sessions opened before the
 update. An external backend then needs Pinote 0.131.0+.
 
 #### Judge log
@@ -1666,7 +1685,7 @@ the task unless another Pi pane in the tab already holds it.
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |
 | Own agent up to | 200 thousand tokens by default. With **Judge decides**, a larger session of the task's own agent is not woken. |
-| Cache lifetime | 60 minutes by default. With **Judge decides**, a session unused for longer is not woken. Pi's cache warming counts as use. |
+| Cache lifetime | 60 minutes by default. With **Judge decides**, a session unused for longer is not woken. **Expired cache** goes by it, too. Pi's cache warming counts as use. |
 | Tries a day | 3 by default. How often a task is sent to an agent in a day without you, to both together. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
@@ -1680,6 +1699,7 @@ the task unless another Pi pane in the tab already holds it.
 | Send agent back | Off by default, also after an update: the judge only shows its verdict. On, an agent that can go on gets the reason in its Pi session. See [what Pinote may do](#what-pinote-may-do). |
 | Resume closed session, Save follow-up tasks | Off by default; need **Send agent back**. Resume the Pi session in the background for that, and let the agent save follow-up tasks without asking you. |
 | Most send-backs | 3 by default, 1–100. How often an agent is sent back without a message from you. |
+| Expired cache, From size | **Compact first** (default), **Ask me** or **Continue anyway**, for a session of 100 thousand tokens or more that was unused for longer than **Cache lifetime**. Need **Send agent back**. See [expired cache](#expired-cache). |
 | Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select and assign; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |

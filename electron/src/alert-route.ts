@@ -5,7 +5,7 @@ import type { SendMode } from '../../pi/field-events.ts';
 import type { startFieldWatchers } from '../../pi/watcher-host.ts';
 import type { JudgeTask } from './judge.ts';
 import { ALERT_DEFAULTS, type AlertSession } from './protocol.ts';
-import { sessionUse } from './session-cache.ts';
+import { cacheFacts, cacheGone, minutes, sessionUse, thousands } from './session-cache.ts';
 
 export type AlertHost = Pick<Awaited<ReturnType<typeof startFieldWatchers>>, 'alerts' | 'alertQueue' | 'compareConflicts' | 'dueConflicts' | 'handOver' | 'sendToSession'>;
 export type AlertRouter = {
@@ -33,7 +33,6 @@ export type AlertRouter = {
 /** `own`: the task's own agent, in this session; `expires`: when its cache does. `wait`: neither yet. `stopped`: when the task's own agent did. `why` is for the user, `facts` for the log. */
 export type AgentChoice = { agent: 'own' | 'session' | 'wait'; why: string; facts?: string; session?: string; closed?: boolean; expires?: number; stopped?: number };
 
-const minutes = (ms: number) => Math.max(0, Math.floor(ms / 60_000)), thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`;
 /** Who should fix an alert of this task now. */
 export function chooseAgent(database: string, task: number, settings: AlertSession, now: number): AgentChoice {
   const stop = LocalStore.lastStop(database, task);
@@ -49,9 +48,9 @@ function choose(database: string, task: number, stop: ReturnType<typeof LocalSto
   const use = sessionUse(stop.file);
   if (!use) return { agent: 'session', why: 'its own session has no complete reply' };
   const { tokens, usedAt, changed } = use, idle = now - usedAt;
-  const facts = `${state} session, size ${tokens === undefined ? 'unknown' : thousands(tokens)} of ${thousands(ownTokens)}, idle ${minutes(idle)} of ${cacheMinutes} min${changed ? `, ${changed}` : ''}`;
+  const facts = `${state} session, ${cacheFacts(use, ownTokens, cacheMinutes, now)}`;
   if (changed || tokens === undefined) return { agent: 'session', facts, why: `the cache of its own session no longer counts: ${changed}` };
-  if (idle > cacheMinutes * 60_000) return { agent: 'session', facts, why: `its own session was idle for ${minutes(idle)} min, and its cache lasts ${cacheMinutes}` };
+  if (cacheGone(use, cacheMinutes, now)) return { agent: 'session', facts, why: `its own session was idle for ${minutes(idle)} min, and its cache lasts ${cacheMinutes}` };
   if (tokens >= ownTokens) return { agent: 'session', facts, why: `its own session has ${thousands(tokens)} tokens, and the limit is ${thousands(ownTokens)}` };
   return { agent: 'own', facts, why: `its session has ${thousands(tokens)} tokens and was idle for ${minutes(idle)} min, so its cache still counts`, session, closed: state === 'closed', expires: usedAt + cacheMinutes * 60_000 };
 }
