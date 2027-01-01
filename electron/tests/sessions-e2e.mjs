@@ -128,12 +128,12 @@ try {
     // A save that fails allows no merges, nor does another one that waited for it.
     await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
       await new Promise(done=>{ globalThis.failSave = done; }); throw new Error('Disk full'); }); });
-    await merges.click({force:true}); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
+    await merges.press('Space'); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
     await page.getByRole('tab',{name:'Window',exact:true}).click(); await page.waitForTimeout(400); await app.evaluate(()=>globalThis.failSave()); // The chosen tab is saved, too.
     await until(async()=>(await saved()).settingsTab==='window','The next save worked'); assert.ok(!('judgeMergesSince' in await saved()),'Not allowed');
-    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true});
+    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.press('Space'); await act('Link follow-ups').press('Space');
     await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
-    assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).acceptClosesPi===true,'Accept closes Pi is saved'); await shot('accept-closes-pi');
+    assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>{ const state = await saved(); return state.acceptClosesPi===true && state.judgeLinksFollowUps===true; },'Accept closes Pi and Link follow-ups are saved'); await shot('accept-closes-pi');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -184,7 +184,7 @@ try {
     assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
     // The judge ticked the important ones. The user's choice stays after a refresh and in the next list.
     const tick = name => card.getByRole('checkbox',{name:new RegExp(`^${name}`)}), accepts = text => pane.getByRole('button',{name:`Accept & mark Done${text}`,exact:true}), ticks = () => card.getByRole('checkbox').evaluateAll(boxes=>boxes.map(box=>box.checked));
-    assert.deepEqual(await ticks(),[true,true,false]); await accepts(' + 2 tasks').waitFor();
+    assert.deepEqual(await ticks(),[true,true,false]); await accepts(' + 2 tasks').waitFor(); assert.ok(await card.getByText('Accepting creates what is ticked, linked in this order.').isVisible());
     await tick('Measure it').uncheck(); await accepts(' + 1 task').waitFor(); await tick('Delete old').press('Space'); await accepts('').waitFor(); assert.ok(await tick('Delete old').evaluate(box=>box===document.activeElement),'The focus stays'); await tick('Export as').check();
     await until(async()=>call('snapshot',{view:'active'}).suggested[judged.id].map(({ticked})=>ticked).join()==='false,false,true','The ticks are saved'); await page.waitForTimeout(1500); assert.deepEqual(await ticks(),[false,false,true]); await shot('judge-follow-ups');
     await pane.getByRole('button',{name:'Request changes',exact:true}).click(); const changes = pane.locator('.review-reply textarea'); await changes.fill('Make it green'); await shot('judge-complete-changes');
