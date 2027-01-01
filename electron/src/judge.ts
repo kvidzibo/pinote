@@ -335,7 +335,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   /** What only this process knows about the tasks in progress, for their status in the list. */
   const outlook = (): TaskOutlook[] => {
     const notes = tasks(), ids = notes.map(({ id }) => id), stops = LocalStore.lastStops(database, ids), used = LocalStore.sessionsUsed(database, ids);
-    const open = new Map(LocalStore.openVerdicts(database, ids).map(item => [item.task, item])), rows = new Map(upcoming().map(row => [row.task, row]));
+    const open = new Map(LocalStore.openVerdicts(database, ids).map(item => [item.task, item])), rows = new Map(upcoming().map(row => [row.task, row])), verdicts = LocalStore.verdicts(database);
     return notes.flatMap(note => {
       const { id } = note, stop = stops.get(id), started = Date.parse(note.started) || 0, item = open.get(id), row = rows.get(id);
       const known: TaskOutlook = { task: id, ...((used.get(id) ?? -1) >= started && { used: true }), ...(fixed(id) && { fixed: true }) };
@@ -343,11 +343,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       else if (stop && stop.at >= started) { // One from before says nothing about this start.
         const linked = prs(note), checks = checksAhead(linked, stop.at);
         Object.assign(known, { stopped: stop.at, ...(stop.touched && { touched: true }), ...(checks && { checks }), ...(item && plan(item, note, linked)) });
+        // Pinote cannot act on a stop that an older pi-note recorded.
+        const shown = item ? undefined : verdicts[id];
+        if (shown && !shown.outdated && shown.verdict !== 'needs_user' && shown.at >= stop.at) known.left = 'its session ran an older pi-note';
         if (row && checks) known.reads = true;
         // One that waits for checks nobody makes, such as those of a draft, does not come.
         if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
           : row.state === 'retry' ? `the judge failed, and tries again (${row.count} of ${row.of})` : row.state === 'next' ? 'the judge reads it next' : `the judge waits for ${row.why}` };
-        else if (stop && (tries.get(stop.run)?.failed ?? 0) >= TRIES) known.gaveUp = true;
+        else if ((tries.get(stop.run)?.failed ?? 0) >= TRIES) known.gaveUp = true;
       }
       return Object.keys(known).length > 1 ? [known] : [];
     });

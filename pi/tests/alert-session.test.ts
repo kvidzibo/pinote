@@ -24,7 +24,7 @@ async function fixture(t: TestContext) {
   await writeFile(handler, `#!/usr/bin/env node
 import {readFileSync} from 'node:fs';
 const {value}=JSON.parse(readFileSync(0,'utf8')), states=JSON.parse(readFileSync(${JSON.stringify(states)},'utf8'));
-const items=value.split('\\n').map(url=>{const [state,head]=(states[url]??'passing').split(' ');
+const items=value.split('\\n').filter(url=>url.startsWith('https://github.com/')).map(url=>{const [state,head]=(states[url]??'passing').split(' ');
   return {url,state,...(['conflict','failed'].includes(state)&&{notification:{key:url+state+head,message:state}})};});
 console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
 `, { mode: 0o700 });
@@ -54,8 +54,19 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
   };
   const alert = (id: number) => automation.alerts().find(({ taskId }) => taskId === id);
   const send = (id: number, auto = false) => automation.sendToSession(id, alert(id)!.ids, auto ? 'auto' : undefined);
-  return { automation, ids, sql, check, alert, send, store, dir, queue: automation.queue };
+  return { automation, ids, sql, check, alert, send, store, dir, note, queue: automation.queue };
 }
+
+test('nothing waits for a check that never comes', { timeout: 60_000 }, async t => {
+  const { automation, ids: [a, b], sql, check, send, note, queue } = await fixture(t), forge = 'https://forge.example/o/r/pulls/1';
+  const task = await note('show', String(a), '--json'), PRs = [url + 1, forge].join('\n');
+  await note('agent', 'update', String(a), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs }));
+  const planned = () => Object.fromEntries(automation.linkedPRs({ id: a, agent_notes: { PRs } }).map(pr => [pr.url, pr.planned]));
+  await check('passing', 'conflict b'); assert.deepEqual(planned(), { [url + 1]: true, [forge]: undefined }, 'The GitHub watcher leaves out the other PR');
+  queue.register(true, undefined, false); assert.equal(send(b), 'queued'); assert.equal(automation.nextForSession()?.taskId, b);
+  sql('DELETE FROM fw_pr_notices'); automation.sessionResult(b, 'fixed'); // An alert that no check clears.
+  assert.equal(automation.fixUnchecked(b), false);
+});
 
 test('the alert session takes one alert at a time, and none is lost or worked on twice', { timeout: 60_000 }, async t => {
   const { automation, ids: [a, b, c], sql, check, alert, send, store, dir, queue } = await fixture(t);

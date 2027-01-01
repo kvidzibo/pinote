@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { JudgeResult } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
@@ -129,6 +130,7 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   await judged('finished', [green], { mergesSince: since }); merges = { refused: 'It is a draft.' } as MergeResult; linked = [pr('passing', now)]; await tick(); assert.equal(shown()[0], 'Your turn', 'Refused');
   // Agent can go on.
   await judged('send_back'); assert.deepEqual(shown(), ['Your turn', 'sending agents back is off in the settings']); own = { sendsSince: now }; assert.equal(shown()[0], 'Your turn', 'Allowed after the verdict');
+  await judged('send_back', [], { sendsSince: since }); { const db = new DatabaseSync(database + '.local.db'); db.exec('DELETE FROM verdict_acts'); db.close(); } linked = [pr('pending', now)]; assert.deepEqual(shown(), ['Your turn', 'its session ran an older pi-note']);
   LocalStore.openTask(database, 'session', file, 1);
   await judged('send_back', [], { sendsSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote sends its agent back']); await tick(); assert.deepEqual(shown(), ['Waiting', 'its agent is sent back to it']);
   LocalStore.recordInput(database, 1, now, false); assert.deepEqual(shown(), ['Your turn', 'you typed or sent something since']);

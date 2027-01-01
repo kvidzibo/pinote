@@ -571,8 +571,9 @@ export class FieldAutomation {
   /** Whether the alert session reported a fix for this task that no check has confirmed or refuted yet. */
   fixUnchecked(taskId: number): boolean {
     const job = this.queue.job(taskId); if (job?.state !== 'fixed') return false;
-    const task = this.notes.startedTasks().find(({ id }) => id === taskId);
-    return !!task && this.openNotices(task, (id) => job.ids.includes(id)).length > 0;
+    const task = this.notes.startedTasks().find(({ id }) => id === taskId), released = this.releases(taskId);
+    // No check follows an alert that does not clear by itself: the report settled it.
+    return !!task && this.openNotices(task, (id) => job.ids.includes(id) && released.get(id) !== true).length > 0;
   }
   /** Opt-in alert once every linked PR is merged. The ID names the set of links, so receipts keep it to one turn per set. */
   private mergeNotice(task: Task, statuses: readonly FieldStatus[]): FieldNotice | undefined {
