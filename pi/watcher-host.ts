@@ -60,6 +60,7 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
     linkedPRs: (id: number, fields: Record<string, string | string[]>) => automation.linkedPRs({ id, agent_notes: fields }),
     prStates: (tasks: { id: number; agent_notes: Record<string, string> }[]) => automation.prStates(tasks),
     recheckPRs: (id: number) => automation.recheckPRs(id),
+    fixUnchecked: (id: number) => automation.fixUnchecked(id),
     reviewPRs(id: number, prs: string) {
       const urls = new Set(parsePullRequests(prs).map(({ url }) => url));
       if (!urls.size) return [];

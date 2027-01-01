@@ -161,7 +161,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(568, 380));
   const draft = page.locator('#draft[aria-readonly="false"]');
   await page.locator('#toolbar button').filter({ has: page.locator('img[src*="view-filter-symbolic"]') }).click();
-  await page.locator('#agent-filter').selectOption('working');
+  await page.locator('#agent-filter').selectOption('work');
   await page.keyboard.press('Escape');
   await page.locator('#agent-filter').waitFor({ state: 'hidden' });
   await page.locator('#assign-agent').click();
@@ -193,7 +193,7 @@ try {
   assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3]);
   assert.deepEqual(await order('ordinary'), [7, 8], 'Queued assignments stay in place');
   await show([{ ...reply, agent_status: 'complete' }, origin, working, manual, review]);
-  await page.locator('#pinned [data-id="5"] .complete').waitFor();
+  await page.locator('#pinned [data-id="5"] .task-status.review').waitFor();
   assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3], 'A report does not reprioritize managed work');
   await page.locator('#draft').hover();
   const unassigned = { ...reply, agent_status: null };

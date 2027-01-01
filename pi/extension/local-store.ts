@@ -161,6 +161,8 @@ const MAX_STEPS = 300;
 export const judgeSessions = (database: string) => join(dirname(realpathSync.native(database)), 'judge-sessions');
 /** How long a session may need to open and take the reason it was sent back for. */
 export const TAKE_MS = 5 * 60_000;
+/** How the last run of a task's own agent goes, or when it ended. */
+export type AgentStop = { run: string; file: string; working: boolean; at: number; touched: boolean };
 /** When a task was started last. A verdict from before that is about other work. */
 export const LAST_START = "coalesce((SELECT MAX(occurred_at) FROM events WHERE note_id=notes.id AND action='start'),'')";
 /** Names what a verdict is about: the task as it was started, its tag, which decides the folder, text and fields. */
@@ -180,7 +182,7 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
-/** Ends the content of a verdict whose agent was sent back. Without it, a Pi from before 0.161.0 would allow the agent to save follow-up tasks. */
+/** Ends the content of a verdict whose agent was sent back. Without it, a Pi from before 0.162.0 would allow the agent to save follow-up tasks. */
 const ASKS = ':asks';
 /** Begins the content of a verdict whose session has to be compacted before it takes the reason, followed by the claim of the process that does so. A Pi that does not know this takes it for another task's. */
 const COMPACT = 'compact', COMPACTS = /^compact(?:-([^:]+))?:/;
@@ -693,14 +695,24 @@ export class LocalStore {
     } finally { store.close(); }
   }
   /** The last run of the task's own agent: still at work, also while a background job will wake it, or when it ended and whether the user typed or sent something since. */
-  static lastStop(database: string, task: number): { run: string; file: string; working: boolean; at: number; touched: boolean } | undefined {
-    return LocalStore.judged(database, db => {
-      const row = db.prepare('SELECT * FROM task_runs WHERE task_id=? ORDER BY finished IS NULL AND NOT gone(pid,identity) DESC,coalesce(finished,started) DESC,rowid DESC LIMIT 1').get(task);
-      if (!row) return;
-      const ended = LocalStore.runEnd(database, db, row), at = ended ?? Number(row.started);
-      const input = hasTable(db, 'task_input') && db.prepare('SELECT max(typed,sent) AS at FROM task_input WHERE task_id=?').get(task)?.at;
-      return { run: String(row.id), file: String(row.file), working: ended === null, at, touched: Number(input || 0) >= at };
-    }, 'task_runs');
+  static lastStop(database: string, task: number): AgentStop | undefined { return LocalStore.lastStops(database, [task]).get(task); }
+  /** The same for each of these tasks that had one. */
+  static lastStops(database: string, tasks: number[]): Map<number, AgentStop> {
+    return new Map(LocalStore.judged(database, db => {
+      const last = db.prepare('SELECT * FROM task_runs WHERE task_id=? ORDER BY finished IS NULL AND NOT gone(pid,identity) DESC,coalesce(finished,started) DESC,rowid DESC LIMIT 1');
+      const input = hasTable(db, 'task_input') ? db.prepare('SELECT max(typed,sent) AS at FROM task_input WHERE task_id=?') : undefined;
+      return tasks.flatMap((task): [number, AgentStop][] => {
+        const row = last.get(task);
+        if (!row) return [];
+        const ended = LocalStore.runEnd(database, db, row), at = ended ?? Number(row.started);
+        return [[task, { run: String(row.id), file: String(row.file), working: ended === null, at, touched: Number(input?.get(task)?.at || 0) >= at }]];
+      });
+    }, 'task_runs'));
+  }
+  /** When a Pi session last had a turn on each of these tasks, or selected it. */
+  static sessionsUsed(database: string, tasks: number[]): Map<number, number> {
+    return new Map(LocalStore.judged(database, db => db.prepare('SELECT task_id,max(used) AS used FROM task_sessions WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id').all(JSON.stringify(tasks))
+      .map((row): [number, number] => [Number(row.task_id), Number(row.used)]), 'task_sessions'));
   }
   /** The session saved in this file: open with the task, closed, or gone with its file. `elsewhere`: a running Pi has the session
    * open without the task, or the task open in another session. */

@@ -1,12 +1,12 @@
 // Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeProgress, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
-import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, judgeable, type ExpiredCache, type JudgeNow } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, judgeable, type ExpiredCache, type JudgeNow, type TaskOutlook } from './protocol.ts';
 import { cacheFacts, cacheGone, cacheWritePrice, minutes, sessionUse, thousands } from './session-cache.ts';
 import { judgedContent, LocalStore, TAKE_MS, type JudgeStep, type JudgeTry, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
 export type JudgeTask = { editing?: boolean; /** When it was started last. */ started: string; tag: string | null; id: number; created_at: string; updated_at: string; text: string; agent_notes: Record<string, string | string[]> };
-export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: MergedPR['checks']; begunAt: number };
+export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: MergedPR['checks']; begunAt: number; /** A check of it comes. */ planned?: true; /** Pending only because it is a draft. */ draft?: true };
 export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
@@ -34,6 +34,8 @@ export type JudgeRunner = {
   notify(): void;
   /** Whether the alert session has an alert of this task. */
   alerted(task: number): boolean;
+  /** Whether it reported a fix for this task that no check has confirmed yet. */
+  fixed(task: number): boolean;
   log(line: string): void;
   /** There is something new for the judge log. `text`: only more of what the model thinks or answers. */
   changed?(text: boolean): void;
@@ -54,9 +56,16 @@ export function finishedPRs(linked: LinkedPR[], since: number): JudgedPR[] | str
   return waiting.length ? `the checks of ${waiting.join(', ')}` : result;
 }
 
+/** What these pull requests get by themselves: checks that run, or a check still to come, also after `since`, such as the stop. Nothing when somebody has to act first. */
+export function checksAhead(linked: LinkedPR[], since: number): TaskOutlook['checks'] {
+  if (linked.some(({ state }) => state === 'failed' || state === 'conflict')) return;
+  if (linked.some(({ state, draft }) => state === 'pending' && !draft)) return 'running';
+  return linked.some(({ state, draft, begunAt, planned }) => planned && !draft && state !== 'merged' && (begunAt < since || state !== 'passing' && state !== 'closed')) ? 'due' : undefined;
+}
+
 const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000, MERGE_MS = 5 * 60_000;
 const NOT_SENT = 'sending agents back is off in the settings';
-export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, log, changed = () => {}, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void; note(task: number, step: Omit<JudgeStep, 'at'>): void; upcoming(): JudgeNow[]; live(): JudgeNow | undefined } {
+export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, fixed, log, changed = () => {}, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void; note(task: number, step: Omit<JudgeStep, 'at'>): void; upcoming(): JudgeNow[]; outlook(): TaskOutlook[]; live(): JudgeNow | undefined } {
   // By run. A restart tries again.
   const tries = new Map<string, { failed: number; next: number }>(), waits = new Map<string, string>();
   // The same for open verdicts: when to try again, what was logged last, since when its session cannot be reached, and since when a pull request cannot be merged.
@@ -129,14 +138,16 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (refused || now() - from > MERGE_MS) return change(item, 'needs_user', `${url} was not merged: ${problem}`, `${url} was not merged: ${problem}`);
     hold(run, task, `${url} cannot be merged yet: ${problem}`); pauses.set(run, now() + NOTIFY_MS); recheck(task);
   };
+  /** The next pull request to merge. One closed since it was approved is not left out: those after it may need it. */
+  const nextPR = (item: OpenVerdict, linked: LinkedPR[]) => linked.find(({ url, state }) => state !== 'merged' && (state !== 'closed' || item.diffs[url]));
+  /** What was approved before Pinote was allowed to merge is left to the user. */
+  const mergeAllowed = ({ at }: OpenVerdict) => { const since = settings()?.mergesSince; return since !== undefined && at >= since; };
   const finish = async (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]) => {
     if (linked.some(({ state }) => state !== 'merged')) {
-      // One closed since it was approved is not left out: those after it may need it.
-      const next = linked.find(({ url, state }) => state !== 'merged' && (state !== 'closed' || item.diffs[url])), since = settings()?.mergesSince;
+      const next = nextPR(item, linked);
       // No other check of a closed one is planned, but it may be opened and merged again.
       if (linked.some(({ state, begunAt }) => state === 'closed' && begunAt < now() - CLOSED_MS)) recheck(note.id);
-      // What was approved before Pinote was allowed to merge is left to the user.
-      if (next && since !== undefined && item.at >= since) await mergeNext(item, note, next);
+      if (next && mergeAllowed(item)) await mergeNext(item, note, next);
       return;
     }
     const review = !settings()?.marksDone;
@@ -174,10 +185,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     const price = use!.otherModel ? undefined : cacheWritePrice(file);
     return { ask: `Its prompt cache ${changed ? `no longer counts, as ${changed}` : 'expired'} (${size}${price ? `, about $${(tokens! * price).toFixed(2)} for the first request` : ''})` };
   };
+  /** Why the user's settings keep Pinote from sending an agent back. */
+  const notSent = ({ at }: OpenVerdict): string | undefined => {
+    const own = settings();
+    return own?.sendsSince === undefined || own.sendsBarred ? own?.sendsBarred ?? NOT_SENT : at < own.sendsSince ? 'it is from before sending agents back was turned on' : undefined; // Left to the user.
+  };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
-    const { task, run, reason, sent } = item, own = settings();
-    if (own?.sendsSince === undefined || own.sendsBarred) return hold(run, task, own?.sendsBarred ?? NOT_SENT);
-    if (item.at < own.sendsSince) return hold(run, task, 'it is from before sending agents back was turned on'); // Left to the user.
+    const { task, run, reason, sent } = item, own = settings(), barred = notSent(item);
+    if (barred || !own) return hold(run, task, barred ?? NOT_SENT);
     if (sent !== null) {
       // An agent that took the reason works again, and its verdict no longer counts.
       // One that began to compact since this was read has more time.
@@ -289,6 +304,51 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     }
     return rows;
   };
+  /** What Pinote does next about an open verdict, or why it leaves that to the user. Neither when a check or an alert decides. */
+  const plan = (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]): Pick<TaskOutlook, 'next' | 'left'> => {
+    const { run, verdict, commits, touched } = item, own = settings(), next = (why: string) => ({ next: { why } });
+    // The next tick finds these out of date. After an edit, nobody judges the stop again.
+    if (wanted(note) && linked.some(({ url, head }) => head && commits[url] && commits[url] !== head)) return next('the judge reads it again, as a PR has another commit');
+    if (item.complete || judgedContent(note) !== item.content) return {};
+    if (verdict === 'needs_user') return { left: 'you have to decide, answer or read something' };
+    if (touched) return { left: 'you typed or sent something since' };
+    if (!wanted(note)) return { left: !own ? 'the judge cannot run now' : note.editing ? 'its text is being edited' : 'Judge is off' };
+    const held = (blocked.has(run) || unmerged.has(run)) && holds.get(run);
+    if (verdict === 'send_back') {
+      const left = notSent(item);
+      return left ? { left } : next(item.compacting ? 'its Pi session is compacted, then its agent goes on' : item.sent !== null ? 'its agent is sent back to it' : held ? `Pinote sends its agent back: ${held}` : 'Pinote sends its agent back');
+    }
+    if (linked.every(({ state }) => state === 'merged')) return next(own!.marksDone ? 'Pinote marks it Done' : 'Pinote marks it Agent complete');
+    const pr = nextPR(item, linked);
+    if (!pr || pr.state === 'closed') return { left: 'a PR was closed without a merge' };
+    if (!mergeAllowed(item)) return { left: own!.mergesSince === undefined ? 'merging approved PRs is off' : 'it is from before merging approved PRs was turned on' };
+    const number = `PR #${pr.url.slice(pr.url.lastIndexOf('/') + 1)}`, since = Math.max(item.at, mergedInto.get(pr.url.slice(0, pr.url.lastIndexOf('/')).toLowerCase()) ?? launched);
+    if (merging?.url === pr.url || pr.state === 'passing' && pr.begunAt >= since) return next(held ? `Pinote merges ${number}: ${held}` : `Pinote merges ${number}`);
+    return checksAhead([pr], since) ? next(`Pinote merges ${number} after another check`) : {};
+  };
+  /** What only this process knows about the tasks in progress, for their status in the list. */
+  const outlook = (): TaskOutlook[] => {
+    const notes = tasks(), ids = notes.map(({ id }) => id), stops = LocalStore.lastStops(database, ids), used = LocalStore.sessionsUsed(database, ids);
+    const open = new Map(LocalStore.openVerdicts(database, ids).map(item => [item.task, item])), rows = new Map(upcoming().map(row => [row.task, row])), verdicts = LocalStore.verdicts(database);
+    return notes.flatMap(note => {
+      const { id } = note, stop = stops.get(id), started = Date.parse(note.started) || 0, item = open.get(id), row = rows.get(id);
+      const known: TaskOutlook = { task: id, ...((used.get(id) ?? -1) >= started && { used: true }), ...(fixed(id) && { fixed: true }) };
+      if (stop?.working) known.works = stop.at;
+      else if (stop && stop.at >= started) { // One from before says nothing about this start.
+        const linked = prs(note), checks = checksAhead(linked, stop.at);
+        Object.assign(known, { stopped: stop.at, ...(stop.touched && { touched: true }), ...(checks && { checks }), ...(item && plan(item, note, linked)) });
+        // Pinote cannot act on a stop that an older pi-note recorded.
+        const shown = item ? undefined : verdicts[id];
+        if (shown && !shown.outdated && shown.verdict !== 'needs_user' && shown.at >= stop.at) known.left = 'its session ran an older pi-note';
+        if (row && checks) known.reads = true;
+        // One that waits for checks nobody makes, such as those of a draft, does not come.
+        if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
+          : row.state === 'retry' ? `the judge failed, and tries again (${row.count} of ${row.of})` : row.state === 'next' ? 'the judge reads it next' : `the judge waits for ${row.why}` };
+        else if ((tries.get(stop.run)?.failed ?? 0) >= TRIES) known.gaveUp = true;
+      }
+      return Object.keys(known).length > 1 ? [known] : [];
+    });
+  };
   const tick = async () => {
     if (busy) return;
     busy = true;
@@ -329,5 +389,5 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       }
     } finally { busy = false; }
   };
-  return { tick, withdraw, note, upcoming, live: () => judging };
+  return { tick, withdraw, note, upcoming, outlook, live: () => judging };
 }

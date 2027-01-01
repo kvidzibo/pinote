@@ -14,8 +14,8 @@ import { validParams } from '../src/security.ts';
 const url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40);
 const pr = (state: string | undefined, begunAt = 20, more: Partial<LinkedPR> = {}): LinkedPR => ({ url, state, noChecks: false, head, begunAt, ...more });
 
-const idle: Pick<JudgeRunner, 'merge' | 'complete' | 'start' | 'resume' | 'notify' | 'alerted'> = {
-  merge: async () => ({ waits: 'no' }), complete: async ({ id }) => ({ changed: false, id }), start: async () => true, resume: async () => ({}), notify() {}, alerted: () => false };
+const idle: Pick<JudgeRunner, 'merge' | 'complete' | 'start' | 'resume' | 'notify' | 'alerted' | 'fixed'> = {
+  merge: async () => ({ waits: 'no' }), complete: async ({ id }) => ({ changed: false, id }), start: async () => true, resume: async () => ({}), notify() {}, alerted: () => false, fixed: () => false };
 
 test('pull requests are ready once each is green, merged or closed since the stop', () => {
   assert.deepEqual(finishedPRs([pr('passing'), pr('passing', 20, { noChecks: true }), pr('merged', 1), pr('closed')], 10),
@@ -111,7 +111,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
     judge: async ({ id, run, content, ...request }) => !validParams('judge', { id, run, content, ...request }) ? { changed: false, failure: 'Invalid.' } : down ? { changed: false, failure: 'Broken.' } : ({ changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.flatMap(({ url, state, head }) => state !== 'merged' ? [[url, head!]] : [])), diffs: Object.fromEntries(linked.flatMap(({ url, state }) => state === 'passing' ? [[url, 'digest']] : [])) }, content), verdict: answer }),
     merge: async (request, signal) => { merged.push(request); did.push(['merge', request.url]); revoke?.(); return signal.aborted ? { waits: 'no longer wanted' } : merges; },
     complete: async request => { requests.push(request); did.push('done'); if (done.changed) tasks = []; return done; }, start: async ({ id }) => { did.push(['start', id]); return true; },
-    resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); if (late) { pass(300_001); assert.ok(!wanted(), 'Too late'); return { failed: 'late', retry: true }; } open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted };
+    resume: async (_task, session, wanted) => { did.push(['resume', session]); assert.ok(wanted()); if (late) { pass(300_001); assert.ok(!wanted(), 'Too late'); return { failed: 'late', retry: true }; } open(1); assert.ok(!wanted(), 'Opened meanwhile'); open(undefined); return reopened; }, notify: () => { did.push('notify'); }, alerted: () => alerted, fixed: () => false };
   let { tick, withdraw } = judgeRunner(runner);
   const file = join(root, 'session.jsonl'), acts = async () => { did.length = 0; await tick(); return did.slice(); }, pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); };
   /** The agent works and stops, and is judged. */

@@ -1,4 +1,4 @@
-import { ALERT_LIMITS, EXPIRED_CACHE, EXPIRED_TOKENS, JUDGE_SENDS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { OLD_ROW_ITEMS, ALERT_LIMITS, EXPIRED_CACHE, EXPIRED_TOKENS, JUDGE_SENDS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, PROGRESS_SORTS, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -155,12 +155,12 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || id === 'focus' || id === 'pin' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
-  const elements = [...ids, ...ROW_ITEMS];
+  const elements = [...ids, ...ROW_ITEMS, ...OLD_ROW_ITEMS];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
   const fields = value.row.filter(validLayoutField);
   if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...elements, ...fields]) ||
       !value.row.includes('task-tag') || !value.row.includes('task-text')) return false;
-  const items = [...ROW_ITEMS, ...fields].filter(id => id !== 'task-text');
+  const items = [...ROW_ITEMS, ...OLD_ROW_ITEMS, ...fields].filter(id => id !== 'task-text');
   return (!Object.hasOwn(value, 'shown') || record(value.shown) && Object.entries(value.shown).every(([id, show]) => items.includes(id) && typeof show === 'boolean')) &&
     (!Object.hasOwn(value, 'styles') || validStyles(value.styles, id => items.includes(id) || action(id)));
 }

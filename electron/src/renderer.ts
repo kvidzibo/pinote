@@ -14,14 +14,15 @@ import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
-import { agentLabels, el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
+import { el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
-import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort, type Turn } from './task-order';
+import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order';
+import { situationOf, statusFor, STATUSES, type Opens, type Situated, type StatusId, type TaskStatus } from './task-status';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeFooter, mergeKitty, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
-import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, AlertSession, TaskOutlook, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_ALERT_TAB_TITLE, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { usageDashboard } from './usage.ts';
 import type { CommandHistory, CommandRun } from '../../backend/src/command-history.ts';
@@ -107,6 +108,8 @@ window.addEventListener('focus', () => void api.agentFields().then(read => {
 let readonly = false, closing = false, collapsed = false, baseline = false, stateLoaded = false;
 let polling: Promise<void> | undefined;
 let watcherAlerts = new Map<number, WatcherAlert>();
+/** What comes next for the tasks in progress. Unknown until the watchers have started. */
+let outlooks: Map<number, TaskOutlook> | undefined;
 /** The checked PRs of the listed tasks: each one's state by URL. Read only while the list shows them. */
 let prStates = new Map<number, Record<string, string>>();
 // Alerts that need the user or are being handled: one line, shown only while there are any.
@@ -541,9 +544,10 @@ function checklistTagCounts() {
   }
   return counts;
 }
-function matchesAgent(task: Pick<Task, 'agent_status'> & { id?: number }): boolean {
-  const status = agentStatus(task);
-  return agentFilter === 'all' || (agentFilter === 'agent' ? !!status : agentFilter === (status ?? 'unassigned'));
+function matchesAgent(task: Task | { agent_status: null }): boolean {
+  if (agentFilter === 'all') return true;
+  const agent = !!agentStatus(task);
+  return agentFilter === 'agent' ? agent : agentFilter === 'unassigned' ? !agent : 'id' in task && statusOf(task)?.status.id === agentFilter;
 }
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || starting.has(task.id) || matches(task)); }
 // A search asks for each task several times per key. A refresh brings new objects; an edit in place drops its entry.
@@ -2494,7 +2498,7 @@ function configureWindow(modal: Pane): void {
   const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
   modal.panel.append(
     settingSection('Task list',
-      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. Your turn first: agents that stopped, then those working, then the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
+      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. Your turn first: then tasks to review, those waiting, those being worked on, and the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tags A to Z in every list, each tag sorted as above. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
       settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
@@ -2842,20 +2846,80 @@ function acceptLabel(task: Pick<Task, 'agent_status' | 'id'>): string {
   return 'Accept & mark Done' + (count ? ` + ${count} task${count === 1 ? '' : 's'}` : '');
 }
 function agentStatus(task: Pick<Task, 'agent_status'> & { id?: number }): Task['agent_status'] { return task.agent_status ?? (judgedComplete(task) ? 'complete' : null); }
-/** The agent status of a task, or with `origin` the robot of one an agent created. Only assigned and working ones can lose their word to a narrow row. */
-function agentBadge(task: Task, interactive: boolean, style: TaskRowStyle = 'both', origin = false): HTMLElement {
-  const status = origin ? 'origin' : agentStatus(task)!, label = origin ? 'Agent origin' : agentLabels[status as keyof typeof agentLabels];
-  const action = status === 'needs_input' ? 'Reply' : status === 'complete' ? 'Review' : '';
-  const name = (action ? action + ' — ' : '') + label + ': task ' + task.id;
-  const badge = interactive ? button(null, name, () => openReview(task, `[data-row-element="${origin ? 'origin' : 'agent-status'}"]`)) : el('span');
-  if (interactive) badge.setAttribute('aria-haspopup', 'dialog');
-  else {
-    badge.title = label;
-    badge.setAttribute('role', 'img');
-    badge.setAttribute('aria-label', label);
+type ShownStatus = { status: TaskStatus; since?: number };
+/** Who is next on a task: the only mark for that in its row and on its page. */
+function statusOf(task: Task): ShownStatus & Situated | undefined {
+  const run = active?.taskRuns?.[task.id], progress = isProgress(task), agent = task.agent_status, complete = !!judgedComplete(task), outlook = progress ? outlooks?.get(task.id) : undefined;
+  const found = !progress && !agent ? undefined : situationOf({ agent, changed: Date.parse(task.updated_at), asked: active?.questions?.[task.id], complete, outlook,
+    ...(run?.running.length && { running: Math.min(...run.running) }), finished: (agent && active?.agentRuns?.[task.id]?.finished) ?? run?.finished ?? undefined,
+    picked: active?.agentRuns?.[task.id]?.started,
+    verdict: active?.verdicts?.[task.id], alert: progress ? watcherAlerts.get(task.id) : undefined, closed: !!active?.lostSessions?.[task.id] });
+  return found && { ...found, status: statusFor(found.situation) };
+}
+/** Why a task has its status, in words that follow the status name. */
+function statusReason(task: Task, { situation }: Situated): string {
+  const alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id);
+  switch (situation) {
+    case 'asks': return alert?.session?.state === 'needs_you' ? alertLook(alert).text : 'its agent needs your answer';
+    case 'fix': if (alert!.session?.state === 'working') return 'the alert session and its own agent both work on it, stop one in Kitty'; // Falls through.
+    case 'fixing': return alertLook(alert!).text;
+    case 'needs-you': return !outlook?.left ? 'the judge leaves it to you' : active?.verdicts?.[task.id]?.verdict === 'needs_user' ? outlook.left : `Pinote does not act on the verdict: ${outlook.left}`;
+    case 'closed': return active!.liveSessions?.includes(active!.lostSessions![task.id]) ? 'its Pi session is open without this task' : 'its Pi session is closed';
+    case 'stopped': return 'its agent stopped';
+    case 'complete': return task.agent_status ? 'its agent reports it as finished' : 'the judge found it finished';
+    case 'ci': return (outlook!.checks === 'running' ? 'the checks of its PRs run' : 'its PRs are checked next') + (outlook!.reads ? ', then the judge reads it' : '');
+    case 'judge': return outlook!.next!.why + (outlook!.next!.until ? `, until ${new Date(outlook!.next!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
+    case 'fix-queued': return alert ? alertLook(alert).text : 'the alert session reported a fix, and the next check tells if it worked';
+    case 'assigned': return outlook?.reported ? 'its agent has reported, and the report comes once its PRs are merged' : 'it waits for the Manager';
+    case 'works': return 'its agent works on it';
   }
-  badge.classList.add('agent-status', status); badge.classList.toggle('text-only', style === 'text');
-  if (style !== 'icon') badge.append(el('span', action || (origin ? 'Agent' : label), style === 'both' && !action ? 'spare' : undefined));
+}
+const opensText: Record<Opens, string> = { page: 'opens the task page', alert: 'opens the alert menu', session: 'goes to the alert session', resume: 'resumes its Pi session in Kitty', kitty: 'goes to its Kitty tab' };
+/** The status and its reason, then what else is true of the task. */
+function statusTip(task: Task, found: ShownStatus & Situated): string {
+  const { situation, since, status } = found, alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id), judged = judgedComplete(task), suggested = followUps(task), ticked = suggested.filter(({ ticked }) => ticked).length, verdict = active?.verdicts?.[task.id], told = ['asks', 'fix', 'fixing', 'fix-queued'].includes(situation);
+  return [`${status.name}${since === undefined ? '' : ` for ${shortSpan(Date.now() - since)}`}: ${statusReason(task, found)}`,
+    judged ? `Judge: ${verdictLabels.finished}. ${judged.reason}` : verdict && !verdict.outdated && `Judge: ${verdictLabels[verdict.verdict]}. ${verdict.reason}`,
+    suggested.length > 0 && `Suggested follow-ups: ${ticked ? `${ticked} of ${suggested.length} created when you accept` : `${suggested.length}, none ticked`}`,
+    alert && alert.messages.join('\n') + (told ? '' : ` — ${alertLook(alert).text}`),
+    situation !== 'ci' && outlook?.checks === 'running' && 'The checks of its PRs run',
+    outlook?.touched && outlook.left === undefined && 'You typed or sent something since its agent stopped',
+    outlook?.gaveUp && 'The judge failed too often, and gave up',
+    situation !== 'closed' && !judged && active?.lostSessions?.[task.id] && !active.liveSessions?.includes(active.lostSessions[task.id]) && 'Its Pi session is closed'].filter(Boolean).join('\n');
+}
+function openStatus(task: Task): unknown {
+  switch (statusOf(task)?.opens) {
+    case 'page': return openReview(task, '[data-row-element="status"]');
+    case 'alert': return alertMenu(task);
+    case 'session': return openAlertSession();
+    case 'resume': return resumeSession(task, active?.lostSessions?.[task.id]);
+    case 'kitty': return focusKitty(task.id);
+  }
+}
+/** Only Working and Waiting can lose their word to a full row. */
+function statusBadge({ status }: ShownStatus, style: TaskRowStyle, run?: () => unknown, disabled = false): HTMLElement {
+  const badge = run ? button(null, '', run, disabled) : el('span'), spare = style === 'both' && (status.id === 'work' || status.id === 'wait');
+  badge.classList.add('agent-status', 'task-status', status.id); badge.classList.toggle('text-only', style === 'text'); if (!run) badge.setAttribute('role', 'img');
+  if (style !== 'icon') badge.append(el('span', status.name, `status-words${spare ? ' spare' : ''}`), ...status.timed ? [el('span', undefined, 'status-time')] : []);
+  return badge;
+}
+/** Its time and reason move on without a new row, which would close an open action menu. */
+function drawStatus(badge: HTMLElement, task: Task, found: ShownStatus & Situated): void {
+  const title = statusTip(task, found) + (badge instanceof HTMLButtonElement ? `\nClick: ${opensText[found.opens]}` : ''), time = badge.querySelector('.status-time');
+  if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', `Task ${task.id}: ${title.replaceAll('\n', '. ')}`); }
+  drawStatusTime(time, found.since);
+}
+function drawStatusTime(time: Element | null, since?: number): void {
+  const text = since === undefined ? '' : shortSpan(Date.now() - since);
+  if (time && time.textContent !== (text && ` · ${text}`)) time.replaceChildren(...text ? [el('span', ' · ', 'status-separator'), text] : []);
+}
+/** The robot of a task an agent created. */
+function originBadge(task: Task, interactive: boolean, style: TaskRowStyle = 'both'): HTMLElement {
+  const label = 'Agent origin', badge = interactive ? button(null, `${label}: task ${task.id}`, () => openReview(task, '[data-row-element="origin"]')) : el('span');
+  if (interactive) badge.setAttribute('aria-haspopup', 'dialog');
+  else { badge.title = label; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', label); }
+  badge.classList.add('agent-status', 'origin'); badge.classList.toggle('text-only', style === 'text');
+  if (style !== 'icon') badge.append(el('span', 'Agent'));
   return badge;
 }
 
@@ -2868,27 +2932,22 @@ function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
   badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', badge.title.replace('\n', '. '));
   return badge;
 }
-/** Whether the judge will run for a task without a current verdict, in words. */
-function judgePlan(task: Task): string | undefined {
-  const judged = active?.verdicts?.[task.id];
-  if (marked.has(task.id) || judged && !judged.outdated || !judgeable(task)) return;
-  const source = judgeSource(state, task);
-  return source && `Judge: On${source === 'default' ? ' (default)' : ''}`;
+/** Whether Judge is on for a task, in words. */
+function judgeOn(task: Task): string | undefined {
+  const source = !marked.has(task.id) && judgeable(task) && judgeSource(state, task);
+  return source ? `Judge: On${source === 'default' ? ' (default)' : ''}` : undefined;
 }
-function judgeBadge(plan: string): HTMLElement {
-  const badge = el('span', undefined, 'verdict planned');
-  badge.title = plan; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', plan);
-  return badge;
+/** The same while it has yet to read what the agent does. */
+function judgePlanned(task: Task): string | undefined {
+  const run = active?.taskRuns?.[task.id], stopped = isProgress(task) && (outlooks ? outlooks.get(task.id)?.stopped : run?.running.length ? undefined : run?.finished);
+  return stopped ? undefined : judgeOn(task);
 }
-/** The gavel or verdict in a row. */
-function judgeItem(judged: TaskVerdict | undefined, plan: string, style: TaskRowStyle): HTMLElement {
-  const badge = judged ? verdictBadge(judged) : judgeBadge(plan);
-  if (style === 'icon') return badge;
-  const item = el('span', undefined, badge.className.replace('verdict', 'judge-mark'));
-  item.title = badge.title; item.setAttribute('role', 'img'); item.setAttribute('aria-label', badge.getAttribute('aria-label')!);
-  for (const name of ['title', 'role', 'aria-label']) badge.removeAttribute(name);
+function judgeBadge(plan: string, style: TaskRowStyle = 'icon'): HTMLElement {
+  const badge = el('span', undefined, 'verdict planned'), item = style === 'icon' ? badge : el('span', undefined, 'judge-mark planned');
+  item.title = plan; item.setAttribute('role', 'img'); item.setAttribute('aria-label', plan);
   if (style === 'both') item.append(badge);
-  item.append(el('span', judged ? verdictLabels[judged.verdict] : 'Judge', style === 'both' ? 'spare' : undefined)); return item;
+  if (style !== 'icon') item.append(el('span', 'Judge', style === 'both' ? 'spare' : undefined));
+  return item;
 }
 function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   const line = el('p', undefined, 'verdict-line'), { verdict, reason, outdated, model, thinking, usd, at } = judged, badge = verdictBadge(judged), text = el('span');
@@ -2898,34 +2957,12 @@ function verdictLine(judged: TaskVerdict, task: number): HTMLElement {
   line.append(badge, text, showInJudgeLog({ task, at }));
   return line;
 }
-/** What the agent of a task you started does, by its recorded runs: it works, or it has stopped and waits for checks or for you. */
-function runState(task: Task): Turn | undefined {
-  const run = isProgress(task) && !agentStatus(task) ? active?.taskRuns?.[task.id] : undefined;
-  if (run?.running.length) return { working: true, since: Math.min(...run.running) };
-  if (!run?.finished) return;
-  const known = prStates.get(task.id), states = known ? linkedPRs(task).map(({ url }) => known[url]) : [];
-  // A failure needs someone whatever the other checks find.
-  return { working: false, since: run.finished, checks: states.includes('pending') && !states.some(state => state === 'failed' || state === 'conflict') };
-}
-/** The same for any task in progress: an assigned agent that asks or reports waits for you too. */
-function turnOf(task: Task | ChainFinished): Turn | undefined {
-  if (isFinished(task)) return;
-  const status = agentStatus(task);
-  if (!status || status === 'assigned') return runState(task);
-  const run = active?.agentRuns?.[task.id], changed = Date.parse(task.updated_at);
-  return status === 'working' ? { working: true, since: run?.started ?? changed } : { working: false, since: run?.finished ?? active?.questions?.[task.id] ?? active?.taskRuns?.[task.id]?.finished ?? changed };
-}
-function runBadge(task: Task, run: Turn, style: TaskRowStyle, sample = false): HTMLElement {
-  const badge = button(null, '', () => sample ? undefined : focusKitty(task.id));
-  badge.classList.add('agent-status', 'run-state', run.working ? 'working' : run.checks ? 'checks' : 'needs_input'); badge.classList.toggle('text-only', style === 'text');
-  if (style !== 'icon') badge.append(el('span', run.working ? 'Working · ' : run.checks ? 'CI running' : 'Your turn · ', `run-words${run.working && style === 'both' ? ' spare' : ''}`), el('span', undefined, 'run-time'));
-  drawRunTime(badge, task, run); return badge;
-}
-/** Its time moves on without a new row, which would close an open action menu. */
-function drawRunTime(badge: HTMLElement, task: Task, { working, since, checks }: Turn): void {
-  const span = shortSpan(Date.now() - since), label = `Task ${task.id}: ${working ? `agent working for ${span}` : `${checks ? 'CI running' : 'your turn'}, agent stopped ${shortAge(new Date(), new Date(since))}`}. Go to Kitty tab`;
-  if (badge.title === label) return;
-  badge.title = label; badge.setAttribute('aria-label', label); const time = badge.querySelector('.run-time'); if (time) time.textContent = checks ? '' : span;
+/** A watcher alert on the task page, and the way to its menu also while the status is about something else. */
+function alertLine(alert: WatcherAlert, task: Task): HTMLElement {
+  const line = el('p', undefined, 'verdict-line alerted'), text = el('span'), icon = iconImage({ src: 'icons/bot-alert.svg' }); icon.alt = '';
+  text.append(el('strong', `${alert.messages.join('. ')}. `), alertLook(alert).long);
+  const open = button({ src: 'icons/lucide-bot.svg' }, 'Who fixes this alert', () => alertMenu(task)); open.setAttribute('aria-haspopup', 'dialog');
+  line.append(icon, text, open); return line;
 }
 
 // Show the saved command, not a promise that Pi will run it. A one-line command is already the title.
@@ -2960,13 +2997,15 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     }
     return node;
   }
-  if (id === 'agent-status') {
-    if (!agentStatus(task)) return;
-    const badge = agentBadge(task, live, style), complete = judgedComplete(task);
-    if (complete) { const tasks = followUps(task), ticked = tasks.filter(({ ticked }) => ticked).length; badge.title += '\n' + complete.reason + (tasks.length ? `\nSuggested follow-ups: ${ticked ? `${ticked} of ${tasks.length} created when you accept` : `${tasks.length}, none ticked`}` : ''); }
+  if (id === 'status') {
+    const found = sample ? { status: statusFor(task.agent_status ? 'assigned' : 'stopped'), since: Date.now() - 12 * 60000 } : statusOf(task);
+    if (!found) return;
+    const badge = statusBadge(found, style, live ? () => openStatus(task) : undefined, 'opens' in found && found.opens === 'resume' && actionBlocked(task, 'resume'));
+    if ('opens' in found) { if (live && (found.opens === 'page' || found.opens === 'alert')) badge.setAttribute('aria-haspopup', 'dialog'); drawStatus(badge, task, found); }
+    else { badge.title = found.status.name; badge.setAttribute('aria-label', badge.title); if (found.status.timed) drawStatusTime(badge.querySelector('.status-time'), found.since); }
     return badge;
   }
-  if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? agentBadge(task, live, style, true) : undefined;
+  if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? originBadge(task, live, style) : undefined;
   if (id === 'slash') return slashCommand(task, style);
   if (id === 'progress') {
     if (!task.tag) return;
@@ -3024,11 +3063,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
-    else if (id === 'run-state') {
-      const run = sample ? { working: false, since: Date.now() - 12 * 60000 } : runState(task);
-      if (!run || !rowShows(preferences, id) || taskActionState(task) !== 'in_progress') continue;
-      node = runBadge(task, run, style, sample);
-    }
     else if (id === 'more-lines') {
       const count = rowShows(preferences, id) && hiddenCharacters(task.text, countIcon, style);
       if (!count) continue;
@@ -3044,13 +3078,9 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', !!beside);
     }
     else if (id === 'judge') {
-      // A mark or an assignment does not change what was found: the row of the task's own state decides whether it shows.
-      const own = mark || task.agent_status ? actionSettings()[isProgress(task) ? 'in_progress' : 'active'] : preferences;
-      const found = sample ? undefined : active?.verdicts?.[task.id], plan = sample ? 'Judge: On' : judgePlan(task);
-      // Review already says that it is finished, and why.
-      const judged = found?.outdated || judgedComplete(task) && rowShows(preferences, 'agent-status') ? undefined : found;
-      if (!rowShows(own, id) || !judged && !plan) continue;
-      node = judgeItem(judged, plan!, rowStyle(own, id));
+      const plan = sample ? 'Judge: On' : judgePlanned(task);
+      if (!rowShows(preferences, id) || !plan) continue;
+      node = judgeBadge(plan, style);
     }
     else if (id === 'actions') {
       if (!rowShows(preferences, id)) {
@@ -3059,7 +3089,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       node = menuButton(style);
     }
     else if (isRowItem(id)) {
-      const info = rowInfo(sample && id === 'agent-status' ? { ...task, agent_status: 'assigned' } : task, id, preferences, !sample, sample);
+      const info = rowInfo(task, id, preferences, !sample, sample);
       if (!info) continue;
       node = info;
     }
@@ -3094,20 +3124,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (sample) node.tabIndex = -1;
     content.append(node);
   }
-  // A finished task waits for you, not for its session.
-  const lost = !sample && !judgedComplete(task) && active?.lostSessions?.[task.id];
-  const alert = sample ? undefined : watcherAlerts.get(task.id);
-  if (alert) {
-    const text = alert.messages.join('\n'), waiting = alert.waiting && alert.open && !lost, look = alertLook(alert);
-    const wake = button({ src: `icons/${look.icon}.svg` }, waiting ? `${text} — waiting for the agent on task ${task.id}` : `${text} — ${look.text} · task ${task.id}`, () => look.busy ? openAlertSession() : alertMenu(task), waiting);
-    wake.classList.add('lost-session', 'watcher-alert'); wake.dataset.rowElement = 'alert'; wake.dataset.state = look.state; if (!waiting && !look.busy) wake.setAttribute('aria-haspopup', 'dialog');
-    if (waiting) wake.classList.add('running');
-    content.insertBefore(wake, content.lastElementChild?.matches('[data-row-element="actions"], [data-overflow-menu]') ? content.lastElementChild : null);
-  } else if (lost) {
-    const plug = button({ src: 'icons/lucide-unplug.svg' }, active?.liveSessions?.includes(lost) ? `Pi session still open without task ${task.id} — resume in Kitty…` : `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
-    plug.classList.add('lost-session');
-    content.insertBefore(plug, content.lastElementChild?.matches('[data-row-element="actions"], [data-overflow-menu]') ? content.lastElementChild : null);
-  }
   return content;
 }
 // Keep required fields visible; overflowing actions remain available even when hidden in the menu.
@@ -3125,7 +3141,7 @@ function fitTaskRows(): void {
     if (characterCount) characterCount.hidden = false;
     const taskId = content.querySelector<HTMLElement>('.task-id');
     if (taskId) taskId.hidden = false;
-    const runTime = content.querySelector<HTMLElement>('.run-state:not(.text-only) .run-time');
+    const runTime = content.querySelector<HTMLElement>('.task-status:not(.text-only) .status-time');
     if (runTime) runTime.hidden = false;
     const origin = content.querySelector<HTMLElement>('.agent-status.origin');
     if (origin) origin.hidden = false;
@@ -3159,7 +3175,7 @@ function fitTaskRows(): void {
     // The pin of a pinned task tells it apart, so it goes last.
     const pin = actions.find(action => action.classList.contains('pinned-check')), [main, ...others] = actions.filter(action => action !== pin);
     for (const action of others.reverse()) hideAction(action);
-    // The count, command and number go before the main button, then the time beside the icon of whose turn it is.
+    // The count, command and number go before the main button, then the time beside the icon of the status.
     for (const item of [characterCount, command, taskId, runTime]) if (item && content.scrollWidth > content.clientWidth) item.hidden = true;
     if (main) hideAction(main);
     // Many icon-only fields can still crowd out the title and menu after every action moved.
@@ -3167,12 +3183,12 @@ function fitTaskRows(): void {
       if (content.scrollWidth <= content.clientWidth) break;
       label.hidden = true;
     }
-    // Origin, turn, lost session and tag together can still crowd out the menu at minimum width.
+    // Origin, status and tag together can still crowd out the menu at minimum width.
     if (origin && content.scrollWidth > content.clientWidth) origin.hidden = true;
     if (pin) hideAction(pin);
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
-    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .tag-progress, .run-state, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
+    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .tag-progress, .task-status, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
     row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
     row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
     if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
@@ -3578,7 +3594,7 @@ function bulkEdit(): void {
   update(); fitWindow();
 }
 
-const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...agentLabels };
+const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...Object.fromEntries(STATUSES.map(({ id, name }) => [id, name])) };
 type ReviewAction = Operations['agent_action']['params']['action'];
 
 function costAmount(usd?: number | null, partial = false, total = false) {
@@ -3782,7 +3798,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const metrics = reviewMetrics(page.panel);
   header.replaceChildren(back, el('span', '#' + id), title, tagSlot, judgeSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
-  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), taskText = el('div');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), alertSlot = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
   const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
@@ -3795,7 +3811,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   reportBody.tabIndex = 0; reportBody.setAttribute('role', 'region'); reportBody.setAttribute('aria-label', 'Task ' + id + ' text and details');
   reportBody.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target !== reportBody || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); void track(Promise.resolve(startEditing())); });
   bar.before(reply.box);
-  reportBody.append(strip, news, verdict, progress, summary, taskText);
+  reportBody.append(strip, news, alertSlot, verdict, progress, summary, taskText);
   const scroller = () => reportBody.scrollHeight > reportBody.clientHeight ? reportBody : content;
   /** The first line of the text in sight. */
   const readingLine = () => {
@@ -3887,12 +3903,15 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, tasks.map(({ ticked, ...rest }) => rest)]);
     if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id)] : [])); }
     for (const box of verdict.querySelectorAll<HTMLInputElement>('.follow-up input')) { box.checked = tasks.some(({ id, ticked }) => ticked && id === Number(box.value)); box.disabled = readonly || busyTasks.has(id); }
-    const plan = !judged && judgePlan(task) || '';
+    const alert = watcherAlerts.get(id), alertKey = JSON.stringify([alert, alert && alertLook(alert).long]);
+    if (alertSlot.dataset.key !== alertKey) { alertSlot.dataset.key = alertKey; alertSlot.replaceChildren(...(alert ? [alertLine(alert, task)] : [])); }
+    const plan = !judged && judgeOn(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion(), managerShown()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
+    const shown = bar.querySelector('.agent-status'), next = pageStatus(task); if (shown && shown.outerHTML !== next.outerHTML) shown.replaceWith(next);
     if (key !== rendered) {
       rendered = key; painted = '';
       const stay = awayFrom(page);
@@ -4066,13 +4085,17 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     focus: () => { if (action !== 'reply' || readonly) return false; text.focus({ preventScroll: true }); return true; } };
 }
 
+/** The task's status as its row has it, or else whether it was started. */
+function pageStatus(task: Task): HTMLElement {
+  const found = statusOf(task);
+  if (!found) return el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
+  const badge = statusBadge(found, 'both'); drawStatus(badge, task, found); return badge;
+}
 /** Whether the toolbar has anything of the queue manager: it is in use. */
 const managerShown = () => { const { hidden } = normalizeToolbar(state.toolbar); return !hidden.includes('assign') || !hidden.includes('manager'); };
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
   const managed = agentStatus(task);
-  const status = managed ? agentBadge(task, false) : el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
-  if (managed) status.textContent = status.title;
-  bar.replaceChildren(status);
+  bar.replaceChildren(pageStatus(task));
   const add = (icon: IconSource, label: string, run: () => unknown) => {
     const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly || closedEdits.has(task.id)), label);
     bar.append(control); return control;
@@ -4288,9 +4311,8 @@ function drawTasks(): void {
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  // A queued alert's text depends on the other tasks' alerts too.
-  const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, judgedComplete(task)?.reason, followUps(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
+  const statuses = new Map<number, ReturnType<typeof statusOf>>(), shown = (task: Task) => { if (!statuses.has(task.id)) statuses.set(task.id, statusOf(task)); return statuses.get(task.id); };
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), shown(task)?.situation, shown(task)?.opens, !!judgedComplete(task), followUps(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlanned(task), !!chainOf(task.id), findQuery, isPinned(task), prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4331,8 +4353,8 @@ function drawTasks(): void {
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]), held = row?.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? 'task-text' : undefined; row?.replaceWith(next); if (held) (next.querySelector<HTMLElement>('[data-row-element="' + held + '"]:not(:disabled)') ?? next.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
-    const badge = !finished && row.querySelector<HTMLElement>('.run-state'), run = badge && runState(task);
-    if (run) drawRunTime(badge, task, run);
+    const badge = !finished && !exiting.has(task.id) && row.querySelector<HTMLElement>('.task-status'), found = badge && shown(task);
+    if (found) drawStatus(badge, task, found);
     if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = !finished && starting.has(task.id) ? pinned : placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
@@ -4340,7 +4362,8 @@ function drawTasks(): void {
     else if (!finished && task.agent_status) managedRows.push(row);
     else manualRows.push(row);
   }
-  const progressOrder = progressSort(), at = new Map(sortTasks(listing, progressOrder, state.groupByTag, { starts: active.starts, turn: turnOf }).map(({ id }, index) => [String(id), index]));
+  const turn = (task: Task | ChainFinished) => { const found = isFinished(task) ? undefined : shown(task); return found && { rank: STATUSES.indexOf(found.status), since: found.since ?? 0 }; };
+  const progressOrder = progressSort(), at = new Map(sortTasks(listing, progressOrder, state.groupByTag, { starts: active.starts, turn }).map(({ id }, index) => [String(id), index]));
   const inOrder = (rows: HTMLElement[]) => rows.sort((a, b) => at.get(a.dataset.id!)! - at.get(b.dataset.id!)!);
   // Only "Your turn first" mixes an assigned agent's tasks with those you started.
   const progressRows = progressOrder === 'turn' ? inOrder(manualRows.concat(managedRows)) : inOrder(manualRows).concat(inOrder(managedRows));
@@ -4791,7 +4814,7 @@ const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolea
 function rowItemChoice(id: RowItemId): { icon: IconSource; label: string } {
   if (isLayoutField(id)) return { icon: fieldIcon(rowFields.get(id) ?? { name: id.slice(6) }), label: id.slice(6) };
   const choices: Record<Exclude<RowItemId, LayoutFieldId>, [IconSource, string]> = { preset: [ownLaunchIcon, 'Preset'], 'task-id': [taskIdIcon, 'Task ID'], 'task-tag': [tagIcon, 'Tag'], progress: [progressIcon, 'In-progress count'],
-    'task-text': ['edit', 'Task text'], 'run-state': [badgeIcons.needs_input, 'Your turn'], slash: [badgeIcons.slash, 'Slash command'], 'agent-status': [badgeIcons.assigned, 'Agent status'], origin: [badgeIcons.origin, 'Agent origin'],
+    'task-text': ['edit', 'Task text'], status: [badgeIcons.needs_input, 'Status'], slash: [badgeIcons.slash, 'Slash command'], origin: [badgeIcons.origin, 'Agent origin'],
     'more-lines': [countIcon, 'Body character count'], judge: [badgeIcons.judge, 'Judge'], actions: [actionIcons.actions, 'Actions button'] };
   const [icon, label] = choices[id]; return { icon, label };
 }
@@ -4920,14 +4943,14 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const named = (text: string, first: HTMLElement, ...others: [IconSource, string][]) => {
     const label = el('span', undefined, 'action-name'); label.append(first, el('span', text), ...others.map(([icon, name]) => icons.control(icon, name))); return label;
   };
+  const statusName = (id: StatusId) => STATUSES.find(status => status.id === id)!.name;
   const otherIcons = (id: TaskRowElementId): [IconSource, string][] => id === 'start' && every ? [[actionIcons.reset, 'Reset progress']] : id === 'archive' && every ? [[actionIcons.failed, 'Mark as failed']]
     : id === 'done' && (every || selected === 'in_progress') ? [[actionIcons.started, 'Started task'], ...every ? [[actionIcons.force_done, 'Force complete'] as [IconSource, string]] : []]
     : id === 'preview' ? [[actionIcons.unread, 'Unread agent update']] : id === 'pin' ? [[actionIcons.pinned, 'Pinned task'], [actionIcons.unpin, 'Unpin from top']]
-    : id === 'run-state' ? [[badgeIcons.working, 'Agent working']] : id === 'preset' ? [[tagLaunchIcon, 'Launch options from the tag']]
-    : id === 'agent-status' ? [[badgeIcons.working, agentLabels.working], [badgeIcons.needs_input, agentLabels.needs_input], [badgeIcons.complete, agentLabels.complete]]
+    : id === 'status' ? [[badgeIcons.complete, statusName('review')], [badgeIcons.assigned, statusName('wait')], [badgeIcons.working, statusName('work')]] : id === 'preset' ? [[tagLaunchIcon, 'Launch options from the tag']]
     : id === 'judge' ? [[badgeIcons.finished, verdictLabels.finished], [badgeIcons.send_back, verdictLabels.send_back], [badgeIcons.needs_user, verdictLabels.needs_user]] : [];
   /** What the first icon stands for, where others follow it. */
-  const firstIcons: Partial<Record<TaskRowElementId, string>> = { preset: 'Own launch options', 'agent-status': agentLabels.assigned, 'run-state': 'Your turn', judge: 'Will be judged' };
+  const firstIcons: Partial<Record<TaskRowElementId, string>> = { preset: 'Own launch options', status: statusName('turn'), judge: 'Will be judged' };
   /** The icon of a field is part of its definition. */
   const fieldButton = (field: { name: string; icon?: string }) => { const b = button(fieldIcon(field), `Change icon of ${field.name} in Fields`, () => modal.go('fields', field.name)); b.className = 'icon-change'; return b; };
   const name = (id: TaskRowElementId) => {
@@ -4942,12 +4965,10 @@ function configureTaskActions(modal: Pane, select?: string): void {
     input.addEventListener('change', () => { changed(input.checked); mark(); }); return input;
   };
   // An edit reaches each state in scope that supports the item; the others keep theirs.
-  // A sample task has the agent status where the state implies one. Marked rows can have any.
-  const previewed = (state: TaskActionState, id: TaskRowElementId) => rowSupports(state, id) && rowShows(draft[state], id) && (id !== 'agent-status' || state === 'assigned' || state === 'marked');
+  const previewed = (state: TaskActionState, id: TaskRowElementId) => rowSupports(state, id) && rowShows(draft[state], id);
   const targets = (id: TaskRowElementId) => every ? TASK_ACTION_STATES.filter(state => rowSupports(state, id)) : [selected];
   const names = (states: readonly TaskActionState[]) => states.map(state => actionStateNames[state]).join(', ');
   const limits = (id: TaskRowElementId) => {
-    if (id === 'agent-status') return 'For assigned tasks';
     const among = targets(id), missing = TASK_ACTION_STATES.filter(state => !among.includes(state));
     return !every || !missing.length ? '' : among.length === 1 ? `For ${names(among)} only` : missing[0] === 'active' ? `For all but ${names(missing)}` : `Not for ${names(missing)}`;
   };
@@ -5001,8 +5022,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   const itemHints: Partial<Record<TaskRowElementId, string>> = {
     preset: 'The icon of the task’s launch preset. A click opens its launch options.', progress: 'How many tasks with the same tag are in progress.', slash: 'The slash command on the last line of the task.', origin: 'A robot on agent-created tasks without an assignment.',
-    'more-lines': 'How many characters are below the title.', 'run-state': 'On tasks you started, whether the agent works or waits for you, and for how long.', 'agent-status': 'The badge of a task assigned to the manager.',
-    judge: 'A gavel on tasks the judge will check once their agent stops, then its verdict. The task page always shows both.',
+    'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started or assigned: you, Pinote or an agent. Hover it for the reason.',
+    judge: 'A gavel on tasks the judge will check once their agent stops. The task page shows it too, and the verdict.',
   };
   /** The row's items in its order, also those not shown. The action buttons between them have their own list, and move in the preview. */
   function drawItems(focus?: TaskRowElementId): void {
@@ -5706,25 +5727,27 @@ const alertThinking = () => state.alertSession?.thinking;
 const alertModelName = (name = alertModel()) => name?.split('/').pop() ?? '';
 const sendIcon = { src: 'icons/lucide-send.svg' }, kittyIcon = { src: 'icons/lucide-square-terminal.svg' };
 /** How a row, its tooltip and its dialog show who has the alert. */
-function alertLook(alert: WatcherAlert): { state: string; icon: string; text: string; long: string; busy?: boolean } {
+function alertLook(alert: WatcherAlert): { state: string; text: string; long: string } {
   const session = alert.session;
-  if (!session && alert.waits) return { state: 'new', icon: 'bot-alert', text: `waits, as ${alert.waits}`, long: `Waits, as ${alert.waits}. Choose an agent, or go on there.` };
-  if (session?.state === 'own') return alert.waiting ? { state: 'own', icon: 'alert-queued', text: 'the task’s own agent gets it next', long: 'Waits for the task’s own agent, which gets it when it is idle.' }
-    : alert.agentBusy ? { state: 'own', icon: 'alert-working', text: 'the task’s own agent works on it', long: 'The task’s own agent works on this now.' }
-    : { state: 'own', icon: 'alert-working', text: 'the task’s own agent had it, the next check tells if it is fixed', long: 'The task’s own agent had this and stopped. The next check tells if it is fixed.' };
-  if (!session && alert.waitsFor) { const text = `Waits for PR ${alert.waitsFor.map(number => `#${number}`).join(', ')} to merge`; return { state: 'held', icon: 'alert-queued', text, long: `${text}. Both change the same places, or Git cannot compare them.` }; }
-  if (!session) return { state: 'new', icon: 'bot-alert', ...alert.returned === 'removed' ? { text: 'you took it out of the queue, choose an agent', long: 'You took this out of the alert session’s queue.' }
+  if (!session && alert.waits) return { state: 'new', text: `waits, as ${alert.waits}`, long: `Waits, as ${alert.waits}. Choose an agent, or go on there.` };
+  if (session?.state === 'own') return alert.waiting ? { state: 'own', text: 'the task’s own agent gets it next', long: 'Waits for the task’s own agent, which gets it when it is idle.' }
+    : alert.agentBusy ? { state: 'own', text: 'the task’s own agent works on it', long: 'The task’s own agent works on this now.' }
+    : { state: 'own', text: 'the task’s own agent had it, the next check tells if it is fixed', long: 'The task’s own agent had this and stopped. The next check tells if it is fixed.' };
+  if (!session && alert.waitsFor) { const text = `Waits for PR ${alert.waitsFor.map(number => `#${number}`).join(', ')} to merge`; return { state: 'held', text, long: `${text}. Both change the same places, or Git cannot compare them.` }; }
+  if (!session && alert.waiting && alert.open) return { state: 'new', text: 'the task’s own agent gets it when it is idle', long: 'The task’s own agent gets this alert when it is idle.' };
+  if (!session && alert.sends) return { state: 'new', text: 'an agent gets it next', long: 'Pinote gives this to an agent within seconds.' };
+  if (!session) return { state: 'new', ...alert.returned === 'removed' ? { text: 'you took it out of the queue, choose an agent', long: 'You took this out of the alert session’s queue.' }
     : alert.returned === 'missing' ? { text: 'the alert session did not start, choose an agent', long: 'The alert session did not start. Check its Kitty tab, and update pi-note in Pi.' } : alert.returned === 'earlier' ? { text: 'an agent had it before, choose an agent', long: 'An agent had this alert before, and it is still there.' } : alert.returned ? { text: 'the alert session was closed, choose an agent', long: 'The alert session was closed before it fixed this.' } : { text: 'nobody works on it, choose an agent', long: 'Nobody works on this yet.' } };
-  if (session.state === 'queued' && alert.agentBusy) return { state: 'queued', icon: 'alert-queued', text: 'queued until the task’s own agent is idle', long: 'Queued. Waits until the task’s own agent is idle.' };
+  if (session.state === 'queued' && alert.agentBusy) return { state: 'queued', text: 'queued until the task’s own agent is idle', long: 'Queued. Waits until the task’s own agent is idle.' };
   const asking = [...watcherAlerts.values()].find(other => other.session?.state === 'needs_you')?.taskId;
-  if (session.state === 'queued' && asking) return { state: 'queued', icon: 'alert-queued', text: `queued until you answer the alert session about task ${asking}`, long: `Queued. The alert session waits for your answer on task ${asking}.` };
-  if (session.state === 'queued') return { state: 'queued', icon: 'alert-queued', text: `${(session.position ?? 1) > 1 ? `number ${session.position}` : 'next'} in the alert session’s queue`, long: (session.position ?? 1) > 1 ? `Number ${session.position} in the alert session’s queue.` : 'Next in the alert session’s queue.' };
-  if (session.state === 'working' && alert.agentBusy) return { state: 'working', icon: 'alert-working', text: 'the task’s own agent works at the same time, stop one', long: 'The alert session and the task’s own agent both work on this task now. Stop one of them in Kitty.' };
-  if (session.state === 'working') return { state: 'working', icon: 'alert-working', busy: true, text: 'the alert session works on it, watch or stop it in Kitty', long: 'The alert session works on this now.' };
-  if (session.state === 'needs_you') return { state: 'needs_you', icon: 'alert-question', text: 'the alert session needs your answer', long: 'The alert session needs your answer:' };
-  if (session.why === 'own') return { state: 'unsolved', icon: 'alert-unsolved', text: 'its own agent did not fix it, choose an agent', long: 'The task’s own agent stopped without a fix.' };
-  if (session.why === 'limit') return { state: 'unsolved', icon: 'alert-unsolved', text: 'sent to an agent too often today, choose one', long: 'It comes back too often, so it waits for you.' };
-  return { state: 'unsolved', icon: 'alert-unsolved', text: 'the alert session did not fix it', long: 'The alert session stopped without a fix.' };
+  if (session.state === 'queued' && asking) return { state: 'queued', text: `queued until you answer the alert session about task ${asking}`, long: `Queued. The alert session waits for your answer on task ${asking}.` };
+  if (session.state === 'queued') return { state: 'queued', text: `${(session.position ?? 1) > 1 ? `number ${session.position}` : 'next'} in the alert session’s queue`, long: (session.position ?? 1) > 1 ? `Number ${session.position} in the alert session’s queue.` : 'Next in the alert session’s queue.' };
+  if (session.state === 'working' && alert.agentBusy) return { state: 'working', text: 'the task’s own agent works at the same time, stop one', long: 'The alert session and the task’s own agent both work on this task now. Stop one of them in Kitty.' };
+  if (session.state === 'working') return { state: 'working', text: 'the alert session works on it, watch or stop it in Kitty', long: 'The alert session works on this now.' };
+  if (session.state === 'needs_you') return { state: 'needs_you', text: 'the alert session needs your answer', long: 'The alert session needs your answer:' };
+  if (session.why === 'own') return { state: 'unsolved', text: 'its own agent did not fix it, choose an agent', long: 'The task’s own agent stopped without a fix.' };
+  if (session.why === 'limit') return { state: 'unsolved', text: 'sent to an agent too often today, choose one', long: 'It comes back too often, so it waits for you.' };
+  return { state: 'unsolved', text: 'the alert session did not fix it', long: 'The alert session stopped without a fix.' };
 }
 async function saveAlertSession(change: AlertSession, picks?: ModelPick[]): Promise<void> {
   await persist({ alerts: change, picks });
@@ -5759,7 +5782,7 @@ function alertSetup(alerts: WatcherAlert[], all = false): void {
     const send = targets().filter(({ taskId }) => { const alert = watcherAlerts.get(taskId); return alert && (!alert.session || alert.session.state === 'unsolved' && asked(taskId)); });
     // Turned off at once: a saved change of model sends new alerts while it is on.
     await saveAlertSession({ model, thinking: thinking.value || undefined, ...(!auto.checked && !judges && { auto: false }) }, picks); menu.close(); await sendAlerts(send.filter(alert => asked(alert.taskId)), all); await sendAlerts(send.filter(alert => !asked(alert.taskId)), true); if (!judges) await saveAlertSession({ auto: auto.checked }); await refreshAfterWrite();
-    if (document.activeElement === document.body && alerts.length) rowNodes.get(alerts[0].taskId)?.querySelector<HTMLElement>('.watcher-alert')?.focus({ preventScroll: true });
+    if (document.activeElement === document.body && alerts.length) rowNodes.get(alerts[0].taskId)?.querySelector<HTMLElement>('.task-status')?.focus({ preventScroll: true });
   }, false, 'done');
   const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
   const draw = () => { cost.hidden = !auto.checked; value.textContent = alertModelName(model) || 'Choose a model'; row.classList.toggle('chosen', !!model); row.title = row.ariaLabel = `Alert session model: ${model ?? 'not chosen'}`; confirm.disabled = !model || readonly;
@@ -5773,7 +5796,7 @@ function alertMenu(task: Task): void {
   const menu = layer(`Alert on task ${task.id}`, 'alert', task.id), body = el('div', undefined, 'alert-menu'); menu.panel.append(body);
   let key = '';
   const choice = (icon: IconSource, label: string, detail: string, action: () => unknown, disabled = false) => {
-    const b = button(icon, `${label}. ${detail}`, async () => { menu.close(); await action(); if (document.activeElement === document.body) (rowNodes.get(task.id)?.querySelector<HTMLElement>('.watcher-alert:not(:disabled)') ?? composer).focus({ preventScroll: true }); }, disabled || readonly), text = el('span', undefined, 'alert-choice-text');
+    const b = button(icon, `${label}. ${detail}`, async () => { menu.close(); await action(); if (document.activeElement === document.body) (rowNodes.get(task.id)?.querySelector<HTMLElement>('.task-status:not(:disabled)') ?? composer).focus({ preventScroll: true }); }, disabled || readonly), text = el('span', undefined, 'alert-choice-text');
     text.append(el('strong', label), el('span', detail)); b.className = 'launch-row alert-choice'; b.addEventListener('click', event => { if (event.detail > 1) event.stopImmediatePropagation(); }, true); // The second half of a double-click on the row must not choose.
     b.append(text); return b;
   };
@@ -5845,9 +5868,9 @@ function openAlertSettings(): void {
   document.querySelector<HTMLElement>('#settings-tab-kitty')?.click(); document.querySelector<HTMLElement>('#pi-tab-3')?.click();
 }
 let alertShown = 0;
-/** Brings the next task with such an alert into view and focuses its icon. */
+/** Brings the next task with such an alert into view and focuses its status, or its title where that is hidden. */
 function showAlertRow(ids: number[]): void {
-  const id = ids[(ids.indexOf(alertShown) + 1) % ids.length], node = rowNodes.get(id)?.querySelector<HTMLElement>('.watcher-alert'); alertShown = id;
+  const id = ids[(ids.indexOf(alertShown) + 1) % ids.length], row = rowNodes.get(id), node = row?.querySelector<HTMLElement>('.task-status') ?? row?.querySelector<HTMLElement>('.task-title'); alertShown = id;
   if (!node) { report(`Task ${id} is hidden by the filter.`, 'information'); return; }
   node.scrollIntoView({ block: 'center' }); node.focus({ preventScroll: true });
 }
@@ -6592,7 +6615,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       if (!readonly && notice.querySelector('[data-hidden-task]')) notice.hidden = true;
       refilter();
     });
-    const field = el('label', 'Agent status', 'agent-filter'); field.append(status);
+    const field = el('label', 'Status', 'agent-filter'); field.append(status);
     menu.panel.insertBefore(field, search);
     const bar = controls(menu.panel); bar.classList.add('filter-footer');
     bar.append(labelled(button('all', 'Select all tags', () => { selectAll(); draw(); }), 'All'),
@@ -9173,6 +9196,11 @@ async function readAlerts(): Promise<void> {
   if (alerts) watcherAlerts = new Map(alerts.map(alert => [alert.taskId, alert]));
   drawAlertBar(); for (const item of layers) if (item.kind === 'alert') item.update?.();
 }
+/** A failed read keeps what was known. */
+async function readOutlooks(): Promise<void> {
+  const rows = await api.taskOutlook().catch(() => undefined);
+  if (rows) outlooks = new Map(rows.map(row => [row.task, row]));
+}
 /** A failed read keeps the last known states. */
 async function readPRStates(tasks: Task[]): Promise<void> {
   const linked = tasks.map(({ id, agent_notes }) => ({ id, agent_notes: Object.fromEntries(['PRs', 'PR'].filter(name => Object.hasOwn(agent_notes, name)).map(name => [name, fieldText(agent_notes[name])])) }))
@@ -9185,7 +9213,7 @@ async function tick(): Promise<void> {
   if (polling) return;
   if (shownVersion === undefined || performance.now() - refreshedAt >= RECHECK_AFTER || await dataVersion() !== shownVersion) return refresh();
   // Watcher results are in neither database.
-  await Promise.all([readAlerts(), readPRStates(active?.notes ?? [])]);
+  await Promise.all([readAlerts(), readOutlooks(), readPRStates(active?.notes ?? [])]);
   if (polling || closing) return;
   // Running clocks and expiring marks still advance.
   renderTasks(); renderToolbar();
@@ -9203,7 +9231,7 @@ async function poll(): Promise<void> {
       refreshedAt = performance.now(); shownVersion = undefined;
       // Read before the snapshot: a change made meanwhile is then seen at the next tick.
       version = await dataVersion();
-      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts()]);
+      [next] = await Promise.all([call('snapshot', { view: 'active' }, false, true), readAlerts(), readOutlooks()]);
       if (next) await readPRStates(next.notes);
       snapshotMs = performance.now() - started;
       if (!next) return;

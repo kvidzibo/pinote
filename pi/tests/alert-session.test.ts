@@ -15,7 +15,7 @@ import { LocalStore } from '../extension/local-store.ts';
 
 const exec = promisify(execFile), url = 'https://github.com/example/repo/pull/';
 /** Three started tasks whose PRs take the given states, checked by the real scheduler. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, params = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-alerts-'));
   const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'], previous = names.map(name => process.env[name]);
   Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir });
@@ -24,13 +24,13 @@ async function fixture(t: TestContext) {
   await writeFile(handler, `#!/usr/bin/env node
 import {readFileSync} from 'node:fs';
 const {value}=JSON.parse(readFileSync(0,'utf8')), states=JSON.parse(readFileSync(${JSON.stringify(states)},'utf8'));
-const items=value.split('\\n').map(url=>{const [state,head]=(states[url]??'passing').split(' ');
+const items=value.split('\\n').filter(url=>url.startsWith('https://github.com/')).map(url=>{const [state,head]=(states[url]??'passing').split(' ');
   return {url,state,...(['conflict','failed'].includes(state)&&{notification:{key:url+state+head,message:state}})};});
 console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
 `, { mode: 0o700 });
   const note = async (...args: string[]) => JSON.parse((await exec(command, ['--no-notify', ...args])).stdout);
   const automation = await FieldAutomation.open({ path, noteCommand: command,
-    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map(watcher => ({ ...watcher, bundled: true, name: 'GitHub PR' })) });
+    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map(watcher => ({ ...watcher, bundled: true, name: 'GitHub PR', params: { ...watcher.params, ...params } })) });
   t.after(async () => {
     await automation.close();
     names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
@@ -54,8 +54,18 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
   };
   const alert = (id: number) => automation.alerts().find(({ taskId }) => taskId === id);
   const send = (id: number, auto = false) => automation.sendToSession(id, alert(id)!.ids, auto ? 'auto' : undefined);
-  return { automation, ids, sql, check, alert, send, store, dir, queue: automation.queue };
+  return { automation, ids, sql, check, alert, send, store, dir, note, queue: automation.queue };
 }
+
+test('nothing waits for a check that never comes', { timeout: 60_000 }, async t => {
+  const { automation, ids: [a, b], check, send, note, queue } = await fixture(t, { wakeOnMerge: true }), forge = 'https://forge.example/o/r/pulls/1';
+  const task = await note('show', String(a), '--json'), PRs = [url + 1, forge].join('\n');
+  await note('agent', 'update', String(a), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs }));
+  const planned = () => Object.fromEntries(automation.linkedPRs({ id: a, agent_notes: { PRs } }).map(pr => [pr.url, pr.planned]));
+  await check('passing', 'merged'); assert.deepEqual(planned(), { [url + 1]: true, [forge]: undefined }, 'The GitHub watcher leaves out the other PR');
+  queue.register(true, undefined, false); assert.equal(send(b), 'queued'); assert.equal(automation.nextForSession()?.taskId, b);
+  automation.sessionResult(b, 'fixed'); assert.equal(automation.fixUnchecked(b), false, 'No check clears a merge alert');
+});
 
 test('the alert session takes one alert at a time, and none is lost or worked on twice', { timeout: 60_000 }, async t => {
   const { automation, ids: [a, b, c], sql, check, alert, send, store, dir, queue } = await fixture(t);
