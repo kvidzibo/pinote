@@ -2884,7 +2884,7 @@ function statusReason(task: Task, { situation }: Situated): string {
 function shortReason(task: Task, { situation }: Situated): string {
   const verdict = active?.verdicts?.[task.id];
   if (situation === 'assigned' && outlooks?.get(task.id)?.reported) return 'merge';
-  return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'sent back' : 'finishing';
+  return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'send back' : 'finishing';
 }
 const opensText: Record<Opens, string> = { page: 'opens the task page', alert: 'opens the alert menu', session: 'goes to the alert session', resume: 'resumes its Pi session in Kitty', kitty: 'goes to its Kitty tab' };
 /** The status and its reason, then what else is true of the task. */

@@ -905,7 +905,7 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 }
 .task-status { gap: 0; white-space: pre; font-variant-numeric: tabular-nums; }
 .task-status:has(> span:not([hidden], :empty))::before { margin-right: 5px; }
-.task-status { max-width: 40%; }
+.task-status { max-width: 40%; overflow: hidden; }
 .review-page .task-status { max-width: max(40%, 170px); }
 .status-words { overflow: hidden; text-overflow: ellipsis; }
 .status-time { flex: none; }

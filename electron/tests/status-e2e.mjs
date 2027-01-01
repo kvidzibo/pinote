@@ -89,12 +89,21 @@ try {
   const asks = page.getByRole('dialog',{name:'Delete “Checks”?',exact:true}); await asks.getByText('It shows for: CI running.').waitFor(); await asks.getByRole('combobox',{name:'Show instead',exact:true}).selectOption({label:'Working'}); await shot('delete');
   await asks.getByRole('button',{name:'Delete status',exact:true}).click(); await line('Checks').waitFor({state:'detached'}); await leave();
   await shows(built.id,'Working · 12m','lucide-orbit','blue'); await page.locator(`.task-row[data-id="${stopped.id}"]`).waitFor();
+  // Long words are cut off, before the controls beside them are.
+  await openStatus(); const turn = line('W'.repeat(64)); await line('Your turn').getByRole('checkbox').check(); await line('Your turn').getByRole('textbox',{name:'Text',exact:true}).fill('{name} {name}'); await line('Your turn').getByRole('textbox',{name:'Name',exact:true}).fill('W'.repeat(64)); await turn.waitFor(); await leave();
+  const resize = async width => { await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setContentSize(width,760),width); await until(()=>page.evaluate(width=>innerWidth===width,width),`The window is ${width} wide`); };
+  const fits = locator => locator.evaluate(node=>node.scrollWidth<=node.clientWidth && [...node.querySelectorAll('button')].every(button=>!button.getClientRects().length || button.getBoundingClientRect().right<=innerWidth));
+  await badge(stopped.id).waitFor();
+  for (const width of [420,1000]) {
+    await resize(width); await until(()=>fits(page.locator(`.task-row[data-id="${stopped.id}"] .task-content`)),'The row keeps its buttons'); await page.locator(`.task-row[data-id="${stopped.id}"] .task-title`).click();
+    await page.locator('.review-page .task-status').waitFor(); await until(()=>fits(page.locator('.review-page .controls')),'The task page keeps its buttons'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+  }
   // Restoring the defaults asks first, and saves nothing.
   await openStatus(); await pane().getByRole('button',{name:'Restore default statuses…',exact:true}).click();
   await page.getByRole('button',{name:'Reset statuses',exact:true}).click(); await settingsSaved(page,'Actions');
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(420,760)); await until(()=>page.evaluate(()=>innerWidth===420),'The window is narrow'); await shot('narrow');
+  await resize(420); await shot('narrow');
   assert.deepEqual(await pane().evaluate(pane=>[pane,...pane.querySelectorAll('[role=tabpanel], .section-tabs')].map(node=>node.scrollWidth-node.clientWidth)),[0,0,0],'Nothing is cut off'); await leave();
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1000,860));
+  await resize(1000);
   await shows(built.id,'Waiting','lucide-clock','grey'); await shows(stopped.id,'Your turn · 12m','lucide-message-square','amber'); const saved = await load(); assert.ok(!('statuses' in saved) && !('icons' in saved));
   assert.deepEqual(errors,[]); passed = true;
   console.log('Status e2e passed');
