@@ -592,9 +592,9 @@ type TagLaunch = Pick<TaskLaunch, 'launchModel' | 'launchThinking'>;
 export const TAG_LAUNCH_KEYS = ['launchModel', 'launchThinking'] as const satisfies (keyof TagLaunch)[];
 export const tagLaunch = (saved: Pick<UIState, 'tagLaunch'>, tag: string | null | undefined): TagLaunch =>
   tag && saved.tagLaunch && Object.hasOwn(saved.tagLaunch, tag) ? saved.tagLaunch[tag] : {};
-/** What turns Judge on for a task: its own choice, or else Default. A tag cannot set it, and without a judge model it is off. */
-export function judgeSource({ judgeModel, launchJudge, taskLaunch }: Pick<UIState, 'judgeModel' | 'launchJudge' | 'taskLaunch'>, task: Pick<Task, 'id' | 'created_at'>): 'own' | 'default' | undefined {
-  if (!judgeModel) return;
+/** What turns Judge on for a task: its own choice, or else Default. A tag cannot set it, and it is off without a judge model or once Settings turn it off for all tasks. */
+export function judgeSource({ judgeModel, judgeOff, launchJudge, taskLaunch }: Pick<UIState, 'judgeModel' | 'judgeOff' | 'launchJudge' | 'taskLaunch'>, task: Pick<Task, 'id' | 'created_at'>): 'own' | 'default' | undefined {
+  if (!judgeModel || judgeOff) return;
   const own = taskLaunch?.[task.id], choice = own?.created === task.created_at ? own.options.launchJudge : undefined;
   return choice === undefined ? launchJudge && 'default' : choice ? 'own' : undefined;
 }
@@ -615,6 +615,8 @@ export type UIState = LaunchSelection & {
   summaryThinking?: LaunchOptions['launchThinking'];
   /** Judges whether agents that stopped are finished, for tasks with Judge on. */
   judgeModel?: string; judgeThinking?: LaunchOptions['launchThinking'];
+  /** No task is judged, whatever it chose. All other choices stay for when it is on again. */
+  judgeOff?: boolean;
   /** When Pinote was allowed to merge what the judge approves, in milliseconds. Earlier verdicts merge nothing. */
   judgeMergesSince?: number;
   /** Finished tasks are Done. Without this they are Agent complete until the user accepts them. */
@@ -745,7 +747,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
+export const JUDGE_ACTS = ['judgeOff', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;
