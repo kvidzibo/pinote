@@ -18,6 +18,9 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
+**Upgrading to 0.130.0:** Agents can't complete tasks with `done` or `agent done` from Pi's shell
+unless you allow it. See [Agent handoffs](#agent-handoffs).
+
 **Upgrading to 0.89.0:** `chain` is now a command name. Unquoted text starting with
 that word no longer adds a note; use `pinote add "chain ..."`.
 
@@ -130,10 +133,22 @@ pinote agent tag 2 --expected-updated-at 'REVISION' --clear
 Use the returned `updated_at` for guarded starts, updates, tagging, and
 completion; a stale revision fails without changing anything.
 
-- **Starting is up to you.** From Pi's shell, `start`, `agent start`, `agent select`,
-  `agent assign`, `agent create --cwd` and `kitty` without `--dispatch` fail without
-  changing anything. Agents can still create unstarted tasks and dispatch tasks you
-  assigned. This prevents accidental starts; it is not a security boundary.
+- **You decide what agents may do** (CLI 0.130.0+). In Electron: **Settings → Pi →
+  Permissions**; in `pi-note.json`, with these defaults:
+
+  ```json
+  { "agentPermissions": { "start": false, "done": false, "remove": true } }
+  ```
+
+  They apply to commands from Pi's shell. One that is not allowed fails without changing
+  anything, and so do all of these while the settings cannot be read:
+  - `start`: `start`, `agent start`, `agent select`, `agent assign`, `agent create --cwd`
+    and `kitty` without `--dispatch`. Without it, agents can still create unstarted tasks and
+    dispatch tasks you assigned.
+  - `done`: `done` and `agent done`. Managed tasks still need your acceptance.
+  - `remove`: `rm` and `agent rm`.
+
+  This prevents accidents; it is not a security boundary.
 - **Agents see possible duplicates.** From Pi's shell, `add` and `agent create`
   create the note, then list the notes that were already open: the ID, tag and title of
   each active, in-progress or scheduled note (only those with the given `--tag`, if any).

@@ -1604,8 +1604,8 @@ condition does not match, Pi puts the **Draft prompt** in the editor without
 sending it. A tab keeps its task: starting Pi again in it, or `/new`, selects
 the task unless another Pi pane in the tab already holds it.
 
-**Settings → Pi** has the tabs **Start in Kitty**, **Autostart**, **Sessions**, **Agent tasks**
-and **Footer layout**. They share one Save, and Pi reopens on the last one used until Pinote quits:
+**Settings → Pi** has the tabs **Start in Kitty**, **Autostart**, **Sessions**, **Agent tasks**,
+**Permissions** and **Footer layout**. They share one Save, and Pi reopens on the last one used until Pinote quits:
 
 | Setting | Behavior |
 | --- | --- |
@@ -1638,6 +1638,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Accept suggested tasks | Off by default; needs a judge model. Has an agent that asks whether to save follow-up tasks [save them](#judge) instead of waiting for you. Needs Pinote 0.129.0+ with an external backend. |
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. See [the difference](#when-everything-is-merged). |
+| Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select and assign; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |

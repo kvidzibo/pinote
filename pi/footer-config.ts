@@ -1,3 +1,4 @@
+import { parseAgentPermissions } from "./agent-permissions.ts";
 import { getAgentDir } from "./config-path.js";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -292,10 +293,11 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   // Older desktop versions don't send these keys; preserve any saved preference.
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
   const priority = Object.hasOwn(settings, "startPriority") ? { startPriority: parseStartPriority(settings) } : {};
+  const permissions = Object.hasOwn(settings, "agentPermissions") ? { agentPermissions: parseAgentPermissions(settings) } : {};
   const watcherPrompt = Object.hasOwn(settings, "watcherPrompt") ? parseWatcherPrompt(settings) : undefined;
   const rules = Object.hasOwn(settings, "taskAdditions") ? parseTaskAdditions(settings) : undefined;
   return replaceConfigDocument(expectedRaw, (root) => {
-    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority };
+    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority, ...permissions };
     // One rule stays an object, which pi-note before 0.140.0 needs.
     if (rules && !rules.length) delete next.taskAdditions; else if (rules) next.taskAdditions = rules.length === 1 ? rules[0] : rules;
     if (watcherPrompt === WATCHER_PROMPT) delete next.watcherPrompt; else if (watcherPrompt !== undefined) next.watcherPrompt = watcherPrompt;

@@ -1,4 +1,5 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
+import type { AgentPermissions } from '../../pi/agent-permissions.ts';
 import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
@@ -738,6 +739,7 @@ export type KittyShared = {
   oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
   autostart: AutostartMode; autostartSuffix: string[]; autostartWithoutPrompt: boolean; autostartPrompt: string;
   commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[]; watcherPrompt: string; taskAdditions: TaskAdditions[];
+  agentPermissions: AgentPermissions;
 };
 export type KittySettings = KittyShared & { raw: string | null; watcherPromptDefault: string };
 export function validKittyEndings(value: unknown): value is string[] {

@@ -5,6 +5,7 @@ import { FieldAutomation, prDisplay, type PublishReview, type SendMode, type Sen
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
 import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskAdditions, parseTaskCompletion, parseTaskContextUpdates, parseWatcherPrompt, readConfigDocument, WATCHER_PROMPT } from './footer-config.ts';
+import { parseAgentPermissions } from './agent-permissions.ts';
 import { fieldType } from './field-values.ts';
 import { getAgentDir } from './config-path.js';
 import { countRepeats } from './failure-cause.ts';
@@ -89,7 +90,7 @@ export { saveFieldWatchers as saveWatcherSettings } from './footer-config.ts';
 export function kittySettings() {
   const { raw, value } = readConfigDocument();
   return { raw, oneTaskPerTab: parseKittyOneTaskPerTab(value), onTaskComplete: parseTaskCompletion(value),
-    taskContextUpdates: parseTaskContextUpdates(value), ...parseAutostart(value), startPriority: parseStartPriority(value), taskAdditions: parseTaskAdditions(value), watcherPrompt: parseWatcherPrompt(value), watcherPromptDefault: WATCHER_PROMPT };
+    taskContextUpdates: parseTaskContextUpdates(value), agentPermissions: parseAgentPermissions(value), ...parseAutostart(value), startPriority: parseStartPriority(value), taskAdditions: parseTaskAdditions(value), watcherPrompt: parseWatcherPrompt(value), watcherPromptDefault: WATCHER_PROMPT };
 }
 export { saveKittySettings } from './footer-config.ts';
 /** The desktop's Fields settings: every definition (saved ones, then unsaved presets) with its effective values, and the footer layout.
