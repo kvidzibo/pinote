@@ -165,7 +165,7 @@ try {
   await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
   const check = async () => {
     await until(async()=>(await items(login,'.archive-below')).join()==='cost,summary,work-time,children,field:PRs','The rows follow the layout');
-    assert.deepEqual(await items(login,'.aux-heading'),['archive-state','task-id','task-text','archived-at','details','duplicate']);
+    await until(async()=>(await items(login,'.aux-heading')).join()==='archive-state,task-id,task-text,archived-at,details,duplicate','The title line follows the layout');
     assert.deepEqual(await row(login).locator('.archive-metric').allTextContents(),['≈$0.250','00:12:34','3 · ≈$0.030']);
     assert.equal(await row(icons).locator('[data-item="children"]').count(),0,'A task without Pi Child shows none');
     assert.equal(await row(login).locator('.archive-field').textContent(),'#12');
