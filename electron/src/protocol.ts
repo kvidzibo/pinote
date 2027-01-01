@@ -656,6 +656,8 @@ export type UIState = LaunchSelection & {
   judgeMarksDone?: boolean;
   /** What else Pinote may do about a verdict. Without these it is only shown. Completing a task may start the next step of its chain. */
   judgeStartsNext?: boolean;
+  /** The follow-ups it suggests become a chain, in its order, when they are created. */
+  judgeLinksFollowUps?: boolean;
   /** When Pinote was allowed to send back agents that can go on, in milliseconds. Earlier verdicts send nobody back. The rest is about that: resuming its closed Pi session, letting it save follow-up tasks without asking,
    * and how often without a message from the user. */
   judgeSendsSince?: number; judgeResumes?: boolean; judgeSends?: number;
@@ -778,7 +780,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
+export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;

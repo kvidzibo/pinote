@@ -45,6 +45,7 @@ With finished, follow_ups lists what deserves a task of its own now. The app sho
 - Take it from the task, the conversation and the diffs: what the agent suggests, what the task wants done or checked later, and risks or defects that stay behind. Invent nothing. An empty list is normal, and ${MAX_FOLLOW_UPS} is the most.
 - What the task asks for and can be done now is no follow-up: that is send_back.
 - important is true for what the task itself asks for later, and for risks and defects left behind. It is false for ideas, improvements and extras.
+- Put them in the order in which they should be done: first what others need, then what matters most.
 - title says in a few words what to do. text says in one to three sentences why, and what is known about it. Both must make sense to someone who knows neither this conversation nor its abbreviations. Write in the language of the task.
 - Leave out what one of open_tasks or saved_follow_ups covers, also in other words, what the person turned down, and what the app does by itself, such as merging, removing worktrees or starting the next task.
 - Of previous_follow_ups, repeat those that still apply, with the same title: it keeps the person's choice. ticked means chosen, and chosen_by says by whom. Leave out those that are created already.

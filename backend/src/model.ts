@@ -71,7 +71,7 @@ export class ReminderModel {
         prs: task.prs ?? (reviewLinks(notes.find(n => Number(n.id) === id)?.agent_notes ?? {}) ?? []).map(url => ({ url })), ...store.outcome(BigInt(id), at, runs) }])) : {};
       // A sibling, as older clients check the keys of a finished task.
       const suggested = started ? Object.fromEntries(Object.entries(finishedTasks).flatMap(([id, { run }]) => {
-        const tasks = store.suggestions(BigInt(id), run).map(({ id, title, text, important, ticked }) => ({ id, title, text, important, ticked }));
+        const tasks = store.suggestions(BigInt(id), run).map(({ id, title, text, important, ticked, linked }) => ({ id, title, text, important, ticked, ...(linked && { linked }) }));
         return tasks.length ? [[id, tasks]] : [];
       })) : {};
       // Those of a task the user accepted. One the judge completed has them among the rest of what it left.
