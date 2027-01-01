@@ -1195,7 +1195,7 @@ how each verdict came about.
 | --- | --- | --- |
 | Finished | Everything asked for is done, its open PRs can be merged as they are, and nothing is running or open. It can come with [suggested follow-ups](#suggested-follow-ups) | [Merges its PRs](#merging-approved-prs), or waits until you have. The task is then [Agent complete, or Done](#when-everything-is-merged), which needs no permission |
 | Agent can go on | Something is missing, wrong or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
-| Needs you | You have to decide, answer or read something | Leaves the task to you |
+| Needs you | You have to decide, answer or read something, except for a [report with suggested tasks](#suggested-follow-ups) | Leaves the task to you |
 
 To use it, choose a **Judge model** in [Settings → Pi → Judge](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
@@ -1208,6 +1208,7 @@ $0.40 with long diffs.
 The model has no tools and changes nothing itself. It receives what a [summary model](#agent-time-cost-and-summary)
 receives, plus:
 
+- the agent's last reply whole, up to 24,000 characters,
 - the title, description and whole diff of each open PR,
 - the Markdown files attached to the task, and those that its text names by path, such as `docs/plan.md`,
 - the state of the task's PRs and worktrees,
@@ -1244,7 +1245,7 @@ Each action has its own setting in [Settings → Pi → Judge](#configuration), 
 | Setting | Without it |
 | --- | --- |
 | **Merge approved PRs** | You [merge](#merging-approved-prs) |
-| **When finished → Done** | The task becomes [Agent complete](#when-everything-is-merged) |
+| **When finished → Done** | The task becomes [Agent complete](#when-everything-is-merged), as does one with a report to read in any case |
 | **Start next chain step** | You choose [**Start next**](#task-chains). Only shown with **Done** |
 | **Link follow-ups** | [Suggested follow-ups](#suggested-follow-ups) become separate tasks |
 | **Send agent back** | **Agent can go on** is only shown |
@@ -1304,7 +1305,8 @@ update. With an external backend, sending back needs Pinote 0.131.0+.
 With **Finished**, the judge also lists up to five tasks that are worth doing next: what the task wants done later,
 risks and defects left behind, and what the agent suggested. It ticks the important ones, which are those the
 task itself asks for and what was left behind, but not ideas. It leaves out checking, measuring or trying something
-later, unless you asked for that in the conversation or it is what the task is about.
+later, unless you asked for that in the conversation, it is what the task is about, or the agent suggests it in a
+report you have yet to read.
 
 - The list stands in the judge's card on the page of a task that is [Agent complete](#when-everything-is-merged).
   Tick what you want. Your choice is saved at once, and stays when the judge suggests the same title again later.
@@ -1315,12 +1317,19 @@ later, unless you asked for that in the conversation or it is what the task is a
 - With **Link follow-ups** on, those created together become a [chain](#task-chains): one step each, in the order the judge
   wants them done. A single one is not linked, nor is the task they follow. Counts for verdicts from after you turned it on. Needs
   Pinote 0.134.0+ with an external backend.
+- A task the agent drafted in a code block is copied word for word, if the judge names it by the first line of the block.
+  The list shows its beginning; the arrow beside it shows the rest.
 - Nothing is created twice. **Undo** brings the task back and keeps the created ones.
 - The judge's card and the details in the [Archive](#archive) list them under **Follow-ups**. The judge log says what was
   suggested and created, and `app.log` the same by number.
 
 What an agent only suggests no longer keeps its task open, also if it asks whether to save it. Its other
-questions still do, and so does a report or plan you have to read. Needs Pinote 0.133.0+ with an external backend.
+questions still do, and so does a plan, mockup or answer to look at. Needs Pinote 0.133.0+ with an external backend.
+
+If all that is left is to read a report or review and to choose which of its tasks to create, the task is finished, too.
+It then always becomes [Agent complete](#when-everything-is-merged), also with **When finished** set to **Done**, and
+nothing is created before you accept it. The judge's reason says what to read. The list has up to ten tasks, and those the
+agent recommends are ticked. Needs Pinote 0.135.0+ with an external backend.
 
 #### Judge log
 
@@ -1383,7 +1392,7 @@ PRs of earlier ones yourself.
   [follow-ups](#suggested-follow-ups).
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
-- **Done:** Pinote completes the task and creates the [follow-ups](#suggested-follow-ups) the judge finds important, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
+- **Done:** Except for a task with [a report to read](#suggested-follow-ups), Pinote completes the task and creates the [follow-ups](#suggested-follow-ups) the judge finds important, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
   it. With **Start next chain step** on, the next step of its [chain](#task-chains) then starts if its own **Judge** is on. Its agent only begins by itself with
   a **Start command** or [autostart](#configuration); otherwise its tab waits for you.
 

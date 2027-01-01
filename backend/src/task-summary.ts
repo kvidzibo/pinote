@@ -23,10 +23,10 @@ const INTERRUPTED = `
 Messages marked interrupted are from a run that was cut off by a crash: requests it did not finish, and its progress. Unless later messages finish that work, say that it was interrupted and how far it got.`;
 
 export type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
-type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
+export type Message = { from: 'person' | 'agent'; text: string; interrupted?: true };
 
-/** The newest messages of these runs that fit, oldest first. */
-export async function conversation(runs: Run[]): Promise<Message[]> {
+/** The messages of these runs, whole and oldest first. */
+export async function readConversation(runs: Run[]): Promise<Message[]> {
   const found: { at: number; message: Message }[] = [];
   for (const file of new Set(runs.map(run => run.file))) {
     const spans = runs.filter(run => run.file === file), silent = new Set(spans.filter(run => run.interrupted));
@@ -42,7 +42,7 @@ export async function conversation(runs: Run[]): Promise<Message[]> {
         const text = (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
           ? message.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join('\n') : '').trim();
         if (text && message.role === 'assistant') silent.delete(run!);
-        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text, ...(run.interrupted ? { interrupted: true } : {}) } });
+        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text, ...(run.interrupted ? { interrupted: true } : {}) } });
       }
       // Without this, an earlier reply would pass for the outcome.
       for (const run of silent) found.push({ at: run.finished, message: { from: 'agent', text: '(Cut off before the agent wrote anything.)', interrupted: true } });
@@ -53,11 +53,19 @@ export async function conversation(runs: Run[]): Promise<Message[]> {
     }
   }
   // A task can move between sessions and back.
-  const messages = found.sort((a, b) => a.at - b.at).map(item => item.message);
+  return found.sort((a, b) => a.at - b.at).map(item => item.message);
+}
+/** The newest messages that fit. Long ones are cut, with `wholeReply` not the agent's last one, unless it is too long by itself. */
+export function fitConversation(all: Message[], wholeReply = false): Message[] {
+  const messages = all.map((message, index) => {
+    const most = wholeReply && index === all.length - 1 && message.from === 'agent' ? MAX_CHARS - 1 : MAX_MESSAGE;
+    return message.text.length > most ? { ...message, text: message.text.slice(0, most) + '…' } : message;
+  });
   let left = MAX_CHARS;
   const first = messages.findLastIndex(message => (left -= message.text.length) < 0);
   return messages.slice(first + 1);
 }
+export const conversation = async (runs: Run[]) => fitConversation(await readConversation(runs));
 
 /** Whether a summary was saved. Runs that finish while the model answers stay unsummarized. */
 export async function summarize(database: string, id: number, model: string, thinking?: string): Promise<boolean> {

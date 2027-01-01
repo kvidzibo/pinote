@@ -1474,6 +1474,10 @@ span.change-note { display: block; }
 .follow-up > span { min-width: 0; overflow-wrap: anywhere; }
 .follow-up strong { display: block; color: #f3f5f8; }
 .follow-up strong + span { color: #b6bfce; }
+.follow-up-draft { display: grid; grid-template-columns: 1fr auto; align-items: start; column-gap: 9px; }
+.follow-up-draft > button { margin-top: 6px; }
+.follow-up-draft > p { grid-column: 1 / -1; margin: 3px 0 0 25px; color: #b6bfce; white-space: pre-wrap; overflow-wrap: anywhere; }
+.follow-up-draft:not(.open) > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .judge-facts time { color: #b6bfce; margin-right: 8px; white-space: nowrap; }
 .judge-card a { color: #9ec5ff; }
 .judge-facts .task-link { display: inline; min-height: 0; margin: 0; padding: 0; border: 0; color: #9ec5ff; text-align: left; white-space: normal; text-decoration: underline; }

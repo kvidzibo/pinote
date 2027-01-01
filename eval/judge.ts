@@ -28,13 +28,15 @@ interface Case {
   /** What a finished verdict has to suggest, and must not, as regular expressions on the title and text that ignore case. Without `suggests`, others do not matter. */
   suggests?: { about: string; important?: boolean }[];
   without?: string[];
+  /** Whether a finished verdict has to say that there is something to read. */
+  toRead?: boolean;
 }
 /** A case without a session: `live` writes one. */
 export type MadeUp = Omit<Case, 'runs'> & { turns: ['person' | 'agent', string][] };
-interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; followUps?: FollowUp[]; error?: string; seconds: number; cost: number; costKnown: boolean }
+interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; followUps?: FollowUp[]; toRead?: true; error?: string; seconds: number; cost: number; costKnown: boolean }
 /** Settings of the judge that change its prompt. */
 interface Asks { length?: ReasonLength }
-type Reply = Pick<Run, 'verdict' | 'reason' | 'followUps' | 'error' | 'seconds'>;
+type Reply = Pick<Run, 'verdict' | 'reason' | 'followUps' | 'toRead' | 'error' | 'seconds'>;
 
 /** Child process: runs one version's real judge(). */
 async function ask(version: string) {
@@ -70,8 +72,9 @@ function compare({ expected, suggests, without = [] }: Case, { verdict, followUp
 }
 const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
 function summarize(cases: Case[], runs: Run[]) {
-  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict), compared: compare(item, row) }] : []; });
+  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict), compared: compare(item, row), misread: item.toRead === undefined || row.verdict !== 'finished' ? undefined : item.toRead !== !!row.toRead }] : []; });
   const settings = Object.fromEntries(Object.entries(Object.groupBy(rows, label)).map(([name, own = []]) => {
+    const read = own.filter(({ misread }) => misread !== undefined);
     const times = own.map(({ seconds }) => seconds);
     const per = (answer: Answer) => { const all = own.filter(({ expected }) => expected[0] === answer); return `${all.filter(({ exact }) => exact).length}/${all.length}`; };
     const next = Object.entries(Object.groupBy(own, row => row.next)).map(([next, all = []]) => [`"finished", then ${next}`, `${all.filter(({ verdict }) => verdict === 'finished').length}/${all.length}`]);
@@ -79,13 +82,13 @@ function summarize(cases: Case[], runs: Run[]) {
     return [name, { runs: own.length, exact: own.filter(({ exact }) => exact).length, defensible: own.filter(({ fine }) => fine).length, ...Object.fromEntries(ANSWERS.map(answer => [answer, per(answer)])),
       'wrong finished': own.filter(({ verdict, exact }) => verdict === 'finished' && !exact).length, 'indefensible finished': own.filter(({ verdict, fine }) => verdict === 'finished' && !fine).length,
       ...(compared.length && { suggested: `${wanted - sum(({ missed }) => missed.length)}/${wanted}`, importance: `${rated - sum(({ misrated }) => misrated.length)}/${rated}`, unwanted: sum(({ unwanted }) => unwanted.length) }),
-      unusable: own.filter(({ verdict }) => !verdict).length, ...Object.fromEntries(next),
+      ...(read.length && { 'to read': `${read.filter(({ misread }) => !misread).length}/${read.length}` }), unusable: own.filter(({ verdict }) => !verdict).length, ...Object.fromEntries(next),
       median: +median(times).toFixed(1), slowest: +Math.max(...times).toFixed(1), cost: +own.reduce((sum, { cost }) => sum + cost, 0).toFixed(4), 'no cost': own.filter(({ costKnown }) => !costKnown).length }];
   }));
   const differences = rows.filter(({ exact }) => !exact).map(row => ({ case: row.case, setting: label(row), rep: row.rep, next: row.next, expected: row.expected.join(' or '), verdict: row.verdict ?? 'unusable', fine: row.fine, reason: row.reason ?? row.error }))
     .sort((a, b) => Number(b.verdict === 'finished') - Number(a.verdict === 'finished') || Number(a.fine) - Number(b.fine) || a.case.localeCompare(b.case));
   const suggestions = rows.flatMap(({ compared, ...row }) => compared && compared.missed.length + compared.misrated.length + compared.unwanted.length ? [{ case: row.case, setting: label(row), rep: row.rep, ...compared }] : []);
-  return { settings, differences, suggestions };
+  return { settings, differences, suggestions, misread: rows.filter(({ misread }) => misread).map(row => ({ case: row.case, setting: label(row), rep: row.rep, toRead: !!row.toRead })) };
 }
 
 const spent = (out: string) => globSync('{runs,interrupted}/*/session', { cwd: out }).reduce((sum, dir) => sum + inspect(join(out, dir)).cost, 0);
@@ -128,6 +131,7 @@ function score(out: string) {
   console.table(scores.settings);
   for (const { case: name, setting, next, expected, verdict, fine, reason } of scores.differences) console.log(`${name} ${setting}: ${verdict}, expected ${expected}${fine ? ' (defensible)' : ''}, then ${next}. ${reason}`);
   for (const { case: name, setting, missed, misrated, unwanted } of scores.suggestions) console.log(`${name} ${setting}: ${[missed.length && `did not suggest ${missed.join(', ')}`, misrated.length && `wrong importance: ${misrated.join(', ')}`, unwanted.length && `should not suggest: ${unwanted.join(', ')}`].filter(Boolean).join('; ')}`);
+  for (const { case: name, setting, toRead } of scores.misread) console.log(`${name} ${setting}: ${toRead ? 'nothing is left to read' : 'did not say that there is something to read'}`);
   console.log(`Total $${total.toFixed(3)}.`);
   save(join(out, 'scores.json'), { ...scores, total });
 }
@@ -145,7 +149,7 @@ async function fixtures() {
     const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
     const say = (name: string, text: string, asked = item) => { const script = join(dir, name + '.json'); writeFileSync(script, JSON.stringify([{ say: text }]));
       return run(join(dir, name), repo, bin, setting, { scripted: join(import.meta.dirname, 'scripted-model.ts') }, {}, asked, 1, { PI_CODING_AGENT_DIR: join(dir, 'agent'), EVAL_SCRIPT: script }); };
-    const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished"}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
+    const [good, unknown, prose, crashed, silent] = await Promise.all([say('good', '```json\n{"reason": "Nothing is left.", "verdict": "finished", "to_read": false}\n```'), say('unknown', '{"reason": "x", "verdict": "done"}'), say('prose', 'Looks finished.'),
       say('crashed', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [{ file, started: 1000, finished: 3000, interrupted: true }] }),
       say('silent', '{"reason": "x", "verdict": "finished"}', { ...item, runs: [...item.runs, { file, started: 5500, finished: 5600 }] })]);
     const content = good.entries.find(({ message }) => message?.role === 'user')?.message.content, sent = JSON.parse(typeof content === 'string' ? content : content[0].text);
@@ -159,6 +163,7 @@ async function fixtures() {
     const suggested = (title: string, important: boolean) => ({ title, text: 'Why.', important }), truth = { ...item, suggests: [{ about: 'xlsx', important: false }, { about: 'delete', important: true }], without: ['mail'] };
     const { settings: [[, counted]], suggestions } = (({ settings, ...rest }) => ({ settings: Object.entries(settings), ...rest }))(summarize([truth], [{ ...good, followUps: [suggested('Export as XLSX', true), suggested('Send a mail', false)] }, { ...good, verdict: 'needs_user' }]));
     check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
+    check('something to read', isDeepStrictEqual(Object.values(summarize([{ ...item, toRead: true }], [good, { ...good, toRead: true }, { ...good, verdict: 'needs_user' }]).settings)[0]['to read' as never], '1/2'));
     check('what a case rules out, in a description', Object.values(summarize([{ ...item, without: ['^run curl'] }], [{ ...good, followUps: [{ title: 'Tidy up', text: 'Run curl now.', important: true }] }]).settings)[0].unwanted === 1);
     const made = madeUp.map(item => withSession(dir, item)); check('made-up cases', !mistakes(made).length && made.every(({ suggests = [], without = [] }) => [...suggests.map(({ about }) => about), ...without].every(about => new RegExp(about))), mistakes(made));
     check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);

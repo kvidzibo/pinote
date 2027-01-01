@@ -751,8 +751,8 @@ async function boot() {
       const response = await judging.call('judge_merge', request, 0, AbortSignal.any([signal, quit.signal]));
       return response.ok ? response.result as MergeResult : { failure: response.error.message };
     },
-    complete: async (request, task) => {
-      const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === !!judgeSettings()?.marksDone) as Result<DoneResult>;
+    complete: async (request, task, toRead) => {
+      const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === (!!judgeSettings()?.marksDone && !toRead)) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async task => { const started = await startChain([task.id], () => { const own = judgeSettings(); return !!own?.on(task) && !!own.marksDone && !!own.startsNext; }); return started.ok && started.result.started.includes(task.id); },
