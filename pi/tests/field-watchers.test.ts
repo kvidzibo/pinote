@@ -3,7 +3,7 @@ import { releasedNotices } from './released-notices.ts';
 import { randomUUID } from 'node:crypto';
 import { PinoteSession } from '../extension/session.ts';
 import { PinoteUI } from '../extension/ui.ts';
-import { ViewSchema, type NativeView } from '../extension/protocol.ts';
+import type { NativeView } from '../extension/protocol.ts';
 import test from 'node:test';
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,36 +11,6 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable } from '../field-watchers.ts';
 import { FieldAutomation, type WatcherFailureLog } from '../field-events.ts';
-
-test('watcher health is grouped, deduplicated and recovered only through terminal UI', () => {
-  for (const fullscreen of [false, true]) {
-    const notices: { message: string; level: string }[] = [];
-    const base: NativeView = { version: 1, title: 'Pinote', revision: 'v1', state: {}, controls: [], footer: [] };
-    const session: any = { fullscreen, view: base };
-    const ui = new PinoteUI({ sendMessage: () => assert.fail('No model turn'), appendEntry: () => assert.fail('No transcript entry') } as any, session);
-    ui.attach({ mode: 'tui', ui: { theme: {}, setWidget() {}, setStatus() {},
-      notify: (message: string, level: string) => notices.push({ message, level }),
-    } } as any);
-    const diagnostics = { logPath: '/state/watchers.log', failures: [
-      { watcherId: 'github', name: 'GitHub PR', fields: ['PR'], moreFields: 0 },
-      { watcherId: 'deploy', name: 'Deploy', fields: ['Build', 'URL'], moreFields: 2 },
-    ] };
-    session.view = ViewSchema.parse({ ...base, watcherDiagnostics: diagnostics });
-    session.onChange(); session.onChange();
-    assert.deepEqual(notices, [{ message: 'Pinote watchers failing: GitHub PR [PR], Deploy [Build, URL, +2 fields].\nDetails: /state/watchers.log', level: 'warning' }]);
-    session.view = undefined; session.onChange();
-    session.view = base; session.onChange();
-    assert.equal(notices.length, 1, 'Unavailable or legacy views are not recovery');
-    session.view = { ...base, watcherDiagnostics: { ...diagnostics, failures: diagnostics.failures.slice(1) } };
-    session.onChange();
-    assert.equal(notices.length, 2, 'A changed failure set prints once');
-    session.view = { ...base, watcherDiagnostics: { ...diagnostics, failures: [] } };
-    session.onChange(); session.onChange();
-    assert.deepEqual(notices.at(-1), { message: 'Pinote watcher failures cleared.', level: 'info' });
-    assert.equal(notices.length, 3);
-    ui.detach();
-  }
-});
 
 test('one failed check is only logged; two in a row notify once, then clear once', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'watcher-notices-'));
@@ -82,7 +52,8 @@ test('one failed check is only logged; two in a row notify once, then clear once
       await check(first);
       await automation.close(); automation = await open();
       await check(second); await check(second);
-      assert.deepEqual(notices, [failing]);
+      for (const missing of [undefined, base]) { session.view = missing; session.onChange(); }
+      assert.deepEqual(notices, [failing], 'A view without watcher data is not recovery');
       await check(item('passing')); await check(item('passing'));
       assert.deepEqual(notices, [failing, cleared]);
       assert.equal(logged.length, 4);
