@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergeBar, mergeFooter, mergeWatchers } from '../src/settings-merge.ts';
-import type { FieldDefinition, FooterSettings, Watcher } from '../src/protocol.ts';
+import { mergeBar, mergeFooter, mergeKitty, mergeWatchers } from '../src/settings-merge.ts';
+import type { FieldDefinition, FooterSettings, KittyShared, Watcher } from '../src/protocol.ts';
 
 const field = (name: string, more: Partial<FieldDefinition> = {}): FieldDefinition => ({ name, label: name, type: 'text', link: true, format: '<value>', instructions: '', saved: true, ...more });
 const footer = (fields: FieldDefinition[], more: Partial<FooterSettings> = {}): FooterSettings => ({ titleWidth: 60, fieldWidth: 60, maxFields: 4, bar: null, fieldsDefined: true, fields, ...more });
@@ -10,6 +10,11 @@ const names = (value: FooterSettings) => value.fields.map(item => item.name);
 test('an edit goes on top of the file, one property at a time', () => {
   const merged = mergeFooter(footer([field('A'), field('B')]), footer([field('A', { type: 'list' })]), footer([field('A', { label: 'New' }), field('B'), field('C')], { maxFields: 7 }));
   assert.deepEqual(merged, footer([field('A', { type: 'list', label: 'New' }), field('C')], { maxFields: 7 }));
+});
+test('allowing agents one thing keeps another one revoked elsewhere', () => {
+  const settings = (agentPermissions: KittyShared['agentPermissions'], commandPrefix = '/') => ({ commandPrefix, agentPermissions }) as KittyShared;
+  assert.deepEqual(mergeKitty(settings({ start: false, done: false, remove: true }), settings({ start: false, done: true, remove: true }), settings({ start: false, done: false, remove: false }, '!')),
+    settings({ start: false, done: true, remove: false }, '!'));
 });
 test('a new field keeps the place it was given', () => {
   const from = footer([field('A'), field('B')]), draft = footer([field('A'), field('X'), field('B')]);

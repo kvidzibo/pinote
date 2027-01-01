@@ -44,6 +44,7 @@
     "pr-url.js",
     "forgejo-instances.js",
     "footer-config.ts",
+    "agent-permissions.ts",
     "config-path.js",
     "task-additions.ts",
     "task-title.ts",

@@ -1349,7 +1349,7 @@ These rules always hold:
 Requires pi-note 0.150.0+ in the task's session and, with an external backend, Pinote 0.125.0+. With an
 older pi-note, verdicts are only shown. While **Save follow-up tasks** is off, sending back needs pi-note 0.159.0+:
 an older one doesn't take the reason, and the task **Needs you**. Restart or `/reload` sessions opened before the
-update. An external backend then needs Pinote 0.130.0+.
+update. An external backend then needs Pinote 0.131.0+.
 
 #### Judge log
 
@@ -1632,8 +1632,8 @@ condition does not match, Pi puts the **Draft prompt** in the editor without
 sending it. A tab keeps its task: starting Pi again in it, or `/new`, selects
 the task unless another Pi pane in the tab already holds it.
 
-**Settings → Pi** has the tabs **Start in Kitty**, **Autostart**, **Sessions**, **Agent tasks**
-and **Footer layout**. They share one Save, and Pi reopens on the last one used until Pinote quits:
+**Settings → Pi** has the tabs **Start in Kitty**, **Autostart**, **Sessions**, **Agent tasks**,
+**Permissions** and **Footer layout**. They share one Save, and Pi reopens on the last one used until Pinote quits:
 
 | Setting | Behavior |
 | --- | --- |
@@ -1670,6 +1670,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Send agent back | Off by default, also after an update: the judge only shows its verdict. On, an agent that can go on gets the reason in its Pi session. See [what Pinote may do](#what-pinote-may-do). |
 | Resume closed session, Save follow-up tasks | Off by default; need **Send agent back**. Resume the Pi session in the background for that, and let the agent save follow-up tasks without asking you. |
 | Most send-backs | 3 by default, 1–100. How often an agent is sent back without a message from you. |
+| Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select and assign; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |
