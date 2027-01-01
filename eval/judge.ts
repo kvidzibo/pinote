@@ -159,6 +159,7 @@ async function fixtures() {
     const suggested = (title: string, important: boolean) => ({ title, text: 'Why.', important }), truth = { ...item, suggests: [{ about: 'xlsx', important: false }, { about: 'delete', important: true }], without: ['mail'] };
     const { settings: [[, counted]], suggestions } = (({ settings, ...rest }) => ({ settings: Object.entries(settings), ...rest }))(summarize([truth], [{ ...good, followUps: [suggested('Export as XLSX', true), suggested('Send a mail', false)] }, { ...good, verdict: 'needs_user' }]));
     check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
+    check('what a case rules out, in a description', Object.values(summarize([{ ...item, without: ['^run curl'] }], [{ ...good, followUps: [{ title: 'Tidy up', text: 'Run curl now.', important: true }] }]).settings)[0].unwanted === 1);
     const written = madeUp.map(item => writeSession(dir, item)); check('made-up cases', !mistakes(written).length && written.every(({ suggests = [], without = [] }) => [...suggests.map(({ about }) => about), ...without].every(about => new RegExp(about))), mistakes(written));
     check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);
   } finally { rmSync(dir, { recursive: true, force: true }); }

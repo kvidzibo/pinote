@@ -8377,11 +8377,13 @@ async function tickFollowUp(task: number, run: string, suggestion: number, ticke
   const choice = { ticked }, show = () => { renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task)?.update?.(); };
   tickChoices.set(suggestion, choice); show();
   const saving = Promise.all([tickSaves.get(task), call('judge_tick', { id: task, run, suggestion, ticked })]).then(([before, saved]) => before !== false && !!saved?.changed);
-  tickSaves.set(task, saving); await saving;
-  if (tickSaves.get(task) === saving) tickSaves.delete(task);
-  // A list read before this was saved still has the earlier choice. After a failure, the next one shows what is saved.
+  tickSaves.set(task, saving); const saved = await saving;
+  // A list read before this was saved still has the earlier choice. After a failure, the next one shows what is saved: until then, Accept waits.
   await refreshAfterWrite();
-  if (tickChoices.get(suggestion) === choice) { tickChoices.delete(suggestion); show(); }
+  if (tickSaves.get(task) === saving) tickSaves.delete(task);
+  if (tickChoices.get(suggestion) !== choice) return;
+  const found = saved && active?.suggested?.[task]?.find(({ id }) => id === suggestion); if (found) found.ticked = ticked; // That list could not be read.
+  tickChoices.delete(suggestion); show();
 }
 /** The changes a completed task needs. The text stays in the state until it is sent. */
 function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations['request_changes']['result']) => void, close: () => void, settled: () => void) {
@@ -8648,7 +8650,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       ['Saved fields', () => Object.keys(input.fields).length ? Object.entries(input.fields).map(([name, value]) => { const line = el('p'); line.append(el('strong', name + ' '), ...linkedText(fieldText(value))); return line; }) : ['None.']],
       ['PRs and worktrees', () => input.prs.length + input.worktrees.length ? [...input.prs.flatMap(pr => [prLine(pr as Parameters<typeof prLine>[0]), ...pr.title ? [el('h4', pr.title)] : [], ...pr.description ? [part(pr.description)] : [], ...pr.diff ? [part(pr.diff, 'judge-diff')] : []]), ...input.worktrees.map(treeLine)] : ['None.']],
       ...input.tasks ? [['Other tasks', () => { const { open, saved, previous } = input.tasks!, group = (name: string, lines: string[]) => lines.length ? [el('h4', name), ...lines.map(line => el('p', line))] : [];
-        return [...group('Open', open), ...group('Saved by the agent', saved), ...group('Suggested before', previous.map(({ title, ticked, chosen_by, created }) => `${ticked ? '☑' : '☐'} ${title} · ${created ? 'created' : `${ticked ? 'ticked' : 'unticked'} by ${chosen_by === 'person' ? 'you' : 'the judge'}`}`))]; }]] : [],
+        return [...group('Open', open), ...group('Saved by the agent', saved), ...group('Suggested before', previous.map(({ title, text, ticked, chosen_by, created }) => `${ticked ? '☑' : '☐'} ${title} · ${created ? 'created' : `${ticked ? 'ticked' : 'unticked'} by ${chosen_by === 'person' ? 'you' : 'the judge'}`}${text && `: ${text}`}`))]; }]] : [],
       [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text, interrupted }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', (from === 'person' ? 'You' : 'Agent') + (interrupted ? ' (cut off)' : '')), text); return line; }),
         el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);

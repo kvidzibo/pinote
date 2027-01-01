@@ -102,6 +102,10 @@ try {
   await page.getByRole('button',{name:'Judge log',exact:true}).click(); await going.getByRole('button',{name:'Show details',exact:true}).click(); await going.locator('footer').waitFor();
   await going.getByRole('button',{name:'Copy session path',exact:true}).click(); const path = await app.evaluate(({clipboard})=>clipboard.readText());
   assert.ok(path.startsWith(join(env.XDG_DATA_HOME,'pinote/judge-sessions/'))); assert.match(await readFile(path,'utf8'),/progress bar/); assert.equal((await stat(join(path,'..'))).mode&0o777,0o700); assert.equal((await readdir(join(path,'..'))).length,1);
+  // What was created opens where it is, here with a reminder.
+  const speed = call('snapshot',{view:'active'}).notes.find(({text})=>text.startsWith('Show the speed')); call('schedule',{id:speed.id,revision:speed.updated_at,when:'2099-01-01T10:00'});
+  await page.locator(`.task-row[data-id="${speed.id}"]`).waitFor({state:'detached'}); await going.getByRole('button',{name:'Show the speed',exact:true}).click();
+  const scheduled = page.locator(`[data-task="${speed.id}"]`); await scheduled.waitFor(); await page.keyboard.press('Escape'); await scheduled.waitFor({state:'detached'});
   // Others wait, or failed and are tried again: that try stands above until the next one.
   for (const id of [dark,keys]) await writeFile(join(root,id+'.jsonl'),JSON.stringify({type:'message',timestamp:new Date().toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
   stop('dark',dark,Date.now()+500); stop('keys',keys,Date.now()+500); await row('Rotate the API').locator('.judge-when').filter({hasText:/^Try 2 of 3 in \d+ s$/}).waitFor();
