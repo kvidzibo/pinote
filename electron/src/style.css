@@ -830,7 +830,7 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .warning { color: #e8bc78; }
 .agent-status { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; font-size: 11px; min-height: 22px; padding: 2px 5px; margin-inline: 3px; border-radius: 4px; }
 .agent-status::before { content: ''; width: 16px; height: 16px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--agent-icon) center/contain no-repeat; }
-.agent-status.assigned { --agent-icon: var(--icon-agent-assigned, url(icons/lucide-clock.svg)); color: #c6dafe; }
+.agent-status:is(.assigned, .checks) { --agent-icon: var(--icon-agent-assigned, url(icons/lucide-clock.svg)); color: #c6dafe; }
 .agent-status.working { --agent-icon: var(--icon-agent-working, url(icons/lucide-orbit.svg)); color: #8adafa; }
 .agent-status.origin { --agent-icon: var(--icon-agent-origin, url(icons/lucide-bot.svg)); color: #c0c9da; }
 .agent-status.needs_input { --agent-icon: var(--icon-agent-needs_input, url(icons/lucide-message-square.svg)); background: #50402d; color: #ffd399; }

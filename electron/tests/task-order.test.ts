@@ -42,6 +42,9 @@ test('tasks in progress sort by start, or by whose turn it is', () => {
   const sorted = (sort: ProgressSort, byTag?: boolean) => sortTasks(tasks, sort, byTag, { starts, turn: ({ id }) => turns[id] }).map(item => item.id);
   assert.deepEqual(sorted('started'), [3, 5, 1, 2, 4], 'Tasks without a start come last, by last change');
   assert.deepEqual(sorted('turn'), [5, 3, 4, 1, 2], 'Stopped, working, then the rest');
+  turns[5]!.checks = true;
+  assert.deepEqual(sorted('turn'), [3, 4, 1, 5, 2], 'Running checks are not your turn');
+  delete turns[5]!.checks;
   assert.deepEqual(sorted('turn', true), [5, 3, 4, 1, 2]);
   assert.deepEqual(sorted('started', true), [3, 5, 1, 4, 2]);
   assert.deepEqual(sortTasks(tasks, 'turn').map(item => item.id), ids('changed'), 'Without runs, by last change');
