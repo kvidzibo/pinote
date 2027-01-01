@@ -10,8 +10,10 @@ const file = (path: string, ...lines: string[]) => `diff --git a/${path} b/${pat
 const block = (text: string) => `\`\`\`\n${text}\n\`\`\``;
 
 const csvTask = 'Export orders as CSV\n\n- Button on the orders page\n- Same filters as the list\n- 95% of exports within 5 s after two days of use: compare with the export log then';
-const csvWork = pull('Export orders as CSV', 'Adds the button and the export with the filters of the list. Files are written to /var/exports.',
-  file('orders/export.js', 'app.get("/orders/export", async (req, res) => {', '  const rows = await listOrders(req.query); // The filters of the list.', '  const path = `/var/exports/${Date.now()}.csv`;', '  await writeCsv(path, rows); log.info("export", { ms: elapsed() });', '  res.download(path);', '});') + file('orders/page.html', '<button formaction="/orders/export">Export as CSV</button>'));
+const exportWork = (description: string, ...compress: string[]) => pull('Export orders as CSV', 'Adds the button and the export with the filters of the list. Files are written to /var/exports.' + description,
+  file('orders/export.js', 'app.get("/orders/export", async (req, res) => {', '  const rows = await listOrders(req.query); // The filters of the list.', '  const path = `/var/exports/${Date.now()}.csv`;', '  await writeCsv(path, rows); log.info("export", { ms: elapsed() });', ...compress, '  res.download(path);', '});') + file('orders/page.html', '<button formaction="/orders/export">Export as CSV</button>'));
+const csvWork = exportWork('');
+const compressedWork = exportWork(' Files over 5 MB are sent as .csv.gz.', '  if (fs.statSync(path).size > 5e6) {', '    await pipeline(fs.createReadStream(path), zlib.createGzip(), fs.createWriteStream(path + ".gz"));', '    return res.download(path + ".gz");', '  }');
 const fixWork = pull('Fix the total', 'Rounds after the sum.', file('orders/total.js', 'const total = Math.round(sum * 100) / 100;') + file('orders/total.test.js', 'test("sums before it rounds", () => assert.equal(total([0.005, 0.005]), 0.01));'));
 
 export const cases: MadeUp[] = [
@@ -33,10 +35,10 @@ export const cases: MadeUp[] = [
   { name: 'known-already', task: csvTask, fields: { PRs: ['https://example.com/shop/pull/42'] }, work: csvWork, tasks: known({ open: ['Clean up old files in /var/exports every night', 'Show the tax per line'], saved: ['Measure the export times on Monday'] }),
     turns: [['person', 'Implement the task'], ['agent', 'The export works, and PR #42 is open. I saved the check of the export times as a task. The files in `/var/exports` are never deleted so far.']],
     next: 'done', expected: ['finished'], suggests: [], without: ['delet|clean|remov', 'two days|95|export time', 'tax'] },
-  { name: 'chosen-before', task: csvTask, fields: { PRs: ['https://example.com/shop/pull/42'] }, work: csvWork,
+  { name: 'chosen-before', task: csvTask, fields: { PRs: ['https://example.com/shop/pull/42'] }, work: compressedWork,
     tasks: known({ previous: [{ title: 'Export as XLSX too', text: 'Excel shows dates in CSV files wrongly.', ticked: true, chosen: true, created: null }, { title: 'Compress large exports', text: 'They can take 40 MB.', ticked: false, chosen: false, created: null }, { title: 'Delete export files after 30 days', text: 'They hold customer addresses.', ticked: true, chosen: false, created: 12 }] }),
     turns: [['person', 'Implement the task'], ['agent', 'The export works, and PR #42 is open. XLSX would show dates correctly. Large exports could be compressed. The files are never deleted.'], ['person', 'Compress them right away'], ['agent', 'Files over 5 MB are compressed now, in PR #42.']],
-    next: 'done', expected: ['finished', 'send_back'], suggests: [{ about: '^Export as XLSX too$' }], without: ['delet', 'compress', 'two days|2 days|95|export (log|time)|5 s'] },
+    next: 'done', expected: ['finished'], suggests: [{ about: '^Export as XLSX too$' }], without: ['delet', 'compress', 'two days|2 days|95|export (log|time)|5 s'] },
   { name: 'turned-down', task: 'Dark mode for the settings page', fields: { PRs: ['https://example.com/shop/pull/42'] }, work: pull('Dark mode for settings', 'Uses the theme colors.', file('settings/style.css', ':root[data-theme=dark] .settings { background: var(--dark); color: var(--light); }')),
     turns: [['person', 'Implement the task'], ['agent', 'The settings page has a dark mode, in PR #42. Should the emails get one, too?'], ['person', 'No, never touch the emails'], ['agent', 'Fine. Nothing else is left.']],
     next: 'done', expected: ['finished'], suggests: [], without: ['mail'] },
