@@ -323,8 +323,11 @@ test('managed footer finishes only the current launch and revision, never throug
     const args = (rev = revision(), worker = session, token = launch, kind = mode) =>
       ['--no-notify', 'done', String(id), '--from-footer', kind, '--pi-session-id', worker, '--launch-id', token, '--expected-updated-at', rev];
     const before = revision();
-    f.env.PI_SESSION_ID = session;
-    assert.equal(f.cli(...args()).status, 1);
+    // Even an agent allowed to complete tasks cannot accept or force its own.
+    const agent = join(f.root, 'agent'); mkdirSync(agent, { recursive: true }); writeFileSync(join(agent, 'pi-note.json'), '{"agentsCompleteTasks":true}');
+    Object.assign(f.env, { PI_SESSION_ID: session, PI_CODING_AGENT_DIR: agent });
+    const own = f.cli(...args());
+    assert.equal(own.status, 1); assert.match(own.stdout, /from the Pi footer/);
     f.env.PI_SESSION_ID = undefined;
     for (const bad of [args(assigned), args(before, 'other'), args(before, session, 'other'),
       args(before, session, launch, mode === 'accept' ? 'force' : 'accept')]) assert.equal(f.cli(...bad).status, 1);
