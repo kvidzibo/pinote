@@ -3,6 +3,7 @@ import { askPriced, type AskRecord } from './ask-model.ts';
 import { caseFold } from './compat.ts';
 import { jsonStringify } from './runtime.ts';
 import { NoteError, type SuggestedTask } from './store.ts';
+import { taskTitle } from '../../pi/task-title.ts';
 import { conversation, type Run } from './task-summary.ts';
 
 const MAX_REASON = 1000;
@@ -68,10 +69,12 @@ const shorten = (text: string, most: number) => (text.length > most ? text.slice
 /** Those that can become a task. An unusable one costs no verdict. */
 function readFollowUps(value: unknown): FollowUp[] {
   const line = (text: unknown) => typeof text === 'string' ? text.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '';
-  return (Array.isArray(value) ? value : []).map(item => ({ title: shorten(line(item?.title), MAX_TITLE), text: shorten(line(item?.text), MAX_TEXT), important: item?.important === true }))
+  return (Array.isArray(value) ? value : []).map(item => ({ title: shorten(shownTitle(line(item?.title)), MAX_TITLE), text: shorten(line(item?.text), MAX_TEXT), important: item?.important === true }))
     .filter(({ title }, index, all) => title && all.findIndex(other => sameTitle(other.title, title)) === index).slice(0, MAX_FOLLOW_UPS);
 }
-export const sameTitle = (a: string, b: string) => caseFold(a.trim()) === caseFold(b.trim());
+/** As the title is shown, without the mark of a heading. */
+const shownTitle = (title: string) => taskTitle(title).trim();
+export const sameTitle = (a: string, b: string) => caseFold(shownTitle(a)) === caseFold(shownTitle(b));
 
 export function parseVerdict(answer: string): Verdict {
   try {

@@ -99,17 +99,17 @@ function mistakes(cases: Case[]) {
     ...!runs?.length || !runs.every(({ file, started, finished }) => file && Number.isFinite(started) && Number.isFinite(finished) && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
   ]);
 }
-/** Two minutes of work for each reply. */
-function writeSession(dir: string, { turns, ...item }: MadeUp): Case {
-  const file = join(dir, item.name + '.jsonl'), begun = Date.UTC(2026, 0, 1);
-  writeFileSync(file, turns.map(([from, text], i) => JSON.stringify({ type: 'message', timestamp: new Date(begun + i * 60_000).toISOString(), message: { role: from === 'person' ? 'user' : 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' } }) + '\n').join(''));
-  return { ...item, runs: [{ file, started: begun - 1000, finished: begun + turns.length * 60_000 }] };
+const BEGUN = Date.UTC(2026, 0, 1);
+/** A made-up case, as if its session were in this folder. */
+const withSession = (dir: string, { turns, ...item }: MadeUp): Case => ({ ...item, runs: [{ file: join(dir, item.name + '.jsonl'), started: BEGUN - 1000, finished: BEGUN + turns.length * 60_000 }] });
+function writeSession(dir: string, { name, turns }: MadeUp) {
+  writeFileSync(join(dir, name + '.jsonl'), turns.map(([from, text], i) => JSON.stringify({ type: 'message', timestamp: new Date(BEGUN + i * 60_000).toISOString(), message: { role: from === 'person' ? 'user' : 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' } }) + '\n').join(''));
 }
 async function live(out: string, options: LiveOptions, file: string | undefined, extensions: Record<string, string>, asks: Asks) {
-  const written = join(out, 'made-up'); if (!file) mkdirSync(written, { recursive: true });
-  const cases: Case[] = file ? JSON.parse(read(file)) : madeUp.map(item => writeSession(written, item)), found = mistakes(cases);
+  const dir = join(out, 'made-up'), cases: Case[] = file ? JSON.parse(read(file)) : madeUp.map(item => withSession(dir, item)), found = mistakes(cases);
   if (found.length) throw new Error(found.join('\n'));
   const plan = prepare(out, options, cases, { extensions, asks }), spending = budget(spent(out), plan.cap);
+  if (!file) { mkdirSync(dir, { recursive: true }); for (const item of madeUp) writeSession(dir, item); }
   for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
   // Ask every setting about the same copy, even when resuming after a session was changed or deleted.
   mkdirSync(join(out, 'local'), { recursive: true });
@@ -160,7 +160,7 @@ async function fixtures() {
     const { settings: [[, counted]], suggestions } = (({ settings, ...rest }) => ({ settings: Object.entries(settings), ...rest }))(summarize([truth], [{ ...good, followUps: [suggested('Export as XLSX', true), suggested('Send a mail', false)] }, { ...good, verdict: 'needs_user' }]));
     check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
     check('what a case rules out, in a description', Object.values(summarize([{ ...item, without: ['^run curl'] }], [{ ...good, followUps: [{ title: 'Tidy up', text: 'Run curl now.', important: true }] }]).settings)[0].unwanted === 1);
-    const written = madeUp.map(item => writeSession(dir, item)); check('made-up cases', !mistakes(written).length && written.every(({ suggests = [], without = [] }) => [...suggests.map(({ about }) => about), ...without].every(about => new RegExp(about))), mistakes(written));
+    const made = madeUp.map(item => withSession(dir, item)); check('made-up cases', !mistakes(made).length && made.every(({ suggests = [], without = [] }) => [...suggests.map(({ about }) => about), ...without].every(about => new RegExp(about))), mistakes(made));
     check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }

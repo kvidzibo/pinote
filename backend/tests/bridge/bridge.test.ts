@@ -714,7 +714,7 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   const file = join(root, 'session.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked'); mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
   const says = (answer: object) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) exit;; esac\ncat > '${asked}'\n${piSays(JSON.stringify({ reason: 'All done.', verdict: 'finished', ...answer }), { usd: 0.01 })}\n`, { mode: 0o700 });
   const input = () => JSON.parse(readFileSync(asked, 'utf8')), now = Date.now();
-  store.create_tag('work'); store.add('Rotate logs', { tag: 'work' }); store.add('Elsewhere');
+  store.create_tag('work'); store.add('# Rotate logs', { tag: 'work' }); store.add('Elsewhere');
   const id = store.add('Export orders\nAs CSV', { tag: 'work' }), number = Number(id), revision = () => store.get(id).updated_at; store.transition(id, 'start');
   let runs = 0;
   /** The agent stops, and is judged. */
@@ -734,7 +734,7 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   // What exists already is neither asked for nor suggested again.
   const later = { title: 'Delete old exports', text: 'They hold addresses.', important: true }, idea = { title: 'Export as XLSX', text: 'Dates keep their format.', important: false };
   says({ follow_ups: [later, { title: 'rotate LOGS', text: 'x', important: true }, idea] }); const first = await judged();
-  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, ['Rotate logs']); assert.equal(input().previous_follow_ups, undefined);
+  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, ['# Rotate logs']); assert.equal(input().previous_follow_ups, undefined);
   assert.equal(await suggested(), undefined, 'Not before it waits for the user'); assert.ok((await done(first.run, true)).changed);
   assert.deepEqual(await ticks(), [[later.title, true], [idea.title, false]]);
   assert.ok(await tick(later.title, false, first.run)); assert.ok(await tick(idea.title, true, first.run)); assert.deepEqual(await ticks(), [[later.title, false], [idea.title, true]], 'Kept by a refresh');
