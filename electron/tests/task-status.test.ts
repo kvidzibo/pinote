@@ -8,19 +8,47 @@ import type { JudgeResult } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { checksAhead, judgeRunner, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
-import type { TaskOutlook, WatcherAlert } from '../src/protocol.ts';
-import { situationOf, statusFor, STATUSES, type Opens, type Situation, type StatusFacts } from '../src/task-status.ts';
+import { initialState, type TaskOutlook, type WatcherAlert } from '../src/protocol.ts';
+import { validState } from '../src/security.ts';
+import { adoptStatusIcons, defaultStatuses, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusInk, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
 
 const stopped = 1000, alert = (more: Partial<WatcherAlert> = {}): WatcherAlert => ({ taskId: 1, ids: ['a'], messages: ['PR #1 checks failed'], waiting: false, released: false, open: true, agentBusy: false, ...more });
 const session = (state: NonNullable<WatcherAlert['session']>['state'], more: Partial<WatcherAlert> = {}) => alert({ session: { state }, ...more });
 const ended = (more: Partial<TaskOutlook> = {}): StatusFacts => ({ finished: stopped, outlook: { task: 1, stopped, ...more } });
 const verdict = (verdict: 'finished' | 'send_back' | 'needs_user', outdated = false) => ({ verdict, outdated, at: stopped + 10 });
 const merging = { next: { why: 'Pinote merges PR #1' } };
-const status = (facts: StatusFacts) => { const found = situationOf(facts); return found && statusFor(found.situation).name; };
+const status = (facts: StatusFacts) => { const found = situationOf(facts); return found && statusFor(found.situation, defaultStatuses()).name; };
 
-test('each situation belongs to one status', () => {
-  const all = STATUSES.flatMap(({ on }) => on); assert.equal(new Set(all).size, all.length); assert.equal(all.length, 12);
-  assert.deepEqual(STATUSES.map(({ name }) => name), ['Your turn', 'Review', 'Waiting', 'Working']);
+test('each situation belongs to one status, also in lists saved before or after it', () => {
+  const where = (saved: TaskStatus[]) => { const list = taskStatuses(saved), all = list.flatMap(({ on }) => on).filter(id => id in SITUATIONS); assert.deepEqual([...all].sort(), [...SITUATION_IDS].sort()); return (id: Situation) => statusFor(id, list).id; };
+  const [turn, review, wait, work] = defaultStatuses(), own = { ...review, id: 'own-1', name: 'CI', on: ['ci'] };
+  assert.equal(where(defaultStatuses())('ci'), 'wait'); assert.deepEqual(taskStatuses(undefined), defaultStatuses());
+  // One that is missing joins its default status, or the first one once that is deleted.
+  assert.deepEqual(['ci', 'judge', 'works'].map(id => where([turn, own, { ...wait, on: [] }])(id as Situation)), ['own-1', 'wait', 'turn']);
+  // What a newer version knows is kept.
+  const [newer] = taskStatuses([{ ...work, color: 'teal', on: ['reviewed', ...work.on] }]); assert.equal(statusInk(newer.color), 'grey'); assert.deepEqual([savedStatuses([newer])![0].color, savedStatuses([newer])![0].on[0]], ['teal', 'reviewed']);
+  assert.equal(savedStatuses(defaultStatuses().map(status => ({ ...status, name: status.name + ' ', on: [...status.on].reverse() }))), undefined, 'The defaults are not saved');
+});
+
+test('saved statuses are checked, but may name what a newer version knows', () => {
+  const accepts = (statuses: unknown) => validState({ ...initialState(), statuses }), [turn, review] = defaultStatuses();
+  assert.ok(accepts(defaultStatuses())); assert.ok(accepts([{ ...turn, hidden: true, color: 'teal', on: ['reviewed'] }]));
+  for (const statuses of [[], null, [turn, turn], [turn, { ...review, on: ['asks'] }], [{ ...turn, name: ' ' }], [{ ...turn, text: '{nme}' }], [{ ...turn, icon: 'no-such-icon' }], [{ ...turn, hidden: false }], [{ ...turn, on: ['a b'] }], [{ ...turn, id: 'all' }], [{ id: 'turn', name: 'Your turn' }]]) assert.ok(!accepts(statuses), JSON.stringify(statuses));
+  assert.ok(statusProblem({ name: 'A', text: '{name' })); assert.equal(statusProblem({ name: 'A', text: '' }), undefined);
+});
+
+test('icons chosen before statuses could be set carry over', () => {
+  const state = { ...initialState(), icons: { 'agent-assigned': 'rocket', 'agent-origin': 'cat' } }; assert.ok(adoptStatusIcons(state));
+  assert.deepEqual(state.icons, { 'agent-origin': 'cat' }); assert.deepEqual(state.statuses?.map(({ icon }) => icon), ['message-square', 'eye', 'rocket', 'orbit']); assert.ok(validState(state)); assert.ok(!adoptStatusIcons(state));
+});
+
+test('what is empty in the text of a status takes its separator along', () => {
+  const filled = (text: string, reason = '', time = '') => { const { before, open, time: shown, close, after } = statusText({ name: 'Waiting', text }, reason, time); return [before, open + shown + close, after].join('|'); };
+  for (const [text, reason, time, expected] of [
+    ['{name} · {time}', '', '4m', 'Waiting| · 4m|'], ['{name} · {time}', '', '', 'Waiting||'], ['{name}: {reason} · {time}', '', '4m', 'Waiting| · 4m|'], ['{name}: {reason} · {time}', 'CI', '', 'Waiting: CI||'],
+    ['{name} ({time})', '', '', 'Waiting||'], ['{name} ({time}) {reason}', 'CI', '4m', 'Waiting| (4m)| CI'], ['{name} ({time}) {reason}', 'CI', '', 'Waiting CI||'], ['{time} · {name}', '', '', 'Waiting||'], ['{time} · {name}', '', '4m', '|4m · |Waiting'],
+    ['{reason}', '', '', '||'], ['Closed · {time}', '', '', 'Closed||'], ['{time} · on hold', '', '', 'on hold||'], ['{name} for {time}', '', '4m', 'Waiting for| 4m|'], ['On hold · {time} left', '', '4m', 'On hold| · 4m| left'], ['On hold', '', '', 'On hold||'], ['', 'CI', '4m', '||'],
+  ]) assert.equal(filled(text, reason, time), expected, text);
 });
 
 test('a task has one status: who is next on it', () => {
@@ -78,6 +106,7 @@ test('a task has one status: who is next on it', () => {
   for (const [name, facts, expected, situation, opens] of cases) {
     const found = situationOf(facts);
     assert.equal(status(facts), expected, name); assert.equal(found?.situation, situation, name); assert.equal(found?.opens, opens, name);
+    if (found) assert.ok(SITUATIONS[found.situation].opens.includes(found.opens), `Settings tell where a click goes: ${name}`);
   }
   assert.equal(situationOf({ agent: 'needs_input', asked: 7, changed: 9 })!.since, 7); assert.equal(situationOf({ ...ended(), verdict: verdict('needs_user') })!.since, stopped + 10);
 });
@@ -102,7 +131,7 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   const { tick, outlook } = judgeRunner({ database, settings: () => own && { model: 'bridge/large', ...own, on: () => on }, tasks: () => [task], prs: () => linked, recheck() {}, log() {}, now: () => now,
     judge: async ({ id, run, content }) => answer === 'fails' || answer === 'limit' ? { changed: false, failure: 'No.', ...(answer === 'limit' && { retryAt: now + 60_000 }) } : { verdict: answer, changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Because.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.map(({ url, head }) => [url, head!])), diffs: Object.fromEntries(linked.map(({ url }) => [url, 1])) } as never, content) },
     merge: async () => merges, complete: async ({ id }) => ({ changed: false, id }), start: async () => true, resume: async () => ({}), notify() {}, alerted: () => alerted, fixed: () => fixed });
-  const shown = () => { const row = outlook()[0], judged = LocalStore.verdicts(database)[1]; const found = situationOf({ outlook: row, verdict: judged }); return [found && statusFor(found.situation).name, row?.left ?? row?.next?.why]; };
+  const shown = () => { const row = outlook()[0], judged = LocalStore.verdicts(database)[1]; const found = situationOf({ outlook: row, verdict: judged }); return [found && statusFor(found.situation, defaultStatuses()).name, row?.left ?? row?.next?.why]; };
   const agent = (finished: number | null = now) => { LocalStore.recordRun(database, { id: 'run' + stop, task: 1, file, started: now, finished, usd: null }); if (finished) LocalStore.recordStop(database, 1, 'run' + stop); };
   /** The agent stops, and the judge answers. */
   const judged = async (verdict: typeof answer, prs: LinkedPR[] = [], settings: typeof own = {}) => { pass(1000); ++stop; agent(); answer = verdict; own = settings; on = true; linked = prs.map(pr => ({ ...pr, begunAt: now })); pass(1); await tick(); pass(10); };

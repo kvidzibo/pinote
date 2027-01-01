@@ -187,7 +187,7 @@ try {
   const docs = await open('Shorten the install guide'); assert.deepEqual(await buttons(docs),['Start'],'Start stays where Start in Kitty is not available'); await page.keyboard.press('Escape');
   assert.deepEqual(await buttons(await open('Not judged')),['Start in Kitty']); await page.keyboard.press('Escape');
   await selectTaskAction(page,task('Shorten the install guide').id,'Assign to agent'); await until(()=>task('Shorten the install guide').agent_status==='assigned','Assigning stays in the actions');
-  assert.ok((await buttons(await open('Shorten the install guide'))).includes('Unassign')); await page.keyboard.press('Escape');
+  await (await open('Shorten the install guide')).getByRole('button',{name:'Unassign',exact:true}).waitFor(); await page.keyboard.press('Escape');
   // From its row, and with Enter.
   const unjudgedTask = task('Not judged'); await page.locator(`.task-row[data-id="${unjudgedTask.id}"] [data-row-element="kitty"]`).click(); await locked(unjudgedTask,'webshop'); await unlock();
   for (let i=0; await cat().getAttribute('data-step')!=='next'; i++) { assert.ok(i<3); await cat().click(); }

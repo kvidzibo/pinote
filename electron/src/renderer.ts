@@ -18,7 +18,7 @@ import { el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, wi
 import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
 import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order';
-import { situationOf, statusFor, STATUSES, type Opens, type Situated, type StatusId, type TaskStatus } from './task-status';
+import { defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, STATUS_COLORS, STATUS_LIMITS, statusFor, statusInk, statusKey, statusProblem, statusText, taskStatuses, type Opens, type Situated, type Situation, type TaskStatus } from './task-status';
 import { openImagesOnClick } from './image-open';
 import { mergeBar, mergeFooter, mergeKitty, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
@@ -602,7 +602,7 @@ function exceptTags(): string[] {
 function filterName(): string {
   const names = (tags: string[]) => tags.map(tag => tag || 'No tag').join(', '), except = exceptTags();
   const tags = state.filters === null ? '' : except.length ? names(except) : names(state.filters) || 'In progress only';
-  return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
+  return [tags, agentFilter === 'all' ? '' : filterOptions()[agentFilter]].filter(Boolean).join(' · ');
 }
 /** Draws the usual order, even while the pointer holds the rows in place. */
 function settleTasks(): void {
@@ -1568,7 +1568,7 @@ function drawToolbar(): void {
     filterText.title = filterText.textContent!;
   }
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} of ${current.length} tasks shown, including in-progress)`;
-  if (agentFilter !== 'all') filterControl.title += ' · ' + filterOptions[agentFilter];
+  if (agentFilter !== 'all') filterControl.title += ' · ' + filterOptions()[agentFilter];
   filterControl.setAttribute('aria-label', filterControl.title);
   filterControl.classList.toggle('filter-active', state.filters !== null || agentFilter !== 'all');
   if (finding && active) findCount.textContent = findQuery ? `${active.notes.filter(visible).length + [...finishedRows.values()].filter(found).length} of ${count + finishedRows.size}` : '';
@@ -2462,7 +2462,7 @@ function configureWindow(modal: Pane): void {
   const content = (): LimitContent => ({ show: partInputs.filter(input => input.checked).map(input => input.value as LimitPart), models: Number(modelCount.input.value), minutes: Number(minutes.input.value) });
   const contentValid = () => amounts.every(input => input.checkValidity());
   for (const input of [...views.inputs, ...places.inputs, ...strips.inputs, ...partInputs]) input.addEventListener('change', () => { update(); modal.edited(true); });
-  const sortNames: Record<ProgressSort, string> = { turn: 'Your turn first', started: 'Last started first', changed: 'Last changed first', newest: 'Newest first', oldest: 'Oldest first' };
+  const sortNames: Record<ProgressSort, string> = { turn: 'By status', started: 'Last started first', changed: 'Last changed first', newest: 'Newest first', oldest: 'Oldest first' };
   const order = (text: string, sorts: readonly ProgressSort[]) => {
     const select = el('select'), label = el('label'); select.append(...sorts.map(sort => new Option(sortNames[sort], sort)));
     label.append(el('span', text), select); return { select, label };
@@ -2498,7 +2498,7 @@ function configureWindow(modal: Pane): void {
   const windowChanged = () => !!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView || places.chosen() !== settings.pinPlace || strips.chosen() !== settings.limitStrip || !contentValid() || JSON.stringify(content()) !== JSON.stringify(settings.limitContent));
   modal.panel.append(
     settingSection('Task list',
-      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. Your turn first: then tasks to review, those waiting, those being worked on, and the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
+      settingRow('Sort tasks', sortBox, 'Pinned tasks are sorted like Not started. By status: in the order of Actions → Status, then the rest. Last changed counts edits, tag changes, starts, due reminders and agent updates.'),
       settingRow('Group by tag', byTag, 'Tags A to Z in every list, each tag sorted as above. Tasks without a tag come last.'),
       settingRow('Pinned tasks', places.box, placeHint),
       settingRow('Open tasks above the list', above, 'With at least 360 px free above the first task, an open task goes there and the list stays usable. Otherwise, and with Editor at top, it covers the list.'),
@@ -2846,15 +2846,21 @@ function acceptLabel(task: Pick<Task, 'agent_status' | 'id'>): string {
   return 'Accept & mark Done' + (count ? ` + ${count} task${count === 1 ? '' : 's'}` : '');
 }
 function agentStatus(task: Pick<Task, 'agent_status'> & { id?: number }): Task['agent_status'] { return task.agent_status ?? (judgedComplete(task) ? 'complete' : null); }
-type ShownStatus = { status: TaskStatus; since?: number };
+type ShownStatus = Situated & { status: TaskStatus };
+let listedStatuses: { saved?: TaskStatus[]; list: TaskStatus[] } | undefined;
+/** The statuses as set in Settings → Actions → Status, in their order there. */
+function statusList(): readonly TaskStatus[] {
+  if (!listedStatuses || listedStatuses.saved !== state.statuses) listedStatuses = { saved: state.statuses, list: taskStatuses(state.statuses) };
+  return listedStatuses.list;
+}
 /** Who is next on a task: the only mark for that in its row and on its page. */
-function statusOf(task: Task): ShownStatus & Situated | undefined {
+function statusOf(task: Task): ShownStatus | undefined {
   const run = active?.taskRuns?.[task.id], progress = isProgress(task), agent = task.agent_status, complete = !!judgedComplete(task), outlook = progress ? outlooks?.get(task.id) : undefined;
   const found = !progress && !agent ? undefined : situationOf({ agent, changed: Date.parse(task.updated_at), asked: active?.questions?.[task.id], complete, outlook,
     ...(run?.running.length && { running: Math.min(...run.running) }), finished: (agent && active?.agentRuns?.[task.id]?.finished) ?? run?.finished ?? undefined,
     picked: active?.agentRuns?.[task.id]?.started,
     verdict: active?.verdicts?.[task.id], alert: progress ? watcherAlerts.get(task.id) : undefined, closed: !!active?.lostSessions?.[task.id] });
-  return found && { ...found, status: statusFor(found.situation) };
+  return found && { ...found, status: statusFor(found.situation, statusList()) };
 }
 /** Why a task has its status, in words that follow the status name. */
 function statusReason(task: Task, { situation }: Situated): string {
@@ -2874,9 +2880,15 @@ function statusReason(task: Task, { situation }: Situated): string {
     case 'works': return 'its agent works on it';
   }
 }
+/** The same in a word or two, for {reason} in the text of a status. */
+function shortReason(task: Task, { situation }: Situated): string {
+  const verdict = active?.verdicts?.[task.id];
+  if (situation === 'assigned' && outlooks?.get(task.id)?.reported) return 'merge';
+  return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'send back' : 'finishing';
+}
 const opensText: Record<Opens, string> = { page: 'opens the task page', alert: 'opens the alert menu', session: 'goes to the alert session', resume: 'resumes its Pi session in Kitty', kitty: 'goes to its Kitty tab' };
 /** The status and its reason, then what else is true of the task. */
-function statusTip(task: Task, found: ShownStatus & Situated): string {
+function statusTip(task: Task, found: ShownStatus): string {
   const { situation, since, status } = found, alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id), judged = judgedComplete(task), suggested = followUps(task), ticked = suggested.filter(({ ticked }) => ticked).length, verdict = active?.verdicts?.[task.id], told = ['asks', 'fix', 'fixing', 'fix-queued'].includes(situation);
   return [`${status.name}${since === undefined ? '' : ` for ${shortSpan(Date.now() - since)}`}: ${statusReason(task, found)}`,
     judged ? `Judge: ${verdictLabels.finished}. ${judged.reason}` : verdict && !verdict.outdated && `Judge: ${verdictLabels[verdict.verdict]}. ${verdict.reason}`,
@@ -2896,22 +2908,40 @@ function openStatus(task: Task): unknown {
     case 'kitty': return focusKitty(task.id);
   }
 }
-/** Only Working and Waiting can lose their word to a full row. */
-function statusBadge({ status }: ShownStatus, style: TaskRowStyle, run?: () => unknown, disabled = false): HTMLElement {
-  const badge = run ? button(null, '', run, disabled) : el('span'), spare = style === 'both' && (status.id === 'work' || status.id === 'wait');
-  badge.classList.add('agent-status', 'task-status', status.id); badge.classList.toggle('text-only', style === 'text'); if (!run) badge.setAttribute('role', 'img');
-  if (style !== 'icon') badge.append(el('span', status.name, `status-words${spare ? ' spare' : ''}`), ...status.timed ? [el('span', undefined, 'status-time')] : []);
+/** The icon and colour of a status. */
+function dressStatus(node: HTMLElement, { icon, color }: Pick<TaskStatus, 'icon' | 'color'>): void { node.dataset.ink = statusInk(color); node.style.setProperty('--agent-icon', `url("${customIconUrl(icon)}")`); }
+function statusBadge(status: TaskStatus, style: TaskRowStyle, run?: () => unknown, disabled = false): HTMLElement {
+  const badge = run ? button(null, '', run, disabled) : el('span');
+  badge.classList.add('agent-status', 'task-status'); badge.dataset.status = status.id; badge.dataset.look = style; dressStatus(badge, status); if (!run) badge.setAttribute('role', 'img');
   return badge;
 }
-/** Its time and reason move on without a new row, which would close an open action menu. */
-function drawStatus(badge: HTMLElement, task: Task, found: ShownStatus & Situated): void {
-  const title = statusTip(task, found) + (badge instanceof HTMLButtonElement ? `\nClick: ${opensText[found.opens]}` : ''), time = badge.querySelector('.status-time');
+/** Its text and tooltip move on without a new row, which would close an open action menu. */
+function drawStatus(badge: HTMLElement, task: Task, found: ShownStatus): void {
+  const title = statusTip(task, found) + (badge instanceof HTMLButtonElement ? `\nClick: ${opensText[found.opens]}` : '');
   if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', `Task ${task.id}: ${title.replaceAll('\n', '. ')}`); }
-  drawStatusTime(time, found.since);
+  drawStatusText(badge, found, shortReason(task, found));
 }
-function drawStatusTime(time: Element | null, since?: number): void {
-  const text = since === undefined ? '' : shortSpan(Date.now() - since);
-  if (time && time.textContent !== (text && ` · ${text}`)) time.replaceChildren(...text ? [el('span', ' · ', 'status-separator'), text] : []);
+/** A status where you have nothing to do gives up its words to a full row, and one with a time to a narrow window. */
+function drawStatusText(badge: HTMLElement, { status, situation, since }: Pick<ShownStatus, 'status' | 'situation' | 'since'>, reason: string): void {
+  const style = badge.dataset.look as TaskRowStyle, { before, open, time, close, after } = statusText(style === 'icon' ? { name: '', text: '' } : status, reason, since === undefined ? '' : shortSpan(Date.now() - since));
+  const parts = [[before], time ? [open, time, close] : [], [after]].map(part => part.filter(Boolean)), texts = parts.map(part => part.join('')), shape = texts.map(text => text ? 1 : 0).join(''), yours = !!SITUATIONS[situation].yours;
+  badge.classList.toggle('text-only', style === 'text' && texts.some(Boolean)); badge.classList.toggle('keeps-words', yours && !time);
+  if (badge.dataset.parts !== shape) {
+    badge.dataset.parts = shape;
+    badge.replaceChildren(...texts.flatMap((text, index) => text ? [el('span', undefined, index === 1 ? 'status-time' : `status-words${style === 'both' && !yours ? ' spare' : ''}`)] : []));
+  }
+  const nodes = [...badge.children];
+  texts.forEach((text, index) => {
+    if (!text) return;
+    const node = nodes.shift()!; if (node.textContent === text) return;
+    if (index === 1) node.replaceChildren(...open ? [el('span', open, 'status-separator')] : [], time, ...close ? [el('span', close, 'status-separator')] : []); else node.textContent = text;
+  });
+}
+/** The status of a sample row: an assigned task, or one whose agent stopped. */
+function drawSampleStatus(badge: HTMLElement, task: Task, list: readonly TaskStatus[]): void {
+  const situation: Situation = task.agent_status ? 'assigned' : 'stopped', status = statusFor(situation, list);
+  badge.dataset.status = status.id; dressStatus(badge, status); drawStatusText(badge, { status, situation, since: Date.now() - 12 * 60000 }, SITUATIONS[situation].reason);
+  badge.title = status.name; badge.setAttribute('aria-label', status.name);
 }
 /** The robot of a task an agent created. */
 function originBadge(task: Task, interactive: boolean, style: TaskRowStyle = 'both'): HTMLElement {
@@ -2998,12 +3028,12 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     return node;
   }
   if (id === 'status') {
-    const found = sample ? { status: statusFor(task.agent_status ? 'assigned' : 'stopped'), since: Date.now() - 12 * 60000 } : statusOf(task);
-    if (!found) return;
-    const badge = statusBadge(found, style, live ? () => openStatus(task) : undefined, 'opens' in found && found.opens === 'resume' && actionBlocked(task, 'resume'));
-    if ('opens' in found) { if (live && (found.opens === 'page' || found.opens === 'alert')) badge.setAttribute('aria-haspopup', 'dialog'); drawStatus(badge, task, found); }
-    else { badge.title = found.status.name; badge.setAttribute('aria-label', badge.title); if (found.status.timed) drawStatusTime(badge.querySelector('.status-time'), found.since); }
-    return badge;
+    if (sample) return statusBadge(statusList()[0], style); // The preview draws it as set in Settings.
+    const found = statusOf(task);
+    if (!found || found.status.hidden) return;
+    const badge = statusBadge(found.status, style, live ? () => openStatus(task) : undefined, found.opens === 'resume' && actionBlocked(task, 'resume'));
+    if (live && (found.opens === 'page' || found.opens === 'alert')) badge.setAttribute('aria-haspopup', 'dialog');
+    drawStatus(badge, task, found); return badge;
   }
   if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? originBadge(task, live, style) : undefined;
   if (id === 'slash') return slashCommand(task, style);
@@ -3594,7 +3624,7 @@ function bulkEdit(): void {
   update(); fitWindow();
 }
 
-const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...Object.fromEntries(STATUSES.map(({ id, name }) => [id, name])) };
+const filterOptions = (): Record<string, string> => ({ all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...Object.fromEntries(statusList().map(({ id, name }) => [id, name])) });
 type ReviewAction = Operations['agent_action']['params']['action'];
 
 function costAmount(usd?: number | null, partial = false, total = false) {
@@ -4089,7 +4119,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
 function pageStatus(task: Task): HTMLElement {
   const found = statusOf(task);
   if (!found) return el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
-  const badge = statusBadge(found, 'both'); drawStatus(badge, task, found); return badge;
+  const badge = statusBadge(found.status, 'both'); drawStatus(badge, task, found); return badge;
 }
 /** Whether the toolbar has anything of the queue manager: it is in use. */
 const managerShown = () => { const { hidden } = normalizeToolbar(state.toolbar); return !hidden.includes('assign') || !hidden.includes('manager'); };
@@ -4362,10 +4392,10 @@ function drawTasks(): void {
     else if (!finished && task.agent_status) managedRows.push(row);
     else manualRows.push(row);
   }
-  const turn = (task: Task | ChainFinished) => { const found = isFinished(task) ? undefined : shown(task); return found && { rank: STATUSES.indexOf(found.status), since: found.since ?? 0 }; };
+  const turn = (task: Task | ChainFinished) => { const found = isFinished(task) ? undefined : shown(task); return found && { rank: statusList().indexOf(found.status), since: found.since ?? 0 }; };
   const progressOrder = progressSort(), at = new Map(sortTasks(listing, progressOrder, state.groupByTag, { starts: active.starts, turn }).map(({ id }, index) => [String(id), index]));
   const inOrder = (rows: HTMLElement[]) => rows.sort((a, b) => at.get(a.dataset.id!)! - at.get(b.dataset.id!)!);
-  // Only "Your turn first" mixes an assigned agent's tasks with those you started.
+  // Only the order by status mixes an assigned agent's tasks with those you started.
   const progressRows = progressOrder === 'turn' ? inOrder(manualRows.concat(managedRows)) : inOrder(manualRows).concat(inOrder(managedRows));
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
@@ -4654,7 +4684,7 @@ function checklistActions() {
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
 let actionsSeen = '', actionsCount = 0;
 function actionsVersion(): number {
-  const now = JSON.stringify([state.taskActions, state.customActions]);
+  const now = JSON.stringify([state.taskActions, state.customActions, state.statuses]);
   if (now !== actionsSeen) { actionsSeen = now; actionsCount++; }
   return actionsCount;
 }
@@ -4680,8 +4710,7 @@ const actionIcons = {
 };
 /** Row badges, drawn by CSS as masks. */
 const badgeIcons = {
-  origin: slotted('agent-origin', { src: customIconUrl('bot') }), assigned: slotted('agent-assigned', { src: customIconUrl('clock') }), working: slotted('agent-working', { src: customIconUrl('orbit') }),
-  needs_input: slotted('agent-needs_input', { src: customIconUrl('message-square') }), complete: slotted('agent-complete', { src: customIconUrl('eye') }),
+  origin: slotted('agent-origin', { src: customIconUrl('bot') }),
   slash: slotted('row-slash', { src: 'icons/slash-command.svg' }), judge: slotted('judge-planned', { src: 'icons/lucide-gavel.svg' }), finished: slotted('judge-finished', { src: 'icons/lucide-circle-check-big.svg' }),
   send_back: slotted('judge-send_back', { src: 'icons/lucide-undo-2.svg' }), needs_user: slotted('judge-needs_user', { src: 'icons/lucide-message-circle-question-mark.svg' }),
 };
@@ -4814,7 +4843,7 @@ const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolea
 function rowItemChoice(id: RowItemId): { icon: IconSource; label: string } {
   if (isLayoutField(id)) return { icon: fieldIcon(rowFields.get(id) ?? { name: id.slice(6) }), label: id.slice(6) };
   const choices: Record<Exclude<RowItemId, LayoutFieldId>, [IconSource, string]> = { preset: [ownLaunchIcon, 'Preset'], 'task-id': [taskIdIcon, 'Task ID'], 'task-tag': [tagIcon, 'Tag'], progress: [progressIcon, 'In-progress count'],
-    'task-text': ['edit', 'Task text'], status: [badgeIcons.needs_input, 'Status'], slash: [badgeIcons.slash, 'Slash command'], origin: [badgeIcons.origin, 'Agent origin'],
+    'task-text': ['edit', 'Task text'], status: [{ src: customIconUrl(statusList()[0].icon) }, 'Status'], slash: [badgeIcons.slash, 'Slash command'], origin: [badgeIcons.origin, 'Agent origin'],
     'more-lines': [countIcon, 'Body character count'], judge: [badgeIcons.judge, 'Judge'], actions: [actionIcons.actions, 'Actions button'] };
   const [icon, label] = choices[id]; return { icon, label };
 }
@@ -4857,12 +4886,15 @@ function configureTaskActions(modal: Pane, select?: string): void {
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
   const archive = archiveLayout(), archiveKey = (layout = state.archiveLayout) => { const { title, below, hidden, styles } = archiveLayout(layout); return JSON.stringify([title, below, [...hidden].sort(), Object.entries(styles ?? {}).sort()]); };
   const icons = iconDraft(modal.panel, slot => !toolbarIconSlot(slot), () => locked(), () => mark());
-  const draftKey = () => key(draft) + bulkKey(bulk) + archiveKey(archive) + icons.key();
+  let statuses = taskStatuses(state.statuses);
+  const draftKey = () => key(draft) + bulkKey(bulk) + archiveKey(archive) + icons.key() + statusKey(statuses);
   let changed = false, editor: ActionEditor | undefined;
   let edited = draftKey();
   const mark = () => {
     const now = draftKey(); editor?.sync();
-    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions) + archiveKey() + icons.savedKey();
+    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions) + archiveKey() + icons.savedKey() + statusKey(statusList());
+    const wrong = statuses.some(statusProblem);
+    save.disabled = readonly || storing || wrong; modal.note(wrong ? 'Nothing is saved until the name and text of every status are right.' : '', wrong); placeTabs[places.indexOf('status')].classList.toggle('wrong', wrong);
     modal.dirty(changed || !!editor?.dirty());
     if (now !== edited) { edited = now; modal.edited(); }
   };
@@ -4871,10 +4903,10 @@ function configureTaskActions(modal: Pane, select?: string): void {
   let selected: TaskActionState = 'active', every = true, saving = false, storing = false;
   const locked = () => readonly || saving;
   const panel = el('div'); panel.id = 'task-action-state-panel'; panel.setAttribute('role', 'tabpanel');
-  const views = ['all', ...TASK_ACTION_STATES] as const, places = ['tasks', 'archive', 'bulk'] as const;
+  const views = ['all', ...TASK_ACTION_STATES] as const, places = ['tasks', 'status', 'archive', 'bulk'] as const;
   type View = typeof views[number] | typeof places[number];
-  const viewLabels: Record<View, string> = { ...actionStateLabels, all: 'All states', tasks: 'Tasks', archive: 'Archive', bulk: 'Multi-select' };
-  let multi = false, archived = select === 'archive', comparing = false, compact = false;
+  const viewLabels: Record<View, string> = { ...actionStateLabels, all: 'All states', tasks: 'Tasks', status: 'Status', archive: 'Archive', bulk: 'Multi-select' };
+  let multi = false, archived = select === 'archive', ofStatus = false, comparing = false, compact = false;
   function tabButtons<T extends View>(values: readonly T[], pick: (value: T) => void, icons?: IconSource[]): HTMLButtonElement[] {
     const tabs = values.map((value, index) => {
       const tab = button(icons?.[index] ?? null, viewLabels[value], () => pick(value)), text = { ...viewLabels, ...actionStateNames }[value];
@@ -4891,15 +4923,15 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   function selectState(view: View): void {
     if (saving) return;
-    multi = view === 'bulk'; archived = view === 'archive';
-    if (!multi && !archived) { every = view === 'all' || view === 'tasks'; selected = every ? 'active' : view as TaskActionState; }
+    multi = view === 'bulk'; archived = view === 'archive'; ofStatus = view === 'status';
+    if (!multi && !archived && !ofStatus) { every = view === 'all' || view === 'tasks'; selected = every ? 'active' : view as TaskActionState; }
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
     `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`, 'Apply to all states',
     async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); selectState('all'); }), readonly);
   // Tasks chosen again keeps the state being edited.
-  const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi) selectState(place); }, [rowItemsIcon, 'remove', 'all']);
+  const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi || ofStatus) selectState(place); }, [rowItemsIcon, { src: customIconUrl('flag') }, 'remove', 'all']);
   const tabLine = el('div', undefined, 'section-tabs'); tabLine.append(...placeTabs);
   tabLine.setAttribute('role', 'tablist'); tabLine.setAttribute('aria-label', 'Action settings');
   modal.count = unseen => placeTabs.forEach((tab, index) => nameTab(tab, viewLabels[places[index]], '', unseen(viewLabels[places[index]])));
@@ -4927,8 +4959,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
   createLine.append(create);
   const rowHeading = el('p', undefined, 'settings-heading'), wideHeading = previewHeading('Task row', ' Actions that don’t fit move to the menu.');
   const single = el('div', undefined, 'task-layout'), multiple = el('div', undefined, 'bulk-preview');
-  const archiveBox = el('div', undefined, 'archive-layout'); panel.append(single, multiple, archiveBox);
-  single.dataset.section = viewLabels.tasks; multiple.dataset.section = viewLabels.bulk; archiveBox.dataset.section = viewLabels.archive;
+  const archiveBox = el('div', undefined, 'archive-layout'), statusBox = el('div', undefined, 'status-settings'); panel.append(single, statusBox, multiple, archiveBox);
+  single.dataset.section = viewLabels.tasks; multiple.dataset.section = viewLabels.bulk; archiveBox.dataset.section = viewLabels.archive; statusBox.dataset.section = viewLabels.status;
   const compactRows = el('div', undefined, 'compact-rows');
   const compare = button({ src: customIconUrl('layers') }, 'Show other states', () => { comparing = !comparing; drawPreview(); compare.focus({ preventScroll: true }); });
   compare.classList.add('compare-toggle'); compare.append(el('span'));
@@ -4943,19 +4975,21 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const named = (text: string, first: HTMLElement, ...others: [IconSource, string][]) => {
     const label = el('span', undefined, 'action-name'); label.append(first, el('span', text), ...others.map(([icon, name]) => icons.control(icon, name))); return label;
   };
-  const statusName = (id: StatusId) => STATUSES.find(status => status.id === id)!.name;
   const otherIcons = (id: TaskRowElementId): [IconSource, string][] => id === 'start' && every ? [[actionIcons.reset, 'Reset progress']] : id === 'archive' && every ? [[actionIcons.failed, 'Mark as failed']]
     : id === 'done' && (every || selected === 'in_progress') ? [[actionIcons.started, 'Started task'], ...every ? [[actionIcons.force_done, 'Force complete'] as [IconSource, string]] : []]
     : id === 'preview' ? [[actionIcons.unread, 'Unread agent update']] : id === 'pin' ? [[actionIcons.pinned, 'Pinned task'], [actionIcons.unpin, 'Unpin from top']]
-    : id === 'status' ? [[badgeIcons.complete, statusName('review')], [badgeIcons.assigned, statusName('wait')], [badgeIcons.working, statusName('work')]] : id === 'preset' ? [[tagLaunchIcon, 'Launch options from the tag']]
+    : id === 'preset' ? [[tagLaunchIcon, 'Launch options from the tag']]
     : id === 'judge' ? [[badgeIcons.finished, verdictLabels.finished], [badgeIcons.send_back, verdictLabels.send_back], [badgeIcons.needs_user, verdictLabels.needs_user]] : [];
   /** What the first icon stands for, where others follow it. */
-  const firstIcons: Partial<Record<TaskRowElementId, string>> = { preset: 'Own launch options', status: statusName('turn'), judge: 'Will be judged' };
+  const firstIcons: Partial<Record<TaskRowElementId, string>> = { preset: 'Own launch options', judge: 'Will be judged' };
   /** The icon of a field is part of its definition. */
   const fieldButton = (field: { name: string; icon?: string }) => { const b = button(fieldIcon(field), `Change icon of ${field.name} in Fields`, () => modal.go('fields', field.name)); b.className = 'icon-change'; return b; };
+  /** What a status is called and how it looks has a tab of its own. */
+  const statusLink = () => { const b = button({ src: customIconUrl(statuses[0].icon) }, 'Set up statuses in Status', () => { selectState('status'); placeTabs[places.indexOf('status')].focus(); }); b.className = 'icon-change'; return b; };
   const name = (id: TaskRowElementId) => {
     const { icon, label } = choice(id), custom = customAction(id);
     if (isLayoutField(id)) return named(label, fieldButton(rowFields.get(id)!));
+    if (id === 'status') return named(label, statusLink());
     // The icon of a custom action is saved with it, in its editor.
     return named(title(id), custom ? iconButton(icon, label, () => openEditor(custom, undefined, undefined, true), locked()) : icons.control(icon, firstIcons[id] ?? label), ...otherIcons(id));
   };
@@ -5022,7 +5056,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   const itemHints: Partial<Record<TaskRowElementId, string>> = {
     preset: 'The icon of the task’s launch preset. A click opens its launch options.', progress: 'How many tasks with the same tag are in progress.', slash: 'The slash command on the last line of the task.', origin: 'A robot on agent-created tasks without an assignment.',
-    'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started or assigned: you, Pinote or an agent. Hover it for the reason.',
+    'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started or assigned: you, Pinote or an agent. Hover it for the reason. Names, icons and colours are in the Status tab.',
     judge: 'A gavel on tasks the judge will check once their agent stops. The task page shows it too, and the verdict.',
   };
   /** The row's items in its order, also those not shown. The action buttons between them have their own list, and move in the preview. */
@@ -5081,6 +5115,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const preferences = draft[shown], row = preferences.row.filter(id => previewed(shown, id)), before = [...row];
     const sample: Task = { id: 0, text: 'Configure the task row\n/review src/main.ts', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     const content = taskContent(sample, { ...preferences, row }, true), nodes = Array.from(content.querySelectorAll<HTMLElement>('[data-row-element]'), (item): [TaskRowElementId, HTMLElement] => [item.dataset.rowElement as TaskRowElementId, item]);
+    const badge = content.querySelector<HTMLElement>('.task-status'); if (badge) drawSampleStatus(badge, sample, statuses);
     movable(nodes, row, id => choice(id, shown).label, 'row', (id, to) => {
       moveAll('row', shown, id, before, row, (item, state) => previewed(state, item)); drawPreview(id, shown); drawItems(); position(id, to, row.length);
     });
@@ -5095,7 +5130,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       line.classList.toggle('dim', !every && TASK_ACTION_STATES[index] !== selected);
       line.replaceChildren(stateTabs[index + 1], ...compact ? [] : [rows[index]]);
     });
-    rowHeading.hidden = compactRows.hidden = !compact; wideHeading.hidden = compact || archived || multi;
+    rowHeading.hidden = compactRows.hidden = !compact; wideHeading.hidden = compact || archived || multi || ofStatus;
     rowHeading.replaceChildren(`Task row · ${actionStateNames[selected]}`, ...every ? [compare] : []);
     compare.title = compare.lastElementChild!.textContent = comparing ? 'Hide other states' : 'Show other states'; compare.setAttribute('aria-label', compare.title); compare.setAttribute('aria-expanded', String(comparing));
     compactRows.replaceChildren(...compact ? rows.flatMap((row, index) => index ? [el('p', actionStateLabels[states[index]], 'compare-name'), row] : [row]) : []);
@@ -5236,20 +5271,90 @@ function configureTaskActions(modal: Pane, select?: string): void {
     if (summariesOff) lists[1].querySelector('[data-element="summary"]')?.after(el('p', 'Saved summaries are shown. To get new ones for your own tasks, turn on Task summaries in Pi.', 'settings-hint archive-hint'));
     fitSample(); for (const list of lists) focusHandle(list, focus);
   }
+  const statusItems = el('div'), statusNotes = el('p', undefined, 'settings-hint'), statusHeading = listHeading('', 'Name', 'Text', 'Colour', 'Show', 'Shown for · click one to move it');
+  // The whole list counts as one setting for the New mark.
+  const statusCaption = el('span', undefined, 'action-name'); statusCaption.append(el('span', 'Icon')); statusHeading.children[1].replaceWith(statusCaption); statusHeading.dataset.element = 'statuses';
+  statusNotes.textContent = 'Click what a status shows for to move it to another one. Text takes {name}, {reason} (a word or two, such as CI) and {time}. An empty one takes the punctuation before it along. The list is the order of “By status” in Window, top first. It does not decide which status a task has.';
+  const addStatus = labelled(button('add', 'New status', () => {
+    const added = newStatus(`own-${crypto.randomUUID().slice(0, 8)}`); statuses.push(added); drawStatuses(added.id, '.status-name'); statusItems.querySelector<HTMLInputElement>(`[data-element="${added.id}"] .status-name`)?.select(); mark();
+  }), 'New status'), addLine = el('div', undefined, 'controls action-create'); addLine.append(addStatus);
+  const ruleHeading = el('p', 'Which one counts · fixed', 'settings-heading'), rules = el('ol', undefined, 'status-rules');
+  const ruleNotes = el('p', 'Pinote takes the first of these that is true, whatever you set above: in another order, a status could be false. Two agents at work on one task are an alert that needs your choice, and only a question comes before that. Once you typed after an agent stopped, what comes by itself no longer counts. A click on a status goes where you can act.', 'settings-hint');
+  statusBox.append(statusHeading, statusItems, addLine, statusNotes, ruleHeading, ruleNotes, rules);
+  const drawRules = () => rules.replaceChildren(...SITUATION_IDS.map(id => {
+    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}${SITUATIONS[id].note ? ` · ${SITUATIONS[id].note}` : ''}`, el('span', ` · a click ${SITUATIONS[id].opens.map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
+  }));
+  /** Puts a situation into the status the user picks. */
+  function moveSituation(id: Situation): void {
+    const from = statusFor(id, statuses), menu = layer(`Move “${SITUATIONS[id].label}” to`), list = el('div', undefined, 'status-choices');
+    for (const status of statuses) if (status !== from) {
+      const look = el('span', undefined, 'status-look'), choice = button(null, status.name, () => {
+        if (locked()) return;
+        from.on = from.on.filter(one => one !== id); status.on.push(id); menu.close(); drawStatuses(status.id, `[data-situation="${id}"]`); mark(); say(`${SITUATIONS[id].label} moved to ${status.name}`);
+      });
+      dressStatus(look, status); choice.append(look, el('span', status.name)); list.append(choice);
+    }
+    menu.panel.append(list); list.querySelector('button')?.focus();
+  }
+  function deleteStatus(gone: TaskStatus): void {
+    const others = statuses.filter(status => status !== gone), known = SITUATION_IDS.filter(id => gone.on.includes(id)), dialog = layer(`Delete “${gone.name}”?`), to = el('select');
+    to.append(...others.map(({ id, name }) => new Option(name, id)));
+    if (gone.on.length) {
+      const label = el('label', 'Show instead'); label.append(to);
+      dialog.panel.append(el('p', known.length ? `It shows for: ${known.map(id => SITUATIONS[id].label).join(', ')}.` : 'A newer Pinote shows it for something.'), label);
+    } else dialog.panel.append(el('p', 'It shows for nothing.'));
+    dialogButtons(dialog.panel, dialog.close, 'Delete status', () => {
+      if (locked()) return;
+      others.find(({ id }) => id === to.value)!.on.push(...gone.on); statuses = others;
+      dialog.close(); drawStatuses(gone.on.length ? to.value : others[0].id); mark(); say(`${gone.name} deleted`);
+    }, true);
+  }
+  const say = (text: string) => { status.textContent = text; };
+  /** `focus` names the status whose control, its handle without one, gets the focus. */
+  function drawStatuses(focus?: string, control = '.action-drag'): void {
+    const order = statuses.map(({ id }) => id), of = (id: string) => statuses.find(status => status.id === id)!;
+    orderedList(statusItems, order, id => of(id).name, id => {
+      const own = of(id), b = button(null, '', () => chooseActionIcon(own.icon, icon => { if (locked()) return; own.icon = icon; drawStatuses(id, '.icon-change'); mark(); }), locked());
+      b.className = 'icon-change status-look'; dressStatus(b, own); return b;
+    }, locked, (id, to) => { statuses = order.map(of); drawStatuses(id); mark(); say(`${of(id).name}, position ${to + 1} of ${order.length}`); }, (row, id) => {
+      const own = of(id), problem = el('p', undefined, 'warning status-problem'), [handle, icon] = row.children as unknown as HTMLElement[]; row.setAttribute('role', 'group');
+      // A new name also renames the controls of its row.
+      const relabel = () => {
+        row.setAttribute('aria-label', own.name); putLabel(icon, `Change icon: ${own.name}`); putLabel(show, `Show ${own.name} in rows`); putLabel(drop, `Delete ${own.name}…`);
+        handle.setAttribute('aria-label', `Reorder ${own.name}`); handle.title = `Drag to reorder ${own.name}; ↑ / ↓ to move`;
+      }; problem.setAttribute('role', 'alert');
+      const validate = () => { const text = statusProblem(own) ?? ''; if (problem.textContent !== text) problem.textContent = text; problem.hidden = !text;
+        row.querySelector('.status-name')!.setAttribute('aria-invalid', String(!own.name.trim())); row.querySelector('.status-text')!.setAttribute('aria-invalid', String(!!text && !!own.name.trim())); };
+      const input = (key: 'name' | 'text', label: string) => {
+        const box = el('input', undefined, `status-${key}`); box.value = own[key]; box.maxLength = STATUS_LIMITS[key]; box.spellcheck = false; box.disabled = locked(); box.title = label; box.setAttribute('aria-label', label);
+        box.addEventListener('input', () => { own[key] = box.value; relabel(); validate(); drawRules(); mark(); }); return box;
+      };
+      const colour = el('select', undefined, 'status-color'); colour.append(...Object.entries(STATUS_COLORS).map(([value, name]) => new Option(name, value))); colour.value = colour.dataset.ink = statusInk(own.color); colour.disabled = locked(); colour.setAttribute('aria-label', 'Colour');
+      colour.addEventListener('change', () => { own.color = colour.value; drawStatuses(id, '.status-color'); mark(); });
+      const show = check('', !own.hidden, shown => { if (shown) delete own.hidden; else own.hidden = true; drawRules(); });
+      const chips = el('div', undefined, 'status-chips'), known = SITUATION_IDS.filter(situation => own.on.includes(situation));
+      for (const situation of known) { const chip = button(null, `Move ${SITUATIONS[situation].label} to another status`, () => moveSituation(situation), locked() || order.length < 2); chip.dataset.situation = situation; chip.append(SITUATIONS[situation].label); chips.append(chip); }
+      if (!known.length) chips.append(el('span', 'Nothing yet: click one of another status to move it here.', 'settings-hint'));
+      const drop = button('trash', '', () => deleteStatus(own), locked() || order.length < 2); drop.classList.add('status-delete');
+      row.append(input('name', 'Name'), input('text', 'Text'), colour, show, chips, drop, problem); relabel(); validate();
+    });
+    addStatus.disabled = locked() || statuses.length >= STATUS_LIMITS.count; drawRules();
+    if (focus) statusItems.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus();
+  }
   function draw(): void {
     const tops = [modal.panel.scrollTop, panel.scrollTop];
-    const task = !multi && !archived;
+    const task = !multi && !archived && !ofStatus;
     single.hidden = createLine.hidden = scope.hidden = resetAll.hidden = !task; reset.hidden = task && every; applyAll.hidden = !task || every;
-    archiveBox.hidden = !archived; multiple.hidden = !multi; wideHeading.hidden = compact || !task;
+    archiveBox.hidden = !archived; multiple.hidden = !multi; statusBox.hidden = !ofStatus; wideHeading.hidden = compact || !task;
     const choose = (tabs: HTMLButtonElement[], chosen: number) => {
       tabs.forEach((tab, index) => { tab.setAttribute('aria-selected', String(index === chosen)); tab.tabIndex = index === chosen ? 0 : -1; tab.disabled = saving; });
       return tabs[chosen].id;
     };
-    const place = choose(placeTabs, archived ? 1 : multi ? 2 : 0), chosen = choose(stateTabs, views.indexOf(every ? 'all' : selected));
+    const place = choose(placeTabs, places.indexOf(archived ? 'archive' : multi ? 'bulk' : ofStatus ? 'status' : 'tasks')), chosen = choose(stateTabs, views.indexOf(every ? 'all' : selected));
     panel.setAttribute('aria-labelledby', task ? `${place} ${chosen}` : place);
-    reset.title = archived ? 'Restore default Archive rows…' : `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}…`; reset.setAttribute('aria-label', reset.title);
+    reset.title = archived ? 'Restore default Archive rows…' : ofStatus ? 'Restore default statuses…' : `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}…`; reset.setAttribute('aria-label', reset.title);
     for (const control of [applyAll, create, reset, resetAll]) control.disabled = locked();
-    if (archived) drawArchive(); else if (multi) drawBulk(); else { drawPreview(); drawItems(); drawList(); }
+    if (archived) drawArchive(); else if (multi) drawBulk(); else if (ofStatus) drawStatuses(); else { drawPreview(); drawItems(); drawList(); }
     [modal.panel.scrollTop, panel.scrollTop] = tops; mark();
   }
   // The editor leaves the page once closed; `focus` names the action whose pencil gets the focus back. The focus moves
@@ -5285,11 +5390,13 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const reset = button('reset', 'Restore default task actions…', () => {
     const [name, description] = archived ? ['Archive rows', 'The items of the Archive’s rows, their order, icons and styles return to their defaults.']
       : multi ? ['Multi-select', 'The actions of the selection toolbar, their order, icons and styles return to their defaults.']
+      : ofStatus ? ['statuses', 'The names, texts, icons, colours and order of the statuses, and what each shows for, return to their defaults. Statuses you added are deleted.']
       : [actionStateLabels[selected], `The row and menu of “${actionStateLabels[selected]}” tasks return to their defaults. Custom actions stay, in the menu only.`];
     confirmAction(`Reset ${name}`, description, `Reset ${name}`, async () => {
       if (locked()) return;
       if (archived) { icons.reset(slot => slot.startsWith('archive-')); delete archive.styles; Object.assign(archive, archiveLayout(defaultArchiveLayout())); }
       else if (multi) { icons.reset(slot => slot.startsWith('bulk-')); delete bulk.styles; Object.assign(bulk, defaultBulkActions()); }
+      else if (ofStatus) statuses = defaultStatuses();
       else draft[selected] = actionSettings(defaultTaskActions())[selected];
       draw();
     }, { danger: true });
@@ -5298,19 +5405,24 @@ function configureTaskActions(modal: Pane, select?: string): void {
     'The row, menu and icons of every task state return to their defaults. Custom actions stay, in the menus only.', 'Reset all states',
     async () => { if (locked()) return; icons.reset(slot => !/^(archive|bulk)-/.test(slot)); Object.assign(draft, actionSettings(defaultTaskActions())); draw(); }, { danger: true }), readonly);
   const save = button('save', 'Save task actions', async () => {
-    if (readonly || stopped() || storing || !stateLoaded) return;
+    if (readonly || stopped() || storing || !stateLoaded || statuses.some(statusProblem)) return;
     const quiet = autosave();
     storing = true; save.disabled = true; if (!quiet) saving = true; modal.busy(true); if (!quiet) draw();
-    const previous = state.taskActions, previousBulk = state.bulkActions, previousArchive = state.archiveLayout, previousIcons = state.icons;
+    const previous = state.taskActions, previousBulk = state.bulkActions, previousArchive = state.archiveLayout, previousIcons = state.icons, previousStatuses = state.statuses, restyled = statusKey(statuses) !== statusKey(statusList());
+    const setStatuses = (list?: TaskStatus[]) => { if (list) state.statuses = list; else delete state.statuses; };
+    if (restyled) setStatuses(savedStatuses(statuses));
     if (archiveKey(archive) !== archiveKey()) state.archiveLayout = structuredClone(archive);
     state.taskActions = structuredClone(draft);
     if (bulkKey(bulk) !== bulkKey(previousBulk)) state.bulkActions = structuredClone(bulk);
     if (icons.key() !== icons.savedKey()) setSavedIcons(icons.merged());
     try {
-      await persist(); closeTaskActions(false); renderTasks(); for (const layer of [...layers]) if (layer.kind === 'archive') layer.update?.();
+      await persist(); closeTaskActions(false);
+      // The tasks of a deleted status cannot stay filtered by it.
+      if (!Object.hasOwn(filterOptions(), agentFilter)) agentFilter = 'all';
+      renderTasks(); if (restyled) renderToolbar(); for (const layer of [...layers]) if (layer.kind === 'archive' || restyled && layer.kind === 'review') layer.update?.();
     } catch (error) {
       if (previousArchive) state.archiveLayout = previousArchive; else delete state.archiveLayout;
-      state.taskActions = previous; setSavedIcons(previousIcons);
+      state.taskActions = previous; setSavedIcons(previousIcons); if (restyled) setStatuses(previousStatuses);
       if (previousBulk) state.bulkActions = previousBulk; else delete state.bulkActions;
       // A write queued meanwhile holds the failed settings: the restored ones follow it.
       void persist().catch(() => undefined);
@@ -5324,7 +5436,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   modal.footer.append(labelled(applyAll, applyAll.title), labelled(reset, 'Reset…'), labelled(resetAll, 'Reset all…'));
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
-    icons.discard(); Object.assign(draft, actionSettings()); delete bulk.styles; Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
+    icons.discard(); statuses = taskStatuses(state.statuses); Object.assign(draft, actionSettings()); delete bulk.styles; Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); delete archive.styles; Object.assign(archive, archiveLayout()); draw();
     // An open custom action asks before it loses its own changes.
     if (editor?.dirty()) editor.close();
   }));
@@ -6608,7 +6720,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   menu.update = draw;
   if (mode === 'filter') {
     const status = el('select'); status.id = 'agent-filter';
-    for (const [key, label] of Object.entries(filterOptions)) status.append(new Option(label, key));
+    for (const [key, label] of Object.entries(filterOptions())) status.append(new Option(label, key));
     status.value = agentFilter;
     status.addEventListener('change', () => {
       agentFilter = status.value;
@@ -8777,7 +8889,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
         return [pi(), 'Agent went on', how === 'open' ? 'in its open Pi session' : how ? 'in its Pi session, resumed in Kitty' : 'in its Pi session', again ? [body] : []]; }
       case 'withdrawn': return [icon('undo'), 'Pinote took that back', '', line(why)];
       case 'alert': return [icon({ src: 'icons/bot-alert.svg' }), 'Watcher alert', '', line(why)];
-      case 'complete': return [icon(badgeIcons.complete), 'Pinote marked the task Agent complete'];
+      case 'complete': return [icon({ src: customIconUrl(statusFor('complete', statusList()).icon) }), 'Pinote marked the task Agent complete'];
       case 'done': return [icon('done'), 'Pinote marked the task Done'];
       case 'not_started': case 'started': { const link = textButton(`#${task}`, () => openById(task!, 'in_progress')); link.className = 'task-link'; link.setAttribute('aria-label', `Open task #${task}`); return step === 'started' ? [icon('start'), ['Pinote started ', link], 'the next step of its chain'] : [icon(why ? 'information' : 'warning'), [link, why ? ' was not started' : ' did not start'], 'the next step of its chain', why ? line(why) : []]; }
     }

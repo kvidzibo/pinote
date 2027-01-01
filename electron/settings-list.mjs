@@ -7,7 +7,7 @@ import { SETTING_NOTES } from './src/setting-notes.ts';
 
 // Lists whose items are settings too. Their rows have the item as `data-element`.
 const ITEMS = [['actions', 'Tasks', [...ROW_ITEMS, ...TASK_ACTION_IDS, 'unmark']], ['actions', 'Archive', [...ARCHIVE_TITLE_ITEMS, ...ARCHIVE_DETAIL_ITEMS]],
-  ['actions', 'Multi-select', BULK_ACTIONS], ['editor', 'Input corner and toolbar', TOOLBAR_ITEMS]];
+  ['actions', 'Status', ['statuses']], ['actions', 'Multi-select', BULK_ACTIONS], ['editor', 'Input corner and toolbar', TOOLBAR_ITEMS]];
 
 /** @returns {import('./src/new-settings.ts').ListedSetting[]} */
 export function settingsList(code = readFileSync(new URL('src/renderer.ts', import.meta.url), 'utf8'), notes = SETTING_NOTES) {

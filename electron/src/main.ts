@@ -33,6 +33,7 @@ import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
+import { adoptStatusIcons } from './task-status.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, unconfirmedStart, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { TaskOutlook, ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
@@ -365,6 +366,7 @@ async function boot() {
       }
       value.launchHistory = [...commands].map(kittyStartCommand => ({ kittyStartCommand }));
     }
+    if (adoptStatusIcons(value)) log('Icons chosen for statuses moved to their own settings.');
     value.seenSettings = seenBefore(SETTINGS_LIST, value.seenSettings);
     state = durableState = value;
   } catch (error) {
@@ -373,7 +375,7 @@ async function boot() {
   }
   // Icon files nothing saved uses were picked for a change that was never saved, or replaced since.
   if (!readonly) {
-    const directory = join(dataDir, 'action-icons'), used = new Set([...state.customActions ?? [], ...state.toolbar?.next ?? []].map(action => action.icon).concat(Object.values(state.icons ?? {})));
+    const directory = join(dataDir, 'action-icons'), used = new Set([...state.customActions ?? [], ...state.toolbar?.next ?? []].map(action => action.icon).concat(Object.values(state.icons ?? {}), (state.statuses ?? []).map(({ icon }) => icon)));
     for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
   }
   try {
@@ -1068,7 +1070,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist(proposal); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'statuses', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1077,6 +1079,7 @@ async function boot() {
       const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
         Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
+      if (!isDeepStrictEqual(next.statuses, previous.statuses)) log(`Statuses: ${next.statuses?.map(({ id, hidden, on }) => `${id}${hidden ? ' (hidden)' : ''}: ${on.join(', ') || 'nothing'}`).join('; ') ?? 'default'}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
         log(`Alert session settings: alerts ${own?.auto === 'judge' ? 'as the judge decides' : own?.auto ? 'to the alert session' : 'only marked'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}, own agent up to ${own?.ownTokens ?? ALERT_DEFAULTS.ownTokens} tokens, cache ${own?.cacheMinutes ?? ALERT_DEFAULTS.cacheMinutes} min, ${own?.tries ?? ALERT_DEFAULTS.tries} tries a day`);

@@ -177,7 +177,7 @@ try {
   const review = page.getByRole('dialog',{name:/^Task \d+$/}), saving = review.locator('.controls[aria-busy="true"]');
   const button = name => review.getByRole('button',{name,exact:true});
   const worker = (command, message) => execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','agent',command,String(second.id),'--expected-updated-at',get(second.id).updated_at,...(message ? ['--message',message] : [])],{env,encoding:'utf8'});
-  worker('work'); await row(second.id).locator('.agent-status.work').waitFor();
+  worker('work'); await row(second.id).locator('.task-status[data-status=work]').waitFor();
   await row(second.id).locator('.task-title').press('Enter');
   await button('Reset to Assigned').click();
   const reset = page.getByRole('dialog',{name:'Reset to Assigned?',exact:true}).getByRole('button',{name:'Reset to Assigned',exact:true});
@@ -191,7 +191,7 @@ try {
   assert.ok(await send.isDisabled()); await page.screenshot({path:join(root,'reply-busy.png')});
   await release(); await saving.waitFor({state:'detached'}); assert.equal(await answer.inputValue(), 'This one');
   await send.click(); await review.waitFor({state:'detached'}); assert.equal(get(second.id).agent_feedback, 'This one');
-  worker('complete','Finished'); await row(second.id).locator('.agent-status.review').click();
+  worker('complete','Finished'); await row(second.id).locator('.task-status[data-status=review]').click();
   const accept = button('Accept & mark Done');
   await hold('agent_action','invalid'); await accept.click(); await held(); await saving.waitFor();
   assert.equal(await accept.getAttribute('aria-busy'), 'true'); await page.screenshot({path:join(root,'accept-busy.png')});
