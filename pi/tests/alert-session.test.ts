@@ -15,7 +15,7 @@ import { LocalStore } from '../extension/local-store.ts';
 
 const exec = promisify(execFile), url = 'https://github.com/example/repo/pull/';
 /** Three started tasks whose PRs take the given states, checked by the real scheduler. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, params = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-alerts-'));
   const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'], previous = names.map(name => process.env[name]);
   Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir });
@@ -30,7 +30,7 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
 `, { mode: 0o700 });
   const note = async (...args: string[]) => JSON.parse((await exec(command, ['--no-notify', ...args])).stdout);
   const automation = await FieldAutomation.open({ path, noteCommand: command,
-    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map(watcher => ({ ...watcher, bundled: true, name: 'GitHub PR' })) });
+    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map(watcher => ({ ...watcher, bundled: true, name: 'GitHub PR', params: { ...watcher.params, ...params } })) });
   t.after(async () => {
     await automation.close();
     names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
@@ -58,14 +58,13 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
 }
 
 test('nothing waits for a check that never comes', { timeout: 60_000 }, async t => {
-  const { automation, ids: [a, b], sql, check, send, note, queue } = await fixture(t), forge = 'https://forge.example/o/r/pulls/1';
+  const { automation, ids: [a, b], check, send, note, queue } = await fixture(t, { wakeOnMerge: true }), forge = 'https://forge.example/o/r/pulls/1';
   const task = await note('show', String(a), '--json'), PRs = [url + 1, forge].join('\n');
   await note('agent', 'update', String(a), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs }));
   const planned = () => Object.fromEntries(automation.linkedPRs({ id: a, agent_notes: { PRs } }).map(pr => [pr.url, pr.planned]));
-  await check('passing', 'conflict b'); assert.deepEqual(planned(), { [url + 1]: true, [forge]: undefined }, 'The GitHub watcher leaves out the other PR');
+  await check('passing', 'merged'); assert.deepEqual(planned(), { [url + 1]: true, [forge]: undefined }, 'The GitHub watcher leaves out the other PR');
   queue.register(true, undefined, false); assert.equal(send(b), 'queued'); assert.equal(automation.nextForSession()?.taskId, b);
-  sql('DELETE FROM fw_pr_notices'); automation.sessionResult(b, 'fixed'); // An alert that no check clears.
-  assert.equal(automation.fixUnchecked(b), false);
+  automation.sessionResult(b, 'fixed'); assert.equal(automation.fixUnchecked(b), false, 'No check clears a merge alert');
 });
 
 test('the alert session takes one alert at a time, and none is lost or worked on twice', { timeout: 60_000 }, async t => {

@@ -1,13 +1,14 @@
 // Judge, the cat and presets: off, for the next task only, or on.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { saveFailure } from './diagnostics.mjs';
 import { closeApp } from './close-app.mjs';
 import { launchApp } from './launch.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
-import { initialState } from '../src/protocol.ts';
+import { KITTY_ACTION, defaultTaskActions, initialState } from '../src/protocol.ts';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -20,17 +21,19 @@ const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pin
 for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name],{recursive:true,mode:0o700});
 await mkdir(bin); await mkdir(project); await writeFile(kittyLog,'');
-// Kitty only records what it was asked to do.
-await writeFile(join(bin,'kitty'),`#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write('[]');\n`,{mode:0o700});
+// Kitty only records what it was asked to do. While `refuse` exists, it fails to open a tab.
+const refuse = join(root,'refuse');
+await writeFile(join(bin,'kitty'),`#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch')&&require('node:fs').existsSync(${JSON.stringify(refuse)})){process.stderr.write('Error: launch failed\\n');process.exit(1);}if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write('[]');\n`,{mode:0o700});
 await writeFile(join(bin,'pi'),'#!/bin/sh\nexit 1\n',{mode:0o700});
 const folder = join(env.XDG_DATA_HOME,'pinote/electron'), stateFile = join(folder,'state.json');
 await mkdir(folder,{recursive:true}); await writeFile(join(folder,'window.json'),JSON.stringify({width:880,height:560}));
 // Saved before presets could start tasks: a pinned preset, with the cat on.
-const strong = 'next:0000000000a1', other = 'next:0000000000b2', initial = initialState(), layout = initial.toolbar;
+const strong = 'next:0000000000a1', other = 'next:0000000000b2', initial = initialState(), layout = initial.toolbar, taskActions = defaultTaskActions();
+taskActions.active.row.unshift('kitty');
 layout.corner = layout.corner.filter(id => id !== 'launchJudge'); layout.compact.push('launchJudge',strong,other);
 layout.order = [...layout.corner,'tag','launchJudge','addStart',strong,other,...layout.order.filter(id => ![...layout.corner,'tag','launchJudge','addStart'].includes(id))];
 layout.next = [{id:strong,name:'Astra M',icon:'letter-a-triple-plus-column',launchModel:'example/astra',launchThinking:'max'},{id:other,name:'Opus Max',icon:'letter-o-triple-plus-column',launchModel:'example/opus',launchJudge:null}];
-await writeFile(stateFile,JSON.stringify({...initial,kittyStartCommand:{prompt:'Implement the task'},launchModel:'example/base',launchThinking:'high',enterStarts:true,pinnedPreset:strong,creationTag:'webshop'}),{mode:0o600});
+await writeFile(stateFile,JSON.stringify({...initial,taskActions,kittyStartCommand:{prompt:'Implement the task'},launchModel:'example/base',launchThinking:'high',enterStarts:true,pinnedPreset:strong,creationTag:'webshop'}),{mode:0o600});
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -39,10 +42,10 @@ call('add',{text:'Rotate the staging certificates',tag:'infra'}); call('add',{te
 const tasks = () => call('snapshot',{view:'active'}).notes;
 
 let app, page, passed = false; const errors = [];
-const launch = async () => {
+const launch = async (locked = false) => {
   app = await launchApp({ env });
   page = await app.firstWindow(); page.on('pageerror',error=>errors.push(String(error)));
-  await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').nth(1).waitFor();
+  await page.locator(`#draft[aria-readonly="${locked}"]`).waitFor(); await page.locator('.task-row').nth(1).waitFor();
 };
 try {
   await launch();
@@ -112,6 +115,7 @@ try {
   await are({}); await enter('Only added'); assert.equal(await launches(),2);
 
   // Choices made while a pasted picture is still being stored are for the task after it.
+  const assigning = async () => await tool('#assign-agent').getAttribute('aria-pressed') === 'true';
   const paste = async (text, during) => {
     await app.evaluate(({ipcMain})=>{
       const backend = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend');
@@ -122,16 +126,16 @@ try {
       document.querySelector('#draft').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
     });
     await until(()=>app.evaluate(()=>!!globalThis.__store),'The picture is being stored'); await page.locator('#draft').press('Enter'); await during(); await app.evaluate(()=>{ globalThis.__store(); delete globalThis.__store; });
-    await until(()=>tasks().some(task=>task.text.startsWith(text)),'The task with the picture is added'); await until(async()=>!await cat().isDisabled(),'The add is finished');
+    await until(()=>tasks().some(task=>task.text.startsWith(text)),'The task with the picture is added'); await until(async()=>!await cat().isDisabled() || await assigning(),'The add is finished');
   };
   await paste('Pasted',async()=>{ await cat().click(); await opus().click(); });
   assert.equal(await launches(),2); await are({cat:'next',opus:'next'}); await opus().dblclick(); await cat().dblclick(); await are({});
-  // Set to Next only again during that wait, they are kept for the task after it. Assigning meanwhile pauses the preset.
+  // Enter uses up what was set to Next only. Set again during that wait, it is kept for the task after it, like assigning.
   await judge().click(); await opus().click();
-  await paste('Assigned',async()=>{ for (const button of [judge,judge,judge,astra,opus]) await button().click(); await tool('#assign-agent').click(); });
+  await paste('Assigned',async()=>{ for (const button of [judge,astra,opus]) await button().click(); await tool('#assign-agent').click(); });
   const assigned = tasks().find(task=>task.text.startsWith('Assigned')); await until(async()=>!!await own(assigned),'The options are saved with the task');
   // Options saved for the first task would be saved by now too.
-  assert.deepEqual(await own(assigned),{launchJudge:true}); assert.equal(await own(tasks().find(task=>task.text.startsWith('Pasted'))),undefined); await are({judge:'next',opus:'next'}); await opus().dblclick(); await judge().dblclick(); await are({});
+  assert.deepEqual(await own(assigned),{launchModel:'example/opus',launchJudge:true}); assert.ok(await assigning()); await tool('#assign-agent').click(); assert.equal(await own(tasks().find(task=>task.text.startsWith('Pasted'))),undefined); await are({judge:'next',opus:'next'}); await opus().dblclick(); await judge().dblclick(); await are({});
 
   // A failed add gives back every choice made for it, a restart none of them.
   await app.evaluate(({ipcMain})=>{
@@ -155,6 +159,40 @@ try {
   await cat().click(); assert.equal(await starts(),true);
   await page.getByRole('button',{name:'Edit Astra M',exact:true}).click(); await dialog('Edit preset').getByRole('button',{name:/^Start in Kitty:/}).click(); await dialog('Edit preset').getByRole('button',{name:'Save preset'}).click();
   await until(async()=>!await starts() && !(await saved()).toolbar.next[0].startInKitty,'Enter only adds once the preset is saved'); assert.match(await cat().getAttribute('title'),/: Off · /);
+
+  // The task page starts the agent, like the first start button of the row.
+  await page.keyboard.press('Escape'); await dialog('Settings').waitFor({state:'detached'});
+  const task = text => tasks().find(task=>task.text===text), open = async text => { const { id } = task(text); await page.locator(`.task-row[data-id="${id}"] .task-title`).click(); const view = dialog(`Task ${id}`); await view.waitFor(); return view; };
+  const buttons = view => view.locator('.controls button').evaluateAll(nodes=>nodes.map(node=>node.textContent).filter(Boolean)), opened = await launches();
+  const only = await open('Only added'); assert.deepEqual(await buttons(only),['Assign to agent','Start in Kitty']); await shot('page');
+  await only.getByRole('button',{name:'Start in Kitty',exact:true}).click(); await until(async()=>await launches()===opened+1,'The page starts the agent');
+  await only.getByRole('button',{name:'Complete',exact:true}).waitFor(); assert.equal(task('Only added').state,'in_progress'); await page.keyboard.press('Escape');
+
+  // A start Kitty did not confirm: the lock names the task, also after a restart. The log has no title and nothing Kitty said.
+  const unlock = async () => { await page.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click(); await page.locator('#draft[aria-readonly="false"]').waitFor(); };
+  const unconfirmed = ({id,text}, tag) => `#${id} “${text}” in ${tag} may not have started. Kitty did not confirm its tab: launch failed. Look for the tab before you start it again.`;
+  const locked = (task, tag) => page.locator('#notice').getByText(unconfirmed(task,tag),{exact:true}).waitFor();
+  const rotate = task('Rotate the staging certificates'); await writeFile(refuse,'');
+  await (await open(rotate.text)).getByRole('button',{name:'Start in Kitty',exact:true}).click(); await locked(rotate,'infra'); await shot('unconfirmed');
+  assert.deepEqual(await page.locator('#notice button').allTextContents(),['Go to Kitty tab','I checked, unlock Pinote']);
+  await until(async()=>(await saved()).warning===unconfirmed(rotate,'infra'),'The warning is saved'); assert.ok(await closeApp(app));
+  const logs = join(env.XDG_STATE_HOME,'pinote/electron'), log = await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
+  assert.match(log,new RegExp(`Start of task #${rotate.id} not confirmed; .* Cause: Kitty remote control failed\n`)); assert.doesNotMatch(log,/staging certificates|launch failed|@pinote-e2e/);
+  // With the queue manager unused, and Start in Kitty only for another tag.
+  const unused = await saved(), ids = ['assign','manager'];
+  for (const key of ['compact','corner','starts','adds']) if (unused.toolbar[key]) unused.toolbar[key] = unused.toolbar[key].filter(id=>!ids.includes(id));
+  unused.toolbar.hidden.push(...ids); await writeFile(stateFile,JSON.stringify({...unused,customActions:[{...KITTY_ACTION,tags:['webshop','infra']}]}));
+  await launch(true); await locked(rotate,'infra');
+  await page.getByRole('button',{name:'Go to Kitty tab',exact:true}).click(); await page.locator('#notice').getByText(`Task #${rotate.id} is not open in a running Pi in Kitty.`,{exact:true}).waitFor(); await locked(rotate,'infra'); await unlock();
+  const docs = await open('Shorten the install guide'); assert.deepEqual(await buttons(docs),['Start'],'Start stays where Start in Kitty is not available'); await page.keyboard.press('Escape');
+  assert.deepEqual(await buttons(await open('Not judged')),['Start in Kitty']); await page.keyboard.press('Escape');
+  await selectTaskAction(page,task('Shorten the install guide').id,'Assign to agent'); await until(()=>task('Shorten the install guide').agent_status==='assigned','Assigning stays in the actions');
+  assert.ok((await buttons(await open('Shorten the install guide'))).includes('Unassign')); await page.keyboard.press('Escape');
+  // From its row, and with Enter.
+  const unjudgedTask = task('Not judged'); await page.locator(`.task-row[data-id="${unjudgedTask.id}"] [data-row-element="kitty"]`).click(); await locked(unjudgedTask,'webshop'); await unlock();
+  for (let i=0; await cat().getAttribute('data-step')!=='next'; i++) { assert.ok(i<3); await cat().click(); }
+  await page.locator('#draft').fill('Entered'); await page.keyboard.press('Enter'); await until(()=>task('Entered'),'Enter adds the task'); await locked(task('Entered'),'webshop');
+  assert.equal(await page.locator('#notice > span').count(),1,'The lock says it once'); await unlock();
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Launch states e2e passed; screenshots in ${root}` : 'Launch states e2e passed'); passed = true;
 } catch (error) {
