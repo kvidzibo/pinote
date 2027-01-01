@@ -194,6 +194,23 @@ test('changes to a completed task go to its session, which selects it again when
   assert.equal(LocalStore.changesWait(database, task.id), false);
 });
 
+test('accepting a task in the desktop closes its idle Pi, if asked, but never one in use', async t => {
+  const { cli, temp, open } = kittySession(t), database = join(temp, 'data/pinote/notes.db');
+  const plain = (action: string, id: number) => execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', action, String(id)], { env: { ...process.env, PI_SESSION_ID: undefined } });
+  const accept = async (ask = true, before = (_client: Awaited<ReturnType<typeof open>>) => {}) => {
+    const task = cli('agent', 'create', '--text=Accepted', '--tag=Project'), client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+    const look = async () => { await client.choose(); await new Promise(resolve => setTimeout(resolve, 300)); };
+    if (ask) assert.equal(LocalStore.requestClose(database, task.id).sessions, 1);
+    before(client); await look(); assert.equal(client.shutdowns, 0, 'Not before it is done');
+    plain('done', task.id); await look(); assert.equal(client.selection().selectedId, null);
+    client.setIdle(true); client.editor.text = ''; await look();
+    return client.shutdowns;
+  };
+  assert.equal(await accept(false), 0, 'Completed otherwise'); assert.equal(await accept(), 1);
+  assert.equal(await accept(true, client => { client.setIdle(false); }), 0, 'Working');
+  assert.equal(await accept(true, client => { client.editor.text = 'draft'; }), 0, 'A draft');
+});
+
 test('Pi Child tasks count for the task of the agent run that used them, once each', async t => {
   const { cli, temp, open } = kittySession(t);
   const database = join(temp, 'data/pinote/notes.db');

@@ -1309,7 +1309,8 @@ PRs of earlier ones yourself.
 **Settings → Pi → Agent tasks → When finished** decides what a finished task becomes:
 
 - **Agent complete** (default): the task stays in progress, with a green **Review** in its row. Its page shows
-  [what the judge found](#tasks-finished-by-the-agent). **Accept & mark Done** completes it. **Request changes** sends your
+  [what the judge found](#tasks-finished-by-the-agent). **Accept & mark Done** completes it.
+  **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
 - **Done:** Pinote completes the task, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
   it. The next step of its [chain](#task-chains) then starts if its own **Judge** is on. Its agent only begins by itself with
@@ -1552,6 +1553,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
+| Accept closes Pi | Off by default. **Accept & mark Done** in Electron also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Send all alerts | Off by default; needs an alert session model. Sends every current and new alert to the alert session without asking you, which costs money. |

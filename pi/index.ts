@@ -203,6 +203,8 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
   let running = false, run: TaskWork | undefined;
+  /** Arms closing the Kitty pane too, if completing a task does that. */
+  const closePane = async () => taskCompletion() === 'close-pane' ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined;
   const writeLocal = (what: string, write: () => void, retries = 300) => {
     // Keep trying for ten minutes: a run without its end would count as still working. At first often, as the judge may act on what is missing.
     try { write(); }
@@ -320,6 +322,22 @@ export default function pinote(pi: ExtensionAPI): void {
       catch (error) { watcherDispatchPending = false; LocalStore.takeChanges(database(), changes.task, file, true); throw error; }
     } catch { /* The text waits: the next view tries again. */ }
   };
+  /** Closes Pi after the user accepted its task in the desktop and wants that. Only at rest: a Pi in use stays open. */
+  const takeClose = async (ctx: ExtensionContext) => {
+    const owner = session;
+    if (!owner?.view || owner.view.state.selectedId != null || ctx.mode !== 'tui') return;
+    const busy = () => session !== owner || owner.view?.state.selectedId != null ? 'it went on with something else'
+      : running || local.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
+    let task: number | undefined;
+    try { task = LocalStore.takeClose(database(), ctx.sessionManager.getSessionId()); }
+    catch (error) { logLine(`close request not read: ${(error as Error).message}`); }
+    if (task === undefined) return;
+    const arm = busy() ? undefined : await closePane();
+    const reason = busy();
+    logLine(`task ${task} accepted in the desktop: Pi ${reason ? `stays open, ${reason}` : 'closes'}`);
+    if (reason) return;
+    arm?.(); ctx.shutdown();
+  };
   const trackRun = (ctx: ExtensionContext, stopped = false) => {
     if (!running && !run) return;
     const state = session?.view?.state;
@@ -345,6 +363,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id !== shownSelection) { shownSelection = id; await sync(ctx); }
     takeSentBack(ctx);
     await takeChanges(ctx);
+    await takeClose(ctx);
   };
   /** Freeze the interface and field definitions together until /reload or a new session. */
   const register = (ctx: ExtensionContext) => {
@@ -823,6 +842,5 @@ export default function pinote(pi: ExtensionAPI): void {
     syncs = run.catch(() => {});
     return run;
   });
-  registerExit(pi, () => session, async () => taskCompletion() === 'close-pane'
-    ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined, local.observeSubmit, noteTyping);
+  registerExit(pi, () => session, closePane, local.observeSubmit, noteTyping);
 }

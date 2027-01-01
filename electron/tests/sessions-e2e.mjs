@@ -122,6 +122,8 @@ try {
     await page.getByRole('tab',{name:'Window',exact:true}).click(); await page.waitForTimeout(400); await app.evaluate(()=>globalThis.failSave()); // The chosen tab is saved, too.
     await until(async()=>(await saved()).settingsTab==='window','The next save worked'); assert.ok(!('judgeMergesSince' in await saved()),'Not allowed');
     await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true});
+    await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
+    assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).acceptClosesPi===true,'Accept closes Pi is saved'); await shot('accept-closes-pi');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -168,7 +170,9 @@ try {
     await review.click(); await card.filter({hasText:'It is red now.'}).waitFor(); assert.equal(await changes.inputValue(),'Make it green');
     assert.match(await pane.locator('.review-reply [role=status]').textContent(),/^The report changed/); assert.ok(await pane.getByRole('button',{name:'Send changes',exact:true}).isDisabled());
     await pane.getByRole('button',{name:'Cancel',exact:true}).click();
+    await until(async()=>{ LocalStore.openTask(database,one,file,judged.id); return true; },'This process has the task');
     await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
+    assert.equal(LocalStore.takeClose(database,one),judged.id,'Its Pi is asked to close');
     assert.equal(note('agent','get',String(judged.id)).state,'done');
   }
   // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
