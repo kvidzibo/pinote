@@ -64,15 +64,17 @@ function readSession(path: string): Partial<JudgeDetails> {
   }
   return { ...found, ...((tokens.input || tokens.output) && { tokens }) };
 }
-/** Undefined when there is no such try. */
-export function judgeDetails(database: string, id: number): JudgeDetails | undefined {
+/** Undefined when there is no such try. Without `tasks`, for an older Electron, nothing about other tasks, which it would refuse. */
+export function judgeDetails(database: string, id: number, tasks = false): JudgeDetails | undefined {
   const found = LocalStore.tries(database, id)[0];
   if (!found) return;
   const { steps, model, thinking, usd, session, taken, stopped, ended, verdict, reason } = found;
   // The session that took the reason notes only that. A verdict from before tries were saved has nothing but itself.
-  const all: JudgeStep[] = [...steps, ...id < 0 && verdict ? [{ at: ended ?? stopped, step: 'answered' as const, verdict, why: reason ?? '' }] : [], ...taken === null ? [] : [{ at: taken, step: 'taken' as const }]].sort((a, b) => a.at - b.at);
+  const all: JudgeStep[] = [...steps, ...id < 0 && verdict ? [{ at: ended ?? stopped, step: 'answered' as const, verdict, why: reason ?? '' }] : [], ...taken === null ? [] : [{ at: taken, step: 'taken' as const }]].map(step => tasks ? step : { ...step, tasks: undefined }).sort((a, b) => a.at - b.at);
   const result: JudgeDetails = { id, steps: all, model, thinking, usd };
   if (session === null) return result;
   const directory = judgeSessions(database), name = existsSync(directory) ? readdirSync(directory).find(name => name.endsWith(`_${session}.jsonl`)) : undefined, path = name === undefined ? null : join(directory, name);
-  return { ...result, session, path, ...(path && readSession(path)) };
+  const read = path === null ? {} : readSession(path);
+  if (!tasks) delete read.input?.tasks;
+  return { ...result, session, path, ...read };
 }

@@ -66,7 +66,7 @@ function compare({ expected, suggests, without = [] }: Case, { verdict, followUp
   if (verdict !== 'finished' || !expected.includes('finished') || !suggests && !without.length) return;
   const found = (about: string) => followUps.find(({ title, text }) => [title, `${title}\n${text}`].some(part => new RegExp(about, 'i').test(part))), pairs = (suggests ?? []).map(item => ({ ...item, got: found(item.about) }));
   return { wanted: pairs.length, missed: pairs.filter(({ got }) => !got).map(({ about }) => about), rated: pairs.filter(({ got, important }) => got && important !== undefined).length, misrated: pairs.filter(({ got, important }) => got && important !== undefined && got.important !== important).map(({ got }) => got!.title),
-    unwanted: followUps.filter(({ title }) => without.some(about => new RegExp(about, 'i').test(title)) || suggests && !pairs.some(({ got }) => got?.title === title)).map(({ title }) => title) };
+    unwanted: followUps.filter(({ title, text }) => without.some(about => [title, text].some(part => new RegExp(about, 'i').test(part))) || suggests && !pairs.some(({ got }) => got?.title === title)).map(({ title }) => title) };
 }
 const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
 function summarize(cases: Case[], runs: Run[]) {

@@ -86,7 +86,7 @@ export type Operations = {
   command_history: { params: Record<string, never>; result: CommandHistory };
   /** Every try to judge a task, newest first. */
   judge_log: { params: Record<string, never>; result: JudgeEntry[] };
-  judge_try: { params: { try: number }; result: JudgeDetails };
+  judge_try: { params: { try: number; /** Also what it is told and says about other tasks. The main process adds this for backends that know it. */ tasks?: true }; result: JudgeDetails };
   /** Only the main process sends it: its first run can take a minute. */
   claude_usage: { params: { minutes?: number }; result: ClaudeUsage };
   codex_usage: { params: { minutes?: number }; result: Usage };

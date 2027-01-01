@@ -2783,8 +2783,10 @@ function taskRowLabel(task: Task, id: LayoutFieldId | 'task-tag', preferences: {
 }
 /** What the judge found finished in a task of your own, which waits for your review. */
 function judgedComplete({ id, agent_status }: Pick<Task, 'agent_status'> & { id?: number }): FinishedByAgent | undefined { return agent_status || id === undefined ? undefined : active?.finishedTasks?.[id]; }
+/** Ticks of suggested follow-ups changed here: until a list read since has them, and by task, whether all of them were saved. */
+const tickChoices = new Map<number, { ticked: boolean }>(), tickSaves = new Map<number, Promise<boolean>>();
 /** What the judge suggests to create once such a task is done. */
-function followUps(task: Pick<Task, 'agent_status' | 'id'>): FollowUp[] { return judgedComplete(task) ? active?.suggested?.[task.id] ?? [] : []; }
+function followUps(task: Pick<Task, 'agent_status' | 'id'>): FollowUp[] { return (judgedComplete(task) && active?.suggested?.[task.id] || []).map(item => ({ ...item, ...tickChoices.get(item.id) })); }
 /** Accepting, with the tasks it creates. */
 function acceptLabel(task: Pick<Task, 'agent_status' | 'id'>): string {
   const count = followUps(task).filter(({ ticked }) => ticked).length;
@@ -3889,6 +3891,11 @@ function openById(id: number, state: string): unknown {
   const task = active?.notes.find(note => note.id === id);
   return task ? openReview(task, '.task-title') : auxiliary(state === 'scheduled' ? 'scheduled' : 'archive', id);
 }
+/** The same for one whose state is not known: it may wait for its reminder. */
+async function openCreated(id: number): Promise<unknown> {
+  const scheduled = active?.notes.some(note => note.id === id) ? undefined : await call('snapshot', { view: 'scheduled' });
+  return openById(id, scheduled?.notes.some(note => note.id === id) ? 'scheduled' : 'done');
+}
 function handleManagerWake(wake: Mutation['managerWake'], priorNotice: HTMLElement | null) {
   if (!wake) return;
   void manager.refresh();
@@ -4226,7 +4233,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, judgedComplete(task)?.reason, active?.suggested?.[task.id], taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, judgedComplete(task)?.reason, followUps(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4416,6 +4423,8 @@ function animateDone(id: number): void {
 }
 type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
 async function changeState(task: Task, action: Transition): Promise<boolean> {
+  // What it creates must be what is shown. The failed tick has its own notice.
+  if (action === 'done' && await tickSaves.get(task.id) === false) return false;
   // Completing what the judge found finished accepts it.
   const closePi = action === 'done' && !!judgedComplete(task) && state.acceptClosesPi;
   const result = await call('transition', { ...target(task), action, state: task.state, ...(closePi && { closePi }) });
@@ -8365,10 +8374,14 @@ function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement 
   return box;
 }
 async function tickFollowUp(task: number, run: string, suggestion: number, ticked: boolean): Promise<void> {
-  const show = (ticked: boolean) => { const found = active?.suggested?.[task]?.find(({ id }) => id === suggestion); if (found) found.ticked = ticked; renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task)?.update?.(); };
-  show(ticked);
-  // A refresh meanwhile may have brought the earlier choice back. What is suggested no longer leaves with the next one.
-  const saved = await call('judge_tick', { id: task, run, suggestion, ticked }); show(saved?.changed ? ticked : !ticked);
+  const choice = { ticked }, show = () => { renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task)?.update?.(); };
+  tickChoices.set(suggestion, choice); show();
+  const saving = Promise.all([tickSaves.get(task), call('judge_tick', { id: task, run, suggestion, ticked })]).then(([before, saved]) => before !== false && !!saved?.changed);
+  tickSaves.set(task, saving); await saving;
+  if (tickSaves.get(task) === saving) tickSaves.delete(task);
+  // A list read before this was saved still has the earlier choice. After a failure, the next one shows what is saved.
+  await refreshAfterWrite();
+  if (tickChoices.get(suggestion) === choice) { tickChoices.delete(suggestion); show(); }
 }
 /** The changes a completed task needs. The text stays in the state until it is sent. */
 function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations['request_changes']['result']) => void, close: () => void, settled: () => void) {
@@ -8658,7 +8671,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'answering': writing = part(live?.answer ?? '', 'judge-answer writing'); return [own('gavel'), 'Judge is answering', '', [writing]];
       case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', data?.answer ? [part(data.answer, 'judge-answer')] : line(why)];
       case 'suggested': return [own('list-checks'), 'Judge suggested follow-ups', `${tasks.filter(({ ticked }) => ticked).length} of ${tasks.length} ticked`, tasks.map(({ title, ticked }) => el('p', `${ticked ? '☑' : '☐'} ${title}`))];
-      case 'created': return [icon('add'), `Pinote created ${tasks.length === 1 ? 'a follow-up' : `${tasks.length} follow-ups`}`, 'as its task was done', tasks.map(({ id, title }) => { const line = el('p'), link = textButton(title, () => openById(id!, 'active')); link.className = 'task-link'; link.title = `Open task #${id}`; line.append(link); return line; })];
+      case 'created': return [icon('add'), `Pinote created ${tasks.length === 1 ? 'a follow-up' : `${tasks.length} follow-ups`}`, 'as its task was done', tasks.map(({ id, title }) => { const line = el('p'), link = textButton(title, () => openCreated(id!)); link.className = 'task-link'; link.title = `Open task #${id}`; line.append(link); return line; })];
       case 'dropped': return [icon('information'), 'Verdict not used', '', line('The task changed or its agent went on meanwhile.')];
       case 'failed': return [icon('warning'), 'Not judged', '', [...line(why), ...data?.answer ? [part(data.answer, 'judge-answer')] : []]];
       case 'limit': return [own('timer'), 'Usage limit reached', `waits until ${time(until!)}`];

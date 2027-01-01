@@ -199,6 +199,10 @@ try {
     const toPi = pane.getByRole('button',{name:'Go to Kitty tab',exact:true}); assert.equal(await toPi.count(),0,'No Pi has it open');
     await until(async()=>{ LocalStore.openTask(database,one,file,judged.id); return true; },'This process has the task');
     await toPi.waitFor(); await shot('page-kitty'); await toPi.click(); await page.getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`).waitFor();
+    // A tick that cannot be saved also stops Accept, which would create something else than it says.
+    await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend'); ipcMain.handle('backend',async(event,op,...rest)=>{ if (op!=='judge_tick') return real(event,op,...rest);
+      ipcMain.removeHandler('backend'); ipcMain.handle('backend',real); await new Promise(done=>setTimeout(done,500)); return {protocol:1,ok:false,error:{code:'busy',message:'Database is busy.'}}; }); });
+    await tick('Export as').uncheck(); await accepts('').click(); await accepts(' + 1 task').waitFor(); await page.waitForTimeout(300); assert.equal(note('agent','get',String(judged.id)).state,'in_progress');
     assert.deepEqual(await ticks(),[false,false,true]); await accepts(' + 1 task').click(); await pane.waitFor({state:'detached'});
     const created = page.locator('.task-row',{hasText:'Export as XLSX'}); await created.waitFor(); assert.equal(await page.locator('.task-row',{hasText:/Delete old|Measure it/}).count(),0);
     // Undo keeps it, and accepting again creates no other one.

@@ -806,6 +806,7 @@ async function boot() {
           const { closePi: _, ...rest } = params as Operations['transition']['params']; params = rest;
           log(`Pi stays open after accepting task ${rest.id}: this needs Pinote 0.126.0 or newer`);
         }
+        if (op === 'judge_try' && supportsBackend(identity.version, 132)) params = { ...params as Operations['judge_try']['params'], tasks: true };
         // Drafts last written to disk keep their images too, sampled after any write in flight.
         if (op === 'image_prune') {
           await stateWrites.catch(() => {});

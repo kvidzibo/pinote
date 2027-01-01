@@ -16,7 +16,7 @@ test('the judge log reads from a session what the judge got, and its last answer
   const answer = (text: string, usage: object) => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm ' + text }, { type: 'text', text }], usage });
   const messages = [{ role: 'system', content: '', sections: { preamble: 'Judge', cwd: '/' } }, { role: 'user', content: [{ type: 'text', text: JSON.stringify(input) }] }, answer('', { input: 5, output: 1 }), answer('Sure.', { input: 5, cacheRead: 2, output: 3 })];
   writeFileSync(join(judgeSessions(database), 'then_abc.jsonl'), messages.map(message => JSON.stringify({ type: 'message', message })).join('\n') + '\n{"type"');
-  const { prompt, input: got, thought, answer: said, tokens } = judgeDetails(database, id)!;
+  const { prompt, input: got, thought, answer: said, tokens } = judgeDetails(database, id, true)!; assert.ok(!('tasks' in judgeDetails(database, id)!.input!), 'An older Electron refuses what it does not know');
   assert.deepEqual([prompt, thought, said, tokens], ['Judge\n\n/', 'Hm Sure.', 'Sure.', { input: 12, output: 4 }]);
   assert.deepEqual(got, { task: 'Fix', tasks: { open: ['Other'], saved: [], previous: [{ title: 'Later', text: 'Why', ticked: true, chosen_by: 'person' }] }, specs: [], fields: input.fields, prs: input.work.pull_requests, worktrees: [], conversation: input.conversation });
 });

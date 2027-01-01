@@ -747,7 +747,8 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   // None ticked: nothing is created.
   assert.equal((await accept()).created, undefined); assert.equal(titles().length, before - 1); undo(); assert.equal(await suggested(), undefined, 'Started again');
 
-  says({ follow_ups: [later, idea] }); const third = await judged(); assert.ok((await done(third.run, true)).changed); assert.ok(await tick(later.title, true, third.run));
+  says({ follow_ups: [later, idea] }); const third = await judged(); assert.ok((await done(third.run, true)).changed); assert.deepEqual(await ticks(), [[later.title, false], [idea.title, true]], 'As chosen before');
+  assert.ok(await tick(idea.title, false, third.run)); assert.ok(await tick(later.title, true, third.run));
   const { created } = await accept(); assert.equal(created.length, 1); const task = store.get(BigInt(created[0]));
   assert.deepEqual([task.text, task.tag, task.state, task.related_task_id, store.chains().length], [`${later.title}\n\n${later.text}\n\nFollow-up of #${id}: Export orders`, 'work', 'active', id, 0]);
   assert.deepEqual(LocalStore.tries(paths.database)[0].steps.map(({ step, tasks }) => [step, tasks]), [['created', [{ id: created[0], title: later.title }]]]);

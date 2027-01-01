@@ -818,17 +818,19 @@ export class Store {
     return !this.suggests()?[]:this.query(`SELECT * FROM suggested_tasks WHERE note_id=?${run===undefined?'':' AND run=? AND created_id IS NULL'} ORDER BY id`,id,...(run===undefined?[]:[run]))
       .map(r=>({id:Number(r.id),title:r.title,text:r.text,important:!!r.important,ticked:!!r.ticked,chosen:!!r.chosen,created:r.created_id===null?null:Number(r.created_id)}));
   }
-  /** Replaces what was suggested before, except for what was created already. The user's choice stays with a title. */
+  /** Replaces what was suggested before, except for what was created already. The user's choice stays with a title, also of a task that is not suggested now but again later. */
   suggest(id:Id,run:string,tasks:{title:string;text:string;important:boolean}[]):SuggestedTask[] {
     return this.transaction(()=>{
       if(!tasks.length&&!this.suggests()) return [];
       this.connection.exec(`CREATE TABLE IF NOT EXISTS suggested_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL REFERENCES notes(id), run TEXT NOT NULL,
         title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id))`);
-      const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task.ticked]));
-      this.run('DELETE FROM suggested_tasks WHERE note_id=? AND created_id IS NULL',id);
+      const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task]));
+      this.run('DELETE FROM suggested_tasks WHERE note_id=? AND chosen=0 AND created_id IS NULL',id);
+      this.run("UPDATE suggested_tasks SET run='' WHERE note_id=? AND created_id IS NULL",id);
       for(const {title,text,important} of tasks) {
         const choice=before.get(caseFold(title));
-        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen) VALUES (?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice??important),Number(choice!==undefined));
+        if(choice) this.run('DELETE FROM suggested_tasks WHERE id=?',choice.id);
+        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen) VALUES (?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice));
       }
       return this.suggestions(id,run);
     });
