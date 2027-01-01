@@ -2028,7 +2028,7 @@ const JUDGE_MODEL = 'judge-model';
 function openJudgeSettings(): void {
   if (closing) return;
   for (const open of layers.filter(item => item.kind === 'launch')) open.close();
-  piSection = 'Agent tasks'; void track(openSettings('kitty', JUDGE_MODEL));
+  piSection = 'Judge'; void track(openSettings('kitty', JUDGE_MODEL));
 }
 function configurePi(modal: Pane, select?: string): void {
   // Start in Kitty: Electron-only working state.
@@ -2048,18 +2048,18 @@ function configurePi(modal: Pane, select?: string): void {
     return { key, input, read: () => input.valueAsNumber * unit, show: () => { input.value = String((state.alertSession?.[key] ?? ALERT_DEFAULTS[key]) / unit); }, problem: () => !input.checkValidity() && `${name} takes a whole number from ${min / unit} to ${max / unit}.` }; };
   const ownLimit = alertLimit('ownTokens', 'Own agent up to', 1000), cacheLimit = alertLimit('cacheMinutes', 'Cache lifetime'), triesLimit = alertLimit('tries', 'Tries a day'), alertLimits = [ownLimit, cacheLimit, triesLimit];
   const ownRow = settingRow('Own agent up to', ownLimit.input, 'In thousands of tokens. The task’s own agent gets an alert only while its session is smaller. A large session costs more per request, even from the cache.'),
-    cacheRow = settingRow('Cache lifetime', cacheLimit.input, 'In minutes. A session unused for longer no longer counts as cached: the next request would pay for the whole conversation again. Judge decides and Expired cache, below, go by it. Pi’s cache warming counts as use.'),
+    cacheRow = settingRow('Cache lifetime', cacheLimit.input, 'In minutes. A session unused for longer no longer counts as cached: the next request would pay for the whole conversation again. Expired cache goes by it, and so does Judge decides for Watcher alerts, under Agent tasks. Pi’s cache warming counts as use.'),
     triesRow = settingRow('Tries a day', triesLimit.input, 'How often alerts of one task are sent in a day without you, to both agents together. After that they wait for you.');
   const usesExpired = () => sendsBack.checked && judgeExpired.chosen() !== 'send';
   const showAlertMode = () => {
     const mode = alertModes.chosen(), money = ' This costs money.';
     alertHint.textContent = !alertChoice ? 'Choose a model for the alert session first. Until then, alerts are only marked.'
       : mode === 'session' ? `Every alert of a task in progress, also those waiting now, runs on ${alertModelName(alertChoice)} without asking you.${money} If you close its Kitty tab, its alerts wait for you, and the next new alert opens it again.`
-      : mode === 'judge' ? (judge ? `For tasks with Judge on: wakes the task’s own agent while its session is small and its prompt cache still counts, which costs less than starting over. Otherwise the alert session gets the alert. Rules decide, not a model.${money} Alerts of other tasks are only marked.` : 'Needs a judge model, below. Until then, alerts are only marked.')
-      : 'New alerts wait until you choose an agent; queued ones still run. Judge decides needs a judge model too, below.';
+      : mode === 'judge' ? (judge ? `For tasks with Judge on: wakes the task’s own agent while its session is small and its prompt cache still counts (Cache lifetime, under Judge), which costs less than starting over. Otherwise the alert session gets the alert. Rules decide, not a model.${money} Alerts of other tasks are only marked.` : 'Needs a judge model, under Judge. Until then, alerts are only marked.')
+      : 'New alerts wait until you choose an agent; queued ones still run. Judge decides needs a judge model too, under Judge.';
     ownRow.hidden = mode !== 'judge'; cacheRow.hidden = ownRow.hidden && !usesExpired(); triesRow.hidden = mode === 'mark' || !mode;
     // Don't leave a wrong number out of sight.
-    for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if (row.hidden && limit.problem()) limit.show();
+    for (const [limit, row] of [[ownLimit, ownRow], [cacheLimit, cacheRow], [triesLimit, triesRow]] as const) if ((row.hidden || row === cacheRow && !judge) && limit.problem()) limit.show();
   };
   const alertRow = button({ src: 'icons/lucide-cpu.svg' }, 'Alert session model', () =>
     settingsModel('Alert session', alertChoice, alertLevel, picks, picked => { alertChoice = picked; showAlertChoice(); update(); modal.edited(true); }));
@@ -2080,7 +2080,7 @@ function configurePi(modal: Pane, select?: string): void {
   const startsNextRow = settingRow('Start next chain step', startsNext, 'Once Pinote marks a finished task Done, it starts the tasks of the next step in its chain that have Judge on.'),
     sendRows = [settingRow('Resume closed session', resumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
       settingRow('Most send-backs', judgeSends, 'How often an agent is sent back without a message from you. After that the task needs you.'),
-      settingRow('Expired cache', judgeExpired.box, 'For a large session that was unused for longer than Cache lifetime, above: going on would pay for the whole conversation again. Compact first: Pi summarizes it, which costs less from about 60k tokens but loses detail. Ask me: the task needs you. Continue anyway: it goes on at full price.')],
+      settingRow('Expired cache', judgeExpired.box, 'For a large session that was unused for longer than Cache lifetime: going on would pay for the whole conversation again. Compact first: Pi summarizes it, which costs less from about 60k tokens but loses detail. Ask me: the task needs you. Continue anyway: it goes on at full price.')],
     expiredRow = settingRow('From size', expiredTokens, 'In thousands of tokens. A smaller session goes on as it is.');
   for (const input of [judgeSends, expiredTokens]) input.addEventListener('input', () => { update(); modal.edited(true); });
   for (const control of [...alertModes.inputs, alertLevel, summaryLevel, summaries, judgeLevel, judgeMerges, ...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches]) control.addEventListener('change', () => {
@@ -2236,17 +2236,18 @@ function configurePi(modal: Pane, select?: string): void {
   settingSection('Agent tasks',
     settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
     settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens, which reuses an idle tab of this name.'),
-    settingRow('Watcher alerts', alertModes.box, alertHint), ownRow, cacheRow, triesRow,
+    settingRow('Watcher alerts', alertModes.box, alertHint), ownRow, triesRow,
     settingRow('Alert prompt', alertPrompt, 'Sent with every alert, to the alert session or the task’s own agent. Leave empty for the default.'),
     ruleRow,
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
-    settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions work here.'),
-    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, the state of its PRs and worktrees, and the titles of other open tasks with the same tag. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
+    settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions work here.')),
+  settingSection('Judge',
+    settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the task’s text, its fields and your conversation with the agent, without tool output, plus the diffs of open PRs, the Markdown files the task names, the state of its PRs and worktrees, and the titles of other open tasks with the same tag. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Accepting creates the follow-up tasks you ticked there. Done: Pinote completes it, and creates those the judge finds important.'), startsNextRow,
     settingRow('Link follow-ups', linksFollowUps, 'When a finished task creates several of the follow-up tasks the judge suggests, they become a chain, in the order the judge wants them done. Counts for verdicts from now on. Off: they are separate tasks.'),
-    settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows, expiredRow),
+    settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows, expiredRow, cacheRow),
   settingSection('Permissions', el('p', 'What agents may do with the pinote command in a Pi session. What you do yourself, in Pi or here, and the judge are not affected.', 'tag-hint'),
     settingRow('Start tasks', agentStart, 'Also selecting and assigning them. Agents can always create tasks without starting them, and dispatch tasks you assigned.'),
     settingRow('Mark tasks Done', agentDone, 'Never a managed task: you accept those.'),
@@ -2257,7 +2258,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
-  const { bar: sectionBar, show, mark, count } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
+  const { bar: sectionBar, show, mark, count } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-gavel.svg' }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
   modal.panel.append(sectionBar, ...sections); modal.show = show; modal.count = count; show(piSection);
   let settings: KittySettings | undefined, saving = false, stale = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
@@ -2309,7 +2310,7 @@ function configurePi(modal: Pane, select?: string): void {
     name.disabled = prompt.disabled = enter.disabled = duplicate.disabled = acceptCloses.disabled = summaries.disabled = summaryRow.disabled = summaryLevel.disabled = judgeRow.disabled = judgeLevel.disabled = judgeMerges.disabled = alertRow.disabled = alertLevel.disabled = alertTab.disabled = !stateLoaded || held || readonly;
     for (const input of alertModes.inputs) input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
-    showAlertMode(); judgeMerges.disabled ||= !judge; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
+    showAlertMode(); judgeMerges.disabled ||= !judge; cacheLimit.input.disabled = judgeMerges.disabled; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
     startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; expiredRow.hidden = !usesExpired();
     if ((sendRows[0].hidden || !judge) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
     if ((expiredRow.hidden || !judge) && !expiredTokens.validity.valid) showExpiredTokens();
@@ -2418,9 +2419,8 @@ function configurePi(modal: Pane, select?: string): void {
   }, true);
   modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (saving) return; failure = ''; fill(); if (stale) return reload(); }), reload);
   fill();
-  // The rules above it load later and push it down.
-  const reach = () => { judgeRow.focus(); judgeRow.scrollIntoView({ block: 'center' }); };
-  if (select === JUDGE_MODEL) { reach(); void load().then(() => { if (document.activeElement === judgeRow) reach(); }); } else void load();
+  if (select === JUDGE_MODEL) judgeRow.focus();
+  void load();
 }
 function configureWindow(modal: Pane): void {
   let settings: WindowSettings | undefined, saving = false, failure = '';
