@@ -113,13 +113,13 @@ try {
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     await merges.click({force:true});
     // What needs another choice first is out of sight until then.
-    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session','Save follow-up tasks'];
+    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session','Save follow-up tasks','Accept suggested tasks'];
     for (const name of ['Start next chain step',...sends]) assert.equal(await act(name).count(),0,name); assert.equal(await act('Send agent back').isChecked(),false); await act('Send agent back').scrollIntoViewIfNeeded(); await shot('judge-actions-off');
     await ends('Done').check({force:true}); for (const name of ['Start next chain step','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
-    assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
-    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeFollowUps && state.judgeSends===5 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5'); await ends('Short').press('Space'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeFollowUps && state.judgeAcceptsTasks && state.judgeReason==='short' && state.judgeSends===5 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
-    await merges.click({force:true}); await most.fill('3'); for (const name of ['Start next chain step',...sends,'Send agent back']) await act(name).click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
+    await merges.click({force:true}); await most.fill('3'); await ends('Long').press('Space'); for (const name of ['Start next chain step',...sends.toReversed(),'Send agent back']) await act(name).click({force:true}); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
     await until(async()=>{ const state = await saved(); return !Object.keys(state).some(key=>key.startsWith('judge') && !['judgeModel','judgeThinking'].includes(key)); },'The defaults are not saved');
     // A save that fails allows no merges, nor does another one that waited for it.
     await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
@@ -186,7 +186,9 @@ try {
     await review.click(); await card.filter({hasText:'It is red now.'}).waitFor(); assert.equal(await changes.inputValue(),'Make it green');
     assert.match(await pane.locator('.review-reply [role=status]').textContent(),/^The report changed/); assert.ok(await pane.getByRole('button',{name:'Send changes',exact:true}).isDisabled());
     await pane.getByRole('button',{name:'Cancel',exact:true}).click();
+    const toPi = pane.getByRole('button',{name:'Go to Kitty tab',exact:true}); assert.equal(await toPi.count(),0,'No Pi has it open');
     await until(async()=>{ LocalStore.openTask(database,one,file,judged.id); return true; },'This process has the task');
+    await toPi.waitFor(); await shot('page-kitty'); await toPi.click(); await page.getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`).waitFor();
     await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
     assert.equal(LocalStore.takeClose(database,one),judged.id,'Its Pi is asked to close');
     assert.equal(note('agent','get',String(judged.id)).state,'done');

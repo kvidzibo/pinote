@@ -697,11 +697,11 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const judgeSettings: JudgeRunner['settings'] = () => {
-    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeFollowUps: followUps, judgeSends: sends } = durableState;
+    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeFollowUps: followUps, judgeSends: sends, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
-    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, followUps, sends,
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, followUps, sends, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
-      ...(!followUps && !supportsBackend(identity.version, 129) && { sendsBarred: 'this needs Pinote 0.129.0+ while saving follow-up tasks is off' }), on: task => !!judgeSource(durableState, task) };
+      ...(!followUps && !supportsBackend(identity.version, 130) && { sendsBarred: 'this needs Pinote 0.130.0+ while saving follow-up tasks is off' }), on: task => !!judgeSource(durableState, task) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
@@ -734,7 +734,7 @@ async function boot() {
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
     recheck: id => watching?.recheckPRs(id),
     judge: async ({ followUps, ...request }, progress) => {
-      const response = await judging.call('judge', { ...request, ...(followUps && supportsBackend(identity.version, 129) && { followUps }) }, 0, undefined, progress);
+      const response = await judging.call('judge', { ...request, ...(followUps && supportsBackend(identity.version, 130) && { followUps }) }, 0, undefined, progress);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     merge: async (request, signal) => {
@@ -1041,8 +1041,8 @@ async function boot() {
         throw error;
       }
       judge.withdraw();
-      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeFollowUps, judgeSends = JUDGE_SENDS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
-        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'save follow-up tasks': judgeFollowUps }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs`;
+      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeSends = JUDGE_SENDS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
+        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'save follow-up tasks': judgeFollowUps, 'accept suggested tasks': judgeAcceptsTasks }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {

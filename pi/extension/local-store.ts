@@ -502,6 +502,12 @@ export class LocalStore {
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
     if (take(Date.now())) return { reason: String(waiting.reason), followUps: mayFollowUp(waiting), undo: () => { take(null); } };
   }
+  /** When the judge sent this session's agent back to the task it has open, unless the user sent something since. */
+  static sentBackAt(database: string, session: string): number | undefined {
+    const row = LocalStore.judged(database, db => hasTable(db, 'task_input') ? db.prepare(`SELECT MAX(a.taken) AS at FROM task_sessions s JOIN verdict_acts a ON a.task_id=s.task_id JOIN task_runs r ON r.id=a.run AND r.file=s.file
+      LEFT JOIN task_input i ON i.task_id=s.task_id WHERE s.session=? AND s.open=1 AND a.taken>coalesce(i.sent,0)`).get(session) : undefined, 'verdict_acts');
+    return row?.at == null ? undefined : Number(row.at);
+  }
   /** Completes the task for the judge if it still may, and notes that. No session can add input or a run meanwhile. With `review`, it is left to the user as Agent complete, and `complete` only tells whether it still may. */
   static finish(database: string, task: number, run: string, content: string, prs: MergedPR[], complete: () => boolean, review = false): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.task_id === task && row.verdict === 'finished' && !row.touched && !row.complete && row.content === content &&

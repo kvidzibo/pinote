@@ -10,8 +10,9 @@ export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
    * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them.
-   * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, saving follow-up tasks without asking and how often without a message from the user. */
-  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; followUps?: boolean; sends?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
+   * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, saving follow-up tasks without asking, also those they ask about (`acceptsTasks`), and how often without a message from the user.
+   * `length`: of the reasons. */
+  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; followUps?: boolean; acceptsTasks?: boolean; length?: JudgeRequest['length']; sends?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
@@ -300,8 +301,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         waits.delete(run);
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
         LocalStore.judgeAgain(database, run); for (const known of [pauses, holds, blocked, unmerged]) known.delete(run); // Those are about the verdict before.
-        const started = now(), { model, launchThinking, mergesSince, sendsSince, followUps } = own;
-        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(sendsSince !== undefined && followUps && { followUps: true }), prs: found }, at, tried?.failed ?? 0);
+        const started = now(), { model, launchThinking, mergesSince, sendsSince, followUps, acceptsTasks, length } = own;
+        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(length && { length }), ...(sendsSince !== undefined && followUps && { followUps: true, ...(acceptsTasks && { acceptsTasks: true }) }), prs: found }, at, tried?.failed ?? 0);
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.moved) { log(`Task ${id} not judged: a pull request changed since its last check`); recheck(id); tries.set(run, { failed: tried?.failed ?? 0, next: now() + NOTIFY_MS }); continue; }
         if (result.failure === undefined) {
