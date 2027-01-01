@@ -705,8 +705,8 @@ export class LocalStore {
       const text = (value: unknown) => value === null ? null : String(value), number = (value: unknown) => value === null ? null : Number(value), logged = hasTable(db, 'judge_log');
       const acts = hasTable(db, 'verdict_acts'), input = hasTable(db, 'task_input'), complete = hasTable(db, 'judge_done') ? 'EXISTS (SELECT 1 FROM judge_done d WHERE d.run=v.run)' : '0';
       const verdict = `v.verdict AS now,v.reason AS now_reason,v.commits,v.outdated<>0 OR ${PASSED} AS outdated,${acts ? 'a.sent,a.taken,a.done' : 'NULL AS sent,NULL AS taken,NULL AS done'},${complete} AS complete,${input ? 'coalesce(max(i.typed,i.sent)>=r.finished,0)' : '0'} AS touched`;
-      // Another commit gives the verdict before it a longer key.
-      const base = "substr(v.run,1,instr(v.run||'/','/')-1)", more = `LEFT JOIN task_runs r ON r.id=${base} ${acts ? 'LEFT JOIN verdict_acts a ON a.run=v.run' : ''} ${input ? 'LEFT JOIN task_input i ON i.task_id=v.task_id' : ''}`, own = `${base}=l.run AND v.at BETWEEN l.started AND l.ended`;
+      // Another commit gives the verdict before it a longer key. A verdict is saved a moment before its try ends; a try that a crash cut off never does.
+      const base = "substr(v.run,1,instr(v.run||'/','/')-1)", more = `LEFT JOIN task_runs r ON r.id=${base} ${acts ? 'LEFT JOIN verdict_acts a ON a.run=v.run' : ''} ${input ? 'LEFT JOIN task_input i ON i.task_id=v.task_id' : ''}`, own = `${base}=l.run AND v.at>=l.started AND (v.at<=l.ended OR l.ended IS NULL AND NOT EXISTS (SELECT 1 FROM judge_log n WHERE n.run=l.run AND n.id>l.id))`;
       const rows = [
         ...logged && !(id! < 0) ? db.prepare(`SELECT l.*,${verdict} FROM judge_log l LEFT JOIN task_verdicts v ON v.task_id=l.task_id AND ${own} ${more} ${id === undefined ? '' : 'WHERE l.id=?'}`).all(...id === undefined ? [] : [id]) : [],
         ...!(id! > 0) ? db.prepare(`SELECT -v.rowid AS id,${base} AS run,v.task_id,coalesce(s.at,v.at) AS stopped,v.at AS started,v.at AS ended,v.model,v.thinking,v.usd,NULL AS session,v.verdict,v.reason,NULL AS failure,'[]' AS steps,${verdict}

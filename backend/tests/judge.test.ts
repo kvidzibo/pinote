@@ -21,6 +21,17 @@ test('the judge log reads from a session what the judge got, and its last answer
   assert.deepEqual(got, { task: 'Fix', specs: [], fields: input.fields, prs: input.work.pull_requests, worktrees: [], conversation: input.conversation });
 });
 
+test('a verdict belongs to its try before that is saved as ended', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pinote-judge-log-')), database = join(root, 'notes.db'); t.after(() => rmSync(root, { recursive: true, force: true })); writeFileSync(database, '', { mode: 0o600 });
+  LocalStore.recordRun(database, { id: 'run', task: 1, file: 'x', started: 1, finished: 2, usd: null }); LocalStore.recordStop(database, 1, 'run', 2);
+  const attempt = { run: 'run', task: 1, stopped: 2, started: 3, ended: null, model: 'x/large', thinking: 'low', usd: null, session: null, verdict: null, reason: null, failure: null, steps: [] };
+  const cutOff = LocalStore.saveTry(database, attempt), id = LocalStore.saveTry(database, { ...attempt, started: 5 });
+  assert.ok(LocalStore.recordVerdict(database, 1, 'run', { verdict: 'finished', reason: 'Done.', model: 'x/large', thinking: 'low', usd: null, commits: {} }, ''));
+  const tries = () => LocalStore.tries(database).map(({ id, verdict }) => [id, verdict]), expected = [[id, 'finished'], [cutOff, null]];
+  assert.deepEqual(tries(), expected);
+  LocalStore.saveTry(database, { ...attempt, started: 5, ended: Date.now() + 1, verdict: 'finished', reason: 'Done.' }, id); assert.deepEqual(tries(), expected);
+});
+
 test('only a complete verdict is accepted', () => {
   const verdict = { verdict: 'send_back', reason: 'The tests still run.' };
   for (const answer of [JSON.stringify(verdict), '```json\n' + JSON.stringify(verdict) + '\n```\n']) assert.deepEqual(parseVerdict(answer), verdict);
