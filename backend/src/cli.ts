@@ -301,6 +301,13 @@ function checkAgentStart(args: Arguments): void {
     args.command === 'agent' && (['start', 'select', 'assign'].includes(args.agent_action!) || args.agent_action === 'create' && args.cwd !== undefined);
   if (starts && checkedEnv('PI_SESSION_ID')) throw new NoteError('Agents cannot start, select or assign tasks. Ask the user to do it in Pinote.');
 }
+/** Nobody looks at tasks an agent saves after the judge sent it back. Linked to older ones, their turn to start would come by itself. */
+function checkJudgedLinks(args: Arguments, store: Store, database: string): void {
+  if (args.request_id && store.has_follow_up_request(args.request_id)) return; // Only returns the saved task.
+  const ids = args.after_tasks ?? args.steps?.flat(), session = ids && checkedEnv('PI_SESSION_ID'), since = session ? LocalStore.sentBackAt(database, session) : undefined;
+  const other = since === undefined ? undefined : ids!.find(id => { const note = store.get(id); return note.creator_session !== session || Date.parse(note.created_at) < since; });
+  if (other !== undefined) throw new NoteError(`Judge sent you back, so the tasks you save now can only be linked to each other, not to note ${other}. Save them without that link, or leave linking to the user.`);
+}
 function validateCommand(args: Arguments): void {
   checkAgentStart(args);
   if (['add', 'edit'].includes(args.command)) validate_text(args.text!.join(' '));
@@ -530,6 +537,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
     try {
       if (needsLock) store.activate_due();
       else if (!['events', 'field-events', 'task-events'].includes(args.command) && store.has_due()) await withDisplayLock(paths, true, () => { store.activate_due(); });
+      checkJudgedLinks(args, store, paths.database);
       switch (args.command) {
         case 'agent': execute_agent(args, store, paths.database); break;
         case 'chain': execute_chain(args, store); break;
