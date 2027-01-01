@@ -19,16 +19,19 @@ function standaloneArgs(): string[] {
 // database or recover abandoned edits. Each is one transaction, which SQLite
 // undoes when a signal ends the process.
 const READS = {
-  cli: new Set(['list', 'agent get', 'agent tags', 'events', 'field-events', 'task-events']),
+  cli: new Set(['list', 'events', 'field-events', 'task-events']),
+  agent: new Set(['get', 'tags']),
   bridge: new Set(['snapshot', 'handshake', 'completions']),
 };
 function isRead(command: 'cli' | 'bridge', argv: string[], input: Buffer | undefined): boolean {
   if (command === 'bridge') {
+    // Requests to read are short. The worker checks how deeply others are nested before parsing them.
+    if (!input || input.length > 64 * 1024) return false;
     try { return READS.bridge.has(JSON.parse(String(input)).operation); }
     catch { return false; } // The worker reports what is wrong with it.
   }
   const [name = 'list', action] = argv.filter(arg => arg !== '--no-notify');
-  return READS.cli.has(name === 'agent' ? `agent ${action}` : name);
+  return name === 'agent' ? READS.agent.has(action) : READS.cli.has(name);
 }
 
 // Reads run in this thread, which starts faster. They have no signal handlers:

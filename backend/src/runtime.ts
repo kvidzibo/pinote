@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { lockStarted, lockEnded } from './timings.ts';
 
-export const VERSION = '0.128.0';
+export const VERSION = '0.128.1';
 // Bridge input. Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
 export const MAX_REQUEST = 12 * 1024 * 1024;
 export type Paths = { data: string; state: string; database: string; log: string };
@@ -98,11 +98,10 @@ export const cancellationSignal = cancellation.signal;
 const sharedCancellation = !isMainThread && workerData?.pinoteCancellation instanceof SharedArrayBuffer
   ? new Int32Array(workerData.pinoteCancellation) : undefined;
 const abort = (code: number) => { cancellation.abort(); process.exitCode = code; };
+/** In a worker, whose launcher hears the signals. */
 export function installCancellation(): void {
-  if (sharedCancellation) {
-    parentPort!.on('message', message => { if (message === 'cancel') abort(Atomics.load(sharedCancellation, 0)); });
-    parentPort!.unref();
-  } else for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => abort(signal === 'SIGINT' ? 130 : 143));
+  parentPort!.on('message', message => { if (message === 'cancel') abort(Atomics.load(sharedCancellation!, 0)); });
+  parentPort!.unref();
 }
 export function checkCancelled(): void {
   if (sharedCancellation) { const code = Atomics.load(sharedCancellation, 0); if (code) abort(code); }
