@@ -224,6 +224,7 @@ and `--cap` are as for [task summaries](#task-summaries).
 | `--local` | `eval/judge.local.json`, the cases |
 | `--reason-length` | `long`. Also `short` or `medium`, as in Pinote's settings |
 | `--accept-tasks` | Off. As **Accept suggested tasks**: a case where the agent only waits to save follow-up tasks then expects `send_back` |
+| `--leave-follow-ups` | Off. As **Save follow-up tasks** off, Pinote's default: a case with nothing left but suggested follow-ups then expects `needs_user`, not `send_back` |
 | `--reps`, `--cap` | 1, 3 (USD) |
 
 A model on your own computer or network cannot be measured, because Pinote asks it

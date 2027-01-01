@@ -33,7 +33,7 @@ import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { ALERT_DEFAULTS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import { ALERT_DEFAULTS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -151,15 +151,16 @@ function rememberLaunch({ startCommand }: Operations['kitty']['params']) {
   state.launchHistory = [{ kittyStartCommand: startCommand }, ...(state.launchHistory ?? [])
     .filter(item => item.kittyStartCommand !== startCommand)].slice(0, LAUNCH_HISTORY_LIMIT);
 }
-// A proposed list joins the saved state only once written, so a write queued meanwhile
-// never carries a rejected list: every write reads the lists when it runs.
-function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
+// What is proposed here joins the saved state only once written, so a write queued meanwhile
+// never carries a rejected list or permission: every write reads them when it runs.
+const PROPOSED = ['templates', 'later', ...JUDGE_ACTS] as const;
+type Proposal = Pick<typeof state, typeof PROPOSED[number]>;
+const take = (to: Proposal, from: Proposal) => { for (const key of PROPOSED) if (from[key] === undefined) delete to[key]; else Object.assign(to, { [key]: structuredClone(from[key]) }); };
+function persist(proposal?: Proposal) {
   const snapshot = structuredClone(state);
   if (uncertain) snapshot.warning = warning;
   stateWrites = stateWrites.catch(() => {}).then(() => {
-    const { templates, later } = proposal ?? state;
-    if (later === undefined) delete snapshot.later; else snapshot.later = structuredClone(later);
-    if (templates === undefined) delete snapshot.templates; else snapshot.templates = structuredClone(templates);
+    take(snapshot, proposal ?? state);
     const fits = () => validState(snapshot) && Buffer.byteLength(JSON.stringify(snapshot)) <= MAX_STATE_FILE_BYTES;
     if (!fits()) {
       // Keep history in memory only while drafts and settings need the space.
@@ -170,9 +171,7 @@ function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
     return atomic(join(dataDir, 'state.json'), snapshot);
   }).then(() => {
     durableState = snapshot;
-    if (!proposal) return;
-    if (proposal.later === undefined) delete state.later; else state.later = proposal.later;
-    if (proposal.templates === undefined) delete state.templates; else state.templates = proposal.templates;
+    if (proposal) take(state, proposal);
   });
   return stateWrites;
 }
@@ -699,9 +698,11 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const judgeSettings: JudgeRunner['settings'] = () => {
-    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
+    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeFollowUps: followUps, judgeSends: sends, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
-    return { model: model ?? '', launchThinking, mergesSince, marksDone, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }), on: task => !!judgeSource(durableState, task) };
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, followUps, sends, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }),
+      // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
+      ...(!followUps && !supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+ while saving follow-up tasks is off' }), on: task => !!judgeSource(durableState, task) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
@@ -733,8 +734,8 @@ async function boot() {
     settings: judgeSettings, tasks: ownTasks,
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
     recheck: id => watching?.recheckPRs(id),
-    judge: async (request, progress) => {
-      const response = await judging.call('judge', request, 0, undefined, progress);
+    judge: async ({ followUps, ...request }, progress) => {
+      const response = await judging.call('judge', { ...request, ...(followUps && supportsBackend(identity.version, 131) && { followUps }) }, 0, undefined, progress);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     merge: async (request, signal) => {
@@ -745,7 +746,7 @@ async function boot() {
       const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === !!judgeSettings()?.marksDone) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
-    start: async task => { const started = await startChain([task.id], stillJudged(task)); return started.ok && started.result.started.includes(task.id); },
+    start: async task => { const started = await startChain([task.id], () => { const own = judgeSettings(); return !!own?.on(task) && !!own.marksDone && !!own.startsNext; }); return started.ok && started.result.started.includes(task.id); },
     resume: (task, session, wanted) => resumeOwn(task, session, () => stillJudged(task)() && wanted()),
     notify: () => watching?.refreshSessions(),
     alerted: id => alerts.busy(id),
@@ -1028,20 +1029,22 @@ async function boot() {
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value, true) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
-      const next = structuredClone(value), previous = state, { templates, later } = next;
-      if (state.later === undefined) delete next.later; else next.later = state.later;
-      if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
+      const next = structuredClone(value), previous = state, proposal: Proposal = {};
+      take(proposal, next); take(next, state);
       if (state.launchHistory) next.launchHistory = state.launchHistory;
       if (state.promptHistory) next.promptHistory = state.promptHistory;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
-      try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeReason', 'judgeAcceptsTasks', 'acceptClosesPi'] as const) {
+      try { await persist(proposal); phoneOnce = !!next.phoneOnce; } catch (error) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'acceptClosesPi'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
       }
       judge.withdraw();
+      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeSends = JUDGE_SENDS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
+        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'save follow-up tasks': judgeFollowUps, 'accept suggested tasks': judgeAcceptsTasks }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs`;
+      if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
         log(`Alert session settings: alerts ${own?.auto === 'judge' ? 'as the judge decides' : own?.auto ? 'to the alert session' : 'only marked'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}, own agent up to ${own?.ownTokens ?? ALERT_DEFAULTS.ownTokens} tokens, cache ${own?.cacheMinutes ?? ALERT_DEFAULTS.cacheMinutes} min, ${own?.tries ?? ALERT_DEFAULTS.tries} tries a day`);

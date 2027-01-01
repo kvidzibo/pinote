@@ -138,8 +138,9 @@ export type Verdict = { verdict: 'finished' | 'send_back' | 'needs_user'; reason
 export type TaskVerdict = Omit<Verdict, 'commits' | 'diffs'> & { at: number; outdated: boolean };
 /** A verdict that still counts. `content` tells the judged task from an edited one, `file` is the session it is about, `touched` whether
  * the user typed or sent something for the task since that agent stopped, `sends` how often it was sent back since the user's last message,
+ * `followUps` whether the agent may save follow-up tasks without asking: as the judge was told, or as its agent is once sent back,
  * `complete` whether nothing is left but the user's review. */
-export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; sends: number; touched: boolean; complete: boolean };
+export type OpenVerdict = { task: number; run: string; verdict: Verdict['verdict']; reason: string; at: number; commits: Record<string, string>; diffs: Record<string, string>; content: string; file: string; sent: number | null; followUps: boolean; sends: number; touched: boolean; complete: boolean };
 /** A pull request of a completed task: its merge commit and how its checks ended, if known. */
 export type MergedPR = { url: string; merge?: string; checks?: 'passed' | 'failed' | 'pending' | 'none' };
 /** What the judge did for a task it completed, or left to the user as Agent complete, since the task was completed before. `usd` is null when a price is unknown, `prs` missing
@@ -148,7 +149,7 @@ export type FinishedTask = { run: string; at: number; reason: string; model: str
   checked: boolean; prs?: MergedPR[]; sent: { at: number; reason: string }[]; runs: [number, number][]; session: 'open' | 'busy' | 'closed' | 'gone' };
 /** What Pinote did about one judgement. `why` can name pull requests by their address, and is never conversation text except for the judge's reason. */
 export type JudgeStep = { at: number; step: 'waited' | 'try' | 'checked' | 'sent' | 'thought' | 'answered' | 'dropped' | 'failed' | 'limit' | 'retry' | 'gave_up' | 'outdated' | 'changed' | 'held' | 'merged' | 'sent_back' | 'taken' | 'withdrawn' | 'complete' | 'done' | 'started' | 'not_started' | 'alert';
-  why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string;
+  why?: string; verdict?: Verdict['verdict']; count?: number; of?: number; until?: number; task?: number; url?: string; /** Sent back without permission to save follow-up tasks. */ asks?: true;
   prs?: { url: string; state: string; checks?: string; draft?: true }[]; worktrees?: { path: string; merged: boolean }[] };
 /** One try to judge a stop. `verdict` and `reason` are the judge's own, also when they were never saved because the agent went on meanwhile. `session` is the ID of its Pi session. */
 export type JudgeTry = { run: string; task: number; stopped: number; started: number; ended: number | null; model: string | null; thinking: string | null; usd: number | null;
@@ -180,10 +181,16 @@ function estimate(path: string, row: Record<string, unknown> | undefined) {
 // Two sessions can work on one task: the run that ended last counts, and only while no other one goes on.
 const PASSED = `EXISTS (SELECT 1 FROM task_runs n WHERE n.task_id=r.task_id AND n.id<>r.id
   AND (n.finished IS NULL AND NOT gone(n.pid,n.identity) OR n.finished>r.finished OR n.finished=r.finished AND n.rowid>r.rowid))`;
-/** In `outdated`: a pull request got another commit, so the same stop is judged again. */
-const ANOTHER_COMMIT = 2;
+/** Ends the content of a verdict whose agent must ask before it saves follow-up tasks. An older Pi, which would allow them, takes that content for another task's. */
+const ASKS = ':asks';
+/** The same while it may save them, until it is sent back: the judge was told so. */
+const MAY = ':may';
+const plainContent = (content: unknown) => String(content).split(':')[0];
+const mayFollowUp = ({ content, sent }: Record<string, unknown>) => sent === null ? String(content).endsWith(MAY) : !String(content).endsWith(ASKS);
+/** In `outdated`: a pull request got another commit, or the judge has to leave follow-up tasks to the user now, so the same stop is judged again. */
+const JUDGE_AGAIN = 2;
 const UNJUDGED = `SELECT s.* FROM task_stops s JOIN task_runs r ON r.id=s.run WHERE r.finished IS NOT NULL AND NOT ${PASSED}
-  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${ANOTHER_COMMIT})`;
+  AND NOT EXISTS (SELECT 1 FROM task_verdicts v WHERE v.run=s.run AND v.outdated<>${JUDGE_AGAIN})`;
 /** What a verdict's column says about its pull requests, by URL. */
 const judgedPRs = (row: Record<string, unknown>): Required<Pick<Verdict, 'commits' | 'diffs'>> => { const { diffs = {}, ...commits } = JSON.parse(String(row.commits)); return { commits, diffs }; };
 const hasTable = (db: DatabaseSync, name: string) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name);
@@ -430,20 +437,20 @@ export class LocalStore {
     const store = LocalStore.open(database), old = `${run}/${randomUUID()}`;
     try {
       store?.write(() => {
-        if (!store.db.prepare('UPDATE task_verdicts SET run=? WHERE run=? AND outdated=?').run(old, run, ANOTHER_COMMIT).changes) return;
+        if (!store.db.prepare('UPDATE task_verdicts SET run=? WHERE run=? AND outdated=?').run(old, run, JUDGE_AGAIN).changes) return;
         store.db.prepare('UPDATE verdict_acts SET run=? WHERE run=?').run(old, run);
         store.db.prepare("INSERT INTO verdict_acts(run,task_id,content) SELECT ?,task_id,'' FROM verdict_acts WHERE run=?").run(run, old);
       });
     } finally { store?.close(); }
   }
   /** False when the agent has gone on meanwhile, or this stop has its verdict. */
-  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs }: Verdict, content: string): boolean {
+  static recordVerdict(database: string, task: number, run: string, { verdict, reason, model, thinking, usd, commits, diffs }: Verdict, content: string, followUps = false): boolean {
     const store = LocalStore.open(database);
     try {
       return !!store?.write(() => {
         if (!LocalStore.withGone(store.db).prepare(UNJUDGED + ' AND s.run=?').get(run)) return false;
         store.db.prepare('INSERT INTO task_verdicts VALUES(?,?,?,?,?,?,?,?,?,0)').run(run, task, Date.now(), verdict, reason, model, thinking, usd, JSON.stringify({ ...commits, ...(diffs && Object.keys(diffs).length && { diffs }) }));
-        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content, run);
+        store.db.prepare('UPDATE verdict_acts SET content=? WHERE run=?').run(content + (followUps && verdict === 'send_back' ? MAY : ''), run);
         return true;
       });
     } finally { store?.close(); }
@@ -452,7 +459,7 @@ export class LocalStore {
   /** The verdicts on these tasks that Pinote can act on. */
   static openVerdicts(database: string, tasks: number[]): OpenVerdict[] {
     return LocalStore.judged(database, db => db.prepare(openVerdict(db) + ' AND v.task_id IN (SELECT value FROM json_each(?)) ORDER BY v.at').all(JSON.stringify(tasks)).map(row => ({
-      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), ...judgedPRs(row), content: String(row.content),
+      task: Number(row.task_id), run: String(row.run), verdict: row.verdict as Verdict['verdict'], reason: String(row.reason), at: Number(row.at), ...judgedPRs(row), content: plainContent(row.content), followUps: mayFollowUp(row),
       file: String(row.file), sent: row.sent === null ? null : Number(row.sent), sends: Number(row.sends), touched: !!row.touched, complete: !!row.complete })), 'verdict_acts') ?? [];
   }
 
@@ -469,13 +476,18 @@ export class LocalStore {
   static changeVerdict(database: string, run: string, verdict: Verdict['verdict'], reason: string): boolean {
     return LocalStore.actOn(database, run, db => !!db.prepare('UPDATE task_verdicts SET verdict=?,reason=? WHERE run=?').run(verdict, reason.slice(0, 1000), run).changes);
   }
-  /** Leaves the reason for the task's session to take. `undo` when that session could not be opened. */
-  static sendBack(database: string, run: string, undo = false): boolean {
+  /** Leaves the reason for the task's session to take, with or without permission to save follow-up tasks. */
+  static sendBack(database: string, run: string, followUps: boolean): boolean {
     return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
-      !!db.prepare('UPDATE verdict_acts SET sent=? WHERE run=? AND taken IS NULL AND (sent IS NULL)=?').run(undo ? null : Date.now(), run, Number(!undo)).changes);
+      !!db.prepare('UPDATE verdict_acts SET sent=?,content=? WHERE run=? AND taken IS NULL AND sent IS NULL').run(Date.now(), plainContent(row.content) + (followUps ? '' : ASKS), run).changes);
+  }
+  /** Takes a reason back that no session has taken yet. */
+  static takeBack(database: string, run: string): boolean {
+    return LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
+      !!db.prepare('UPDATE verdict_acts SET sent=NULL,content=? WHERE run=? AND taken IS NULL AND sent IS NOT NULL').run(plainContent(row.content) + (mayFollowUp(row) ? MAY : ''), run).changes);
   }
   /** Why the agent of this session was sent back to the task, once; `undo` when it could not be told. */
-  static takeSentBack(database: string, task: number, file: string): { reason: string; undo(): void } | undefined {
+  static takeSentBack(database: string, task: number, file: string): { reason: string; followUps: boolean; undo(): void } | undefined {
     const waiting = LocalStore.judged(database, db => db.prepare(openVerdict(db) + " AND v.task_id=? AND r.file=? AND v.verdict='send_back' AND a.sent IS NOT NULL AND a.taken IS NULL").get(task, file), 'verdict_acts');
     const inTime = () => Date.now() - Number(waiting!.sent) <= TAKE_MS;
     if (!waiting || waiting.touched || !inTime()) return;
@@ -483,12 +495,12 @@ export class LocalStore {
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     try {
       const row = notes.prepare(`SELECT tag,text,agent_notes,${LAST_START} AS started FROM notes WHERE id=? AND state='in_progress' AND agent_status IS NULL`).get(task);
-      if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== waiting.content) return;
+      if (!row || judgedContent({ started: String(row.started), tag: row.tag as string | null, text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) }) !== plainContent(waiting.content)) return;
     } finally { notes.close(); }
     const run = String(waiting.run), take = (at: number | null) => LocalStore.actOn(database, run, (db, row) => row.verdict === 'send_back' && !row.touched &&
       row.sent === waiting.sent && (at === null || inTime()) && // The desktop may have withdrawn it meanwhile.
       !!db.prepare('UPDATE verdict_acts SET taken=? WHERE run=? AND (taken IS NULL)=?').run(at, run, Number(at !== null)).changes);
-    if (take(Date.now())) return { reason: String(waiting.reason), undo: () => { take(null); } };
+    if (take(Date.now())) return { reason: String(waiting.reason), followUps: mayFollowUp(waiting), undo: () => { take(null); } };
   }
   /** When the judge sent this session's agent back to the task it has open, unless the user sent something since. */
   static sentBackAt(database: string, session: string): number | undefined {
@@ -684,9 +696,9 @@ export class LocalStore {
   }
 
   /** `commit`: a pull request got another one. */
-  static outdateVerdict(database: string, run: string, commit = false) {
+  static outdateVerdict(database: string, run: string, again = false) {
     const store = LocalStore.open(database);
-    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=?').run(commit ? ANOTHER_COMMIT : 1, run)); } finally { store?.close(); }
+    try { store?.write(() => store.db.prepare('UPDATE task_verdicts SET outdated=? WHERE run=?').run(again ? JUDGE_AGAIN : 1, run)); } finally { store?.close(); }
   }
 
   /** The latest verdict of every judged task. One that completed its task says nothing about it once it is started again. */

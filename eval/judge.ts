@@ -26,7 +26,7 @@ interface Case {
 }
 interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; error?: string; seconds: number; cost: number; costKnown: boolean }
 /** Settings of the judge that change its prompt. */
-interface Asks { length?: ReasonLength; acceptsTasks?: boolean }
+interface Asks { length?: ReasonLength; followUps?: boolean; acceptsTasks?: boolean }
 type Reply = Pick<Run, 'verdict' | 'reason' | 'error' | 'seconds'>;
 
 /** Child process: runs one version's real judge(). */
@@ -137,7 +137,7 @@ async function fixtures() {
 
 const { positionals: [mode, version], values } = parseArgs({ allowPositionals: true, options: {
   out: { type: 'string' }, old: { type: 'string', default: 'origin/main' }, new: { type: 'string', default: 'HEAD' }, variants: { type: 'string', default: 'new' }, models: { type: 'string', default: 'openai-codex/gpt-6.1-terra:low' },
-  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, 'accept-tasks': { type: 'boolean', default: false },
+  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, 'accept-tasks': { type: 'boolean', default: false }, 'leave-follow-ups': { type: 'boolean', default: false },
   cases: { type: 'string' }, reps: { type: 'string', default: '1' }, cap: { type: 'string', default: '3' }, parallel: { type: 'string', default: '2' },
 } });
 // Results hold private conversations.
@@ -148,7 +148,7 @@ else if ((mode === 'live' || mode === 'score') && values.out) {
   const { out, close } = openOut(values.out);
   const length = values['reason-length'];
   if (!['short', 'medium', 'long'].includes(length)) throw new Error('Use --reason-length short, medium or long.');
-  if (mode === 'live') await live(out, values, resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), { ...(length !== 'long' && { length: length as ReasonLength }), ...(values['accept-tasks'] && { acceptsTasks: true }) });
+  if (mode === 'live') await live(out, values, resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), { ...(length !== 'long' && { length: length as ReasonLength }), followUps: !values['leave-follow-ups'], ...(values['accept-tasks'] && { acceptsTasks: true }) });
   score(out);
   close();
 } else throw new Error('Usage: node eval/judge.ts fixtures | live --out DIR [options] | score --out DIR');

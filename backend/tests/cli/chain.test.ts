@@ -63,7 +63,7 @@ test('an agent the judge sent back links new tasks only to each other, until the
   LocalStore.openTask(db, 'own', file, 1); LocalStore.recordRun(db, run); LocalStore.recordStop(db, 1, 'run');
   const { tag, text, agent_notes } = store.get(1n), verdict = { verdict: 'send_back' as const, reason: 'Save them.', model: null, thinking: null, usd: null, commits: {} };
   ok('add', '--tag=Docs', '--after=2', '--checked', 'Before');
-  LocalStore.recordVerdict(db, 1, 'run', verdict, judgedContent({ started: store.last_start(1n), tag, text, agent_notes })); LocalStore.sendBack(db, 'run');
+  LocalStore.recordVerdict(db, 1, 'run', verdict, judgedContent({ started: store.last_start(1n), tag, text, agent_notes })); LocalStore.sendBack(db, 'run', true);
   assert.ok(LocalStore.takeSentBack(db, 1, file));
   rejects(/only be linked to each other, not to note 1\./, 'add', '--tag=Docs', '--json', '--after=1', 'X');
   rejects(/not to note 2/, 'agent', 'create', '--text=X', '--tag=Docs', '--after=2');
