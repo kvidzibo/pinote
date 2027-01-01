@@ -1327,6 +1327,8 @@ try {
     await page.keyboard.press('ArrowLeft');
     assert.equal(await tab('Archive').getAttribute('aria-selected'),'true');
     await page.keyboard.press('ArrowLeft');
+    assert.equal(await tab('Status').getAttribute('aria-selected'),'true');
+    await page.keyboard.press('ArrowLeft');
     assert.equal(await tab('All states').getAttribute('aria-selected'),'true');
     // An edit in All states reaches each state that supports it, and a move back restores the order each had.
     await tab('In progress').click(); await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).press('ArrowUp'); await add('Edit text…');

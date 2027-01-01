@@ -319,7 +319,7 @@ try {
     // The user gives it to the task's own agent instead.
     await writeFile(kittyLog,'');
     await alertIcon('the alert session needs your answer').waitFor(); await selectTaskAction(page,lostTask.id,'Open task'); await choose(page.locator('.review-page').getByRole('button',{name:'Who fixes this alert',exact:true}),'Wake the task’s own agent'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
-    await alertIcon('the task’s own agent gets it when it is idle').and(page.locator('.wait')).waitFor(); await shot('watcher-alert-waiting');
+    await alertIcon('the task’s own agent gets it when it is idle').and(page.locator('[data-status=wait]')).waitFor(); await shot('watcher-alert-waiting');
     assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/,'A running Pi needs no new tab');
     openTask(2147483647);
     await choose(nobody,'Wake the task’s own agent');
