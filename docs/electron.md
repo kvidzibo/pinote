@@ -1264,11 +1264,12 @@ Each action has its own setting in [Settings → Pi → Judge](#configuration), 
 | **Start next chain step** | You choose [**Start next**](#task-chains). Only shown with **Done** |
 | **Link follow-ups** | [Suggested follow-ups](#suggested-follow-ups) become separate tasks |
 | **Send agent back** | **Agent can go on** is only shown |
+| **Accept suggestions** | A task whose agent asks something **Needs you**, also if it [recommends an answer](#accept-suggestions) |
 | **Resume closed session** | A task whose Pi session is closed **Needs you** instead of being sent back |
 | **Most send-backs** | 3: how often an agent is sent back without a message from you |
 | **Expired cache** | **Compact first**: a large session whose prompt cache expired is [compacted](#expired-cache) before it goes on |
 
-The last three need **Send agent back**, and are only shown with it.
+The last four need **Send agent back**, and are only shown with it.
 
 **All are off until you turn them on, also after an update.** Earlier versions sent agents back, resumed
 their sessions and started chain steps by themselves. Now they only
@@ -1291,6 +1292,30 @@ These rules always hold:
 - **Limits:** after **Most send-backs**, **Agent can go on** changes to **Needs you**. So it does when the session cannot
   be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
+
+##### Accept suggestions
+
+When an agent stops with a question and recommends an answer, Pinote says yes for you, and the agent goes on. An offer such as
+"Shall I also update the docs?" counts as a recommendation. The task still **Needs you** if one of its questions
+
+- comes without a recommendation, or needs something only you know or can do,
+- is about running evals,
+- is about something the agent calls dangerous or risky, or says cannot be undone,
+- is one you wanted to decide, or is about a plan, mockup or report you asked to see.
+
+Questions about creating tasks are never answered: they become [suggested follow-ups](#suggested-follow-ups).
+
+The judge, a model, decides which questions these are. The agent is also told what the yes never covers.
+
+**Accepted for you** on the task's page lists each question with its answer and time, while the agent works, once the task is
+Agent complete, and in the archive. The [judge log](#judge-log) has them too, with the message to the agent. Only what
+the agent was told is listed.
+
+Each time counts as one of **Most send-backs**. Questions from before you turned it on stay yours. Turning it off takes back
+answers the agent has not got yet.
+
+Needs pi-note 0.167.0+ in the task's session: an older one doesn't take the answers, and the task **Needs you**. With an external
+backend, it needs Pinote 0.137.0+; until then, such tasks need you.
 
 ##### Expired cache
 
@@ -1665,6 +1690,7 @@ the task unless another Pi pane in the tab already holds it.
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. With **Done**, Pinote also creates the [follow-ups](#suggested-follow-ups) it finds important. See [the difference](#when-everything-is-merged). |
 | Start next chain step | Off by default; needs **When finished** set to **Done**. Starts the next tasks of the chain that have Judge on. |
 | Send agent back | Off by default, also after an update: the judge only shows its verdict. On, an agent that can go on gets the reason in its Pi session. See [what Pinote may do](#what-pinote-may-do). |
+| Accept suggestions | Off by default; needs **Send agent back**. Says yes for you when the agent asks and recommends an answer, except about tasks, evals and what it calls dangerous. See [accept suggestions](#accept-suggestions). |
 | Resume closed session | Off by default; needs **Send agent back**. Resumes the Pi session in the background for that. |
 | Most send-backs | 3 by default, 1–100. How often an agent is sent back without a message from you. |
 | Expired cache, From size | **Compact first** (default), **Ask me** or **Continue anyway**, for a session of 100 thousand tokens or more that was unused for longer than **Cache lifetime**. Need **Send agent back**. See [expired cache](#expired-cache). |

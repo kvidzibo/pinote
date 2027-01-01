@@ -47,3 +47,11 @@ test('only a complete verdict is accepted', () => {
   const follow_ups = [{ title: ' Delete\nold files ', text: 'They pile up.', important: true }, { title: 'delete old files', text: 'Again' }, { text: 'No title' }, 'x', null, { title: 'x'.repeat(201), important: 'yes' }], said = (verdict: string) => parseVerdict(JSON.stringify({ verdict, reason: 'Done.', follow_ups })).followUps;
   assert.deepEqual(said('finished'), [{ title: 'Delete old files', text: 'They pile up.', important: true }, { title: 'x'.repeat(199) + '…', text: '', important: false }]); assert.deepEqual(said('send_back'), []);
 });
+
+test('what the agent recommends is accepted only if the user allows it, and always with its question', () => {
+  const answer = { question: 'Update the docs?', answer: 'Yes, in this PR.' }, read = (answers: unknown, accepts = true, verdict = 'send_back') => parseVerdict(JSON.stringify({ verdict, reason: 'x', to_read: false, answers }), [], accepts).answers;
+  assert.deepEqual(read([{ question: ' Update\nthe docs? ', answer: answer.answer }]), [answer]);
+  for (const none of [read([answer], false), read([answer], true, 'needs_user'), read([answer], true, 'finished'), read([]), read(undefined)]) assert.equal(none, undefined);
+  // The user could not see all that was accepted.
+  for (const wrong of [[answer, { question: 'And the tests?' }], ['yes'], Array(11).fill(answer)]) assert.throws(() => read(wrong), /unusable answer/);
+});

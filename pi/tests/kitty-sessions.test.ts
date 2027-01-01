@@ -141,11 +141,11 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   const fire = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx), told = () => client.entries.filter(entry => entry.customType === 'pinote-judge');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   /** The agent stops and is sent back; its session then looks for the reason. */
-  const back = async (before = () => {}) => {
+  const back = async (before = () => {}, answers?: { question: string; answer: string }[]) => {
     await fire('agent_start'); t.mock.timers.tick(1000); await fire('agent_settled'); t.mock.timers.tick(1000);
     const [{ run }] = LocalStore.stops(database, [task.id]);
     before();
-    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {} }, judgedContent(notes.ownTasks()[0]));
+    LocalStore.recordVerdict(database, task.id, run, { verdict: 'send_back', reason: 'Tests are missing.', model: null, thinking: null, usd: null, commits: {}, answers }, judgedContent(notes.ownTasks()[0]));
     return LocalStore.sendBack(database, run);
   };
   // Opening the menu has the session read its task again, as the desktop does.
@@ -166,6 +166,9 @@ test('an agent the judge sent back goes on in its own idle session, unless the u
   await fire('session_shutdown', { reason: 'quit' });
   client = await open({ task_id: task.id, updated_at: get().updated_at, resume: session }, client.entries, 'startup', '', 'tui', session);
   assert.equal(told().length, 3);
+  // With what it recommended, the fixed text says yes for the user, and what that never covers.
+  await back(undefined, [{ question: 'Update the docs?', answer: 'Yes.' }]); await look(); assert.equal(told().length, 4);
+  assert.match(told()[3].content, /as if the user had said yes[^]*never covers creating or saving tasks, running evals, or anything you consider dangerous[^]*"answers":\[\{"question":"Update the docs\?","answer":"Yes\."\}\],"reason":"Tests are missing\."\}$/);
 });
 
 test('an agent sent back to a large expired session goes on once that is compacted, unless the user typed meanwhile or it failed', async t => {

@@ -96,7 +96,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'transition' && p.action === 'done' && Object.hasOwn(p, 'closePi')) allowed = [...allowed, 'closePi'];
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
   // An older Electron sends the last two. Agents save no follow-up tasks by themselves now.
-  if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'links', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'links', 'accepts', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
   if (op === 'judge_try' && Object.hasOwn(p, 'tasks')) allowed = [...allowed, 'tasks'];
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review'].filter(key => Object.hasOwn(p, key))];
   if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
@@ -127,7 +127,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
     else if (key === 'minutes') { if (!Number.isSafeInteger(v) || Number(v) < 5 || Number(v) > 300) invalid(); }
-    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'merges' || key === 'links' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
+    else if (key === 'piLaunch' || key === 'ownStartCommand' || key === 'background' || key === 'review' || key === 'merges' || key === 'links' || key === 'accepts' || key === 'followUps' || key === 'acceptsTasks' || key === 'tasks' || key === 'closePi') { if (v !== true) invalid(); }
     else if (key === 'length') { if (v !== 'short' && v !== 'medium') invalid(); }
     else if (key === 'head') { if (typeof v !== 'string' || !/^[0-9a-f]{40,64}$/.test(v)) invalid(); }
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
@@ -276,10 +276,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps } = await model.snapshot(p.view);
+    const { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps, accepted } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, starts, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps, accepted, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
