@@ -39,7 +39,8 @@ export type TaskOutlook = { task: number;
   /** Checks of its PRs run, or Pinote still has to check them. */ checks?: 'running' | 'due';
   /** The alert session reported a fix that no check has confirmed yet. */ fixed?: true;
   /** The judge reads the task after those checks. */ reads?: true;
-  /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way. */ next?: { why: string; until?: number; short?: string; now?: true };
+  /** What the judge or Pinote does next. A merge or send-back also says so in `short`, with `now` while it is under way.
+   * `judge`: it is the judge's turn, which reads the task now or has yet to. */ next?: { why: string; judge?: 'reads' | 'waits'; until?: number; short?: string; now?: true };
   /** Why the current verdict is left to you. */ left?: string;
   /** The judge failed too often. */ gaveUp?: true };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
@@ -190,7 +191,7 @@ const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural
   'letter-a-triple-plus-crown','letter-o-triple-plus-crown','letter-a-triple-plus-stepped','letter-o-triple-plus-stepped',
   'letter-a-triple-plus-pulse','letter-o-triple-plus-pulse','letter-a-triple-plus-inline','letter-o-triple-plus-inline'];
 /** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the others as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
-export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
+export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','gavel','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
   'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
   'chip-sparkle','neural-net','bubble-sparkle','model-badge','pi-child',
   'north-star','open-book','geometric-a','geometric-o','ringed-planet','record','shooting-star','crown',

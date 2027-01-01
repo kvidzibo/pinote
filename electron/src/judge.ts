@@ -308,7 +308,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   const plan = (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]): Pick<TaskOutlook, 'next' | 'left'> => {
     const { run, verdict, commits, touched } = item, own = settings(), next = (why: string, short?: string, now = false) => ({ next: { why, ...(short && { short }), ...(now && { now: true as const }) } });
     // The next tick finds these out of date. After an edit, nobody judges the stop again.
-    if (wanted(note) && linked.some(({ url, head }) => head && commits[url] && commits[url] !== head)) return next('the judge reads it again, as a PR has another commit');
+    if (wanted(note) && linked.some(({ url, head }) => head && commits[url] && commits[url] !== head)) return { next: { why: 'the judge reads it again, as a PR has another commit', judge: 'waits' } };
     if (item.complete || judgedContent(note) !== item.content) return {};
     if (verdict === 'needs_user') return { left: 'you have to decide, answer or read something' };
     if (touched) return { left: 'you typed or sent something since' };
@@ -345,7 +345,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         if (shown && !shown.outdated && shown.verdict !== 'needs_user' && shown.at >= stop.at) known.left = 'its session ran an older pi-note';
         if (row && checks) known.reads = true;
         // One that waits for checks nobody makes, such as those of a draft, does not come.
-        if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
+        if (row && typeof finishedPRs(linked, row.stopped) !== 'string') known.next = { ...(row.until && { until: row.until }), judge: row.state === 'judging' ? 'reads' : 'waits', why: row.state === 'judging' ? 'the judge reads it now' : row.state === 'limit' ? 'the judge waits for its usage limit'
           : row.state === 'retry' ? `the judge failed, and tries again (${row.count} of ${row.of})` : row.state === 'next' ? 'the judge reads it next' : `the judge waits for ${row.why}` };
         else if ((tries.get(stop.run)?.failed ?? 0) >= TRIES) known.gaveUp = true;
       }

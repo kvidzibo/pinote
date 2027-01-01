@@ -2862,7 +2862,7 @@ function statusReason(task: Task, { situation }: Situated): string {
     case 'stopped': return 'its agent stopped';
     case 'complete': return 'the judge found it finished';
     case 'ci': return (outlook!.checks === 'running' ? 'the checks of its PRs run' : 'its PRs are checked next') + (outlook!.reads ? ', then the judge reads it' : '');
-    case 'judge': return outlook!.next!.why + (outlook!.next!.until ? `, until ${new Date(outlook!.next!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
+    case 'judging': case 'judge-next': case 'judge': return outlook!.next!.why + (outlook!.next!.until ? `, until ${new Date(outlook!.next!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
     case 'fix-queued': return alert ? alertLook(alert).text : 'the alert session reported a fix, and the next check tells if it worked';
     case 'works': return 'its agent works on it';
   }
@@ -2870,7 +2870,7 @@ function statusReason(task: Task, { situation }: Situated): string {
 /** The same in a word or two, for {reason} in the text of a status. */
 function shortReason(task: Task, { situation }: Situated): string {
   const verdict = active?.verdicts?.[task.id];
-  return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'send back' : 'finishing';
+  return situation === 'judge' && verdict?.verdict === 'send_back' && !verdict.outdated ? 'send back' : SITUATIONS[situation].reason;
 }
 /** Why a task needs the user, for the line below its title. Nothing where there is no more to say than its status does. */
 function neededFor(task: Task, found: Situated): string | undefined {
