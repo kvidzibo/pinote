@@ -357,3 +357,20 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   for (let i = 0; i < 40 && lost()?.[other.id]; i++) await new Promise(done => setTimeout(done, 50));
   assert.equal(lost()?.[other.id], undefined, 'the selection is written once the lock clears');
 });
+
+test('a session of a former worker resumes as an ordinary one, and a dispatched launch starts nothing', async t => {
+  const { cli, open } = kittySession(t);
+  const task = cli('agent', 'create', '--text=Once dispatched', '--tag=Project'), launch_id = randomUUID(), session = randomUUID();
+  const { updated_at } = cli('agent', 'assign', String(task.id), '--expected-updated-at', task.updated_at);
+  const turns = (client: Awaited<ReturnType<typeof open>>) => client.entries.filter(entry => entry.options?.triggerTurn).length;
+  const launched = await open({ task_id: task.id, updated_at, dispatch: true, launch_id });
+  assert.deepEqual([launched.selection().selectedId ?? null, turns(launched)], [null, 0]);
+  assert.equal(cli('agent', 'get', String(task.id)).agent_status, 'assigned');
+  const saved = () => [{ type: 'custom', customType: 'pinote-remote-v1', data: { scope: 'local', contextId: 'worker',
+    state: { selectedId: task.id, dispatchedId: task.id, worker: { launch: launch_id, session } } } }];
+  const resume = () => open(undefined, saved(), 'startup', '', 'tui', session);
+  assert.equal((await resume()).selection().selectedId, null, 'The CLI still has it assigned');
+  cli('agent', 'unassign', String(task.id), '--expected-updated-at', updated_at);
+  const resumed = await resume();
+  assert.deepEqual([resumed.selection(), turns(resumed)], [{ selectedId: task.id }, 0]);
+});

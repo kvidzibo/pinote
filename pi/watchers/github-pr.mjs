@@ -101,7 +101,7 @@ function ghFailure(error) {
 async function github(args, signal, timeout, onSpawn) {
   signal.throwIfAborted();
   const execution = run('gh', args, { timeout, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
-  if (onSpawn) execution.child.once('spawn', onSpawn);
+  execution.child.once('spawn', onSpawn);
   // execFile's signal cancellation uses SIGTERM independently of its timeout killSignal.
   const abort = () => execution.child.kill('SIGKILL');
   signal.addEventListener('abort', abort, { once: true });

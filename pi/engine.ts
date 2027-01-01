@@ -471,8 +471,9 @@ export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'images' | 'files' | '
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 /** Only task and checks go in the message. */
 export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; requestHash?: string };
+// The empty slot keeps hashes that older versions saved in sessions valid.
 export const requestHash = ({ id, text, images, files }: TaskRequest) =>
-  createHash('sha256').update(JSON.stringify([id, text, ...(images ? [images] : []), ...(files ? [files] : [])])).digest('hex');
+  createHash('sha256').update(JSON.stringify([id, text, null, ...(images ? [images] : []), ...(files ? [files] : [])])).digest('hex');
 const imageLimit = 20, fileLimit = 10; // Every context read looks up the files that are missing.
 /** Copy referenced images and attached Markdown files to private files, so the model can open them with its ordinary read tool.
  * The stored type decides which it is. Until that is known, or if the file is gone, a hash that is linked but never shown as an image counts as Markdown.
