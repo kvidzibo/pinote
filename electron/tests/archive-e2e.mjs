@@ -149,8 +149,7 @@ try {
   await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click();
   const settings = page.locator('#settings-pane-actions'), shown = label => settings.getByRole('checkbox',{name:`Show ${label} in Archive`,exact:true});
   assert.equal(await settings.getByRole('tab',{name:'Archive',exact:true}).getAttribute('aria-selected'),'true');
-  for (const label of ['Task text','Show details','Duplicate task']) assert.equal(await shown(label).count(),0,label + ' always stays');
-  assert.equal(await settings.getByText('Always',{exact:true}).count(),3);
+  assert.equal(await shown('Task text').count(),0,'The text always stays'); assert.equal(await settings.getByText('Always',{exact:true}).count(),1);
   assert.equal(await settings.locator('.archive-layout').getByText(/restore/i).count(),0);
   assert.equal(await settings.locator('.archive-preview').getByRole('button',{name:/restore/i,includeHidden:true}).count(),0);
   for (const label of ['Agent time','Agent cost','Pi Child tasks','Task ID','Body character count','PRs']) assert.equal(await shown(label).isChecked(),false,label + ' starts hidden');
@@ -166,7 +165,7 @@ try {
   await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
   const check = async () => {
     await until(async()=>(await items(login,'.archive-below')).join()==='cost,summary,work-time,children,field:PRs','The rows follow the layout');
-    assert.deepEqual(await items(login,'.aux-heading'),['archive-state','task-id','task-text','archived-at','details','duplicate']);
+    await until(async()=>(await items(login,'.aux-heading')).join()==='archive-state,task-id,task-text,archived-at,details,duplicate','The title line follows the layout');
     assert.deepEqual(await row(login).locator('.archive-metric').allTextContents(),['≈$0.250','00:12:34','3 · ≈$0.030']);
     assert.equal(await row(icons).locator('[data-item="children"]').count(),0,'A task without Pi Child shows none');
     assert.equal(await row(login).locator('.archive-field').textContent(),'#12');
@@ -174,6 +173,16 @@ try {
     await search().fill('');
   };
   await check(); await shot('archive-fields');
+  // Without Show details a click on the row, or the title by keyboard, still opens them. An item moves in the preview too, on its own line.
+  const gear = () => archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click(), back = async () => { await settingsSaved(page,'Actions'); await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click(); };
+  const moving = settings.locator('.archive-preview').getByRole('button',{name:'Reorder Task ID in Archive row',exact:true}), duplicateStyle = settings.getByRole('combobox',{name:'Duplicate task style',exact:true});
+  await gear(); await shown('Show details').uncheck(); await duplicateStyle.selectOption({label:'Icon + text'}); await moving.press('ArrowRight');
+  assert.ok(await moving.evaluate(node=>node===document.activeElement)); await back();
+  await until(async()=>(await items(login,'.aux-heading')).join()==='archive-state,task-text,task-id,archived-at,duplicate','The title line follows');
+  assert.equal(await row(login).locator('[data-item="duplicate"]').textContent(),'Duplicate task');
+  await row(login).locator('.task-title').press('Enter'); await row(login).locator('.preview').waitFor();
+  await row(login).locator('.aux-heading').click({position:{x:3,y:3}}); await row(login).locator('.preview').waitFor({state:'detached'}); await shot('no-details');
+  await gear(); await shown('Show details').check(); await duplicateStyle.selectOption({label:'Icon only'}); await moving.press('ArrowLeft'); await back(); await check();
   // A hidden summary that matches still says that it is old.
   await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click(); await shown('Agent summary').uncheck(); await settingsSaved(page,'Actions');
   await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
@@ -271,9 +280,9 @@ try {
   const rowItems = () => page.getByRole('button',{name:/^Row items/}), item = id => page.locator(`#row-items [data-item="${id}"]`);
   await page.locator(`.task-row[data-id="${agentTask}"]`).waitFor(); await rowItems().click();
   if (!(await elements()).includes('task-id')) await item('task-id').click();
-  const full = await elements(); assert.ok(['task-id','task-tag','agent-status'].every(id=>full.includes(id)),full.join());
+  const full = await elements(); assert.ok(['task-id','task-tag','origin'].every(id=>full.includes(id)),full.join());
   await item('task-id').click(); await item('origin').click();
-  await same(full.filter(id=>id!=='task-id'&&id!=='agent-status'),'Both items leave the row while the switches stay open');
+  await same(full.filter(id=>id!=='task-id'&&id!=='origin'),'Both items leave the row while the switches stay open');
   assert.equal(await item('origin').getAttribute('aria-pressed'),'false'); await shot('row-items');
   await page.keyboard.press('Escape'); await page.locator('#row-items').waitFor({state:'detached'});
   await until(async()=>JSON.parse(await readFile(stateFile,'utf8')).rowToggles?.last==='origin','The switches are saved');

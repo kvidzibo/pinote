@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { moveAlike, strays } from '../src/action-order.ts';
+import { moveAlike, moveBeside, strays } from '../src/action-order.ts';
 
 const move = (list: string, id: string, before: string, after: string) => moveAlike([...list], id, [...before], [...after]).join('');
 
@@ -18,4 +18,11 @@ test('strays are the moved items', () => {
   assert.deepEqual(strays([...'bcda'], [...'abcd']), ['a']);
   assert.deepEqual(strays([...'acbd'], [...'abcd']), ['c', 'b'], 'Either of two swapped neighbours could be the moved one');
   assert.deepEqual(strays([...'xbcay'], [...'abc']), ['a'], 'Items not shared do not count');
+});
+
+test('a move in a part of a list passes only what that part shows', () => {
+  const all = ['start', 'tag', 'text', 'pin', 'judge', 'actions'];
+  assert.deepEqual(moveBeside(all, ['text', 'judge', 'tag', 'actions'], 'tag'), ['start', 'text', 'pin', 'judge', 'tag', 'actions']);
+  assert.deepEqual(moveBeside(all, ['judge', 'tag', 'text', 'actions'], 'judge'), ['start', 'judge', 'tag', 'text', 'pin', 'actions']);
+  assert.deepEqual(moveBeside(all, ['tag', 'text', 'judge', 'actions'], 'tag'), all);
 });
