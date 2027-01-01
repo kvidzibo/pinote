@@ -262,7 +262,7 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, rep
   if (finished) return finish(finished, current, sameHead ? checks : undefined);
   function finish(result, snapshot, statuses) {
     return manager ? observePR(request, number, snapshot, statuses, ['merged', 'closed'].includes(result.state))
-      .then((observation) => ({ ...result, observation })) : headOnly({ ...result, observation: { head: fullSHA(snapshot.head?.sha),
+      .then((observation) => ({ ...result, observation })) : headOnly({ ...result, observation: { head: fullSHA(snapshot.head?.sha), ...(typeof snapshot.base?.ref === 'string' && { target: snapshot.base.ref.slice(0, 256) }),
         ...(reportMerge && { merge: fullSHA(snapshot.merge_commit_sha), ...(statuses && counts(statuses)) }) } });
   }
   const resultForHead = (result) => finish(result, current, sameHead ? checks : undefined);

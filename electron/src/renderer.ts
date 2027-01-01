@@ -5479,6 +5479,7 @@ const sendIcon = { src: 'icons/lucide-send.svg' }, kittyIcon = { src: 'icons/luc
 /** How a row, its tooltip and its dialog show who has the alert. */
 function alertLook(alert: WatcherAlert): { state: string; icon: string; text: string; long: string; busy?: boolean } {
   const session = alert.session;
+  if (!session && alert.waitsFor) { const text = `Waits for PR ${alert.waitsFor.map(number => `#${number}`).join(', ')} to merge`; return { state: 'held', icon: 'alert-queued', text, long: `${text}. Both change the same places, or Git cannot compare them.` }; }
   if (!session) return { state: 'new', icon: 'bot-alert', ...alert.returned === 'removed' ? { text: 'you took it out of the queue, choose an agent', long: 'You took this out of the alert session’s queue.' }
     : alert.returned === 'missing' ? { text: 'the alert session did not start, choose an agent', long: 'The alert session did not start. Check its Kitty tab, and update pi-note in Pi.' } : alert.returned === 'earlier' ? { text: 'the alert session had it before, choose an agent', long: 'The alert session had this alert before, and it is still there.' } : alert.returned ? { text: 'the alert session was closed, choose an agent', long: 'The alert session was closed before it fixed this.' } : { text: 'nobody works on it, choose an agent', long: 'Nobody works on this yet.' } };
   if (session.state === 'queued' && alert.agentBusy) return { state: 'queued', icon: 'alert-queued', text: 'queued until the task’s own agent is idle', long: 'Queued. Waits until the task’s own agent is idle.' };
@@ -5494,9 +5495,9 @@ async function saveAlertSession(change: AlertSession, picks?: ModelPick[]): Prom
   await persist({ alerts: change, picks });
 }
 /** Sends the alerts as they were shown, not what a task has by then. */
-async function sendAlerts(alerts: WatcherAlert[]): Promise<void> {
-  if (!alertModel()) return alertSetup(alerts);
-  for (const { taskId, ids } of alerts) try { await api.sendAlerts(taskId, ids); } catch (error) { throw new Error(ipcMessage(error)); }
+async function sendAlerts(alerts: WatcherAlert[], all = false): Promise<void> {
+  if (!alertModel()) return alertSetup(alerts, all);
+  try { await api.sendAlerts(alerts.map(({ taskId, ids }) => ({ taskId, ids })), all); } catch (error) { throw new Error(ipcMessage(error)); }
   await refreshAfterWrite();
 }
 const openAlertSession = async () => { try { await api.openAlertSession(); } catch (error) { throw new Error(ipcMessage(error)); } await refreshAfterWrite(); };
@@ -5504,8 +5505,8 @@ const levelOf = (control: HTMLSelectElement) => (control.value || undefined) as 
 function thinkingSelect(prefix = '', reset = 'Pi default'): HTMLSelectElement {
   const select = el('select'); select.append(new Option(prefix + reset, ''), ...THINKING_LEVELS.map(level => new Option(prefix + level, level))); return select;
 }
-/** First use, and later changes: which model the alert session runs. `alerts` are sent once it is chosen. */
-function alertSetup(alerts: WatcherAlert[]): void {
+/** First use, and later changes: which model the alert session runs. `alerts` are sent once it is chosen; `all`: with 'send all'. */
+function alertSetup(alerts: WatcherAlert[], all = false): void {
   const menu = layer('Alert session', 'alert-setup'), value = el('span', undefined, 'launch-value'), thinking = thinkingSelect(), auto = settingSwitch(!!state.alertSession?.auto);
   let model = alertModel(); thinking.value = alertThinking() ?? '';
   const picks: ModelPick[] = [];
@@ -5516,13 +5517,13 @@ function alertSetup(alerts: WatcherAlert[]): void {
   const cost = el('p', 'New alerts start this agent without asking you, which costs money. Turn it off in Settings → Pi → Agent tasks.', 'tag-hint');
   menu.panel.append(el('p', 'One separate Pi session in Kitty fixes watcher alerts, one at a time. Your tasks’ own agents are not woken.', 'tag-hint'), row, level, always, cost);
   // Those the user took back are sent again only by turning it on.
-  const unsent = () => [...watcherAlerts.values()].filter(alert => !alert.session && !alert.waiting && !(alert.returned && state.alertSession?.auto));
+  const unsent = () => [...watcherAlerts.values()].filter(alert => !alert.session && !alert.waiting && !alert.waitsFor && !(alert.returned && state.alertSession?.auto));
   const asked = (id: number) => alerts.some(alert => alert.taskId === id);
   const targets = () => auto.checked ? [...alerts, ...unsent().filter(alert => !asked(alert.taskId))] : alerts;
   dialogButtons(menu.panel, menu.close, 'Save', async () => {
     const send = targets().filter(({ taskId }) => { const alert = watcherAlerts.get(taskId); return alert && (!alert.session || alert.session.state === 'unsolved' && asked(taskId)); });
     // Turned off at once: a saved change of model sends new alerts while it is on.
-    await saveAlertSession({ model, thinking: thinking.value || undefined, ...(!auto.checked && { auto: false }) }, picks); menu.close(); await sendAlerts(send); await saveAlertSession({ auto: auto.checked }); await refreshAfterWrite();
+    await saveAlertSession({ model, thinking: thinking.value || undefined, ...(!auto.checked && { auto: false }) }, picks); menu.close(); await sendAlerts(send.filter(alert => asked(alert.taskId)), all); await sendAlerts(send.filter(alert => !asked(alert.taskId)), true); await saveAlertSession({ auto: auto.checked }); await refreshAfterWrite();
     if (document.activeElement === document.body && alerts.length) rowNodes.get(alerts[0].taskId)?.querySelector<HTMLElement>('.watcher-alert')?.focus({ preventScroll: true });
   }, false, 'done');
   const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
@@ -5550,12 +5551,13 @@ function alertMenu(task: Task): void {
     const kitty = choice(kittyIcon, look.state === 'needs_you' ? 'Answer in Kitty' : 'Open alert session', 'Goes to its Kitty tab', openAlertSession);
     const runs = [alertModelName(alertModel()), alertThinking() && `thinking ${alertThinking()}`].filter(Boolean).join(' · ');
     const send = choice(sendIcon, look.state === 'unsolved' ? 'Try again in alert session' : 'Send to alert session', runs || 'Choose a cheaper model first', () => sendAlerts([alert]));
+    const unqueue = choice({ src: 'icons/lucide-list-x.svg' }, 'Take out of the queue', 'Waits until you choose an agent', async () => { await api.unqueueAlert(task.id); await refreshAfterWrite(); });
     const busy = look.state === 'working', none = !alert.open && !lost && !task.pi_sessions.length;
     const own = choice({ src: 'icons/lucide-bot.svg' }, none ? 'Start the task’s own agent' : 'Wake the task’s own agent',
       busy ? 'Stop the alert session in Kitty first' : none ? 'No session yet. Starts one in Kitty' : alert.open ? 'Its session is open in Kitty' : 'Its session is closed. Resumes it in Kitty', () => wakeAgent(task, lost || undefined), busy || actionBlocked(task, 'resume'));
     const model = labelled(button('settings', 'Change alert session model', () => { menu.close(); alertSetup([alert]); }), 'Change model…');
     body.replaceChildren(about, problem, status, ...alert.session?.note ? [el('blockquote', alert.session.note)] : [],
-      ...look.state === 'new' ? [send, own] : look.state === 'unsolved' ? [own, send, kitty] : look.state === 'queued' ? [kitty, own, choice({ src: 'icons/lucide-list-x.svg' }, 'Take out of the queue', 'Waits until you choose an agent', async () => { await api.unqueueAlert(task.id); await refreshAfterWrite(); })] : [kitty, own], ...(look.state === 'new' || look.state === 'unsolved') && alertModel() ? [model] : []);
+      ...look.state === 'new' ? [send, own] : look.state === 'held' ? [send, own, unqueue] : look.state === 'unsolved' ? [own, send, kitty] : look.state === 'queued' ? [kitty, own, unqueue] : [kitty, own], ...['new', 'held', 'unsolved'].includes(look.state) && alertModel() ? [model] : []);
     body.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   };
   menu.update();
@@ -5563,9 +5565,9 @@ function alertMenu(task: Task): void {
 /** One line above the new-task editor while there are alerts: first what waits for the user, otherwise what the alert session has in hand. */
 function drawAlertBar(): void {
   const all = [...watcherAlerts.values()], of = (name: string) => all.filter(alert => alert.session?.state === name).map(alert => alert.taskId);
-  const unsent = all.filter(alert => !alert.session && !alert.waiting), fresh = unsent.map(alert => alert.taskId), asks = of('needs_you'), failed = of('unsolved'), busy = of('working').length, queued = of('queued').length;
-  const back = fresh.length > 0 && unsent.every(alert => alert.returned), closed = unsent.every(alert => alert.returned === 'closed'), shown = all.some(alert => alert.session) || fresh.length > 0;
-  const key = JSON.stringify([fresh, asks, failed, busy, queued, back, closed, alertModel(), readonly]);
+  const held = all.filter(alert => !alert.session && alert.waitsFor).map(alert => alert.taskId), unsent = all.filter(alert => !alert.session && !alert.waiting && !alert.waitsFor), fresh = unsent.map(alert => alert.taskId), asks = of('needs_you'), failed = of('unsolved'), busy = of('working').length, queued = of('queued').length;
+  const back = fresh.length > 0 && unsent.every(alert => alert.returned), closed = unsent.every(alert => alert.returned === 'closed'), shown = all.some(alert => alert.session) || fresh.length + held.length > 0;
+  const key = JSON.stringify([fresh, held, asks, failed, busy, queued, back, closed, alertModel(), readonly]);
   if (key === alertBarKey) return; alertBarKey = key;
   const hidden = alertBar.hidden; alertBar.hidden = !shown;
   const part = (ids: number[], text: string, kind: string, tip: string) => {
@@ -5582,11 +5584,12 @@ function drawAlertBar(): void {
     const words = [busy && `${busy} in work`, queued && `${queued} queued`].filter(Boolean).join(' · '), open = button(kittyIcon, `${words} · Open the alert session in Kitty`, openAlertSession); open.className = 'alert-part'; open.dataset.state = 'work';
     open.append(el('span', words, 'alert-long'), el('span', String(busy + queued), 'alert-short')); summary.classList.toggle('shared', asks.length + failed.length + fresh.length > 0); summary.append(open);
   }
+  summary.append(...part(held, `${held.length} held`, 'work', 'Waits for another PR to merge'));
   const buttons: HTMLElement[] = [];
   if (asks.length) { const open = labelled(button(kittyIcon, 'Answer the alert session in Kitty', openAlertSession), 'Answer'); open.classList.add('answer'); buttons.push(open); }
   if (fresh.length) {
     const model = alertModelName(), label = `Send ${fresh.length === 1 ? 'the alert' : `all ${fresh.length} alerts`} to the alert session${model ? ` · ${model}` : '. Choose its model first'}`;
-    const send = button(sendIcon, label, () => sendAlerts(fresh.flatMap(id => watcherAlerts.get(id) ?? [])), readonly), text = el('span'), mixed = asks.length + failed.length > 0; send.classList.add('labelled');
+    const send = button(sendIcon, label, () => sendAlerts(fresh.flatMap(id => watcherAlerts.get(id) ?? []), true), readonly), text = el('span'), mixed = asks.length + failed.length > 0; send.classList.add('labelled');
     text.append(el('span', 'Send ', 'alert-more'), ...mixed ? [String(fresh.length)] : fresh.length > 1 ? [el('span', 'all', 'alert-more')] : [], el('span', model ? `${fresh.length > 1 || mixed ? ' ' : ''}to ${model.replace(/^claude-/, '')}` : '…', model ? 'alert-more alert-to' : 'alert-more')); send.append(text); buttons.push(send);
   }
   const focused = alertBar.contains(document.activeElement);

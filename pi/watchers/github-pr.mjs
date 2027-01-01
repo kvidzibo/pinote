@@ -12,8 +12,8 @@ const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const errorResult = () => ({ state: 'error', summary: 'Unable to check PR status', recheckAfterSeconds: 120 });
 const fullSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
-const prFields = 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions';
-const managerFields = 'baseRefOid,baseRefName,isDraft,reviewDecision,reviewRequests,comments,reviews';
+const prFields = 'state,mergeable,statusCheckRollup,headRefOid,baseRefName,additions,deletions';
+const managerFields = 'baseRefOid,isDraft,reviewDecision,reviewRequests,comments,reviews';
 const decisions = new Map([['APPROVED', 'approved'], ['CHANGES_REQUESTED', 'changes_requested'], ['REVIEW_REQUIRED', 'review_required'], ['', 'none'], [null, 'none']]);
 
 function validateResponse(pr) {
@@ -180,7 +180,7 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   const summary = `PR #${number}`;
   const metadata = prDiff(pr);
   // An older scheduler refuses what it does not know.
-  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase(), ...(merged && pr.state === 'MERGED' && fullSha(pr.mergeCommit?.oid) && { merge: pr.mergeCommit.oid.toLowerCase(), ...counts(checks) }) } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
+  metadata.observation = !manager ? { head: pr.headRefOid.toLowerCase(), ...(typeof pr.baseRefName === 'string' && { target: pr.baseRefName.slice(0, 256) }), ...(merged && pr.state === 'MERGED' && fullSha(pr.mergeCommit?.oid) && { merge: pr.mergeCommit.oid.toLowerCase(), ...counts(checks) }) } : observePR(pr, checks, records(pr.reviews) ? await inlineComments(owner, repo, number, signal) : undefined);
   if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...metadata, display: { strikethrough: false, color: 'accent' } };
   if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...metadata, display: { strikethrough: false, color: 'muted' } };
   const failed = checks.filter((check) => check.failed);

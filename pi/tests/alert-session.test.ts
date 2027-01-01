@@ -53,7 +53,7 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
     for (let index = 0; index < 5; index++) await automation.tick();
   };
   const alert = (id: number) => automation.alerts().find(({ taskId }) => taskId === id);
-  const send = (id: number, auto = false) => automation.sendToSession(id, alert(id)!.ids, auto);
+  const send = (id: number, auto = false) => automation.sendToSession(id, alert(id)!.ids, auto ? 'auto' : undefined);
   return { automation, ids, sql, check, alert, send, store, dir, queue: automation.queue };
 }
 
@@ -93,7 +93,7 @@ test('the alert session takes one alert at a time, and none is lost or worked on
   // 'Send all' decided on an alert that the user has given to the own agent since.
   const [stale] = automation.alerts().filter(({ taskId }) => taskId === b);
   automation.wake(b, stale.ids);
-  assert.equal(automation.sendToSession(b, stale.ids, true), undefined);
+  assert.equal(automation.sendToSession(b, stale.ids, 'auto'), undefined);
   assert.equal(alert(b)!.released, true, 'The user’s choice stands');
   // A question on a task that ended does not hold up the others.
   await check('conflict a', 'conflict b', 'conflict c');
