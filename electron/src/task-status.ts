@@ -8,7 +8,7 @@ type SituationInfo = { label: string; reason: string; note?: string; yours?: tru
 const TABLE = {
   asks: { label: 'Agent asks', reason: 'question', yours: true, opens: ['page', 'session'] },
   fixing: { label: 'Alert fix running', reason: 'alert fix', opens: ['session'] },
-  works: { label: 'Agent works', reason: 'agent works', opens: ['kitty', 'page'] },
+  works: { label: 'Agent works', reason: 'agent works', note: 'a Manager’s task whose agent is in no turn comes only after “Waiting for Manager”', opens: ['kitty', 'page'] },
   fix: { label: 'Alert needs your choice', reason: 'choose who fixes', yours: true, opens: ['alert'] },
   'needs-you': { label: 'Judge leaves it to you', reason: 'decision', yours: true, opens: ['page'] },
   complete: { label: 'Ready for review', reason: 'finished', yours: true, opens: ['page'] },
@@ -70,25 +70,28 @@ export function adoptStatusIcons(state: { icons?: Record<string, string>; status
   if (!Object.keys(icons).length) delete state.icons;
   return true;
 }
-/** The text of a status around its time, which is drawn apart. `open` and `close` belong to the time. */
+/** The text of a status around its time, which is drawn apart. `open` and `close` are the punctuation that goes with the time. */
 export type StatusText = { before: string; open: string; time: string; close: string; after: string };
 /** Fills the text of a status. What is empty takes the space and punctuation before it along, or those after it at the start. */
 export function statusText({ name, text }: Pick<TaskStatus, 'name' | 'text'>, reason = '', time = ''): StatusText {
   const values: Record<string, string> = { name, reason, time }, [head, ...rest] = text.split(/\{(name|reason|time)\}/), shown: StatusText = { before: '', open: '', time: '', close: '', after: '' };
   const add = (text: string) => { if (shown.time) shown.after += text; else shown.before += text; };
+  const split = (text: string) => { const at = text.search(/[\s·•:|,;/–—([-]+$/); return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at)]; };
   let gap = head, any = !rest.length;
   for (let at = 0; at < rest.length; at += 2) {
     const value = values[rest[at]]; let next = rest[at + 1];
     if (!value) {
       if (/[([]$/.test(gap)) next = next.replace(/^[)\]]/, '');
-      const words = gap.replace(/[\s·•:|,;/–—([-]+$/, ''); if (words) { add(words); any = true; }
+      const [words] = split(gap); if (words) { add(words); any = true; }
       gap = any ? next : next.replace(/^[\s·•:|,;/–—-]+/, ''); continue;
     }
     any = true;
-    if (rest[at] === 'time' && !shown.time) { const close = /^[)\]]*/.exec(next)![0]; Object.assign(shown, { open: gap, time: value, close }); gap = next.slice(close.length); }
+    if (rest[at] === 'time' && !shown.time) { const close = /^[)\]]*/.exec(next)![0], [words, open] = split(gap); add(words); Object.assign(shown, { open, time: value, close }); gap = next.slice(close.length); }
     else { add(gap + value); gap = next; }
   }
-  if (shown.time && !shown.after) shown.close += gap; else add(gap);
+  add(gap);
+  // Without words before it, what separates the time from those after it goes with the time.
+  if (shown.time && !shown.before) { const lead = /^[\s·•:|,;/–—-]*/.exec(shown.after)![0]; shown.close += lead; shown.after = shown.after.slice(lead.length); }
   return shown;
 }
 

@@ -905,10 +905,11 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 }
 .task-status { gap: 0; white-space: pre; font-variant-numeric: tabular-nums; }
 .task-status:has(> span:not([hidden], :empty))::before { margin-right: 5px; }
-.task-row .task-status { max-width: 40%; }
+.task-status { max-width: 40%; }
+.review-page .task-status { max-width: max(40%, 170px); }
 .status-words { overflow: hidden; text-overflow: ellipsis; }
 .status-time { flex: none; }
-.status-words[hidden] + .status-time .status-separator { display: none; }
+:is(.status-words[hidden] + .status-time, .status-time:first-child:has(+ .status-words[hidden])) .status-separator { display: none; }
 @media (max-width: 699px) {
   .task-row .task-status:not(.text-only, .keeps-words) :is(.status-words, .status-separator) { display: none; }
   .task-row .task-status:not(.text-only, .keeps-words, :has(> .status-time:not([hidden])))::before { margin-right: 0; }

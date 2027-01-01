@@ -46,8 +46,8 @@ test('what is empty in the text of a status takes its separator along', () => {
   const filled = (text: string, reason = '', time = '') => { const { before, open, time: shown, close, after } = statusText({ name: 'Waiting', text }, reason, time); return [before, open + shown + close, after].join('|'); };
   for (const [text, reason, time, expected] of [
     ['{name} · {time}', '', '4m', 'Waiting| · 4m|'], ['{name} · {time}', '', '', 'Waiting||'], ['{name}: {reason} · {time}', '', '4m', 'Waiting| · 4m|'], ['{name}: {reason} · {time}', 'CI', '', 'Waiting: CI||'],
-    ['{name} ({time})', '', '', 'Waiting||'], ['{name} ({time}) {reason}', 'CI', '4m', 'Waiting| (4m)| CI'], ['{name} ({time}) {reason}', 'CI', '', 'Waiting CI||'], ['{time} · {name}', '', '', 'Waiting||'], ['{time} · {name}', '', '4m', '|4m| · Waiting'],
-    ['{reason}', '', '', '||'], ['Closed · {time}', '', '', 'Closed||'], ['{time} · on hold', '', '', 'on hold||'], ['{name} for {time}', '', '4m', 'Waiting| for 4m|'], ['On hold', '', '', 'On hold||'], ['', 'CI', '4m', '||'],
+    ['{name} ({time})', '', '', 'Waiting||'], ['{name} ({time}) {reason}', 'CI', '4m', 'Waiting| (4m)| CI'], ['{name} ({time}) {reason}', 'CI', '', 'Waiting CI||'], ['{time} · {name}', '', '', 'Waiting||'], ['{time} · {name}', '', '4m', '|4m · |Waiting'],
+    ['{reason}', '', '', '||'], ['Closed · {time}', '', '', 'Closed||'], ['{time} · on hold', '', '', 'on hold||'], ['{name} for {time}', '', '4m', 'Waiting for| 4m|'], ['On hold · {time} left', '', '4m', 'On hold| · 4m| left'], ['On hold', '', '', 'On hold||'], ['', 'CI', '4m', '||'],
   ]) assert.equal(filled(text, reason, time), expected, text);
 });
 
