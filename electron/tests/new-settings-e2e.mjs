@@ -30,19 +30,19 @@ try {
     app = await launchApp({ env }); page = await app.firstWindow();
     await page.locator('#draft[aria-readonly="false"]').waitFor();
     await page.getByRole('button',{name:'Settings',exact:true}).first().click(); await page.locator('#settings-tab-kitty').click();
-    await page.getByRole('tab',{name:/^Agent tasks/}).click();
+    await page.getByRole('tab',{name:/^Judge/}).click();
   };
-  const names = () => Promise.all(['#settings-tab-kitty','#settings-pane-kitty [role="tab"]:nth-child(4)'].map(tab=>page.locator(tab).getAttribute('aria-label')));
+  const names = () => Promise.all(['#settings-tab-kitty','#settings-pane-kitty [role="tab"]:nth-child(5)'].map(tab=>page.locator(tab).getAttribute('aria-label')));
   const mark = () => page.locator('#settings-pane-kitty .new-mark');
   await open(); await until(()=>page.evaluate(()=>document.hasFocus()),'The window has the focus');
   await page.waitForTimeout(1600);
-  assert.deepEqual(await names(),['Pi, 1 new or changed','Agent tasks, 1 new or changed'],'Opening the tab is not enough');
+  assert.deepEqual(await names(),['Pi, 1 new or changed','Judge, 1 new or changed'],'Opening the tab is not enough');
   await mark().scrollIntoViewIfNeeded(); assert.equal(await mark().textContent(),'New'); await mark().evaluate(node=>node.scrollIntoView({block:'center'}));
-  await until(async()=>JSON.stringify(await names())===JSON.stringify(['Pi','Agent tasks']),'A second in sight is');
+  await until(async()=>JSON.stringify(await names())===JSON.stringify(['Pi','Judge']),'A second in sight is');
   assert.equal(await mark().count(),1,'The mark stays until Settings closes');
   await until(async()=>(await seen()).includes(id),'It is saved as seen'); assert.ok(!(await seen()).includes('no-longer-listed'));
   await closeApp(app); await open();
-  assert.deepEqual(await names(),['Pi','Agent tasks']); assert.equal(await mark().count(),0);
+  assert.deepEqual(await names(),['Pi','Judge']); assert.equal(await mark().count(),0);
 
   // With nothing seen, all that is drawn is marked: else the build missed it. A watcher's options are named by its script, and a list within a setting is part of it.
   await closeApp(app); await write([]); await open();

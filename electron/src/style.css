@@ -1245,18 +1245,19 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 .section-tabs button[aria-selected="true"] img { opacity: 1; }
 .section-tabs ~ .settings-section { border-top: 0; padding-top: 4px; scroll-margin-top: 43px; }
 .section-tabs ~ .settings-section > .settings-heading { display: none; }
-/* The Pi tabs need about 720px in a wide font; the sidebar and a scrollbar leave less in windows under 910px. */
-@media (max-width: 909px) {
+/* The Pi tabs need about 800px in a wide font; the sidebar and a scrollbar leave less in windows under 1030px. */
+@media (max-width: 1029px) {
   .section-tabs { gap: 0; }
   .section-tabs button.labelled { flex: 1; padding-inline: 6px; }
   .section-tabs button[aria-selected="true"] { flex: 0 0 auto; }
     .section-tabs button[aria-selected="false"] span { display: none; }
   .section-tabs button[aria-selected="false"] .check-count { display: inline-flex; position: absolute; left: min(50% + 2px, 100% - 17px); bottom: 2px; }
 }
-/* Counts of settings not seen take some 21px each. */
-@media (min-width: 910px) and (max-width: 1059px) {
+/* Counts of settings not seen take some 21px each, so only the selected tab has room for its own. */
+@media (min-width: 1030px) and (max-width: 1179px) {
   .section-tabs:has(.check-count) { gap: 0; }
   .section-tabs:has(.check-count) button.labelled { padding-inline: 6px; }
+  .section-tabs button[aria-selected="false"] .check-count { position: absolute; left: 11px; bottom: 2px; }
 }
 @media (max-width: 340px) {
   .section-tabs button.labelled { padding-inline: 3px; }

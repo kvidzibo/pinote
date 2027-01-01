@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { SettingsManager, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -649,7 +649,8 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('after_provider_response', (event, ctx) => {
     if (ctx.model?.provider === 'openai-codex') codexHeaders(event.headers);
   });
-  pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
+  pi.on('session_start', (event, ctx) => { sizeTasks(ctx); return start(ctx, event.reason, event.previousSessionFile, true); });
+  pi.on('model_select', (_event, ctx) => sizeTasks(ctx));
   pi.on('session_tree', (_event, ctx) => start(ctx, 'tree'));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {
@@ -783,10 +784,23 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   const singleLine = (rule: string) => rule.replace(/\n/g, ' ');
   const path = fileURLToPath(import.meta.url);
+  let taskTokens = '200k';
+  /** Tasks may fill the context up to where Pi compacts it for this model. Without a threshold, 200k.
+   *  Not updated before each run: another extension may already have frozen the rule into the prompt. */
+  function sizeTasks(ctx: ExtensionContext) {
+    taskTokens = '200k';
+    const window = ctx.model?.contextWindow;
+    if (!window) return;
+    try {
+      const { compaction } = pi.getSettings();
+      const { enabled, reserveTokens } = SettingsManager.inMemory({ compaction }).getCompactionSettings(ctx.model);
+      if (enabled && window > reserveTokens) taskTokens = `${Math.ceil((window - reserveTokens) / 1000)}k`;
+    } catch (error) { logLine(`task size stays ${taskTokens} tokens, compaction settings not read: ${(error as Error).message}`); }
+  }
   /** The same whether or not a task is selected. */
   function cliRule() {
     const command = noteShellCommand();
-    const create = `Pinote: Create tasks only when the user asks. Group related issues into tasks completable within 200k tokens of context. Task text: title line, 2-3 bullets of max 5 words on what it will do, blank line, details. Show drafts (tag, full text, attachments) and wait for confirmation before running \`${command} add --tag TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... TEXT\` (\`${command} agent tags\` lists tags). By default, attach images and .md files the task relies on (reports, plans, specs), except files in the repo. Always offer to chain multiple tasks (--after). Manage existing chains with \`${command} chain --help\`.`;
+    const create = `Pinote: Create tasks only when the user asks. Create as few tasks as possible, each one PR. Group related issues; split only if one agent can't finish within ${taskTokens} tokens of context. Task text: title line, 2-3 bullets of max 5 words on what it will do, blank line, details. Show drafts (tag, full text, attachments) and wait for confirmation before running \`${command} add --tag TAG [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... TEXT\` (\`${command} agent tags\` lists tags). By default, attach images and .md files the task relies on (reports, plans, specs), except files in the repo. Always offer to chain multiple tasks (--after). Manage existing chains with \`${command} chain --help\`.`;
     const fields = (cli && tools?.commands || [])
       .map((field) => `\`${commandUsage(field)}\` – ${field.instructions}`);
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
