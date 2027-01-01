@@ -199,6 +199,8 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 
 `ci --ignore-scripts` installs locked npm packages without lifecycle scripts;
 `setup` prepares the bundled backend and downloads Electron.
+It updates `pi/` with `npm install --no-save`, because `npm ci` would first delete
+the modules a starting Pi session loads from this checkout.
 
 `test:e2e` builds, then runs every suite once, on the screen CI uses for it; that
 takes about a minute. On constrained hosts, set `E2E_JOBS`. Never run it twice at
