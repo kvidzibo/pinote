@@ -1389,6 +1389,7 @@ Each action has its own setting in [Settings → Pi → Agent tasks](#configurat
 | **Merge approved PRs** | You [merge](#merging-approved-prs) |
 | **When finished → Done** | The task becomes [Agent complete](#when-everything-is-merged) |
 | **Start next chain step** | You choose [**Start next**](#task-chains). Only shown with **Done** |
+| **Link follow-ups** | [Suggested follow-ups](#suggested-follow-ups) become separate tasks |
 | **Send agent back** | **Agent can go on** is only shown |
 | **Resume closed session** | A task whose Pi session is closed **Needs you** instead of being sent back |
 | **Most send-backs** | 3: how often an agent is sent back without a message from you |
@@ -1452,7 +1453,10 @@ task itself asks for and what was left behind, but not ideas.
 - Completing the task creates what is ticked: **Accept & mark Done + 2 tasks** on its page, the ring in its row, its
   action menu, **Complete** in Multi-select, the phone or the command line. With **When finished** set to **Done**, Pinote
   creates the important ones as it completes the task.
-- Each gets the same tag, the text you see and a line that names the task it follows. It is not started and not chained.
+- Each gets the same tag, the text you see and a line that names the task it follows. It is not started.
+- With **Link follow-ups** on, those created together become a [chain](#task-chains): one step each, in the order the judge
+  wants them done. A single one is not linked, nor is the task they follow. Counts for verdicts from after you turned it on. Needs
+  Pinote 0.134.0+ with an external backend.
 - Nothing is created twice. **Undo** brings the task back and keeps the created ones.
 - The judge's card and the details in the [Archive](#archive) list them under **Follow-ups**. The judge log says what was
   suggested and created, and `app.log` the same by number.
