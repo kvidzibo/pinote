@@ -18,7 +18,7 @@ import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
 import { agentTime, PROGRESS_SORTS, sortArchive, sortTasks, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort, type Turn } from './task-order';
 import { openImagesOnClick } from './image-open';
-import { mergeBar, mergeEdits, mergeFooter, mergeWatchers, plain } from './settings-merge';
+import { mergeBar, mergeFooter, mergeKitty, mergeWatchers, plain } from './settings-merge';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge, shortSpan } from './reminder-times';
 import type { AutostartMode, AlertSession, WatcherAlert, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, LimitContent, LimitPart, LimitStrip, PinPlace, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_ALERT_TAB_TITLE, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, LIMIT_RANGES, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, MAX_TASK_ADDITIONS, taskAdditionsFit, validKittyStartPrompt, validKittyTabTitle } from './protocol';
@@ -2286,7 +2286,7 @@ function configurePi(modal: Pane, select?: string): void {
     const nowSettings = shared ?? (edited ? settings : undefined), nowFooter = layout ?? (layoutEdited ? footer : undefined);
     const kept = settings && mine && { ...settings, ...mine }, keptFooter = footer && footerDraft(footer);
     // The controls take the merged values; what counts as saved is the file as just read.
-    if (shared) settings = settings && kept ? mergeEdits(settings, kept, shared) : shared; else settings = nowSettings && kept;
+    if (shared) settings = settings && kept ? mergeKitty(settings, kept, shared) : shared; else settings = nowSettings && kept;
     if (layout) footer = { raw: layout.raw, footer: footer && keptFooter ? mergeFooter(footer.footer, keptFooter, structuredClone(layout.footer)) : layout.footer };
     else footer = nowFooter && keptFooter && { raw: nowFooter.raw, footer: keptFooter };
     fill(false); settings = nowSettings; footer = nowFooter; stale = !shared && edited || !layout && layoutEdited;

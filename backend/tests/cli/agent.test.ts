@@ -85,7 +85,7 @@ test('the settings decide whether an agent shell starts, completes and removes t
   settings('{"agentPermissions":{"done":true,"remove":false}}'); refused(/Agents cannot remove tasks/, ...remove);
   refused(/Agents cannot start/, ['start', '3']);
   f.ok('done', '3'); f.ok('agent', 'done', '4', ...revision('4'));
-  for (const text of ['{', '{"agentPermissions":{"done":"true"}}', '{"agentPermissions":[]}']) { settings(text); refused(/cannot be read/, ...done, ...remove, ['start', '1']); }
+  for (const text of ['{', '{"agentPermissions":{"done":"true"}}', '{"agentPermissions":[]}', '[{"agentPermissions":{"remove":false}}]', '1']) { settings(text); refused(/cannot be read/, ...done, ...remove, ['start', '1']); }
   assert.deepEqual(ids.map(id => f.person('agent', 'get', id).state), ['active', 'in_progress', 'done', 'done', 'removed', 'removed']);
 });
 test('an agent shell creates at once and sees the notes that were already open', t => {

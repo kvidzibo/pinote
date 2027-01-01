@@ -5,6 +5,7 @@ export const validAgentPermissions = (value: unknown): value is AgentPermissions
   Object.keys(AGENT_PERMISSIONS).every((key) => typeof (value as Record<string, unknown>)[key] === 'boolean');
 /** A missing permission has its default. */
 export function parseAgentPermissions(root: Record<string, unknown>): AgentPermissions {
+  if (!root || typeof root !== 'object' || Array.isArray(root)) throw new Error('pi-note.json must be an object.');
   const saved = Object.hasOwn(root, 'agentPermissions') ? root.agentPermissions : {};
   const permissions = { ...AGENT_PERMISSIONS, ...(saved as AgentPermissions) };
   if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !validAgentPermissions(permissions))

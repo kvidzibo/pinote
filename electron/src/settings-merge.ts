@@ -1,5 +1,5 @@
 // Puts a Settings tab's unsaved changes on top of what another tab or program wrote: `from` is what the draft started from.
-import type { FieldDefinition, FooterSettings, Watcher, WatcherValue } from './protocol.ts';
+import type { FieldDefinition, FooterSettings, KittyShared, Watcher, WatcherValue } from './protocol.ts';
 import { rowIconDefault } from './protocol.ts';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -23,6 +23,9 @@ export function mergeEdits<T extends object>(from: T, draft: T, written: T): T {
   }
   return merged;
 }
+/** Each permission is a choice of its own. */
+export const mergeKitty = <T extends KittyShared>(from: T, draft: T, written: T): T =>
+  ({ ...mergeEdits(from, draft, written), agentPermissions: mergeEdits(from.agentPermissions, draft.agentPermissions, written.agentPermissions) });
 /** Items the draft added, changed or removed stay so, in its order if it reordered them, otherwise in the written one. */
 function mergeList<T extends object>(from: T[], draft: T[], written: T[], id: (item: T) => string, merge: (from: T, draft: T, written: T) => T): T[] {
   const byId = (list: T[]) => new Map(list.map(item => [id(item), item])), before = byId(from), mine = byId(draft), theirs = byId(written);
