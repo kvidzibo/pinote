@@ -14,8 +14,8 @@ const PR_VAR = 'pinote_pr';
 const ALERTS_VAR = 'pinote_alerts';
 export type PRStatus = 'failing' | 'pending' | 'passing' | 'merged' | 'unknown' | 'closed';
 type Exec = ExtensionAPI['exec'];
-type Window = { id?: unknown; pid?: unknown; cmdline?: string[]; is_active?: unknown; user_vars?: Record<string, unknown>; foreground_processes?: { pid?: unknown }[] };
-type Tab = { id?: unknown; title?: string; is_active?: unknown; windows?: Window[] };
+type Window = { id?: unknown; is_active?: unknown; user_vars?: Record<string, unknown>; foreground_processes?: { pid?: unknown }[] };
+type Tab = { id?: unknown; is_active?: unknown; windows?: Window[] };
 type OsWindow = { tabs?: Tab[] };
 
 /** This pane in a local Kitty with remote control; SSH and other terminals are left alone. */

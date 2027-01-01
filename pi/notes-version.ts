@@ -91,12 +91,12 @@ export function notesVersion(path?: string) {
         FROM notes WHERE state='in_progress' AND agent_status IS NULL`).all().map(row => ({ editing: !!row.editing, started: String(row.started), tag: row.tag as string | null,
         id: Number(row.id), created_at: String(row.created_at), updated_at: String(row.updated_at), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]> }));
     },
-    /** Started tasks whose agent can act on a watcher alert. */
+    /** Started tasks whose agent can act on a watcher alert: none the CLI still has assigned. */
     startedTasks() {
       if (!db || !supported()) return [];
       return db.prepare(`SELECT id,state,updated_at,agent_notes,
         (SELECT default_folder FROM tags WHERE name=notes.tag) AS folder
-        FROM notes WHERE state='in_progress' AND agent_status IS NOT 'complete'`).all().map(row => ({ id: Number(row.id), state: String(row.state), updated_at: String(row.updated_at),
+        FROM notes WHERE state='in_progress' AND agent_status IS NULL`).all().map(row => ({ id: Number(row.id), state: String(row.state), updated_at: String(row.updated_at),
         agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]>,
         ...(row.folder ? { folder: String(row.folder) } : {}) }));
     },
