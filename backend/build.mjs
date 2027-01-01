@@ -33,9 +33,11 @@ await writeFile(`${staged}/THIRD_PARTY_NOTICES.txt`, notices.join('\n\n---\n\n')
 // Launchers go last, so they never start a worker that is not there yet.
 const launchers = ['cli.mjs', 'bridge.mjs'];
 const files = (await readdir(staged, { recursive: true })).filter(name => name !== 'bin' && !launchers.includes(name)).concat(launchers);
-// A dist linked to another checkout's is replaced, never written through.
-if (lstatSync('dist', { throwIfNoEntry: false })?.isSymbolicLink()) await rm('dist');
-await mkdir('dist/bin', { recursive: true });
+// A link to another folder is replaced, never written through.
+for (const folder of ['dist', 'dist/bin']) {
+  if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() === false) await rm(folder);
+  await mkdir(folder, { recursive: true });
+}
 for (const name of files) await rename(`${staged}/${name}`, `dist/${name}`);
 for (const name of await readdir('dist', { recursive: true })) {
   if (name !== 'bin' && !files.includes(name)) await rm(`dist/${name}`, { recursive: true, force: true });
