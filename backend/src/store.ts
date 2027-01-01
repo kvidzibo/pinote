@@ -319,6 +319,8 @@ export class Store {
     // A report the user accepted from an assigned agent, in an older version, does not outlast that completion.
     this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_report=IIF(agent_accepted,NULL,agent_report),
       agent_feedback=IIF(agent_accepted,NULL,agent_feedback),agent_accepted=0 WHERE id=?`,target,when,remind_at,id);
+    // Nor does its launch: an older version that assigns the task again could not record another.
+    if(previous==='done') this.run('DELETE FROM agent_reviews WHERE note_id=?',id);
     this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
       remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes,completion_kind:action==='done'&&target==='done'?'normal':null});
     if(!live(target)) this.run('DELETE FROM agent_selections WHERE note_id=?',id);

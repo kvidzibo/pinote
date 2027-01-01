@@ -50,11 +50,12 @@ test('tasks an older version assigned open as ordinary ones, with their state an
   const ordinary=[['active',null,null,'old'],['in_progress',null,'Which OS?','old'],['in_progress',null,'Ready','old'],['done',null,'Summary','old']];
   assert.deepEqual(shown(),ordinary);
   // Assigned again by an older version that is still installed, with a report held back for its pull request.
-  s.connection.exec("UPDATE notes SET agent_status='assigned' WHERE id=1; UPDATE notes SET agent_status='working',agent_report=NULL WHERE id=2; INSERT INTO pending_reviews VALUES(2,'Which OS?')");
+  s.connection.exec("UPDATE notes SET agent_status='assigned' WHERE id=1; UPDATE notes SET agent_status='working',agent_report=NULL WHERE id=2; INSERT INTO pending_reviews VALUES(2,'Which OS?'); INSERT INTO agent_reviews VALUES(4,'accepted','worker')");
   open();
   assert.deepEqual(shown(),ordinary);
   assert.equal(s.row('PRAGMA user_version')!.user_version,17n);
-  for(const table of ['pending_reviews','agent_dispatches']) assert.deepEqual(s.query(`SELECT * FROM ${table}`),[]);
+  assert.ok(s.transition(4n,'restore'));
+  for(const table of ['pending_reviews','agent_dispatches','agent_reviews']) assert.deepEqual(s.query(`SELECT * FROM ${table}`),[]);
   for(const action of ['done','restore','start']) assert.ok(s.transition(3n,action));
   assert.equal(s.get(3n).agent_report,'Ready'); assert.deepEqual(s.history(3n).map(e=>e.completion_kind),['normal',null,null]);
 });
