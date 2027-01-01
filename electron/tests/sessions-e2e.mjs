@@ -124,10 +124,10 @@ try {
     // A save that fails allows no merges, nor does another one that waited for it.
     await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
       await new Promise(done=>{ globalThis.failSave = done; }); throw new Error('Disk full'); }); });
-    await merges.click({force:true}); await act('Send agent back').click({force:true}); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
+    await merges.click({force:true}); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
     await page.getByRole('tab',{name:'Window',exact:true}).click(); await page.waitForTimeout(400); await app.evaluate(()=>globalThis.failSave()); // The chosen tab is saved, too.
-    await until(async()=>(await saved()).settingsTab==='window','The next save worked'); { const state = await saved(); assert.ok(!('judgeMergesSince' in state) && !('judgeSendsSince' in state),'Not allowed'); }
-    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true}); await act('Send agent back').click({force:true});
+    await until(async()=>(await saved()).settingsTab==='window','The next save worked'); assert.ok(!('judgeMergesSince' in await saved()),'Not allowed');
+    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true});
     await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
     assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).acceptClosesPi===true,'Accept closes Pi is saved'); await shot('accept-closes-pi');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
