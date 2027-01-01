@@ -36,7 +36,7 @@ import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { ALERT_DEFAULTS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validSeenSettings, validState, validWindowStartup } from './security.ts';
 
 /** Set by build.mjs from Git. */
 declare const PINOTE_VERSION: string;
@@ -168,7 +168,8 @@ function persist(proposal?: Proposal) {
     if (!fits()) {
       // Keep history in memory only while drafts and settings need the space.
       if (snapshot.modelHistory?.length) log('Keeping model history in memory only: drafts and settings need the space.');
-      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory;
+      if (snapshot.seenSettings) log('Not saving which settings were seen: drafts and settings need the space.');
+      delete snapshot.launchHistory; delete snapshot.promptHistory; delete snapshot.modelHistory; delete snapshot.seenSettings;
       if (!fits()) throw new Error('Draft state exceeds its storage limit');
     }
     return atomic(join(dataDir, 'state.json'), snapshot);
@@ -1029,8 +1030,11 @@ async function boot() {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
       // Only the main process updates custom actions and command histories. Exclude the page's
       // stale history before checking the size of the proposed drafts and settings.
+      let seen = state.seenSettings;
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const { customActions: _sent, launchHistory: _launches, promptHistory: _prompts, ...rest } = value as Record<string, unknown>;
+        // The settings seen are not of the drafts either.
+        const { customActions: _sent, launchHistory: _launches, promptHistory: _prompts, seenSettings, ...rest } = value as Record<string, unknown>;
+        if (validSeenSettings(seenSettings)) seen = seenSettings;
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value, true) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
@@ -1038,6 +1042,7 @@ async function boot() {
       take(proposal, next); take(next, state);
       if (state.launchHistory) next.launchHistory = state.launchHistory;
       if (state.promptHistory) next.promptHistory = state.promptHistory;
+      if (seen) next.seenSettings = seen;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist(proposal); phoneOnce = !!next.phoneOnce; } catch (error) {

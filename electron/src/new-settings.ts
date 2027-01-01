@@ -39,7 +39,8 @@ export function markSetting(panel: HTMLElement, { section, name, item, mark, lin
   if (place && !place.querySelector('.setting-row, [data-element]')) return { section, counts: true };
   const label = name === undefined ? undefined : [...place?.querySelectorAll<HTMLElement>('.setting-row > label') ?? []].find(label => label.firstChild?.textContent === name);
   const row = label?.parentElement ?? (item === undefined ? undefined : place?.querySelector<HTMLElement>(`[data-element="${CSS.escape(item)}"]`));
-  if (!row) return { section, counts: false };
+  // Such as a setting of another tag or kind of field.
+  if (!row) return { section, counts: true };
   const home = row.closest(PLACES);
   let counts = true; for (let at: HTMLElement | null = row; at && at !== home && at !== panel; at = at.parentElement) if (at.hidden) counts = false;
   if (!row.querySelector('.new-mark')) {
