@@ -1587,7 +1587,7 @@ try {
     call('transition',{id:completeId,revision:completeTask.updated_at,state:'active',action:'start'});
     const completeRow=page.locator(`[data-id="${completeId}"]`); await completeRow.waitFor();
     // At rest the button shows a ring for "started"; its checkmark appears on hover or keyboard focus.
-    const complete=completeRow.locator('[data-row-element="done"]'), ring=()=>complete.locator('img').evaluate(n=>getComputedStyle(n).content.includes('task-started-symbolic.svg'));
+    const complete=completeRow.locator('[data-row-element="done"]'), ring=()=>complete.locator('img').evaluate(n=>getComputedStyle(n).content.includes('task-ring-symbolic.svg'));
     await page.mouse.move(0,0); assert.equal(await ring(),true);
     assert.equal(await complete.getAttribute('aria-checked'),'mixed'); assert.match(await complete.getAttribute('title'),/: Complete; right-click reset$/);
     await complete.focus(); await page.keyboard.press('Shift+Tab'); assert.equal(await ring(),true);
@@ -1605,7 +1605,7 @@ try {
       return button && getComputedStyle(button.querySelector('img')).content;
     },elsewhere);
     call('transition',{id:elsewhere,revision:revision(),state:'in_progress',action:'done'});
-    assert.doesNotMatch(await (await leaving).jsonValue(),/task-started-symbolic/);
+    assert.doesNotMatch(await (await leaving).jsonValue(),/task-ring-symbolic/);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===completeId).state,'done');
     await action('start').click({button:'right'});
     assert.ok(await row.evaluate(n=>n.classList.contains('marked')));

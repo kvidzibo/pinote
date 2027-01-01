@@ -10,7 +10,7 @@ import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
-import { LocalStore } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore } from '../../pi/extension/local-store.ts';
 import { settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -168,12 +168,13 @@ try {
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
     await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await showJudge(true); await icon.waitFor();
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
-    await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
+    await planned.waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
     // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
     await says('{"reason":"All of it is done.","verdict":"finished"}');
     await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is blue.'}})+'\n');
     await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'next'); return true; },'The stop is recorded');
-    const review = page.locator(`.task-row[data-id="${judged.id}"]`).getByRole('button',{name:`Review — Agent complete: task ${judged.id}`,exact:true}); await review.waitFor(); await shot('judge-complete-row');
+    const review = page.locator(`.task-row[data-id="${judged.id}"]`).getByRole('button',{name:`Review — Agent complete: task ${judged.id}`,exact:true}); await review.waitFor(); await page.mouse.move(0,0); await shot('judge-complete-row');
+    assert.match(await review.getAttribute('title'),/\nAll of it is done\.$/); assert.equal(await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).count(),0,'Review is the only mark');
     await says('It is blue.'); await review.click();
     const pane = page.locator('.review-page'), card = pane.locator('.judge-card'); await card.waitFor(); await shot('judge-complete-page');
     assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
@@ -192,6 +193,25 @@ try {
     await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
     assert.equal(LocalStore.takeClose(database,one),judged.id,'Its Pi is asked to close');
     assert.equal(note('agent','get',String(judged.id)).state,'done');
+    // The ring of such a task accepts it too, and closes its Pi only if that is chosen.
+    for (const closesPi of [true,false]) {
+      if (!closesPi) {
+        await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-kitty').click(); await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click();
+        await until(async()=>!await closes.isDisabled(),'Session settings load'); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>!(await saved()).acceptClosesPi,'Accept leaves Pi open');
+        await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+      }
+      const { id, updated_at } = note('agent','create','--text=Accept me','--tag=work'), run = `ring-${closesPi}`, row = page.locator(`.task-row.progress[data-id="${id}"]`);
+      call('transition',{id,revision:updated_at,state:'active',action:'start'}); await row.waitFor();
+      const { notes, starts } = call('snapshot',{view:'active'}), { tag, text, agent_notes } = notes.find(note=>note.id===id), now = Date.now();
+      await record({id:run,task:id,file,started:now-2000,finished:now-1000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,id,run); return true; },'The stop is recorded');
+      const content = judgedContent({started:starts[id],tag,text,agent_notes});
+      await until(async()=>LocalStore.recordVerdict(database,id,run,{verdict:'finished',reason:'Nothing is left.',model:'example/org/astra',thinking:'low',usd:0.01,commits:{}},content),'The verdict is recorded');
+      await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await until(async()=>{ LocalStore.openTask(database,one,file,id); return true; },'This process has the task');
+      await row.getByRole('button',{name:`Review — Agent complete: task ${id}`,exact:true}).waitFor();
+      const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done; right-click reset`,exact:true}); await ring.click();
+      await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it');
+      assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);
+    }
   }
   // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
   const lostTask = note('agent','start',String(paused.id),'--expected-updated-at',paused.updated_at);
