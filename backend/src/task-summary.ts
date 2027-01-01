@@ -2,7 +2,7 @@
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { LocalStore } from '../../pi/extension/local-store.ts';
-import { askModel } from './ask-model.ts';
+import { askModel, providerExtension } from './ask-model.ts';
 import { validate_text } from './compat.ts';
 import { jsonStringify } from './runtime.ts';
 import { NoteError, Store } from './store.ts';
@@ -76,7 +76,7 @@ export async function summarize(database: string, id: number, model: string, thi
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;
-    try { report = await askModel(model, messages.some(message => message.interrupted) ? PROMPT + INTERRUPTED : PROMPT, input, { timeout: 60_000, maxTokens: 800, thinking }); }
+    try { report = await askModel(model, messages.some(message => message.interrupted) ? PROMPT + INTERRUPTED : PROMPT, input, { timeout: 60_000, maxTokens: 800, thinking, extension: await providerExtension(model) }); }
     catch (error) {
       if ((error as Error).name === 'AbortError') throw error;
       throw new NoteError('The summary model did not answer.'); // Its message can quote the conversation.
