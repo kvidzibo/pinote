@@ -134,7 +134,7 @@ completion; a stale revision fails without changing anything.
   `agent assign`, `agent create --cwd` and `kitty` without `--dispatch` fail without
   changing anything. Agents can still create unstarted tasks and dispatch tasks you
   assigned. This prevents accidental starts; it is not a security boundary.
-- **Completing is up to you** (CLI 0.129.0+). From Pi's shell, `done` and `agent done` fail
+- **Completing is up to you** (CLI 0.130.0+). From Pi's shell, `done` and `agent done` fail
   too, unless `pi-note.json` has `"agentsCompleteTasks": true` (Electron: **Settings →
   Pi → Agent tasks → Agents mark tasks Done**). This is no security boundary either.
 - **Agents see possible duplicates.** From Pi's shell, `add` and `agent create`

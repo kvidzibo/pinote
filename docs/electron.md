@@ -775,6 +775,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   that has the task selected to the front. It needs Kitty remote control, and
   Pinote 0.106.0+ if you use an external backend. On macOS, it can go to a task
   with the same ID from another Pinote database.
+  While a running Pi has the task open, the top of its page has this button too (Pinote 0.129.0+ with an external backend).
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields, pictures and launch options. It has
   its own history and no reminders or Pi sessions. Older action menus get
@@ -1310,7 +1311,11 @@ What Pinote does by itself:
 - **Without PRs**, a finished task is complete only if Git confirms that each worktree saved on it is clean
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
 - **Follow-ups:** an agent sent back saves the follow-up tasks it suggested without asking you again. They
-  are chained to each other, not to this task, and nothing starts them.
+  are chained at most to each other, never to this task or another one that already exists, and nothing starts them.
+  Pinote refuses other links until you write in that session.
+  An agent that asks whether to save them **Needs you**, unless you turn on **Settings → Pi → Agent tasks →
+  Accept suggested tasks**: then it is sent back to save them. Anything else it asks still waits for you, and so do
+  tasks or drafts that are what you asked for.
 - **Limits:** after three times without a message from you, **Agent can go on** changes to **Needs you**. So
   it does when the session cannot be reached or resumed, or does not take the reason within five minutes.
 - Pinote always opens a new tab for this, without taking the focus.
@@ -1619,7 +1624,7 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 | Accept closes Pi | Off by default. **Accept & mark Done** in Electron also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
-| Agents mark tasks Done | Off by default: `pinote done` and `pinote agent done` fail from an agent's shell. Completing tasks yourself, in Pi or Electron, and the judge are not affected. Saved as `agentsCompleteTasks` in `pi-note.json`. With an external backend, requires Pinote 0.129.0+. |
+| Agents mark tasks Done | Off by default: `pinote done` and `pinote agent done` fail from an agent's shell. Completing tasks yourself, in Pi or Electron, and the judge are not affected. Saved as `agentsCompleteTasks` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |
@@ -1630,6 +1635,8 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
 | Summary model | None by default. Thinking defaults to low for hosted models and is always off for local models. A hosted model receives the task's text, its fields and your conversation with the agent. A local model is used only while llama.cpp has it loaded and needs no API key; Pinote never loads one. Models added by Pi extensions don't work: Pinote runs Pi without extensions. |
 | Judge model | None by default, so no task is judged and **Judge** does nothing. Thinking defaults to low. Models added by Pi extensions, such as `claude-bridge`, work. See [judge](#judge). |
+| Reason length | **Long** by default: up to three sentences. **Short** is at most 15 words, **Medium** at most 30. When the agent can go on, the reason still names everything that is left. Needs a judge model and, with an external backend, Pinote 0.129.0+. |
+| Accept suggested tasks | Off by default; needs a judge model. Has an agent that asks whether to save follow-up tasks [save them](#judge) instead of waiting for you. Needs Pinote 0.129.0+ with an external backend. |
 | Merge approved PRs | Off by default; needs a judge model. Merges the PRs of a task the judge finds finished. See [what has to hold](#merging-approved-prs). |
 | When finished | **Agent complete** (default) or **Done**: what a task becomes once the judge finds it finished and its PRs are merged. See [the difference](#when-everything-is-merged). |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
