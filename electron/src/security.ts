@@ -30,6 +30,7 @@ const session = (v: unknown) => typeof v === 'string' && v.length <= 256 && /^[A
 const nullable = (v: unknown) => v === null || str(v);
 const tagNames = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= MAX_ADD_TAGS && [...v].every(tag => str(tag, 256) && tag !== '');
 const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const reasonLength = (v: unknown) => v === 'short' || v === 'medium';
 const absolute = (v: unknown) => typeof v === 'string' && v.startsWith('/') && !/[\p{Cs}\x00]/u.test(v) && str(v);
 const exact = (v: unknown, keys: string[]): v is Record<string, unknown> => record(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 /** Base64 of at most 4 MiB, the backend's stored image limit. */
@@ -95,7 +96,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   request_changes: { id, revision, run: v => str(v, 128), message: agentText, ...launchOptions, piLaunch: actionOptions.piLaunch, command: v => command(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
   judge_merge: { id, revision, run: v => str(v, 128), url: v => str(v, 2048), head: v => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v) },
   judge_done: { id, revision, review: v => v === undefined || v === true, prs: v => v === undefined || Array.isArray(v) && v.length <= 512 && v.every(mergedPR), run: v => str(v, 128), merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
-  judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, merges: v => v === undefined || v === true, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
+  judge: { id, revision, run: v => str(v, 128), content: v => str(v, 64), model: validLaunchModel, launchThinking: launchOptions.launchThinking, merges: v => v === undefined || v === true, length: v => v === undefined || reasonLength(v), acceptsTasks: v => v === undefined || v === true, prs: Array.isArray }, summarize: { id, model: validLaunchModel, launchThinking: launchOptions.launchThinking },
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
     images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
@@ -221,7 +222,7 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 256) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown, saving = false): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','progressSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','progressSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','judgeReason','judgeAcceptsTasks','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && !tagNames(Array.isArray(value.creationTag) ? value.creationTag : [value.creationTag])) return false;
   // Saved by versions with new-task field pickers.
@@ -266,7 +267,7 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'kittyLaunchOptions') && typeof value.kittyLaunchOptions !== 'boolean') return false;
   if (Object.hasOwn(value, 'taskSummaries') && typeof value.taskSummaries !== 'boolean') return false;
   if (Object.hasOwn(value, 'summaryModel') && !validLaunchModel(value.summaryModel)) return false;
-  if (Object.hasOwn(value, 'judgeMergesSince') && !count(value.judgeMergesSince) || Object.hasOwn(value, 'judgeMarksDone') && typeof value.judgeMarksDone !== 'boolean' || Object.hasOwn(value, 'acceptClosesPi') && typeof value.acceptClosesPi !== 'boolean') return false;
+  if (Object.hasOwn(value, 'judgeMergesSince') && !count(value.judgeMergesSince) || Object.hasOwn(value, 'judgeMarksDone') && typeof value.judgeMarksDone !== 'boolean' || Object.hasOwn(value, 'judgeReason') && !reasonLength(value.judgeReason) || Object.hasOwn(value, 'judgeAcceptsTasks') && typeof value.judgeAcceptsTasks !== 'boolean' || Object.hasOwn(value, 'acceptClosesPi') && typeof value.acceptClosesPi !== 'boolean') return false;
   if (Object.hasOwn(value, 'judgeModel') && !validLaunchModel(value.judgeModel) || Object.hasOwn(value, 'judgeThinking') && !validLaunchThinking(value.judgeThinking)) return false;
   if (Object.hasOwn(value, 'alertSession')) {
     const own = value.alertSession;
@@ -420,7 +421,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
-    for (const ids of [result.generated, result.outdated, result.workerTasks, result.failed, result.unchecked]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
+    for (const ids of [result.generated, result.outdated, result.workerTasks, result.failed, result.unchecked, result.openTasks]) if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id))) return false;
     if (result.workerTimes !== undefined && (!record(result.workerTimes) || !Object.entries(result.workerTimes).every(([key, time]) => id(Number(key)) && String(Number(key)) === key && count(time)))) return false;
     if (result.taskChildren !== undefined && (!record(result.taskChildren) || !Object.entries(result.taskChildren).every(([key, children]) => id(Number(key)) && String(Number(key)) === key &&
       exact(children, ['count','usd','partial']) && count(children.count) && workerCost(children.usd) && typeof children.partial === 'boolean'))) return false;
