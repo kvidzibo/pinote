@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { lockStarted, lockEnded } from './timings.ts';
 
-export const VERSION = '0.133.0';
+export const VERSION = '0.134.0';
 // Bridge input. Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
 export const MAX_REQUEST = 12 * 1024 * 1024;
 export type Paths = { data: string; state: string; database: string; log: string };

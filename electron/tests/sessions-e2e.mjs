@@ -117,7 +117,7 @@ try {
     // What needs another choice first is out of sight until then.
     const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session'];
     for (const name of ['Start next chain step',...sends]) assert.equal(await act(name).count(),0,name); assert.equal(await act('Send agent back').isChecked(),false); await act('Send agent back').scrollIntoViewIfNeeded(); await shot('judge-actions-off');
-    await ends('Done').check({force:true}); for (const name of ['Start next chain step','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
+    await ends('Done').check({force:true}); for (const name of ['Start next chain step','Link follow-ups','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
     assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5');
     const size = kittyPane.getByRole('spinbutton',{name:'From size',exact:true}), lifetime = kittyPane.getByRole('spinbutton',{name:'Cache lifetime',exact:true}); assert.ok(await ends('Compact first').isChecked()); assert.equal(await size.inputValue(),'100'); assert.ok(await lifetime.isVisible());
     // Without a judge model it can't be changed, and a wrong number doesn't stay.
@@ -125,19 +125,19 @@ try {
     await lifetime.fill('0'); await choose('example/org/astra','None'); assert.deepEqual([await lifetime.isVisible(),await lifetime.isDisabled(),await lifetime.inputValue()],[true,true,'60']);
     await choose('None','example/org/astra'); assert.ok(await lifetime.isEnabled());
     await ends('Continue anyway').check({force:true}); assert.deepEqual([await size.count(),await lifetime.isVisible()],[0,false]); await ends('Ask me').check({force:true}); await size.fill('80'); await ends('Short').press('Space'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
-    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeLinksFollowUps && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
-    await merges.click({force:true}); await size.fill('100'); await ends('Compact first').check({force:true}); await most.fill('3'); await ends('Long').press('Space'); for (const name of ['Start next chain step',...sends.toReversed(),'Send agent back']) await act(name).press('Space'); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
+    await merges.click({force:true}); await size.fill('100'); await ends('Compact first').check({force:true}); await most.fill('3'); await ends('Long').press('Space'); for (const name of ['Start next chain step','Link follow-ups',...sends.toReversed(),'Send agent back']) await act(name).press('Space'); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
     await until(async()=>{ const state = await saved(); return !Object.keys(state).some(key=>key.startsWith('judge') && !['judgeModel','judgeThinking'].includes(key)); },'The defaults are not saved');
     // A save that fails allows no merges, nor does another one that waited for it.
     await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);
       await new Promise(done=>{ globalThis.failSave = done; }); throw new Error('Disk full'); }); });
-    await merges.click({force:true}); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
+    await merges.press('Space'); await page.keyboard.press('Control+s'); await until(()=>app.evaluate(()=>!!globalThis.failSave),'The save waits');
     await page.getByRole('tab',{name:'Window',exact:true}).click(); await page.waitForTimeout(400); await app.evaluate(()=>globalThis.failSave()); // The chosen tab is saved, too.
     await until(async()=>(await saved()).settingsTab==='window','The next save worked'); assert.ok(!('judgeMergesSince' in await saved()),'Not allowed');
-    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.click({force:true});
+    await page.getByRole('tab',{name:/^Pi\b/}).click(); assert.ok(await merges.isChecked(),'The choice waits to be saved'); await merges.press('Space'); await act('Link follow-ups').press('Space');
     await kittyPane.getByRole('tab',{name:'Sessions',exact:true}).click(); const closes = kittyPane.getByRole('checkbox',{name:'Accept closes Pi',exact:true});
-    assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>(await saved()).acceptClosesPi===true,'Accept closes Pi is saved'); await shot('accept-closes-pi');
+    assert.equal(await closes.isChecked(),false); await closes.click({force:true}); await page.keyboard.press('Control+s'); await until(async()=>{ const state = await saved(); return state.acceptClosesPi===true && state.judgeLinksFollowUps===true; },'Accept closes Pi and Link follow-ups are saved'); await shot('accept-closes-pi');
     await kittyPane.getByRole('tab',{name:'Start in Kitty',exact:true}).click();
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
     const judged = note('agent','create','--text=Judge me','--tag=work'), file = join(root,'judged.jsonl'), at = Date.now()-60_000, database = call('handshake',{}).database;
@@ -188,7 +188,7 @@ try {
     assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
     // The judge ticked the important ones. The user's choice stays after a refresh and in the next list.
     const tick = name => card.getByRole('checkbox',{name:new RegExp(`^${name}`)}), accepts = text => pane.getByRole('button',{name:`Accept & mark Done${text}`,exact:true}), ticks = () => card.getByRole('checkbox').evaluateAll(boxes=>boxes.map(box=>box.checked));
-    assert.deepEqual(await ticks(),[true,true,false]); await accepts(' + 2 tasks').waitFor();
+    assert.deepEqual(await ticks(),[true,true,false]); await accepts(' + 2 tasks').waitFor(); assert.ok(await card.getByText('Accepting creates what is ticked, linked in this order.').isVisible());
     await tick('Measure it').uncheck(); await accepts(' + 1 task').waitFor(); await tick('Delete old').press('Space'); await accepts('').waitFor(); assert.ok(await tick('Delete old').evaluate(box=>box===document.activeElement),'The focus stays'); await tick('Export as').check();
     await until(async()=>call('snapshot',{view:'active'}).suggested[judged.id].map(({ticked})=>ticked).join()==='false,false,true','The ticks are saved'); await page.waitForTimeout(1500); assert.deepEqual(await ticks(),[false,false,true]); await shot('judge-follow-ups');
     await pane.getByRole('button',{name:'Request changes',exact:true}).click(); const changes = pane.locator('.review-reply textarea'); await changes.fill('Make it green'); await shot('judge-complete-changes');
@@ -336,7 +336,7 @@ try {
     assert.equal(JSON.parse(woken.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,undefined);
     // 'Alert session' sends a new one without a click, until it is turned off. The one given to the own agent stays there.
     const alertMode = (name,then=()=>{}) => agentTasks(async (_input,radio) => { await radio(name).check({force:true}); await then(); });
-    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
+    const jobs = () => { const db = new DatabaseSync(join(states,store),{readOnly:true,timeout:5000}); try { return db.prepare('SELECT state FROM fw_alert_jobs').all().map(({state})=>state); } finally { db.close(); } };
     const build = value => { const task = note('agent','get',String(lostTask.id)); note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Build:value})); };
     // Also for a task with Judge on: the judge leaves its problems to the alerts.
     await selectTaskAction(page,lostTask.id,/^Launch options…/);
