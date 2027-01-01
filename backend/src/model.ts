@@ -56,6 +56,7 @@ export class ReminderModel {
       // A finished report waits for the user, not for its session.
       const lost = view === 'active' ? LocalStore.lostSessions(this.paths.database,
         notes.filter(n => n.state === 'in_progress' && n.agent_status !== 'complete').map(n => n.id)) : {};
+      const openTasks = view === 'active' ? [...LocalStore.openTasks(this.paths.database, notes.filter(n => n.state === 'in_progress').map(n => Number(n.id)))] : [];
       const work = LocalStore.taskRuns(this.paths.database), taskRuns: typeof work = {}, unsummarized: Record<string, number> = {};
       for (const n of notes) if (!n.agent_status && work[String(n.id)]) taskRuns[String(n.id)] = work[String(n.id)];
       // Unless the user completed it again since.
@@ -96,7 +97,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(chainFinished?.size ? { chainFinished: Object.fromEntries([...chainFinished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...(unchecked.length ? { unchecked } : {}), ...(Object.keys(finishedTasks).length ? { finishedTasks } : {}), ...costs };
+      return { notes, tags, agentRuns: runs, ...lost, ...(openTasks.length ? { openTasks } : {}), ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(Object.keys(verdicts).length ? { verdicts } : {}), ...(chains.length ? { chains } : {}), ...(chainFinished?.size ? { chainFinished: Object.fromEntries([...chainFinished].map(([id, task]) => [String(id), task])) } : {}), ...(Object.keys(workerTimes).length ? { workerTimes } : {}), ...(Object.keys(taskChildren).length ? { taskChildren } : {}), ...(known ? { generated, outdated, workerTasks } : {}), ...(failed.length ? { failed } : {}), ...(unchecked.length ? { unchecked } : {}), ...(Object.keys(finishedTasks).length ? { finishedTasks } : {}), ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {
