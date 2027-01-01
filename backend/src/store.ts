@@ -499,6 +499,11 @@ export class Store {
   last_start(id:Id):string { return this.row(`SELECT ${LAST_START} AS started FROM notes WHERE id=?`,id)!.started; }
   /** When each task in progress was started last; '' without a recorded start. */
   starts():Record<string,string> { return Object.fromEntries(this.query(`SELECT id,${LAST_START} AS started FROM notes WHERE state='in_progress'`).map(r=>[String(r.id),r.started])); }
+  /** When each open question of an assigned agent was asked; those from before 0.128.0 are missing. */
+  questions():Record<string,number> {
+    if(!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_questions'")) return {};
+    return Object.fromEntries(this.query("SELECT q.note_id,q.asked FROM agent_questions q JOIN notes n ON n.id=q.note_id WHERE n.agent_status='needs_input'").map(r=>[String(r.note_id),Date.parse(r.asked)]));
+  }
   /** The tasks of the next step that can start now that this one is done. */
   ready_after(id:Id):{id:Id;created_at:string}[] {
     return this.query(`SELECT n.id,n.created_at FROM chain_tasks c JOIN notes n ON n.id=c.note_id
@@ -656,7 +661,9 @@ export class Store {
           change(null,'in_progress',{status:'working',feedback}); break;
         case 'needs_input':
           if(status!=='working'||!text) throw invalid();
-          change(null,'in_progress',{status:action,report:text,feedback}); break;
+          // Like a completion below, a question is not an event, and later edits move updated_at.
+          this.connection.exec('CREATE TABLE IF NOT EXISTS agent_questions (note_id INTEGER PRIMARY KEY REFERENCES notes(id), asked TEXT NOT NULL)');
+          this.run('INSERT OR REPLACE INTO agent_questions VALUES (?,?)',id,change(null,'in_progress',{status:action,report:text,feedback})); break;
         case 'complete':
         case 'publish_review': {
           if(status!=='working') throw invalid();

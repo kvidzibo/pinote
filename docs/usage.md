@@ -427,6 +427,8 @@ Create and edit chains [in Electron](electron.md#task-chains), or through the ba
   chain ID, the task completed last before a `ready` step.
 - Since backend 0.128.0, the active `snapshot` holds in `starts`, by task ID, when each
   task in progress was started last, or an empty string if that was not recorded.
+  `questions` holds, by task ID, when an assigned agent asked its open question, in
+  milliseconds since 1970.
 
 #### Start in Kitty
 

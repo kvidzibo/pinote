@@ -837,7 +837,11 @@ test('review metrics follow the current launch, not edits, historical sessions o
   const second = Date.parse(rev());
   store.agentAction(id, 'needs_input', rev(), 'Which target?');
   assert.deepEqual(await run(), { started: second, finished: null, usage: null });
+  const asked = Date.parse(rev()), questions = async () => (await call('snapshot', { view: 'active' })).questions;
+  store.edit(id, 'Measure the build twice', { expected_updated_at: rev() }); assert.notEqual(Date.parse(rev()), asked);
+  assert.deepEqual(await questions(), { [String(id)]: asked }, 'A later change does not move the question');
   store.agentAction(id, 'reply', rev(), 'Linux');
+  assert.deepEqual(await questions(), {});
   store.agentAction(id, 'complete', rev(), 'New report');
   assert.deepEqual(await run(), { started: second, finished: Date.parse(rev()), usage: null });
 });
@@ -1126,6 +1130,7 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
   // Later also carries the latest scheduling/completion/removal event (event 6 for note 3).
   for (const task of expected.active.result.notes) task.reminder_event_at = null;
   // Since then the list also says when its task in progress was started.
+  expected.active.result.questions = {};
   expected.active.result.starts = { 1: '2026-11-22T00:28:57.235337+00:00' };
   expected.scheduled.result.notes[0].reminder_event_at = '2026-11-22T00:28:57.236337+00:00';
   for (const view of ['active', 'archive', 'scheduled']) {

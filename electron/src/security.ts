@@ -426,8 +426,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
         workerCost(run.usd) && typeof run.partial === 'boolean' && typeof run.pending === 'boolean'))) return false;
     if (result.starts !== undefined && (!record(result.starts) ||
       !Object.entries(result.starts).every(([key, at]) => id(Number(key)) && String(Number(key)) === key && str(at, 128)))) return false;
-    if (result.unsummarized !== undefined && (!record(result.unsummarized) ||
-      !Object.entries(result.unsummarized).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && count(value)))) return false;
+    for (const times of [result.unsummarized, result.questions]) if (times !== undefined && (!record(times) ||
+      !Object.entries(times).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && count(value)))) return false;
     if (result.verdicts !== undefined && (!record(result.verdicts) ||
       !Object.entries(result.verdicts).every(([key, judged]) => id(Number(key)) && String(Number(key)) === key && exact(judged, ['verdict','reason','model','thinking','usd','at','outdated']) &&
         ['finished','send_back','needs_user'].includes(String(judged.verdict)) && str(judged.reason, 1000) && nullable(judged.model) && nullable(judged.thinking) &&

@@ -2777,7 +2777,7 @@ function turnOf(task: Task | ChainFinished): Turn | undefined {
   const status = agentStatus(task);
   if (!status || status === 'assigned') return runState(task);
   const run = active?.agentRuns?.[task.id], changed = Date.parse(task.updated_at);
-  return status === 'working' ? { working: true, since: run?.started ?? changed } : { working: false, since: run?.finished ?? active?.taskRuns?.[task.id]?.finished ?? changed };
+  return status === 'working' ? { working: true, since: run?.started ?? changed } : { working: false, since: run?.finished ?? active?.questions?.[task.id] ?? active?.taskRuns?.[task.id]?.finished ?? changed };
 }
 function runBadge(task: Task, run: Turn, sample = false): HTMLElement {
   const badge = button(null, '', () => sample ? undefined : focusKitty(task));

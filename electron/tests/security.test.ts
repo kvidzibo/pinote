@@ -875,6 +875,7 @@ test('Snapshots may say when tasks were started last', () => {
   const accepts = (starts: unknown) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, starts } });
   for (const starts of [undefined, {}, { 1: '2026-01-01T00:00:00Z', 2: '' }]) assert.ok(accepts(starts));
   for (const starts of [null, [], { x: '' }, { 1: 5 }, { 1: null }]) assert.ok(!accepts(starts), JSON.stringify(starts));
+  assert.ok(!validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, questions: { 1: 'now' } } }));
 });
 
 test('Archive snapshots check who worked on tasks and for how long', () => {
