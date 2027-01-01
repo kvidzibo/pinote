@@ -5,7 +5,8 @@ import { NoteError, strip, validate_text, validate_tag, validate_folder, validat
 import { timestamp } from './time.ts';
 import { lockStarted, lockEnded } from './timings.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
-import { capacitySQL, LAST_START, LocalStore } from '../../pi/extension/local-store.ts';
+import { taskTitle } from '../../pi/task-title.ts';
+import { capacitySQL, judgedContent, LAST_START, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews, migrateChains } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
@@ -40,9 +41,14 @@ export interface ChainFinished { id:Id; text:string; tag:string|null; updated_at
 export interface Deferral { id:number; created:string; event:string|null }
 /** A task shown by its title, such as one that followed from another. */
 export interface OutcomeTask { id:number; title:string; state:string }
+/** A task the judge suggests to create once another one is done. `chosen`: the user ticked or unticked it. `created`: the task made from it. */
+export interface SuggestedTask { id:number; title:string; text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
-type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null};
+type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null;
+  /** The judge completes the task, for this stop. */ judged?:string;
+  /** Hears which suggested tasks were created with it, once both are saved. */ created?:(followUps:CreatedFollowUps)=>void};
+type CreatedFollowUps={task:number;run:string;tasks:{id:number;title:string}[]};
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const missingChain='This task chain no longer exists.';
@@ -788,7 +794,8 @@ export class Store {
     }
     const target=({start:'in_progress',reset:'active',done:'done',rm:'removed',restore:'active'} as Record<string,string>)[action];
     if(!target) throw new NoteError(`Unknown action ${action}.`);
-    return this.transaction(()=>{
+    let created:CreatedFollowUps|undefined;
+    const saved=this.transaction(()=>{
       const r=this.row('SELECT state,updated_at,pi_sessions,agent_status FROM notes WHERE id=?',note_id);
       if(options.expected_states!=null&&(!r||!options.expected_states.has(r.state))) return null;
       if(!r) throw new NoteError(`No note with ID ${note_id}.`);
@@ -796,10 +803,58 @@ export class Store {
       if(r.agent_status) throw new NoteError(delegated);
       if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);
+      if(target==='done'&&r.state==='in_progress') created=this.createFollowUps(note_id,options.judged);
       const revision=r.state===target?r.updated_at:this.changeState(note_id,action,r.state,target);
       if(session!==null) this.recordSession(note_id,r.pi_sessions,session);
       return revision;
     });
+    if(created) { if(options.created) options.created(created); else this.noteCreated(created); }
+    return saved;
+  }
+  // Like the images, this optional table needs no migration for older readers.
+  private suggests():boolean { return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='suggested_tasks'"); }
+  /** What the judge suggested for a task: all of it, or only what a stop of its agent left open. */
+  suggestions(id:Id,run?:string):SuggestedTask[] {
+    return !this.suggests()?[]:this.query(`SELECT * FROM suggested_tasks WHERE note_id=?${run===undefined?'':' AND run=? AND created_id IS NULL'} ORDER BY id`,id,...(run===undefined?[]:[run]))
+      .map(r=>({id:Number(r.id),title:r.title,text:r.text,important:!!r.important,ticked:!!r.ticked,chosen:!!r.chosen,created:r.created_id===null?null:Number(r.created_id)}));
+  }
+  /** Replaces what was suggested before, except for what was created already. The user's choice stays with a title. */
+  suggest(id:Id,run:string,tasks:{title:string;text:string;important:boolean}[]):SuggestedTask[] {
+    return this.transaction(()=>{
+      if(!tasks.length&&!this.suggests()) return [];
+      this.connection.exec(`CREATE TABLE IF NOT EXISTS suggested_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL REFERENCES notes(id), run TEXT NOT NULL,
+        title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id))`);
+      const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task.ticked]));
+      this.run('DELETE FROM suggested_tasks WHERE note_id=? AND created_id IS NULL',id);
+      for(const {title,text,important} of tasks) {
+        const choice=before.get(caseFold(title));
+        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen) VALUES (?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice??important),Number(choice!==undefined));
+      }
+      return this.suggestions(id,run);
+    });
+  }
+  /** The user's choice. False once the task was created, or the judge replaced its list. */
+  tickSuggestion(id:Id,run:string,suggestion:Id,ticked:boolean):boolean {
+    return this.transaction(()=>this.suggests()&&this.run('UPDATE suggested_tasks SET ticked=?,chosen=1 WHERE id=? AND note_id=? AND run=? AND created_id IS NULL',Number(ticked),suggestion,id,run).changes>0);
+  }
+  /** Creates the ticked ones for a task about to be completed, if the user can see them on it, or the judge completes it. */
+  private createFollowUps(id:Id,judged?:string):CreatedFollowUps|undefined {
+    if(!this.suggests()||!this.row('SELECT 1 FROM suggested_tasks WHERE note_id=? AND ticked=1 AND created_id IS NULL',id)) return;
+    const note=this.get(id), run=judged??LocalStore.reviewed(this.database,Number(id),judgedContent({started:this.last_start(id),tag:note.tag,text:note.text,agent_notes:note.agent_notes}));
+    const ticked=run===undefined?[]:this.suggestions(id,run).filter(task=>task.ticked);
+    if(!ticked.length) return;
+    const tasks=ticked.map(({id:suggestion,title,text})=>{
+      const body=[title,...(text?[text]:[]),`Follow-up of #${id}: ${shortTitle(taskTitle(note.text))}`].join('\n\n');
+      const created=this.insert(validate_text(body),'active','add',timestamp(),note.tag,'{}',{origin:{related:id}});
+      this.run('UPDATE suggested_tasks SET created_id=? WHERE id=?',created,suggestion);
+      return {id:Number(created),title};
+    });
+    return {task:Number(id),run:run!,tasks};
+  }
+  /** Tells the logs. The tasks are saved, so nothing may fail for this. */
+  noteCreated({task,run,tasks}:CreatedFollowUps):void {
+    log('info',`Task ${task} done: created its ticked follow-ups ${tasks.map(({id})=>id).join(', ')}.`);
+    try { LocalStore.addStep(this.database,run,{at:Date.now(),step:'created',tasks}); } catch(error) { log('warning',`Judge log not saved: ${(error as Error).message}`); }
   }
   /** Has a completed task in progress again, or keeps one that still is, once `open` has a session for it. Nothing is saved if that fails, unless `keep` tells it may have one. */
   async reopen(id:Id,revision:string,from:'done'|'in_progress',open:(note:Note)=>Promise<void>|void,keep:(error:unknown)=>boolean):Promise<void> {
@@ -817,19 +872,26 @@ export class Store {
     return new Map(this.query(`SELECT n.id,(SELECT MAX(occurred_at) FROM events WHERE note_id=n.id AND action='done') AS at FROM notes n
       WHERE n.state='done' AND n.id IN (SELECT value FROM json_each(?))`,JSON.stringify(ids)).map(r=>[Number(r.id),Date.parse(r.at)]));
   }
-  /** What followed from a task completed at this time: tasks its agent created before, while it worked on this one or named it, and those of the next chain step started since. */
+  /** What followed from a task completed at this time: tasks its agent created before, while it worked on this one or named it, those the judge suggested, and those of the next chain step started since. */
   outcome(id:Id,at:number,runs:[number,number][]):{followUps:OutcomeTask[];next:OutcomeTask[]} {
-    const done=new Date(at).toISOString(), title=titleSQL('n.text');
+    const done=new Date(at).toISOString(), title=titleSQL('n.text'), suggested=this.suggests()?'n.id IN (SELECT created_id FROM suggested_tasks WHERE note_id=t.id)':'0';
     const list=(rows:Row[]):OutcomeTask[]=>rows.map(r=>({id:Number(r.id),title:shortTitle(r.title),state:r.state}));
     return {
       followUps:list(this.query(`SELECT n.id,${title} AS title,n.state,n.created_at,n.related_task_id FROM notes n JOIN notes t ON t.id=?
-        WHERE n.id<>t.id AND n.creator_session IN (SELECT value FROM json_each(t.pi_sessions)) AND coalesce(n.related_task_id,t.id)=t.id
-        AND julianday(n.created_at)<=julianday(?) AND n.created_at>=(SELECT MIN(occurred_at) FROM events WHERE note_id=t.id AND action='start') ORDER BY n.id`,id,done)
+        WHERE n.id<>t.id AND (${suggested} OR n.creator_session IN (SELECT value FROM json_each(t.pi_sessions)) AND coalesce(n.related_task_id,t.id)=t.id
+        AND julianday(n.created_at)<=julianday(?) AND n.created_at>=(SELECT MIN(occurred_at) FROM events WHERE note_id=t.id AND action='start')) ORDER BY n.id`,id,done)
         .filter(r=>r.related_task_id!==null||runs.some(([from,to])=>Date.parse(r.created_at)>=from&&Date.parse(r.created_at)<=to))),
       next:list(this.query(`SELECT n.id,${title} AS title,n.state FROM chain_tasks c JOIN notes n ON n.id=c.note_id JOIN chain_tasks d ON d.chain_id=c.chain_id AND d.note_id=?
         WHERE c.step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=d.chain_id AND step>d.step)
         AND EXISTS (SELECT 1 FROM events WHERE note_id=n.id AND action='start' AND julianday(occurred_at)>=julianday(?)) ORDER BY n.id`,id,done)),
     };
+  }
+  /** The tasks created from suggestions of the judge, by the task they follow. */
+  created_follow_ups():Map<number,OutcomeTask[]> {
+    const found=new Map<number,OutcomeTask[]>();
+    if(this.suggests()) for(const r of this.query(`SELECT s.note_id,n.id,${titleSQL('n.text')} AS title,n.state FROM suggested_tasks s JOIN notes n ON n.id=s.created_id ORDER BY n.id`))
+      found.set(Number(r.note_id),[...found.get(Number(r.note_id))??[],{id:Number(r.id),title:shortTitle(r.title),state:r.state}]);
+    return found;
   }
   private recordSession(id:Id,encoded:string,session:string):void {
     const sessions:string[]=JSON.parse(encoded);

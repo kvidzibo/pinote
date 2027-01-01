@@ -35,7 +35,7 @@ save({ role:'system', content:'', sections:{ preamble:args[args.indexOf('--syste
 if (input.includes('Rotate')) process.exit(1);
 say({ type:'message_start', message:{ role:'assistant' } });
 gate('think'); part('thinking_start'); part('thinking_delta','The task asks for a progress bar. '); gate('think-more'); part('thinking_delta','The agent says that it is there.');
-gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished"}'; part('text_delta', text);
+gate('answer'); const text = '{"reason":"The bar is there and nothing is left.","verdict":"finished","follow_ups":[{"title":"Show the speed","text":"Uploads can stall.","important":true},{"title":"Add a sound","text":"Only if people ask.","important":false}]}'; part('text_delta', text);
 const message = { role:'assistant', stopReason:'stop', usage:{ input:2300, output:142, cacheRead:10, cacheWrite:0, cost:{ total:0.015 } }, content:[{ type:'thinking', thinking:'The task asks for a progress bar. The agent says that it is there.' }, { type:'text', text }] };
 save(message); say({ type:'message_end', message });
 `,{mode:0o700});
@@ -64,7 +64,7 @@ const retry = started('Retry failed uploads','app'), compare = started('Compare 
 call('agent',{id:dark,revision:find(dark).updated_at,fields:{PRs:['https://github.com/acme/app/pull/420']}});
 call('agent',{id:retry,revision:find(retry).updated_at,fields:{PRs:[url]}});
 judged('old',compare,now-day,'needs_user','You have to choose a library.');
-judged('first',retry,now-20*minute,'send_back','The test that the task asks for is missing.',{[url]:head},[{at:now-20*minute+1000,step:'sent_back',count:1,of:3,why:'open'}]);
+judged('first',retry,now-20*minute,'send_back','The test that the task asks for is missing.',{[url]:head},[{at:now-20*minute+1000,step:'sent_back',count:1,of:3,why:'open',asks:true,compacts:'120k tokens, idle for 70 min'}]);
 change('UPDATE verdict_acts SET sent=?,taken=? WHERE run=?',now-20*minute+1000,now-20*minute+3000,'first');
 judged('second',retry,now-6*minute,'finished','The PR has the retry and its test.',{[url]:head},[]);
 
@@ -96,6 +96,10 @@ try {
   await allow('answer'); await going.getByText('Judge answered: Finished').waitFor(); await until(async()=>(await groups())[0]==='Today · 3','It moved to today');
   assert.match(await going.locator('footer').textContent(),/^Pi session 0199f3c2-7d1e-7a40 · 2,310 tokens in, 142 out · \$0\.015$/); assert.equal(await going.locator('.judge-message').count(),2,'What was open stays open');
   await going.getByText('Pinote marked the task Done').waitFor(); await shot('judge-log-done');
+  // It completed the task, so what it ticked is a task now.
+  assert.deepEqual((await going.locator('.judge-step').allTextContents()).slice(-4),['Judge answered: Finished','Judge suggested follow-ups · 1 of 2 ticked','Pinote created a follow-up · as its task was done','Pinote marked the task Done']);
+  await going.getByText('☐ Add a sound').waitFor(); await page.keyboard.press('Escape'); await page.locator('.task-row',{hasText:'Show the speed'}).waitFor(); assert.equal(await page.locator('.task-row',{hasText:'Add a sound'}).count(),0);
+  await page.getByRole('button',{name:'Judge log',exact:true}).click(); await going.getByRole('button',{name:'Show details',exact:true}).click(); await going.locator('footer').waitFor();
   await going.getByRole('button',{name:'Copy session path',exact:true}).click(); const path = await app.evaluate(({clipboard})=>clipboard.readText());
   assert.ok(path.startsWith(join(env.XDG_DATA_HOME,'pinote/judge-sessions/'))); assert.match(await readFile(path,'utf8'),/progress bar/); assert.equal((await stat(join(path,'..'))).mode&0o777,0o700); assert.equal((await readdir(join(path,'..'))).length,1);
   // Others wait, or failed and are tried again: that try stands above until the next one.
@@ -107,7 +111,7 @@ try {
   // The task and the Archive lead to their judgement.
   await page.keyboard.press('Escape'); await log.waitFor({state:'detached'});
   await page.getByRole('button',{name:/^Archive/}).click(); const archived = page.getByRole('dialog',{name:'Archive',exact:true}); await archived.locator(`[data-task="${live}"]`).getByRole('button',{name:'Show details',exact:true}).click();
-  await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await archived.locator('.judge-facts').getByRole('button',{name:'Show the speed',exact:true}).waitFor(); await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await page.locator(`.task-row[data-id="${compare}"] .task-title`).click(); await page.locator('.review-page').getByRole('button',{name:'Show in Judge log',exact:true}).click();
   await before.getByText('Judged before sessions were saved').waitFor();
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(400,700)); await page.waitForFunction(()=>innerWidth===400); await shot('judge-log-narrow');

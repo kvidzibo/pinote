@@ -1485,6 +1485,15 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 .judge-facts dt { color: #b6bfce; }
 .judge-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .judge-facts dd > div + div { margin-top: 3px; }
+.follow-ups { margin-top: 10px; padding-top: 9px; border-top: 1px solid #414b5b; }
+.follow-ups h3 { margin: 0; color: #f3f5f8; font-size: inherit; }
+.follow-ups > p { margin: 3px 0 0; color: #b6bfce; }
+.panel .follow-up { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; margin-top: 10px; cursor: pointer; }
+.follow-up input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: #89b4fa; cursor: inherit; }
+.follow-up input:disabled { cursor: default; }
+.follow-up > span { min-width: 0; overflow-wrap: anywhere; }
+.follow-up strong { display: block; color: #f3f5f8; }
+.follow-up strong + span { color: #b6bfce; }
 .judge-facts time { color: #b6bfce; margin-right: 8px; white-space: nowrap; }
 .judge-card a { color: #9ec5ff; }
 .judge-facts .task-link { display: inline; min-height: 0; margin: 0; padding: 0; border: 0; color: #9ec5ff; text-align: left; white-space: normal; text-decoration: underline; }

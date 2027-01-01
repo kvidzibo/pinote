@@ -9,6 +9,7 @@ import type { JudgeDetails, JudgeEntry } from '../../backend/src/judge-log.ts';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
+import type { SuggestedTask } from '../../backend/src/store.ts';
 import type { ChildUsage, FinishedTask, JudgeStep, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
@@ -38,9 +39,11 @@ export type Chain = { id: number; steps: ChainTask[][] };
 export type ChainFinished = { id: number; text: string; tag: string | null; updated_at: string; accepted: boolean; progress: boolean };
 /** What starting tasks of a chain came to; `problem` ended it early. */
 export type ChainStart = { started: number[]; failed: { id: number; error: string }[]; problem?: string };
-export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; /** When each task in progress was started last. */ starts?: Record<number, string>; /** When an assigned agent asked its open question. */ questions?: Record<number, number>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; chains?: Chain[]; chainFinished?: Record<number, ChainFinished>; agentRuns?: Record<number, AgentRun>; /** When each task in progress was started last. */ starts?: Record<number, string>; /** When an assigned agent asked its open question. */ questions?: Record<number, number>; taskRuns?: Record<number, TaskRun>; workerTimes?: Record<number, number>; taskChildren?: Record<number, ChildUsage>; generated?: number[]; outdated?: number[]; workerTasks?: number[]; failed?: number[]; unsummarized?: Record<number, number>; /** What the judge suggests for tasks that wait for the user as Agent complete. */ suggested?: Record<number, FollowUp[]>; /** What was created of that, for tasks in the archive that the user accepted. */ followUps?: Record<number, FinishedByAgent['followUps']>; /** Tasks the judge completed that the user has not checked. */ unchecked?: number[]; /** Those tasks, in the archive; in the list, the ones that are Agent complete. */ finishedTasks?: Record<number, FinishedByAgent>; verdicts?: Record<number, TaskVerdict>; lostSessions?: Record<number, string>; liveSessions?: string[]; /** Started tasks a running Pi has open. */ openTasks?: number[]; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 /** A task the judge completed or left to the user as Agent complete, with the tasks its agent created and those of the next chain step started since. */
 export type FinishedByAgent = Required<Omit<FinishedTask, 'at' | 'runs'>> & Record<'followUps' | 'next', { id: number; title: string; state: string }[]>;
+/** A task the judge suggests to create once the task it is about is done. */
+export type FollowUp = Omit<SuggestedTask, 'chosen' | 'created'>;
 export type ChangesRequest = Target & { run: string; message: string };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
@@ -68,7 +71,7 @@ export type Operations = {
   alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string; tabTitle?: string }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
-  transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string; /** Only with `done`: Pi sessions that have the task close. */ closePi?: true }; result: Mutation };
+  transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string; /** Only with `done`: Pi sessions that have the task close. */ closePi?: true }; result: Mutation & { /** Follow-ups of the judge, created with it. */ created?: number[] } };
   tag: { params: Target & { tag: string | null }; result: Mutation };
   agent: { params: Target & { autosave?: boolean; fields: Record<string, FieldValue | null> }; result: Mutation };
   schedule: { params: Target & { when: string }; result: Mutation };
@@ -117,6 +120,8 @@ export type Operations = {
   judge_done: { params: DoneRequest; result: DoneResult };
   /** Whether the user has checked a task the judge completed. */
   judge_check: { params: { id: number; run: string; checked: boolean }; result: Mutation };
+  /** Whether a follow-up the judge suggested is created with the completion of its task. */
+  judge_tick: { params: { id: number; run: string; suggestion: number; ticked: boolean }; result: Mutation };
   /** Reopens such a task with the user's text for its Pi session. Only the main process sends it. */
   request_changes: { params: ChangesRequest & LaunchOptions & { command: string[]; piLaunch?: boolean; tabTitle?: string }; result: Mutation & { id: number; session: 'open' | 'closed' | 'gone'; /** The session opened again. */ resumed?: string } };
   summarize: { params: { id: number; model: string; launchThinking?: LaunchOptions['launchThinking'] }; result: { changed: boolean } };
@@ -623,11 +628,9 @@ export type UIState = LaunchSelection & {
   judgeStartsNext?: boolean;
   /** When Pinote was allowed to send back agents that can go on, in milliseconds. Earlier verdicts send nobody back. The rest is about that: resuming its closed Pi session, letting it save follow-up tasks without asking,
    * and how often without a message from the user. */
-  judgeSendsSince?: number; judgeResumes?: boolean; judgeFollowUps?: boolean; judgeSends?: number;
+  judgeSendsSince?: number; judgeResumes?: boolean; judgeSends?: number;
   /** What to do before that with a session whose prompt cache expired, by the alert session's `cacheMinutes`, and which has at least `judgeExpiredTokens`. It is compacted first without this. */
   judgeExpired?: ExpiredCache; judgeExpiredTokens?: number;
-  /** The judge has agents save also those follow-up tasks for which they wait for the user. */
-  judgeAcceptsTasks?: boolean;
   /** How long the judge's reasons are; up to three sentences without this. */
   judgeReason?: ReasonLength;
   /** Accept & mark Done also closes the Pi that has the task. */
@@ -739,7 +742,7 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeFollowUps', 'judgeAcceptsTasks', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
+export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;

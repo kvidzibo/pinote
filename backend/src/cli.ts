@@ -312,12 +312,12 @@ function checkAgentPermission(args: Arguments): void {
   catch (error: any) { if (error.code !== 'ENOENT') throw new NoteError(`Agents cannot ${what} tasks while ${path} cannot be read: ${error.message}`); }
   if (!permissions[permission]) throw new NoteError(`Agents cannot ${what} tasks. Ask the user to do it in Pinote, or to allow it in Settings → Pi → Permissions.`);
 }
-/** Nobody looks at tasks an agent saves after the judge sent it back. Linked to older ones, their turn to start would come by itself. */
+/** Until the user writes, nobody looks at tasks saved by an agent the judge sent back. Linked to older ones, their turn to start would come by itself. */
 function checkJudgedLinks(args: Arguments, store: Store, database: string): void {
   if (args.request_id && store.has_follow_up_request(args.request_id)) return; // Only returns the saved task.
   const ids = args.after_tasks ?? args.steps?.flat(), session = ids && checkedEnv('PI_SESSION_ID'), since = session ? LocalStore.sentBackAt(database, session) : undefined;
   const other = since === undefined ? undefined : ids!.find(id => { const note = store.get(id); return note.creator_session !== session || Date.parse(note.created_at) < since; });
-  if (other !== undefined) throw new NoteError(`Judge sent you back, so the tasks you save now can only be linked to each other, not to note ${other}. Save them without that link, or leave linking to the user.`);
+  if (other !== undefined) throw new NoteError(`Judge sent you back and the user has not written since, so new tasks can only be linked to each other, not to note ${other}. Show the user your drafts and wait for confirmation.`);
 }
 function validateCommand(args: Arguments): void {
   checkAgentPermission(args);

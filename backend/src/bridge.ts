@@ -26,7 +26,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], judge_log: [], judge_try: ['try'], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], judge_log: [], judge_try: ['try'], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], judge_tick: ['id', 'run', 'suggestion', 'ticked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const judgedPR = (v: any) => isObject(v) && exact(v, ['url', 'state', ...['checks', 'head'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
   ['open', 'merged', 'closed'].includes(v.state) && ['passed', 'none', undefined].includes(v.checks) && (v.checks !== undefined) === (v.state === 'open') && (v.head === undefined || /^[0-9a-f]{40,64}$/.test(v.head));
 const mergedPR = (v: any) => isObject(v) && exact(v, ['url', ...['merge', 'checks'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
@@ -100,6 +100,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if ((op === 'transition' && p.action === 'done' || op === 'agent_action' && p.action === 'accept') && Object.hasOwn(p, 'closePi')) allowed = [...allowed, 'closePi'];
   if ((op === 'summarize' || op === 'judge') && Object.hasOwn(p, 'launchThinking')) allowed = [...allowed, 'launchThinking'];
+  // An older Electron sends the last two. Agents save no follow-up tasks by themselves now.
   if (op === 'judge') allowed = [...allowed, ...['merges', 'length', 'followUps', 'acceptsTasks'].filter(key => Object.hasOwn(p, key))];
   if (op === 'judge_done') allowed = [...allowed, ...['prs', 'review'].filter(key => Object.hasOwn(p, key))];
   if (op === 'request_changes') allowed = [...allowed, ...['tabTitle', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
@@ -117,7 +118,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
     if (key === 'try') { if (!Number.isSafeInteger(v) || v === 0) invalid(); }
-    else if (key === 'id' || key === 'chain' || key === 'pid') { if (!safe_id(v)) invalid(); }
+    else if (key === 'id' || key === 'suggestion' || key === 'chain' || key === 'pid') { if (!safe_id(v)) invalid(); }
     else if (key === 'steps') { if (!Array.isArray(v) || v.length < 2 || !v.every(step => Array.isArray(step) && step.length && step.every(safe_id)) || v.flat().length > 1000 || new Set(v.flat()).size !== v.flat().length) invalid(); }
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
     else if (key === 'startCommand') { if (!validStartCommand(v)) invalid(); }
@@ -136,7 +137,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'model' || key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
-    else if (key === 'assign' || key === 'link' || key === 'handoff' || key === 'checked' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
+    else if (key === 'assign' || key === 'ticked' || key === 'link' || key === 'handoff' || key === 'checked' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && op !== 'template_uses' && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
     // A null field value removes that field; labels and values are validated below.
     else if (key === 'fields') { if (!isObject(v) || Object.keys(v).length > 64 || !Object.values(v).every(value => value === null || wellFormed(value) || Array.isArray(value) && value.length <= 256 && value.every(wellFormed))) invalid(); }
@@ -341,10 +342,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags, agentRuns, starts, questions, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks } = await model.snapshot(p.view);
+    const { notes, tags, agentRuns, starts, questions, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, agentRuns, starts, questions, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, agentRuns, starts, questions, taskRuns, unsummarized, lostSessions, liveSessions, openTasks, chains, chainFinished, workerCosts, taskCosts, workerTimes, taskChildren, generated, outdated, workerTasks, failed, verdicts, unchecked, finishedTasks, suggested, followUps, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
@@ -451,6 +452,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'save_chain') return { changed: true, chain: store.save_chain(p.steps.map((step: number[]) => step.map(BigInt)), p.chain === undefined ? undefined : BigInt(p.chain), p.expected) };
       if (op === 'remove_chain') return { changed: store.remove_chain(BigInt(p.chain), p.expected) };
       if (op === 'chain_start') return await startChained(store, p);
+      if (op === 'judge_tick') return { changed: store.tickSuggestion(id!, p.run, BigInt(p.suggestion), p.ticked), ...target };
       if (op === 'request_changes') return await requestChanges(store, p, paths.database);
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision).id };
       // Start in Kitty on a task already open in Pi continues with a copy; otherwise nothing changes.
@@ -463,8 +465,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }
       if (op === 'transition') {
-        const revision = closingPi(p, paths.database, () => store.transition_with_revision(id!, p.action, { ...options, expected_states: new Set([p.state]) }) ?? conflict());
-        return { changed: true, ...target, revision };
+        let created: number[] | undefined;
+        const revision = closingPi(p, paths.database, () => store.transition_with_revision(id!, p.action, { ...options, expected_states: new Set([p.state]), created: made => { created = made.tasks.map(({ id }) => id); store.noteCreated(made); } }) ?? conflict());
+        return { changed: true, ...target, revision, ...(created && { created }) };
       }
       if (op === 'edit' || op === 'tag') { const [changed, revision] = op === 'edit' ? store.edit_with_revision(id!, p.text, options) : store.set_tag_with_revision(id!, p.tag, options); return { changed, ...target, revision }; }
       else if (op === 'agent') {

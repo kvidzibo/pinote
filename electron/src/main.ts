@@ -336,12 +336,14 @@ async function boot() {
     const raw = await readFile(join(dataDir, 'state.json'), 'utf8');
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
     const value: unknown = JSON.parse(raw);
-    const old = value as { clearedLaunch?: object; taskLaunch?: Record<string, { options?: object } | null> | null; edits?: Record<string, { pendingLaunch?: object } | null> | null; duplicateDetection?: unknown; decisionModel?: unknown } | null;
+    const old = value as { clearedLaunch?: object; taskLaunch?: Record<string, { options?: object } | null> | null; edits?: Record<string, { pendingLaunch?: object } | null> | null; duplicateDetection?: unknown; decisionModel?: unknown; judgeFollowUps?: unknown; judgeAcceptsTasks?: unknown } | null;
     // Pi Child's models are no longer chosen here. Its older Light worker was removed too.
     for (const saved of [old, old?.clearedLaunch, ...Object.values(old?.taskLaunch ?? {}).map(own => own?.options), ...Object.values(old?.edits ?? {}).map(edit => edit?.pendingLaunch)] as (Record<string, unknown> | null | undefined)[])
       if (saved && typeof saved === 'object') for (const key of ['childModel', 'childThinking', 'lightModel', 'lightThinking']) delete saved[key];
     // Automatic duplicate detection was removed. Summaries never used its model.
     if (old) { delete old.duplicateDetection; delete old.decisionModel; }
+    // The judge suggests follow-up tasks to the user. Agents no longer save them on their own.
+    if (old) { delete old.judgeFollowUps; delete old.judgeAcceptsTasks; }
     if (!validState(value)) throw new Error('Invalid state');
     // Entries that held only removed options.
     for (const [id, own] of Object.entries(value.taskLaunch ?? {})) if (!Object.keys(own.options).length) delete value.taskLaunch![id];
@@ -698,11 +700,11 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const judgeSettings: JudgeRunner['settings'] = () => {
-    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeFollowUps: followUps, judgeSends: sends, judgeExpired: expired, judgeExpiredTokens: expiredTokens, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
+    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeSends: sends, judgeExpired: expired, judgeExpiredTokens: expiredTokens, judgeReason: length } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
-    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, followUps, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }),
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
-      ...(!followUps && !supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+ while saving follow-up tasks is off' }), on: task => !!judgeSource(durableState, task) };
+      ...(!supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+' }), on: task => !!judgeSource(durableState, task) };
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
@@ -734,8 +736,8 @@ async function boot() {
     settings: judgeSettings, tasks: ownTasks,
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
     recheck: id => watching?.recheckPRs(id),
-    judge: async ({ followUps, ...request }, progress) => {
-      const response = await judging.call('judge', { ...request, ...(followUps && supportsBackend(identity.version, 131) && { followUps }) }, 0, undefined, progress);
+    judge: async (request, progress) => {
+      const response = await judging.call('judge', request, 0, undefined, progress);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     merge: async (request, signal) => {
@@ -794,7 +796,7 @@ async function boot() {
         if (state.tagBaseFolder === undefined || folderIfNew !== tagFolderPath(state.tagBaseFolder, name)) return { protocol:1,ok:false,error:{code:'invalid',message:'The new tag folder no longer matches the base folder. Choose the tag again.'} };
       }
       // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
-      const journaled = mutating(op) && op !== 'image_prune' && op !== 'judge_check';
+      const journaled = mutating(op) && op !== 'image_prune' && op !== 'judge_check' && op !== 'judge_tick';
       const queued = performance.now();
       const work = tasks.then(async () => {
         const waited = performance.now() - queued;
@@ -826,6 +828,9 @@ async function boot() {
         const early = op === 'snapshot' && (params as Operations['snapshot']['params']).view === 'active' ? await takeFirstList() : undefined;
         const response = early ?? await backend.call(op,op === 'chain_start' || allowed ? () => allowed && !allowed() ? undefined : op === 'chain_start' ? chainParams((params as Operations['chain_start']['params']).ids, chained, (params as Operations['chain_start']['params']).background) : params : params, waited);
         if (op === 'focus_kitty') log(`Go to Kitty tab of task #${(params as Operations['focus_kitty']['params']).id}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['focus_kitty']['result']).found ? 'focused' : 'not open'}`);
+        if (op === 'judge_tick') { const { id, suggestion, ticked } = params as Operations['judge_tick']['params']; log(`Suggested follow-up ${suggestion} of task ${id} ${ticked ? 'ticked' : 'unticked'}: ${!response.ok ? `backend error ${response.error.code}` : (response.result as Operations['judge_tick']['result']).changed ? 'saved' : 'no longer suggested'}`); }
+        const created = op === 'transition' && response.ok ? (response.result as Operations['transition']['result']).created : undefined;
+        if (created) log(`Task ${(params as Operations['transition']['params']).id} accepted: created its ticked follow-ups ${created.join(', ')}`);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') {
           forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
@@ -1042,8 +1047,8 @@ async function boot() {
         throw error;
       }
       judge.withdraw();
-      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
-        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'save follow-up tasks': judgeFollowUps, 'accept suggested tasks': judgeAcceptsTasks }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
+      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
+        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {

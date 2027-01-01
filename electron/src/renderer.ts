@@ -8,7 +8,7 @@ import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
+import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
 import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -2018,16 +2018,14 @@ function configurePi(modal: Pane, select?: string): void {
     settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
   judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
   const judgeMerges = settingSwitch(), judgeEnds = segmented<'complete' | 'done'>('When judged finished', 'judge-ends', [['complete', 'Agent complete'], ['done', 'Done']]);
-  const startsNext = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), followUps = settingSwitch(), judgeAccepts = settingSwitch(), judgeSwitches = [startsNext, sendsBack, resumes, followUps, judgeAccepts], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
+  const startsNext = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), judgeSwitches = [startsNext, sendsBack, resumes], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
   const judgeReason = segmented<ReasonLength | 'long'>('Judge reason length', 'judge-reason', [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']]);
   const showJudgeSends = () => { judgeSends.value = String(state.judgeSends ?? JUDGE_SENDS.default); };
   const judgeExpired = segmented<'compact' | ExpiredCache>('Expired cache', 'judge-expired', [['compact', 'Compact first'], ['ask', 'Ask me'], ['send', 'Continue anyway']]), expiredTokens = el('input');
   expiredTokens.type = 'number'; expiredTokens.step = '1'; expiredTokens.min = String(EXPIRED_TOKENS.min / 1000); expiredTokens.max = String(EXPIRED_TOKENS.max / 1000); expiredTokens.required = true; expiredTokens.setAttribute('aria-label', 'From size');
   const showExpiredTokens = () => { expiredTokens.value = String((state.judgeExpiredTokens ?? EXPIRED_TOKENS.default) / 1000); };
   const startsNextRow = settingRow('Start next chain step', startsNext, 'Once Pinote marks a finished task Done, it starts the tasks of the next step in its chain that have Judge on.'),
-    acceptsRow = settingRow('Accept suggested tasks', judgeAccepts, 'An agent that only waits for your OK to save follow-up tasks, also after an audit, is sent back to save those it recommends. Off: one that asks waits for you.'),
     sendRows = [settingRow('Resume closed session', resumes, 'Opens the task’s closed Pi session in a background Kitty tab to send the agent back. Off: such a task needs you.'),
-      settingRow('Save follow-up tasks', followUps, 'An agent sent back saves the follow-up tasks it suggested without asking you. They are chained at most to each other, never to this or another existing task, and nothing starts them. Off: it gets no such permission, and a task with nothing else left needs you.'), acceptsRow,
       settingRow('Most send-backs', judgeSends, 'How often an agent is sent back without a message from you. After that the task needs you.'),
       settingRow('Expired cache', judgeExpired.box, 'For a large session that was unused for longer than Cache lifetime, above: going on would pay for the whole conversation again. Compact first: Pi summarizes it, which costs less from about 60k tokens but loses detail. Ask me: the task needs you. Continue anyway: it goes on at full price.')],
     expiredRow = settingRow('From size', expiredTokens, 'In thousands of tokens. A smaller session goes on as it is.');
@@ -2046,8 +2044,8 @@ function configurePi(modal: Pane, select?: string): void {
     return { auto: mode === 'judge' ? mode : mode === 'session', model, thinking: thinking as Thinking, tabTitle, ...limits };
   };
   const judgeDraft = (): JudgeActs => {
-    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeResumes, judgeFollowUps, judgeAcceptsTasks] = [startsNext, resumes, followUps, judgeAccepts].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
-    return { judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeReason: reasonDraft(),
+    const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeResumes] = [startsNext, resumes].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
+    return { judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeReason: reasonDraft(),
       judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber,
       judgeExpired: expired === 'compact' ? undefined : expired, judgeExpiredTokens: tokens === EXPIRED_TOKENS.default ? undefined : tokens };
   };
@@ -2193,7 +2191,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, and the state of its PRs and worktrees. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
-    settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Done: Pinote completes it.'), startsNextRow,
+    settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Accepting creates the follow-up tasks you ticked there. Done: Pinote completes it, and creates those the judge finds important.'), startsNextRow,
     settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows, expiredRow),
   settingSection('Permissions', el('p', 'What agents may do with the pinote command in a Pi session. What you do yourself, in Pi or here, and the judge are not affected.', 'tag-hint'),
     settingRow('Start tasks', agentStart, 'Also selecting and assigning them. Agents can always create tasks without starting them, and dispatch tasks you assigned.'),
@@ -2258,7 +2256,7 @@ function configurePi(modal: Pane, select?: string): void {
     for (const input of alertModes.inputs) input.disabled = alertRow.disabled || input.value !== 'mark' && (!alertChoice || input.value === 'judge' && !judge) && !input.checked;
     for (const { input } of alertLimits) input.disabled = alertRow.disabled;
     showAlertMode(); judgeMerges.disabled ||= !judge; for (const input of [...judgeReason.inputs, ...judgeEnds.inputs, ...judgeExpired.inputs, ...judgeSwitches, judgeSends, expiredTokens]) input.disabled = judgeMerges.disabled;
-    startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; acceptsRow.hidden ||= !followUps.checked; expiredRow.hidden = !usesExpired();
+    startsNextRow.hidden = judgeEnds.chosen() !== 'done'; for (const row of sendRows) row.hidden = !sendsBack.checked; expiredRow.hidden = !usesExpired();
     if ((sendRows[0].hidden || !judge) && !judgeSends.validity.valid) showJudgeSends(); // Don't leave a wrong number out of sight.
     if ((expiredRow.hidden || !judge) && !expiredTokens.validity.valid) showExpiredTokens();
     summaryNotice.hidden = !summaries.checked || !!summary;
@@ -2278,7 +2276,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); startsNext.checked = !!state.judgeStartsNext; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; followUps.checked = !!state.judgeFollowUps; judgeAccepts.checked = !!state.judgeAcceptsTasks; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); startsNext.checked = !!state.judgeStartsNext; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -2785,6 +2783,13 @@ function taskRowLabel(task: Task, id: LayoutFieldId | 'task-tag', preferences: {
 }
 /** What the judge found finished in a task of your own, which waits for your review. */
 function judgedComplete({ id, agent_status }: Pick<Task, 'agent_status'> & { id?: number }): FinishedByAgent | undefined { return agent_status || id === undefined ? undefined : active?.finishedTasks?.[id]; }
+/** What the judge suggests to create once such a task is done. */
+function followUps(task: Pick<Task, 'agent_status' | 'id'>): FollowUp[] { return judgedComplete(task) ? active?.suggested?.[task.id] ?? [] : []; }
+/** Accepting, with the tasks it creates. */
+function acceptLabel(task: Pick<Task, 'agent_status' | 'id'>): string {
+  const count = followUps(task).filter(({ ticked }) => ticked).length;
+  return 'Accept & mark Done' + (count ? ` + ${count} task${count === 1 ? '' : 's'}` : '');
+}
 function agentStatus(task: Pick<Task, 'agent_status'> & { id?: number }): Task['agent_status'] { return task.agent_status ?? (judgedComplete(task) ? 'complete' : null); }
 /** The agent status of a task, or with `origin` the robot of one an agent created. Only assigned and working ones can lose their word to a narrow row. */
 function agentBadge(task: Task, interactive: boolean, style: TaskRowStyle = 'both', origin = false): HTMLElement {
@@ -2907,7 +2912,7 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
   if (id === 'agent-status') {
     if (!agentStatus(task)) return;
     const badge = agentBadge(task, live, style), complete = judgedComplete(task);
-    if (complete) badge.title += '\n' + complete.reason;
+    if (complete) { const tasks = followUps(task), ticked = tasks.filter(({ ticked }) => ticked).length; badge.title += '\n' + complete.reason + (tasks.length ? `\nSuggested follow-ups: ${ticked ? `${ticked} of ${tasks.length} created when you accept` : `${tasks.length}, none ticked`}` : ''); }
     return badge;
   }
   if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? agentBadge(task, live, style, true) : undefined;
@@ -3828,8 +3833,9 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     metrics.update(id, active?.agentRuns?.[id], work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
-    const judged = active?.verdicts?.[id], complete = judgedComplete(task), judgedKey = JSON.stringify([judged, complete]);
-    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById)] : judged ? [verdictLine(judged, id)] : [])); }
+    const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, tasks.map(({ ticked, ...rest }) => rest)]);
+    if (verdict.dataset.key !== judgedKey) { verdict.dataset.key = judgedKey; verdict.replaceChildren(...(complete ? [judgeCard(task, complete, openById, tasks)] : judged ? [verdictLine(judged, id)] : [])); }
+    for (const box of verdict.querySelectorAll<HTMLInputElement>('.follow-up input')) { box.checked = tasks.some(({ id, ticked }) => ticked && id === Number(box.value)); box.disabled = readonly || busyTasks.has(id); }
     const plan = !judged && judgePlan(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
@@ -3857,6 +3863,9 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       if (!stay && layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
     }
     put(tagSlot.querySelector('button')!, { disabled: actionBlocked(task, 'tag') });
+    // A tick changes only what Accept says.
+    const accept = bar.querySelector<HTMLButtonElement>('.accept'), says = acceptLabel(task);
+    if (accept && accept.title !== says) { name(accept, says); accept.querySelector('span')!.textContent = says; }
     const launch = bar.querySelector<HTMLButtonElement>('.bar-launch'); if (launch) showOwnLaunch(launch, taskLaunch(task));
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? '');
@@ -4017,7 +4026,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
       addSend('Send changes');
     } else {
       add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
-      add('done', 'Accept & mark Done', () => task.agent_status ? reviewAction(task, 'accept') : transition(task, 'done')).classList.add('primary');
+      add('done', acceptLabel(task), () => task.agent_status ? reviewAction(task, 'accept') : transition(task, 'done')).classList.add('primary', 'accept');
     }
   } else {
     if (!task.agent_status) { const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
@@ -4217,7 +4226,7 @@ function drawTasks(): void {
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   // A queued alert's text depends on the other tasks' alerts too.
   const alertText = (id: number) => { const alert = watcherAlerts.get(id); return alert && alertLook(alert).text; };
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, judgedComplete(task)?.reason, taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), runState(task)?.working, judgedComplete(task)?.reason, active?.suggested?.[task.id], taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlan(task), !!chainOf(task.id), findQuery, isPinned(task), active?.lostSessions?.[task.id], active?.liveSessions?.includes(active.lostSessions?.[task.id] ?? ''), watcherAlerts.get(task.id), alertText(task.id), active?.verdicts?.[task.id], prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
   const listing: (Task | ChainFinished)[] = active.notes.filter(visible);
   // A completed task keeps its place among the others, which are listed by ID.
@@ -4604,7 +4613,7 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'pin' && isPinned(task)) return { id, icon: actionIcons.unpin, label: 'Unpin from top' };
   if (id === 'done' && task.agent_status) return { id: 'force_done', icon: actionIcons.force_done, label: 'Force complete' };
-  if (id === 'done' && judgedComplete(task)) return { id, icon: actionChoices.done.icon, label: 'Accept & mark Done' };
+  if (id === 'done' && judgedComplete(task)) return { id, icon: actionChoices.done.icon, label: acceptLabel(task) };
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: actionIcons.reset, label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
@@ -8319,8 +8328,15 @@ function webLink(url: string, text: string, title = url): HTMLElement {
   link.addEventListener('click', event => { event.preventDefault(); openLink(url); }); return link;
 }
 const checksText = { passed: 'checks passed', failed: 'checks failed', pending: 'checks not finished', none: 'no checks' };
+const taskLinks = (list: FinishedByAgent['next'], show: (id: number, state: string) => unknown) => list.map(({ id, title, state }) => { const open = textButton(compactTitle(title), () => show(id, state)); open.className = 'task-link'; open.title = `Open task #${id}`; return [open]; });
+/** The follow-ups created when the user accepted a task. */
+function followUpsCard(tasks: FinishedByAgent['followUps'], show: (id: number, state: string) => unknown): HTMLElement {
+  const card = el('section', undefined, 'judge-card'), facts = el('dl', undefined, 'judge-facts'), value = el('dd'); card.setAttribute('aria-label', 'Follow-ups');
+  for (const [open] of taskLinks(tasks, show)) { const row = el('div'); row.append(open); value.append(row); }
+  facts.append(el('dt', 'Follow-ups'), value); card.append(facts); return card;
+}
 /** What the judge did for a task it completed. */
-function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown): HTMLElement {
+function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: string) => unknown, suggested: FollowUp[] = []): HTMLElement {
   const card = el('section', undefined, 'judge-card'), line = el('p', undefined, 'verdict-line'), badge = el('span', undefined, 'verdict finished'), text = el('span'), facts = el('dl', undefined, 'judge-facts');
   card.setAttribute('aria-label', 'Judge'); badge.setAttribute('aria-hidden', 'true');
   text.append(el('strong', 'Judge: Finished. '), ...linkedText(done.reason)); line.append(badge, text, showInJudgeLog({ task: task.id, run: done.run }));
@@ -8329,15 +8345,30 @@ function judgeCard(task: Task, done: FinishedByAgent, show: (id: number, state: 
     const value = el('dd'); for (const parts of lines) { const row = el('div'); row.append(...parts); value.append(row); }
     facts.append(el('dt', name), value);
   };
-  const tasks = (list: FinishedByAgent['next']) => list.map(({ id, title, state }) => { const open = textButton(compactTitle(title), () => show(id, state)); open.className = 'task-link'; open.title = `Open task #${id}`; return [open]; });
   const { prs } = done;
   fact('Merged', prs.length ? prs.map(({ url, merge, checks }) => [...linkedText(url), ...merge ? [' as ', webLink(url.replace(/\/pulls?\/\d+$/, '/commit/' + merge), merge.slice(0, 7), 'Open the merged commit')] : [], ...checks ? [' · ' + checksText[checks]] : []])
     : [[fieldItems(task.agent_notes.Worktrees).length ? 'No PR. The work in its worktree is on the main branch.' : 'No PR.']]);
   const at = (time: number) => el('time', new Date(time).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
   fact('Sent back', done.sent.length ? done.sent.map(({ at: time, reason }) => [at(time), ...linkedText(reason)]) : [['Never']]);
-  fact('Follow-ups', tasks(done.followUps)); fact('Started next', tasks(done.next));
+  fact('Follow-ups', taskLinks(done.followUps, show)); fact('Started next', taskLinks(done.next, show));
   fact('Judge', [[[done.model && shortModel(done.model), done.thinking && done.thinking + ' thinking', `${done.verdicts} verdict${done.verdicts === 1 ? '' : 's'}`, done.usd === null ? 'cost unknown' : costAmount(done.usd)].filter(Boolean).join(' · ')]]);
-  card.append(line, facts); return card;
+  card.append(line, facts); if (suggested.length) card.append(suggestions(task.id, done.run, suggested)); return card;
+}
+/** The follow-ups of a task that waits for the user, to choose which ones accepting it creates. */
+function suggestions(task: number, run: string, tasks: FollowUp[]): HTMLElement {
+  const box = el('div', undefined, 'follow-ups'), heading = el('h3', 'Suggested follow-ups'); heading.id = `follow-ups-${task}`; box.setAttribute('role', 'group'); box.setAttribute('aria-labelledby', heading.id);
+  box.append(heading, el('p', 'The judge ticked the important ones. Accepting creates what is ticked.'), ...tasks.map(({ id, title, text, ticked }) => {
+    const label = el('label', undefined, 'follow-up'), tick = settingCheckbox(ticked), words = el('span'); tick.value = String(id);
+    tick.addEventListener('change', () => void track(tickFollowUp(task, run, id, tick.checked)));
+    words.append(el('strong', title), ...text ? [el('span', text)] : []); label.append(tick, words); return label;
+  }));
+  return box;
+}
+async function tickFollowUp(task: number, run: string, suggestion: number, ticked: boolean): Promise<void> {
+  const show = (ticked: boolean) => { const found = active?.suggested?.[task]?.find(({ id }) => id === suggestion); if (found) found.ticked = ticked; renderTasks(); layers.find(l => l.kind === 'review' && l.taskId === task)?.update?.(); };
+  show(ticked);
+  // A refresh meanwhile may have brought the earlier choice back. What is suggested no longer leaves with the next one.
+  const saved = await call('judge_tick', { id: task, run, suggestion, ticked }); show(saved?.changed ? ticked : !ticked);
 }
 /** The changes a completed task needs. The text stays in the state until it is sent. */
 function changesBox(task: Task, done: FinishedByAgent, sent: (result: Operations['request_changes']['result']) => void, close: () => void, settled: () => void) {
@@ -8603,11 +8634,13 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       ['Task', () => [part(input.task), ...input.specs.flatMap(({ name, text }) => [el('h4', name), text === undefined ? el('p', 'Too long: the judge got only its name.') : part(text)])]],
       ['Saved fields', () => Object.keys(input.fields).length ? Object.entries(input.fields).map(([name, value]) => { const line = el('p'); line.append(el('strong', name + ' '), ...linkedText(fieldText(value))); return line; }) : ['None.']],
       ['PRs and worktrees', () => input.prs.length + input.worktrees.length ? [...input.prs.flatMap(pr => [prLine(pr as Parameters<typeof prLine>[0]), ...pr.title ? [el('h4', pr.title)] : [], ...pr.description ? [part(pr.description)] : [], ...pr.diff ? [part(pr.diff, 'judge-diff')] : []]), ...input.worktrees.map(treeLine)] : ['None.']],
+      ...input.tasks ? [['Other tasks', () => { const { open, saved, previous } = input.tasks!, group = (name: string, lines: string[]) => lines.length ? [el('h4', name), ...lines.map(line => el('p', line))] : [];
+        return [...group('Open', open), ...group('Saved by the agent', saved), ...group('Suggested before', previous.map(({ title, ticked, chosen_by, created }) => `${ticked ? '☑' : '☐'} ${title} · ${created ? 'created' : `${ticked ? 'ticked' : 'unticked'} by ${chosen_by === 'person' ? 'you' : 'the judge'}`}`))]; }]] : [],
       [`Messages · ${input.conversation.length}`, () => [...input.conversation.map(({ from, text, interrupted }) => { const line = el('p', undefined, 'judge-message from-' + from); line.append(el('strong', (from === 'person' ? 'You' : 'Agent') + (interrupted ? ' (cut off)' : '')), text); return line; }),
         el('p', `As the judge got them: without tool calls and progress notes${input.conversation.some(({ interrupted }) => interrupted) ? ', except from runs that a crash cut off' : ''}. Long messages are cut, and old ones may be missing.`, 'judge-note')]],
     ] as [string, () => (Node | string)[]][] : []]);
   /** One step on the timeline: its icon, title, what stands beside that, and what is below. Nothing for one that says nothing. */
-  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, compacts, prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
+  function describe(row: Row, { step, why = '', at, verdict, count, of, until, task, url, asks, compacts, tasks = [], prs = [], worktrees = [] }: Step, all: Step[], data?: JudgeDetails): [HTMLElement, string | (Node | string)[], string?, (Node | string)[]?] | undefined {
     const icon = (source: IconSource) => iconImage(source), own = (name: string) => icon({ src: customIconUrl(name) }), live = row.now?.state === 'judging' ? row.now : undefined, pi = () => icon({ src: 'icons/pi.svg' });
     const line = (text: string) => { const node = el('p'); node.append(...sentence(text)); return [node]; };
     switch (step) {
@@ -8624,6 +8657,8 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'waiting': return [own('brain'), 'Waiting for the answer'];
       case 'answering': writing = part(live?.answer ?? '', 'judge-answer writing'); return [own('gavel'), 'Judge is answering', '', [writing]];
       case 'answered': return [mark(verdict!), data && data.model === null ? `Pinote decided without the judge: ${verdictLabels[verdict!]}` : `Judge answered: ${verdictLabels[verdict!]}`, '', data?.answer ? [part(data.answer, 'judge-answer')] : line(why)];
+      case 'suggested': return [own('list-checks'), 'Judge suggested follow-ups', `${tasks.filter(({ ticked }) => ticked).length} of ${tasks.length} ticked`, tasks.map(({ title, ticked }) => el('p', `${ticked ? '☑' : '☐'} ${title}`))];
+      case 'created': return [icon('add'), `Pinote created ${tasks.length === 1 ? 'a follow-up' : `${tasks.length} follow-ups`}`, 'as its task was done', tasks.map(({ id, title }) => { const line = el('p'), link = textButton(title, () => openById(id!, 'active')); link.className = 'task-link'; link.title = `Open task #${id}`; line.append(link); return line; })];
       case 'dropped': return [icon('information'), 'Verdict not used', '', line('The task changed or its agent went on meanwhile.')];
       case 'failed': return [icon('warning'), 'Not judged', '', [...line(why), ...data?.answer ? [part(data.answer, 'judge-answer')] : []]];
       case 'limit': return [own('timer'), 'Usage limit reached', `waits until ${time(until!)}`];
@@ -8634,7 +8669,8 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       case 'held': return [own('clock'), 'Pinote did not act on it yet', '', line(why)];
       case 'merged': return [own('git-merge'), ['Pinote merged ', ...linkedText(url ?? '')]];
       case 'sent_back': { const said = all.findLast(step => step.step === 'answered')?.why;
-        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], ...said === undefined ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said, !asks))]]])]]; }
+        return [own('undo-2'), 'Pinote sent the agent back', `${count} of ${of}`, [...compacts ? line(`Its prompt cache expired, so its session is compacted first: ${compacts}.`) : [], // Agents were told something else while they could be allowed to save follow-up tasks.
+          ...said === undefined || !asks ? [] : disclosures(row, [['Message to the agent', () => [part(sentBack(row.task, said))]]])]]; }
       case 'taken': { const how = all.findLast(step => step.step === 'sent_back')?.why, next = entries?.findLast(entry => entry.task === row.task && entry.stopped > at);
         const again = next && textButton(time(next.started), () => reveal(next.id)); if (again) { again.className = 'task-link'; again.setAttribute('aria-label', `Show the judgement at ${time(next!.started)}`); }
         const body = el('p'); if (again) body.append('Stopped and judged again at ', again);
@@ -8932,7 +8968,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
     if (reply && !expanded.has(reply.id)) reply = undefined;
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
     const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), snapshot?.followUps?.[t.id], busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
@@ -8973,7 +9009,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
         row.append(metadata);
       }
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink, openFile });
-        const done = finishedOf(task); if (done) body.prepend(finishedCard(task, done));
+        const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; if (done) body.prepend(finishedCard(task, done)); else if (followed) body.prepend(followUpsCard(followed, showTask));
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;

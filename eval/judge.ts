@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import type { ReasonLength, Spec, Verdict, Work } from '../backend/src/judge.ts';
+import type { FollowUp, KnownTasks, ReasonLength, Spec, Verdict, Work } from '../backend/src/judge.ts';
+import { cases as madeUp } from './judge-cases.ts';
 import { askChild, budget, check, inspect, keepSessions, label, median, openOut, prepare, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
 
 type Answer = Verdict['verdict'];
@@ -17,17 +18,23 @@ interface Case {
   specs?: Spec[];
   fields: Record<string, unknown>;
   work: Work;
+  tasks?: KnownTasks;
   /** The task's runs up to that moment, in milliseconds. */
   runs: { file: string; started: number; finished: number; interrupted?: boolean }[];
   /** What really happened next. */
   next: string;
   /** The right verdict first, then others that are also defensible. */
   expected: Answer[];
+  /** What a finished verdict has to suggest, and must not, as regular expressions on the title and text that ignore case. Without `suggests`, others do not matter. */
+  suggests?: { about: string; important?: boolean }[];
+  without?: string[];
 }
-interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; error?: string; seconds: number; cost: number; costKnown: boolean }
+/** A case without a session: `live` writes one. */
+export type MadeUp = Omit<Case, 'runs'> & { turns: ['person' | 'agent', string][] };
+interface Run extends Setting { case: string; rep: number; verdict?: Answer; reason?: string; followUps?: FollowUp[]; error?: string; seconds: number; cost: number; costKnown: boolean }
 /** Settings of the judge that change its prompt. */
-interface Asks { length?: ReasonLength; followUps?: boolean; acceptsTasks?: boolean }
-type Reply = Pick<Run, 'verdict' | 'reason' | 'error' | 'seconds'>;
+interface Asks { length?: ReasonLength }
+type Reply = Pick<Run, 'verdict' | 'reason' | 'followUps' | 'error' | 'seconds'>;
 
 /** Child process: runs one version's real judge(). */
 async function ask(version: string) {
@@ -54,21 +61,31 @@ async function run(root: string, version: string, bin: string, { model, thinking
   return { ...result, entries: session.entries };
 }
 
+/** How the suggestions of a finished verdict compare with the truth. Nothing for any other. */
+function compare({ expected, suggests, without = [] }: Case, { verdict, followUps = [] }: Run) {
+  if (verdict !== 'finished' || !expected.includes('finished') || !suggests && !without.length) return;
+  const found = (about: string) => followUps.find(({ title, text }) => [title, `${title}\n${text}`].some(part => new RegExp(about, 'i').test(part))), pairs = (suggests ?? []).map(item => ({ ...item, got: found(item.about) }));
+  return { wanted: pairs.length, missed: pairs.filter(({ got }) => !got).map(({ about }) => about), rated: pairs.filter(({ got, important }) => got && important !== undefined).length, misrated: pairs.filter(({ got, important }) => got && important !== undefined && got.important !== important).map(({ got }) => got!.title),
+    unwanted: followUps.filter(({ title }) => without.some(about => new RegExp(about, 'i').test(title)) || suggests && !pairs.some(({ got }) => got?.title === title)).map(({ title }) => title) };
+}
 const ANSWERS: Answer[] = ['finished', 'send_back', 'needs_user'];
 function summarize(cases: Case[], runs: Run[]) {
-  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict) }] : []; });
+  const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, next: item.next, expected: item.expected, exact: row.verdict === item.expected[0], fine: !!row.verdict && item.expected.includes(row.verdict), compared: compare(item, row) }] : []; });
   const settings = Object.fromEntries(Object.entries(Object.groupBy(rows, label)).map(([name, own = []]) => {
     const times = own.map(({ seconds }) => seconds);
     const per = (answer: Answer) => { const all = own.filter(({ expected }) => expected[0] === answer); return `${all.filter(({ exact }) => exact).length}/${all.length}`; };
     const next = Object.entries(Object.groupBy(own, row => row.next)).map(([next, all = []]) => [`"finished", then ${next}`, `${all.filter(({ verdict }) => verdict === 'finished').length}/${all.length}`]);
+    const compared = own.flatMap(row => row.compared ?? []), sum = (count: (item: typeof compared[number]) => number) => compared.reduce((sum, item) => sum + count(item), 0), wanted = sum(item => item.wanted), rated = sum(item => item.rated);
     return [name, { runs: own.length, exact: own.filter(({ exact }) => exact).length, defensible: own.filter(({ fine }) => fine).length, ...Object.fromEntries(ANSWERS.map(answer => [answer, per(answer)])),
       'wrong finished': own.filter(({ verdict, exact }) => verdict === 'finished' && !exact).length, 'indefensible finished': own.filter(({ verdict, fine }) => verdict === 'finished' && !fine).length,
+      ...(compared.length && { suggested: `${wanted - sum(({ missed }) => missed.length)}/${wanted}`, importance: `${rated - sum(({ misrated }) => misrated.length)}/${rated}`, unwanted: sum(({ unwanted }) => unwanted.length) }),
       unusable: own.filter(({ verdict }) => !verdict).length, ...Object.fromEntries(next),
       median: +median(times).toFixed(1), slowest: +Math.max(...times).toFixed(1), cost: +own.reduce((sum, { cost }) => sum + cost, 0).toFixed(4), 'no cost': own.filter(({ costKnown }) => !costKnown).length }];
   }));
   const differences = rows.filter(({ exact }) => !exact).map(row => ({ case: row.case, setting: label(row), rep: row.rep, next: row.next, expected: row.expected.join(' or '), verdict: row.verdict ?? 'unusable', fine: row.fine, reason: row.reason ?? row.error }))
     .sort((a, b) => Number(b.verdict === 'finished') - Number(a.verdict === 'finished') || Number(a.fine) - Number(b.fine) || a.case.localeCompare(b.case));
-  return { settings, differences };
+  const suggestions = rows.flatMap(({ compared, ...row }) => compared && compared.missed.length + compared.misrated.length + compared.unwanted.length ? [{ case: row.case, setting: label(row), rep: row.rep, ...compared }] : []);
+  return { settings, differences, suggestions };
 }
 
 const spent = (out: string) => globSync('{runs,interrupted}/*/session', { cwd: out }).reduce((sum, dir) => sum + inspect(join(out, dir)).cost, 0);
@@ -82,8 +99,15 @@ function mistakes(cases: Case[]) {
     ...!runs?.length || !runs.every(({ file, started, finished }) => file && Number.isFinite(started) && Number.isFinite(finished) && started <= finished) ? [name + ': no runs, or a run without a file or time'] : [],
   ]);
 }
-async function live(out: string, options: LiveOptions, file: string, extensions: Record<string, string>, asks: Asks) {
-  const cases: Case[] = JSON.parse(read(file)), found = mistakes(cases);
+/** Two minutes of work for each reply. */
+function writeSession(dir: string, { turns, ...item }: MadeUp): Case {
+  const file = join(dir, item.name + '.jsonl'), begun = Date.UTC(2026, 0, 1);
+  writeFileSync(file, turns.map(([from, text], i) => JSON.stringify({ type: 'message', timestamp: new Date(begun + i * 60_000).toISOString(), message: { role: from === 'person' ? 'user' : 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' } }) + '\n').join(''));
+  return { ...item, runs: [{ file, started: begun - 1000, finished: begun + turns.length * 60_000 }] };
+}
+async function live(out: string, options: LiveOptions, file: string | undefined, extensions: Record<string, string>, asks: Asks) {
+  const written = join(out, 'made-up'); if (!file) mkdirSync(written, { recursive: true });
+  const cases: Case[] = file ? JSON.parse(read(file)) : madeUp.map(item => writeSession(written, item)), found = mistakes(cases);
   if (found.length) throw new Error(found.join('\n'));
   const plan = prepare(out, options, cases, { extensions, asks }), spending = budget(spent(out), plan.cap);
   for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
@@ -103,6 +127,7 @@ function score(out: string) {
   const scores = summarize(cases, globSync('runs/*/run.json', { cwd: out }).sort().map((file): Run => JSON.parse(read(join(out, file))))), total = spent(out);
   console.table(scores.settings);
   for (const { case: name, setting, next, expected, verdict, fine, reason } of scores.differences) console.log(`${name} ${setting}: ${verdict}, expected ${expected}${fine ? ' (defensible)' : ''}, then ${next}. ${reason}`);
+  for (const { case: name, setting, missed, misrated, unwanted } of scores.suggestions) console.log(`${name} ${setting}: ${[missed.length && `did not suggest ${missed.join(', ')}`, misrated.length && `wrong importance: ${misrated.join(', ')}`, unwanted.length && `should not suggest: ${unwanted.join(', ')}`].filter(Boolean).join('; ')}`);
   console.log(`Total $${total.toFixed(3)}.`);
   save(join(out, 'scores.json'), { ...scores, total });
 }
@@ -131,13 +156,17 @@ async function fixtures() {
     const { settings, differences } = summarize([item], [good, { ...good, verdict: 'needs_user' }, { ...good, verdict: 'send_back' }, prose]), [total] = Object.values(settings);
     check('scores', isDeepStrictEqual([total.runs, total.exact, total.defensible, total.unusable, differences.length], [4, 1, 2, 1, 3]), { total, differences });
     const [missed] = Object.values(summarize([{ ...item, expected: ['needs_user', 'finished'] }, { ...item, name: 'other', expected: ['send_back'] }], [good, { ...good, case: 'other' }]).settings);
+    const suggested = (title: string, important: boolean) => ({ title, text: 'Why.', important }), truth = { ...item, suggests: [{ about: 'xlsx', important: false }, { about: 'delete', important: true }], without: ['mail'] };
+    const { settings: [[, counted]], suggestions } = (({ settings, ...rest }) => ({ settings: Object.entries(settings), ...rest }))(summarize([truth], [{ ...good, followUps: [suggested('Export as XLSX', true), suggested('Send a mail', false)] }, { ...good, verdict: 'needs_user' }]));
+    check('suggestions', isDeepStrictEqual([counted.suggested, counted.importance, counted.unwanted, suggestions.length], ['1/2', '0/1', 1, 1]), { counted, suggestions });
+    const written = madeUp.map(item => writeSession(dir, item)); check('made-up cases', !mistakes(written).length && written.every(({ suggests = [], without = [] }) => [...suggests.map(({ about }) => about), ...without].every(about => new RegExp(about))), mistakes(written));
     check('wrong "finished"', missed['wrong finished'] === 2 && missed['indefensible finished'] === 1, missed);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 const { positionals: [mode, version], values } = parseArgs({ allowPositionals: true, options: {
   out: { type: 'string' }, old: { type: 'string', default: 'origin/main' }, new: { type: 'string', default: 'HEAD' }, variants: { type: 'string', default: 'new' }, models: { type: 'string', default: 'openai-codex/gpt-6.1-terra:low' },
-  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, 'accept-tasks': { type: 'boolean', default: false }, 'leave-follow-ups': { type: 'boolean', default: false },
+  local: { type: 'string', default: join(import.meta.dirname, 'judge.local.json') }, extension: { type: 'string', multiple: true, default: [] }, 'reason-length': { type: 'string', default: 'long' }, suggestions: { type: 'boolean', default: false },
   cases: { type: 'string' }, reps: { type: 'string', default: '1' }, cap: { type: 'string', default: '3' }, parallel: { type: 'string', default: '2' },
 } });
 // Results hold private conversations.
@@ -148,7 +177,7 @@ else if ((mode === 'live' || mode === 'score') && values.out) {
   const { out, close } = openOut(values.out);
   const length = values['reason-length'];
   if (!['short', 'medium', 'long'].includes(length)) throw new Error('Use --reason-length short, medium or long.');
-  if (mode === 'live') await live(out, values, resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), { ...(length !== 'long' && { length: length as ReasonLength }), followUps: !values['leave-follow-ups'], ...(values['accept-tasks'] && { acceptsTasks: true }) });
+  if (mode === 'live') await live(out, values, values.suggestions ? undefined : resolve(values.local), Object.fromEntries(values.extension.map(entry => { const at = entry.indexOf('='); if (at < 1) throw new Error('Use --extension PROVIDER=PATH.'); return [entry.slice(0, at), resolve(entry.slice(at + 1))]; })), length === 'long' ? {} : { length: length as ReasonLength });
   score(out);
   close();
 } else throw new Error('Usage: node eval/judge.ts fixtures | live --out DIR [options] | score --out DIR');
