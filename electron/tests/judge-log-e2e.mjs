@@ -73,7 +73,11 @@ try {
   app = await launchApp({ env }); page = await app.firstWindow(); page.on('pageerror',e=>errors.push(String(e))); await page.locator('#draft[aria-readonly="false"]').waitFor();
   const log = page.getByRole('dialog',{name:'Judge log',exact:true}), shot = name => page.screenshot({path:join(root,`${name}.png`)}), row = title => log.locator('.judge-row',{hasText:title});
   const groups = () => log.locator('h3').allTextContents(), open = async item => { await item.getByRole('button',{name:'Show details',exact:true}).click(); await item.getByText('Agent stopped').waitFor(); };
-  await page.getByRole('button',{name:'Judge log',exact:true}).click(); await row('Retry failed').first().waitFor();
+  // The strip above the editor: what the judge does, its last verdict, and the ways to the log.
+  const strip = page.getByRole('group',{name:'Judge status',exact:true}), does = strip.locator('.judge-strip-now'), last = strip.locator('.judge-strip-last'), says = async (part,text) => until(async()=>text.test((await part.innerText()).replace(/\s+/g,' ')),`The strip says ${text}`);
+  await says(does,/^Idle$/); await says(last,/^Last Finished Retry failed uploads [67] min ago$/); assert.match(await last.getAttribute('title'),/Waits until you merge #415\n/); await shot('judge-strip-idle');
+  await last.click(); await row('Retry failed').first().getByText('Judge answered: Finished').waitFor(); assert.ok(await strip.isVisible(),'Also below a page'); await page.keyboard.press('Escape'); await log.waitFor({state:'detached'});
+  await does.click(); await row('Retry failed').first().waitFor();
   assert.deepEqual(await groups(),['Today · 2','Yesterday · 1']);
   // Earlier ones: the outcome beside the reason, what followed, and the way to the next judgement.
   assert.equal(await row('Retry failed').first().locator('.judge-reason').textContent(),'Waits until you merge #415 · The PR has the retry and its test.');
@@ -88,7 +92,7 @@ try {
   // One that goes on now opens by itself, first without a thought, then as the model writes.
   await writeFile(join(root,live+'.jsonl'),[{role:'user',content:'go'},{role:'assistant',stopReason:'stop',content:'The bar is in the list.'}].map((message,i)=>JSON.stringify({type:'message',timestamp:new Date(now-1000+i).toISOString(),message})).join('\n')+'\n');
   stop('live',live,Date.now()); const going = row('Show upload'); await going.getByText('Waiting for the answer').waitFor();
-  assert.deepEqual((await groups())[0],'Now · 1'); assert.match(await going.locator('.judge-when').textContent(),/^Judging · \d+ s$/);
+  assert.deepEqual((await groups())[0],'Now · 1'); assert.match(await going.locator('.judge-when').textContent(),/^Judging · \d+ s$/); await says(does,/^Judging · \d+ s Show upload progress$/); await shot('judge-strip-judging');
   await allow('think'); await until(async()=>await going.locator('.judge-thought.writing').textContent()==='The task asks for a progress bar. ','The first thought');
   await going.getByRole('button',{name:'Messages · 2',exact:true}).click();
   assert.deepEqual(await going.locator('.judge-message').allTextContents(),['Yougo','AgentThe bar is in the list.']); await going.getByText(/^As the judge got them: without tool calls/).waitFor();
@@ -109,7 +113,7 @@ try {
   // Others wait, or failed and are tried again: that try stands above until the next one.
   for (const id of [dark,keys]) await writeFile(join(root,id+'.jsonl'),JSON.stringify({type:'message',timestamp:new Date().toISOString(),message:{role:'assistant',stopReason:'stop',content:'Done.'}})+'\n');
   stop('dark',dark,Date.now()+500); stop('keys',keys,Date.now()+500); await row('Rotate the API').locator('.judge-when').filter({hasText:/^Try 2 of 3 in \d+ s$/}).waitFor();
-  assert.deepEqual(await groups(),['Now · 2','Today · 3','Yesterday · 1']);
+  assert.deepEqual(await groups(),['Now · 2','Today · 3','Yesterday · 1']); await says(does,/^Try 2 of 3 in \d+ s Rotate the API keys \+1 waiting$/); await says(last,/^Last Not judged Rotate the API keys \d+ s ago$/); assert.match(await does.getAttribute('title'),/Add dark mode: Waits for the checks of .*pull\/420/);
   await log.getByLabel('Verdict',{exact:true}).selectOption('none'); await row('Rotate the API').waitFor(); /* The failed try has no verdict. */ await log.getByLabel('Verdict',{exact:true}).selectOption(''); assert.match(await row('Add dark mode').locator('.judge-reason').textContent(),/^Waits for the checks of #420 \(/);
   await row('Rotate the API').getByText('The judge model did not answer: the request failed.').waitFor(); await row('Rotate the API').getByRole('button',{name:'Instructions',exact:true}).waitFor(); await log.locator('.aux-list').evaluate(list=>{ list.scrollTop = 0; }); await shot('judge-log-waiting');
   // The task and the Archive lead to their judgement.
@@ -118,12 +122,22 @@ try {
   await archived.locator('.judge-facts').getByRole('button',{name:'Show the speed',exact:true}).waitFor(); await archived.getByRole('button',{name:'Show in Judge log',exact:true}).click(); await going.getByText('Judge answered: Finished').waitFor(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await page.locator(`.task-row[data-id="${compare}"] .task-title`).click(); await page.locator('.review-page').getByRole('button',{name:'Show in Judge log',exact:true}).click();
   await before.getByText('Judged before sessions were saved').waitFor();
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(400,700)); await page.waitForFunction(()=>innerWidth===400); await shot('judge-log-narrow');
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(400,700)); await page.waitForFunction(()=>innerWidth===400); await says(last,/^Last Not judged$/); await shot('judge-log-narrow');
   assert.ok(await log.locator('.aux-list').evaluate(list=>list.scrollWidth<=list.clientWidth),'It fits a narrow window');
   // The menu has it while a judge model is set or something was judged.
   const menu = await app.evaluate(async({Menu,BrowserWindow})=>{ const build = Menu.buildFromTemplate; let items; Menu.buildFromTemplate = template => { items = template.map(({id,icon})=>id&&[id,!icon?.isEmpty()]).filter(Boolean); const made = build(template); made.popup = ({callback}) => callback?.(); return made; };
     try { await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript("window.pinote.popupMenu({kind:'app',x:1,y:1})"); } finally { Menu.buildFromTemplate = build; } return items; });
   assert.deepEqual(menu.find(([id])=>id==='judgeLog'),['judgeLog',true]);
+  // A third failure of a stop that had a verdict: the strip leads to that try, not to the verdict.
+  await page.keyboard.press('Escape'); await log.waitFor({state:'detached'}); const at = Date.now();
+  LocalStore.saveTry(database,{run:'second',task:retry,stopped:now-6*minute-5000,started:at,ended:at+1,model:null,thinking:null,usd:null,session:null,verdict:null,reason:null,failure:'No answer.',steps:[{at,step:'failed',why:'No answer.'},{at,step:'gave_up',count:3}]}); LocalStore.outdateVerdict(database,'second');
+  await says(last,/^Last Gave up after 3 tries$/); await last.click(); await row('Retry failed').first().getByText('Pinote gave up').waitFor();
+  // Off, only that is saved.
+  const saved = async () => JSON.parse(await readFile(stateFile,'utf8')), toggle = page.getByRole('checkbox',{name:'Show judge status',exact:true});
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,860)); await page.waitForFunction(()=>innerWidth===880);
+  await log.getByRole('button',{name:'Choose the judge model…',exact:true}).click(); await toggle.waitFor(); await until(()=>toggle.isEnabled(),'The settings load'); await shot('judge-strip-setting');
+  await toggle.click({force:true}); await page.keyboard.press('Control+s'); await strip.waitFor({state:'hidden'}); await until(async()=>(await saved()).judgeStatusHidden===true,'Off is saved');
+  await toggle.click({force:true}); await page.keyboard.press('Control+s'); await strip.waitFor(); await until(async()=>!('judgeStatusHidden' in await saved()),'On is not');
   const written = await readFile(join(env.XDG_STATE_HOME,'pinote/electron',(await readdir(join(env.XDG_STATE_HOME,'pinote/electron')))[0],'app.log'),'utf8') + await readFile(join(env.XDG_STATE_HOME,'pinote/app.log'),'utf8');
   for (const text of ['progress bar','The bar is']) assert.ok(!written.includes(text),'No conversation in the log');
   assert.deepEqual(errors,[]); passed = true;

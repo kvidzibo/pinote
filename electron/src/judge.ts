@@ -306,7 +306,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
   };
   /** What Pinote does next about an open verdict, or why it leaves that to the user. Neither when a check or an alert decides. */
   const plan = (item: OpenVerdict, note: JudgeTask, linked: LinkedPR[]): Pick<TaskOutlook, 'next' | 'left'> => {
-    const { run, verdict, commits, touched } = item, own = settings(), next = (why: string) => ({ next: { why } });
+    const { run, verdict, commits, touched } = item, own = settings(), next = (why: string, short?: string, now = false) => ({ next: { why, ...(short && { short }), ...(now && { now: true as const }) } });
     // The next tick finds these out of date. After an edit, nobody judges the stop again.
     if (wanted(note) && linked.some(({ url, head }) => head && commits[url] && commits[url] !== head)) return next('the judge reads it again, as a PR has another commit');
     if (item.complete || judgedContent(note) !== item.content) return {};
@@ -316,15 +316,18 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     const held = (blocked.has(run) || unmerged.has(run)) && holds.get(run);
     if (verdict === 'send_back') {
       const left = notSent(item);
-      return left ? { left } : next(item.compacting ? 'its Pi session is compacted, then its agent goes on' : item.sent !== null ? 'its agent is sent back to it' : held ? `Pinote sends its agent back: ${held}` : 'Pinote sends its agent back');
+      if (left) return { left };
+      if (item.compacting || item.sent !== null) return next(item.compacting ? 'its Pi session is compacted, then its agent goes on' : 'its agent is sent back to it', 'Sending agent back', true);
+      return held ? next(`Pinote sends its agent back: ${held}`, 'Send-back on hold') : next('Pinote sends its agent back', 'Sends agent back next');
     }
     if (linked.every(({ state }) => state === 'merged')) return next(own!.marksDone && !item.toRead ? 'Pinote marks it Done' : 'Pinote marks it Agent complete');
     const pr = nextPR(item, linked);
     if (!pr || pr.state === 'closed') return { left: 'a PR was closed without a merge' };
     if (!mergeAllowed(item)) return { left: own!.mergesSince === undefined ? 'merging approved PRs is off' : 'it is from before merging approved PRs was turned on' };
     const number = `PR #${pr.url.slice(pr.url.lastIndexOf('/') + 1)}`, since = Math.max(item.at, mergedInto.get(pr.url.slice(0, pr.url.lastIndexOf('/')).toLowerCase()) ?? launched);
-    if (merging?.url === pr.url || pr.state === 'passing' && pr.begunAt >= since) return next(held ? `Pinote merges ${number}: ${held}` : `Pinote merges ${number}`);
-    return checksAhead([pr], since) ? next(`Pinote merges ${number} after another check`) : {};
+    if (merging?.url === pr.url) return next(`Pinote merges ${number}`, `Merging ${number}`, true);
+    if (pr.state === 'passing' && pr.begunAt >= since) return held ? next(`Pinote merges ${number}: ${held}`, `${number} merge on hold`) : next(`Pinote merges ${number}`, `${number} merges next`);
+    return checksAhead([pr], since) ? next(`Pinote merges ${number} after another check`, `${number} merges after a check`) : {};
   };
   /** What only this process knows about the tasks in progress, for their status in the list. */
   const outlook = (): TaskOutlook[] => {

@@ -121,12 +121,12 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   const pass = (ms: number) => { now += ms; t.mock.timers.setTime(now); }; t.mock.timers.enable({ apis: ['Date'], now });
   const { tick, outlook } = judgeRunner({ database, settings: () => own && { model: 'bridge/large', ...own, on: () => on }, tasks: () => [task], prs: () => linked, recheck() {}, log() {}, now: () => now,
     judge: async ({ id, run, content }) => answer === 'fails' || answer === 'limit' ? { changed: false, failure: 'No.', ...(answer === 'limit' && { retryAt: now + 60_000 }) } : { verdict: answer, changed: LocalStore.recordVerdict(database, id, run, { verdict: answer!, reason: 'Because.', model: null, thinking: null, usd: null, commits: Object.fromEntries(linked.map(({ url, head }) => [url, head!])), diffs: Object.fromEntries(linked.map(({ url }) => [url, 1])) } as never, content) },
-    merge: async () => merges, complete: async ({ id }) => ({ changed: false, id }), start: async () => true, resume: async () => ({}), notify() {}, alerted: () => alerted, fixed: () => fixed });
+    merge: async () => { merging = step(); return merges; }, complete: async ({ id }) => ({ changed: false, id }), start: async () => true, resume: async () => ({}), notify() {}, alerted: () => alerted, fixed: () => fixed });
   const shown = () => { const row = outlook()[0], judged = LocalStore.verdicts(database)[1]; const found = situationOf({ outlook: row, verdict: judged }); return [found && statusFor(found.situation, defaultStatuses()).name, row?.left ?? row?.next?.why]; };
   const agent = (finished: number | null = now) => { LocalStore.recordRun(database, { id: 'run' + stop, task: 1, file, started: now, finished, usd: null }); if (finished) LocalStore.recordStop(database, 1, 'run' + stop); };
   /** The agent stops, and the judge answers. */
   const judged = async (verdict: typeof answer, prs: LinkedPR[] = [], settings: typeof own = {}) => { pass(1000); ++stop; agent(); answer = verdict; own = settings; on = true; linked = prs.map(pr => ({ ...pr, begunAt: now })); pass(1); await tick(); pass(10); };
-  const green = pr('passing', 0), since = 0;
+  const green = pr('passing', 0), since = 0, step = () => { const next = outlook()[0].next; return [next?.short, !!next?.now]; }; let merging: ReturnType<typeof step> | undefined;
 
   assert.deepEqual(outlook(), [], 'No agent yet');
   ++stop; agent(null); assert.deepEqual(outlook(), [{ task: 1, works: now }]); agent();
@@ -144,15 +144,15 @@ test('the outlook of a stopped task follows what Pinote really does next, in its
   // Finished: a merge needs permission from before the verdict, completing the task none.
   await judged('finished'); assert.deepEqual(shown(), ['Waiting', 'Pinote marks it Agent complete']); own = { marksDone: true }; assert.deepEqual(shown(), ['Waiting', 'Pinote marks it Done']); on = false; assert.deepEqual(shown(), ['Your turn', 'Judge is off']);
   await judged('finished', [green]); assert.deepEqual(shown(), ['Your turn', 'merging approved PRs is off']); own = { mergesSince: now }; assert.deepEqual(shown(), ['Your turn', 'it is from before merging approved PRs was turned on']);
-  await judged('finished', [green], { mergesSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1 after another check']); linked = [pr('passing', now)]; assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1']);
-  await tick(); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1: https://github.com/a/b/pull/1 cannot be merged yet: its checks run again']);
+  await judged('finished', [green], { mergesSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1 after another check']); assert.deepEqual(step(), ['PR #1 merges after a check', false]); linked = [pr('passing', now)]; assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1']); assert.deepEqual(step(), ['PR #1 merges next', false]);
+  await tick(); assert.deepEqual(merging, ['Merging PR #1', true]); assert.deepEqual(step(), ['PR #1 merge on hold', false]); assert.deepEqual(shown(), ['Waiting', 'Pinote merges PR #1: https://github.com/a/b/pull/1 cannot be merged yet: its checks run again']);
   linked = [pr('closed', now)]; assert.deepEqual(shown(), ['Your turn', 'a PR was closed without a merge']); linked = [pr('passing', now, { head: 'b'.repeat(40) })]; assert.deepEqual(shown(), ['Waiting', 'the judge reads it again, as a PR has another commit']);
   await judged('finished', [green], { mergesSince: since }); merges = { refused: 'It is a draft.' } as MergeResult; linked = [pr('passing', now)]; await tick(); assert.equal(shown()[0], 'Your turn', 'Refused');
   // Agent can go on.
   await judged('send_back'); assert.deepEqual(shown(), ['Your turn', 'sending agents back is off in the settings']); own = { sendsSince: now }; assert.equal(shown()[0], 'Your turn', 'Allowed after the verdict');
   await judged('send_back', [], { sendsSince: since }); { const db = new DatabaseSync(database + '.local.db'); db.exec('DELETE FROM verdict_acts'); db.close(); } linked = [pr('pending', now)]; assert.deepEqual(shown(), ['Your turn', 'its session ran an older pi-note']);
   LocalStore.openTask(database, 'session', file, 1);
-  await judged('send_back', [], { sendsSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote sends its agent back']); await tick(); assert.deepEqual(shown(), ['Waiting', 'its agent is sent back to it']);
+  await judged('send_back', [], { sendsSince: since }); assert.deepEqual(shown(), ['Waiting', 'Pinote sends its agent back']); assert.deepEqual(step(), ['Sends agent back next', false]); await tick(); assert.deepEqual(shown(), ['Waiting', 'its agent is sent back to it']); assert.deepEqual(step(), ['Sending agent back', true]);
   LocalStore.recordInput(database, 1, now, false); assert.deepEqual(shown(), ['Your turn', 'you typed or sent something since']);
   task.text = 'Fix more'; assert.deepEqual(shown(), ['Your turn', undefined], 'Edited since'); assert.equal(outlook()[0].touched, true);
 });

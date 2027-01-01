@@ -138,11 +138,12 @@ try {
     // One switch turns the judge off for all tasks and keeps what was chosen.
     assert.ok(await act('Judge').isChecked()); await act('Judge').press('Space'); await page.keyboard.press('Control+s');
     await until(async()=>{ const state = await saved(); return state.judgeOff===true && state.judgeModel==='example/org/astra' && state.judgeMarksDone && state.judgeSends===5; },'Judge is off for all tasks'); await act('Judge').scrollIntoViewIfNeeded(); await shot('judge-off');
-    for (const name of ['Link follow-ups','Send agent back','Merge approved PRs']) assert.ok(await act(name).isDisabled(),name);
+    for (const name of ['Show judge status','Link follow-ups','Send agent back','Merge approved PRs']) assert.ok(await act(name).isDisabled(),name);
+    await page.locator('#judge-strip').waitFor({state:'hidden'});
     assert.deepEqual([await most.isDisabled(),await ends('Done').isDisabled(),await kittyPane.getByRole('button',{name:'Judge model: example/org/astra',exact:true}).isDisabled()],[true,true,true]);
     assert.equal(await kittyPane.locator('.setting-row',{has:page.getByRole('checkbox',{name:'Send agent back',exact:true})}).getAttribute('title'),'Turn Judge back on in Settings → Pi → Judge to use this');
     await act('Judge').press('Space'); await page.keyboard.press('Control+s'); await until(async()=>!('judgeOff' in await saved()),'Judge is on again'); assert.ok(await act('Send agent back').isEnabled());
-    await merges.click({force:true}); await size.fill('100'); await ends('Compact first').check({force:true}); await most.fill('3'); await ends('Long').press('Space'); for (const name of ['Start next chain step','Link follow-ups',...sends.toReversed(),'Send agent back']) await act(name).press('Space'); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
+    await merges.press('Space'); await size.fill('100'); await ends('Compact first').check({force:true}); await most.fill('3'); await ends('Long').press('Space'); for (const name of ['Start next chain step','Link follow-ups',...sends.toReversed(),'Send agent back']) await act(name).press('Space'); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
     await until(async()=>{ const state = await saved(); return !Object.keys(state).some(key=>key.startsWith('judge') && !['judgeModel','judgeThinking'].includes(key)); },'The defaults are not saved');
     // A save that fails allows no merges, nor does another one that waited for it.
     await app.evaluate(({ipcMain})=>{ const save = ipcMain._invokeHandlers.get('save-state'); ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',async()=>{ ipcMain.removeHandler('save-state'); ipcMain.handle('save-state',save);

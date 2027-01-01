@@ -2,6 +2,7 @@ import { MarkdownEditor } from './markdown-editor';
 import { addPerf, sendPerf, timeDraw, watchPage } from './perf-page';
 import { base64, convertImage } from './image-convert';
 import { compactTitle, imageHashes, imageRef } from './image-refs';
+import { ago, judgeStrip, span } from './judge-strip';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { freshSettings, markSetting, settingInSight, type FreshSetting, type ListedSetting, type SettingPlace } from './new-settings';
@@ -1508,7 +1509,7 @@ function drawToolbar(): void {
   if (used && nextAction) details.push('Then: ' + (pin ? nextActionName(pin) : 'Default'));
   for (const summary of summaryButtons) summary.setAttribute('aria-label', details.join(' · '));
   optionsTip.textContent = details.join('\n');
-  drawUnchecked();
+  drawUnchecked(); drawJudgeStrip();
   const closedCount = closedSessions().length;
   if (resumeAllControl.hidden !== closedCount < 2) { resumeAllControl.hidden = closedCount < 2; placeToolbar(false); }
   resumeAllControl.disabled = readonly || resumingAll;
@@ -2049,7 +2050,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingsModel('Judge', judge, judgeLevel, picks, picked => { judge = picked; showJudge(); update(); modal.edited(true); }));
   judgeRow.className = 'launch-row'; judgeRow.setAttribute('aria-haspopup', 'dialog'); judgeRow.append(judgeName, el('span', '▾', 'tag-chevron'));
   const judgeMerges = settingSwitch(), judgeEnds = segmented<'complete' | 'done'>('When judged finished', 'judge-ends', [['complete', 'Agent complete'], ['done', 'Done']]);
-  const startsNext = settingSwitch(), linksFollowUps = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), judgeSwitches = [startsNext, linksFollowUps, sendsBack, resumes], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
+  const startsNext = settingSwitch(), linksFollowUps = settingSwitch(), sendsBack = settingSwitch(), resumes = settingSwitch(), judgeStatus = settingSwitch(), judgeSwitches = [judgeStatus, startsNext, linksFollowUps, sendsBack, resumes], judgeSends = el('input'); judgeSends.type = 'number'; judgeSends.step = '1'; judgeSends.min = String(JUDGE_SENDS.min); judgeSends.max = String(JUDGE_SENDS.max); judgeSends.required = true; judgeSends.setAttribute('aria-label', 'Most send-backs');
   const judgeReason = segmented<ReasonLength | 'long'>('Judge reason length', 'judge-reason', [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']]);
   const showJudgeSends = () => { judgeSends.value = String(state.judgeSends ?? JUDGE_SENDS.default); };
   const judgeExpired = segmented<'compact' | ExpiredCache>('Expired cache', 'judge-expired', [['compact', 'Compact first'], ['ask', 'Ask me'], ['send', 'Continue anyway']]), expiredTokens = el('input');
@@ -2077,7 +2078,7 @@ function configurePi(modal: Pane, select?: string): void {
   };
   const judgeDraft = (): JudgeActs => {
     const since = (on: boolean, known?: number) => on ? known ?? Date.now() : undefined, [judgeStartsNext, judgeLinksFollowUps, judgeResumes] = [startsNext, linksFollowUps, resumes].map(({ checked }) => checked || undefined), expired = judgeExpired.chosen(), tokens = expiredTokens.valueAsNumber * 1000;
-    return { judgeOff: judgeOff || undefined, judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeReason: reasonDraft(),
+    return { judgeOff: judgeOff || undefined, judgeModel: judge, judgeThinking: levelOf(judgeLevel), judgeMergesSince: since(judgeMerges.checked, state.judgeMergesSince), judgeMarksDone: judgeEnds.chosen() === 'done' || undefined, judgeStartsNext, judgeLinksFollowUps, judgeSendsSince: since(sendsBack.checked, state.judgeSendsSince), judgeResumes, judgeReason: reasonDraft(), judgeStatusHidden: !judgeStatus.checked || undefined,
       judgeSends: judgeSends.valueAsNumber === JUDGE_SENDS.default ? undefined : judgeSends.valueAsNumber,
       judgeExpired: expired === 'compact' ? undefined : expired, judgeExpiredTokens: tokens === EXPIRED_TOKENS.default ? undefined : tokens };
   };
@@ -2223,6 +2224,7 @@ function configurePi(modal: Pane, select?: string): void {
   settingSection('Judge',
     settingRow('Judge', judgeOn, 'Turns the judge on or off for all tasks. Off: no task is judged, also one with Judge on, and Pinote does nothing about earlier verdicts. With Watcher alerts on Judge decides, alerts are then only marked. Your choices here and in Launch options stay for when you turn it on again. Needs a judge model.'),
     settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and finds it finished, tells what the agent can still do, or leaves it to you. By itself it only shows that: turn on below what Pinote may then do. Sending agents back and starting chain steps are off until you do, also if an earlier version did them by itself. It receives the task’s text, its fields and your conversation with the agent, without tool output, plus the diffs of open PRs, the Markdown files the task names, the state of its PRs and worktrees, and the titles of other open tasks with the same tag. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
+    settingRow('Show judge status', judgeStatus, 'A line above the editor says what the judge is doing, how many tasks wait for it and what it decided last. Click it for the Judge log.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Accepting creates the follow-up tasks you ticked there. Done: Pinote completes it, and creates those the judge finds important. With a report to read, it still waits for you.'), startsNextRow,
@@ -2319,7 +2321,7 @@ function configurePi(modal: Pane, select?: string): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); startsNext.checked = !!state.judgeStartsNext; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; acceptCloses.checked = !!state.acceptClosesPi; summaries.checked = !!state.taskSummaries; picks.length = 0; summary = state.summaryModel; summaryLevel.value = state.summaryThinking ?? ''; showSummary(); judge = state.judgeModel; judgeOff = !!state.judgeOff; judgeLevel.value = state.judgeThinking ?? ''; showJudge(); judgeMerges.checked = state.judgeMergesSince !== undefined; for (const input of judgeEnds.inputs) input.checked = input.value === (state.judgeMarksDone ? 'done' : 'complete'); judgeStatus.checked = !state.judgeStatusHidden; startsNext.checked = !!state.judgeStartsNext; linksFollowUps.checked = !!state.judgeLinksFollowUps; sendsBack.checked = state.judgeSendsSince !== undefined; resumes.checked = !!state.judgeResumes; for (const input of judgeReason.inputs) input.checked = input.value === (state.judgeReason ?? 'long'); showJudgeSends(); for (const input of judgeExpired.inputs) input.checked = input.value === (state.judgeExpired ?? 'compact'); showExpiredTokens(); for (const input of alertModes.inputs) input.checked = input.value === alertSaved()[0]; alertChoice = alertSaved()[1]; for (const limit of alertLimits) limit.show(); alertLevel.value = alertSaved()[2] ?? ''; alertTab.value = alertSaved()[3] ?? DEFAULT_ALERT_TAB_TITLE; showAlertChoice(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -8703,11 +8705,9 @@ function commandHistory(): void {
   fitWindow(); void track(update());
 }
 const scrollIcon = { src: 'icons/lucide-scroll.svg' };
-/** Where a verdict is in the judge log: by its run, or by when it was given. */
-type JudgeTarget = { task: number; run?: string; at?: number };
+/** Where a judgement is in the judge log: by its try, or a verdict by its run or by when it was given. */
+type JudgeTarget = { task: number; try?: number; run?: string; at?: number };
 const showInJudgeLog = (target: JudgeTarget) => button(scrollIcon, 'Show in Judge log', () => judgeLog(target));
-/** A time span in its largest units. */
-const span = (ms: number) => { const seconds = Math.max(0, Math.round(ms / 1000)), minutes = Math.floor(seconds / 60); return seconds < 60 ? `${seconds} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`; };
 const sentence = (text: string) => { const parts = linkedText(text), [first] = parts; return typeof first === 'string' ? [first.charAt(0).toUpperCase() + first.slice(1), ...parts.slice(1)] : parts; };
 const prNames = (urls: string[]) => urls.map(url => /\/pulls?\/(\d+)$/.exec(url)?.[1].replace(/^/, '#') ?? url).join(', ');
 /** What became of a verdict, or that there is none. */
@@ -8719,6 +8719,45 @@ function judgeOutcome({ task, outcome, prs, verdict, failure, ended }: JudgeEntr
     return left.length ? `${own ? 'Pinote merges' : 'Waits until you merge'} ${prNames(left)}` : '';
   }
   return outcome ? { done: 'Marked Done', complete: 'Agent complete', taken: 'Agent went on', outdated: 'Outdated', sent: 'Sent back' }[outcome] : '';
+}
+// The judge strip: what the judge does now, and its last try, with how many there were if it then gave up. Without the rows, the main process has not answered yet.
+let judgeRows: JudgeNow[] | undefined, lastTry: JudgeEntry & { gaveUp?: number } | undefined, lastVerdict: string | undefined, triesStale = true, readingTries = false;
+const judgeStripShown = () => stateLoaded && !!state.judgeModel && !state.judgeOff && !state.judgeStatusHidden;
+const stripPart = (classes: string, run: () => unknown) => { const part = button(null, '', run); part.removeAttribute('aria-label'); part.className = classes; return part; };
+const judgeNowMark = el('span', undefined, 'verdict planned'), judgeDoes = el('span'), judgeTask = el('span', undefined, 'judge-strip-task'), judgeCount = el('span', undefined, 'judge-strip-count'), judgeNowPart = stripPart('judge-strip-now', () => judgeLog());
+const lastWord = el('span'), lastMark = el('span'), lastLabel = el('span', undefined, 'judge-strip-label'), lastTask = el('span', undefined, 'judge-strip-task'), lastAge = el('span', undefined, 'judge-strip-age'), lastPart = stripPart('judge-strip-last', () => lastTry && judgeLog({ task: lastTry.task, try: lastTry.id }));
+judgeNowMark.setAttribute('aria-hidden', 'true'); lastMark.setAttribute('aria-hidden', 'true');
+judgeNowPart.append(judgeNowMark, judgeDoes, judgeTask, judgeCount); lastPart.append(lastWord, lastMark, lastLabel, lastTask, lastAge); $('judge-strip').append(judgeNowPart, lastPart);
+function drawJudgeStrip(): void {
+  put($('judge-strip'), { hidden: !judgeStripShown() }); if (!judgeStripShown()) return;
+  const titleOf = (id: number, known = '') => compactTitle(active?.notes.find(note => note.id === id)?.text ?? known), named = (id: number, known?: string) => `#${id} ${titleOf(id, known)}`.trim();
+  const { text, ink, task, count, reasons } = judgeStrip(judgeRows ?? [], outlooks?.values() ?? []), most = 10, lines = [...reasons].map(([id, why]) => `${named(id)}: ${why}`);
+  put(judgeNowPart.dataset, { ink }); put(judgeDoes, { textContent: judgeRows ? text : '' }); put(judgeTask, { textContent: task === undefined ? '' : titleOf(task) }); put(judgeCount, { textContent: count, hidden: !count });
+  put(judgeNowPart, { title: [...lines.length ? lines.slice(0, most) : ['No task waits for the judge'], ...lines.length > most ? [`And ${lines.length - most} more`] : [], 'Click for the Judge log'].join('\n') });
+  put(lastPart, { hidden: !lastTry }); if (!lastTry) return;
+  const { verdict, outcome, reason, failure, ended, title, gaveUp } = lastTry, outdated = outcome === 'outdated' || !!verdict && !!active?.verdicts?.[lastTry.task]?.outdated, at = ended!;
+  const label = verdict ? verdictLabels[verdict] : gaveUp ? `Gave up after ${gaveUp} tries` : 'Not judged', last = outdated ? 'Last (outdated)' : 'Last';
+  put(lastWord, { textContent: last }); put(lastMark, { className: `verdict ${verdict ?? 'failed'}${outdated ? ' outdated' : ''}` }); put(lastLabel, { textContent: label });
+  put(lastTask, { textContent: titleOf(lastTry.task, title) }); put(lastAge, { textContent: ago(Date.now() - at) });
+  put(lastPart, { title: [`${last}: ${label}`, named(lastTry.task, title), reason ?? failure ?? 'The task changed or its agent went on meanwhile.', outdated ? '' : judgeOutcome(lastTry), new Date(at).toLocaleString(), 'Click to show it in the Judge log'].filter(Boolean).join('\n') });
+}
+/** Reads what the judge does now, and the log again once it `ended` a judgement or the newest verdict in the list changed. */
+function updateJudgeStrip(ended = false): void {
+  if (ended) triesStale = true;
+  if (judgeStripShown()) void track((async () => {
+    const verdict = JSON.stringify(Object.entries(active?.verdicts ?? {}).reduce<[string, TaskVerdict] | undefined>((last, next) => last && last[1].at >= next[1].at ? last : next, undefined));
+    if (verdict !== lastVerdict) { lastVerdict = verdict; triesStale = true; }
+    judgeRows = await api.judgeNow().catch(() => judgeRows); drawJudgeStrip();
+    if (!triesStale || readingTries) return;
+    readingTries = true; triesStale = false;
+    try {
+      // A try without an end goes on, or Pinote was closed before it had one.
+      const entries = await call('judge_log', {}, false, true);
+      const last = entries?.find(({ ended }) => ended !== null), steps = last?.failure ? (await call('judge_try', { try: last.id }, false, true))?.steps : [];
+      if (entries && steps) lastTry = last && { ...last, gaveUp: steps.find(({ step }) => step === 'gave_up')?.count }; else triesStale = true;
+    } finally { readingTries = false; }
+    drawJudgeStrip();
+  })());
 }
 /** Hears the main process while the judge log is open. */
 let judgeLive: ((live: JudgeNow | null) => void) | undefined;
@@ -8949,7 +8988,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       try { const result = await call('judge_log', {}, false, true); if (!layers.includes(modal)) return; if (result) { entries = result; failed = false; } else stale = failed = true; }
       finally { loading = false; }
       if (entries && show) {
-        const { task, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
+        const { task, try: id, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(entry => entry.id === id) ?? own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
         follow(); draw(); if (entry) { reveal(entry.id); return; }
       }
     }
@@ -9259,7 +9298,7 @@ async function tick(): Promise<void> {
   await Promise.all([readAlerts(), readOutlooks(), readPRStates(active?.notes ?? [])]);
   if (polling || closing) return;
   // Running clocks and expiring marks still advance.
-  renderTasks(); renderToolbar();
+  renderTasks(); renderToolbar(); updateJudgeStrip();
   for (const modal of [...layers]) modal.update?.(true);
 }
 async function poll(): Promise<void> {
@@ -9319,7 +9358,7 @@ async function poll(): Promise<void> {
     // A restored row must cancel a still-running exit animation. A task finished since the read is not restored.
     if (epoch === editEpoch) for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
     const drawing = performance.now();
-    renderTasks(); renderToolbar();
+    renderTasks(); renderToolbar(); updateJudgeStrip();
     if (!scrollReady) { restoreScroll(); scrollReady = true; addPerf('first-list', {}); sendPerf(); }
     for (const modal of [...layers]) modal.update?.();
     drawMs = performance.now() - drawing; tasks = next.notes.length; ok = true;
@@ -9557,7 +9596,12 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onNotice(text => report(text));
-api.onJudge(live => judgeLive?.(live));
+api.onJudge(live => {
+  judgeLive?.(live);
+  // While the judge writes, the strip only counts the seconds.
+  if (!live) updateJudgeStrip(true);
+  else if (!judgeRows?.some(({ run, state }) => run === live.run && state === 'judging')) { judgeRows = [live, ...judgeRows?.filter(({ run }) => run !== live.run) ?? []]; drawJudgeStrip(); }
+});
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
