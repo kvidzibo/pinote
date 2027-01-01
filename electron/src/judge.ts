@@ -1,7 +1,7 @@
 // Judges every stop of an agent once its linked pull requests are green, again after another commit, and acts on the verdict. Red ones are left to the watcher alerts.
 import type { DoneRequest, DoneResult, JudgedPR, JudgeProgress, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
-import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, JUDGE_TRIES as TRIES, judgeable, type ExpiredCache, type JudgeNow, type TaskOutlook } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_SENDS, judgeable, type ExpiredCache, type JudgeNow, type TaskOutlook } from './protocol.ts';
 import { cacheFacts, cacheGone, cacheWritePrice, minutes, sessionUse, thousands } from './session-cache.ts';
 import { judgedContent, LocalStore, TAKE_MS, type JudgeStep, type JudgeTry, type MergedPR, type OpenVerdict } from '../../pi/extension/local-store.ts';
 
@@ -63,7 +63,7 @@ export function checksAhead(linked: LinkedPR[], since: number): TaskOutlook['che
   return linked.some(({ state, draft, begunAt, planned }) => planned && !draft && state !== 'merged' && (begunAt < since || state !== 'passing' && state !== 'closed')) ? 'due' : undefined;
 }
 
-const RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000, MERGE_MS = 5 * 60_000;
+const TRIES = 3, RETRY_MS = 60_000, NOTIFY_MS = 30_000, CLOSED_MS = 10 * 60_000, MERGE_MS = 5 * 60_000;
 const NOT_SENT = 'sending agents back is off in the settings';
 export function judgeRunner({ database, settings, tasks, prs, recheck, judge, merge, complete, start, resume, notify, alerted, fixed, log, changed = () => {}, now = Date.now }: JudgeRunner): { tick(): Promise<void>; withdraw(): void; note(task: number, step: Omit<JudgeStep, 'at'>): void; upcoming(): JudgeNow[]; outlook(): TaskOutlook[]; live(): JudgeNow | undefined } {
   // By run. A restart tries again.

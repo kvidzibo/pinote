@@ -748,8 +748,6 @@ export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
 export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeLinksFollowUps', 'judgeSendsSince', 'judgeResumes', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason', 'judgeStatusHidden'] as const;
-/** How often a stop is judged when the judge fails. */
-export const JUDGE_TRIES = 3;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
 /** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
 export const EXPIRED_CACHE = ['ask', 'send'] as const;

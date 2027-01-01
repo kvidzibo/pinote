@@ -128,6 +128,10 @@ try {
   const menu = await app.evaluate(async({Menu,BrowserWindow})=>{ const build = Menu.buildFromTemplate; let items; Menu.buildFromTemplate = template => { items = template.map(({id,icon})=>id&&[id,!icon?.isEmpty()]).filter(Boolean); const made = build(template); made.popup = ({callback}) => callback?.(); return made; };
     try { await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript("window.pinote.popupMenu({kind:'app',x:1,y:1})"); } finally { Menu.buildFromTemplate = build; } return items; });
   assert.deepEqual(menu.find(([id])=>id==='judgeLog'),['judgeLog',true]);
+  // A third failure of a stop that had a verdict: the strip leads to that try, not to the verdict.
+  await page.keyboard.press('Escape'); await log.waitFor({state:'detached'}); const at = Date.now();
+  LocalStore.saveTry(database,{run:'second',task:retry,stopped:now-6*minute-5000,started:at,ended:at+1,model:null,thinking:null,usd:null,session:null,verdict:null,reason:null,failure:'No answer.',steps:[{at,step:'failed',why:'No answer.'},{at,step:'gave_up',count:3}]}); LocalStore.outdateVerdict(database,'second');
+  await says(last,/^Last Gave up after 3 tries$/); await last.click(); await row('Retry failed').first().getByText('Pinote gave up').waitFor();
   // Off, only that is saved.
   const saved = async () => JSON.parse(await readFile(stateFile,'utf8')), toggle = page.getByRole('checkbox',{name:'Show judge status',exact:true});
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(880,860)); await page.waitForFunction(()=>innerWidth===880);

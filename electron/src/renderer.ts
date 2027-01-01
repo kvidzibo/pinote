@@ -11,7 +11,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, JUDGE_TRIES, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, ROW_REASON, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, ROW_REASON, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
@@ -8680,8 +8680,8 @@ function commandHistory(): void {
   fitWindow(); void track(update());
 }
 const scrollIcon = { src: 'icons/lucide-scroll.svg' };
-/** Where a verdict is in the judge log: by its run, or by when it was given. */
-type JudgeTarget = { task: number; run?: string; at?: number };
+/** Where a judgement is in the judge log: by its try, or a verdict by its run or by when it was given. */
+type JudgeTarget = { task: number; try?: number; run?: string; at?: number };
 const showInJudgeLog = (target: JudgeTarget) => button(scrollIcon, 'Show in Judge log', () => judgeLog(target));
 const sentence = (text: string) => { const parts = linkedText(text), [first] = parts; return typeof first === 'string' ? [first.charAt(0).toUpperCase() + first.slice(1), ...parts.slice(1)] : parts; };
 const prNames = (urls: string[]) => urls.map(url => /\/pulls?\/(\d+)$/.exec(url)?.[1].replace(/^/, '#') ?? url).join(', ');
@@ -8695,12 +8695,12 @@ function judgeOutcome({ task, outcome, prs, verdict, failure, ended }: JudgeEntr
   }
   return outcome ? { done: 'Marked Done', complete: 'Agent complete', taken: 'Agent went on', outdated: 'Outdated', sent: 'Sent back' }[outcome] : '';
 }
-// The judge strip: what the judge does now, and its last try. Without the rows, the main process has not answered yet.
-let judgeRows: JudgeNow[] | undefined, lastTry: JudgeEntry | undefined, lastVerdict: string | undefined, triesStale = true, readingTries = false;
+// The judge strip: what the judge does now, and its last try, with how many there were if it then gave up. Without the rows, the main process has not answered yet.
+let judgeRows: JudgeNow[] | undefined, lastTry: JudgeEntry & { gaveUp?: number } | undefined, lastVerdict: string | undefined, triesStale = true, readingTries = false;
 const judgeStripShown = () => stateLoaded && !!state.judgeModel && !state.judgeStatusHidden;
 const stripPart = (classes: string, run: () => unknown) => { const part = button(null, '', run); part.removeAttribute('aria-label'); part.className = classes; return part; };
 const judgeNowMark = el('span', undefined, 'verdict planned'), judgeDoes = el('span'), judgeTask = el('span', undefined, 'judge-strip-task'), judgeCount = el('span', undefined, 'judge-strip-count'), judgeNowPart = stripPart('judge-strip-now', () => judgeLog());
-const lastWord = el('span'), lastMark = el('span'), lastLabel = el('span', undefined, 'judge-strip-label'), lastTask = el('span', undefined, 'judge-strip-task'), lastAge = el('span', undefined, 'judge-strip-age'), lastPart = stripPart('judge-strip-last', () => lastTry && judgeLog({ task: lastTry.task, run: lastTry.run }));
+const lastWord = el('span'), lastMark = el('span'), lastLabel = el('span', undefined, 'judge-strip-label'), lastTask = el('span', undefined, 'judge-strip-task'), lastAge = el('span', undefined, 'judge-strip-age'), lastPart = stripPart('judge-strip-last', () => lastTry && judgeLog({ task: lastTry.task, try: lastTry.id }));
 judgeNowMark.setAttribute('aria-hidden', 'true'); lastMark.setAttribute('aria-hidden', 'true');
 judgeNowPart.append(judgeNowMark, judgeDoes, judgeTask, judgeCount); lastPart.append(lastWord, lastMark, lastLabel, lastTask, lastAge); $('judge-strip').append(judgeNowPart, lastPart);
 function drawJudgeStrip(): void {
@@ -8710,8 +8710,8 @@ function drawJudgeStrip(): void {
   put(judgeNowPart.dataset, { ink }); put(judgeDoes, { textContent: judgeRows ? text : '' }); put(judgeTask, { textContent: task === undefined ? '' : titleOf(task) }); put(judgeCount, { textContent: count, hidden: !count });
   put(judgeNowPart, { title: [...lines.length ? lines.slice(0, most) : ['No task waits for the judge'], ...lines.length > most ? [`And ${lines.length - most} more`] : [], 'Click for the Judge log'].join('\n') });
   put(lastPart, { hidden: !lastTry }); if (!lastTry) return;
-  const { verdict, outcome, reason, failure, ended, title } = lastTry, outdated = outcome === 'outdated' || !!verdict && !!active?.verdicts?.[lastTry.task]?.outdated, at = ended!;
-  const label = verdict ? verdictLabels[verdict] : failure && outlooks?.get(lastTry.task)?.gaveUp ? `Gave up after ${JUDGE_TRIES} tries` : 'Not judged', last = outdated ? 'Last (outdated)' : 'Last';
+  const { verdict, outcome, reason, failure, ended, title, gaveUp } = lastTry, outdated = outcome === 'outdated' || !!verdict && !!active?.verdicts?.[lastTry.task]?.outdated, at = ended!;
+  const label = verdict ? verdictLabels[verdict] : gaveUp ? `Gave up after ${gaveUp} tries` : 'Not judged', last = outdated ? 'Last (outdated)' : 'Last';
   put(lastWord, { textContent: last }); put(lastMark, { className: `verdict ${verdict ?? 'failed'}${outdated ? ' outdated' : ''}` }); put(lastLabel, { textContent: label });
   put(lastTask, { textContent: titleOf(lastTry.task, title) }); put(lastAge, { textContent: ago(Date.now() - at) });
   put(lastPart, { title: [`${last}: ${label}`, named(lastTry.task, title), reason ?? failure ?? 'The task changed or its agent went on meanwhile.', outdated ? '' : judgeOutcome(lastTry), new Date(at).toLocaleString(), 'Click to show it in the Judge log'].filter(Boolean).join('\n') });
@@ -8728,7 +8728,8 @@ function updateJudgeStrip(ended = false): void {
     try {
       // A try without an end goes on, or Pinote was closed before it had one.
       const entries = await call('judge_log', {}, false, true);
-      if (entries) lastTry = entries.find(({ ended }) => ended !== null); else triesStale = true;
+      const last = entries?.find(({ ended }) => ended !== null), steps = last?.failure ? (await call('judge_try', { try: last.id }, false, true))?.steps : [];
+      if (entries && steps) lastTry = last && { ...last, gaveUp: steps.find(({ step }) => step === 'gave_up')?.count }; else triesStale = true;
     } finally { readingTries = false; }
     drawJudgeStrip();
   })());
@@ -8962,7 +8963,7 @@ async function judgeLog(show?: JudgeTarget): Promise<void> {
       try { const result = await call('judge_log', {}, false, true); if (!layers.includes(modal)) return; if (result) { entries = result; failed = false; } else stale = failed = true; }
       finally { loading = false; }
       if (entries && show) {
-        const { task, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
+        const { task, try: id, run, at = 0 } = show, own = entries.filter(entry => entry.task === task), entry = own.find(entry => entry.id === id) ?? own.find(({ verdict, started, ended, ...entry }) => verdict && (run ? entry.run === run : at >= started && at <= ended!)) ?? own[0]; show = undefined;
         follow(); draw(); if (entry) { reveal(entry.id); return; }
       }
     }
