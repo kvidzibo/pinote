@@ -153,9 +153,10 @@ right under it, up to a blank line or heading. Without at least two items there,
 see the whole text. **+N** counts the characters
 below the title, excluding leading and trailing whitespace. Counts of 1,000 or
 more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
-the exact number. Click a task's play icon to start it. It becomes an amber ring
+the exact number. Click a task's play icon to start it. It becomes a grey ring
 with a dot, which means only that the task is started. Point at the ring, or
-focus it with the keyboard, to see a checkmark; click it to complete the task.
+focus it with the keyboard, to see a checkmark; click it to complete the task, or
+to accept one the judge [found finished](#when-everything-is-merged).
 Click the text, or press **Enter** on it, to open the task's [page](#task-page),
 whoever wrote it. Dragging selects and copies text,
 and **Ctrl/Cmd+click** selects the task.
@@ -848,8 +849,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - **Agent status** is the status badge of an assigned task, and **Agent origin** the robot of one an agent
     created. With both hidden you can still click the task title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
-  - **Judge** shows a gavel for tasks that [will be judged](#judge), then the verdict. **Assigned** and
-    **Marked** rows never show it. The task page shows both, also while this is off.
+  - **Judge** shows a gavel for tasks that [will be judged](#judge), then the verdict, unless **Review**
+    already says that the task is finished. **Assigned** and **Marked** rows never show it. The task page
+    shows both, also while this is off.
   - **Actions button** opens the action menu.
   - Layouts saved by older versions keep their look: every item starts where it stood. **Judge** starts
     on, and a slash command set to **Name only** becomes **Icon + text**.
@@ -1257,7 +1259,8 @@ Pinote 0.94.0+. Earlier work is not measured.
 When the agent of a task with **Judge** on stops and its PRs are green, a separate model compares them
 with the task and decides whether it is finished. By default, Pinote only shows the verdict;
 [you choose what it may do about it](#what-pinote-may-do). An icon in the task's row
-shows it, with the reason on hover, and so does a line on the task page. The [judge log](#judge-log) shows
+shows it, or **Review** once the task is [Agent complete](#when-everything-is-merged), with the reason on hover.
+So does a line on the task page. The [judge log](#judge-log) shows
 how each verdict came about.
 
 | Verdict | Meaning | What Pinote does if you allow it |
@@ -1270,6 +1273,7 @@ To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#config
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
 task page, with **(default)** in its tooltip if the task only follows Default. The verdict takes its place.
+Once a verdict is outdated, the row shows the gavel again.
 Opus 5.6 at low thinking did best in [our tests](../eval/README.md#results), at about $0.05 per verdict, and up to
 $0.40 with long diffs.
 
@@ -1294,7 +1298,7 @@ When it decides:
 - Failed checks and merge conflicts are left to the watcher alerts, for you, the task's own agent or the
   [alert session](#alert-session), or for [Judge decides](#judge-decides) to choose. Judge doesn't send the agent back for them, also after **Finished**. It also
   waits while the alert session works on the task.
-- A verdict is dimmed as outdated once the agent works again or an open PR gets another commit. After
+- A verdict is outdated, and dimmed on the task page, once the agent works again or an open PR gets another commit. After
   another commit, for example a fix by the alert session, the judge decides again once the PRs are green.
 - PRs and Markdown files of more than 400,000 characters together are too long: the task **Needs you**, without asking the model.
 - A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
@@ -1407,7 +1411,8 @@ PRs of earlier ones yourself.
 **Settings → Pi → Agent tasks → When finished** decides what a finished task becomes:
 
 - **Agent complete** (default): the task stays in progress, with a green **Review** in its row. Its page shows
-  [what the judge found](#tasks-finished-by-the-agent). **Accept & mark Done** completes it.
+  [what the judge found](#tasks-finished-by-the-agent). **Accept & mark Done** there, on the ring in its row or in
+  its action menu completes it, and so does **Complete** in Multi-select.
   **Settings → Pi → Sessions → Accept closes Pi** has it close the Pi session too. **Request changes** sends your
   text to its Pi session, as in the Archive. If you type in that session instead, the agent just goes on.
 - **Done:** Pinote completes the task, and the [Archive](#tasks-finished-by-the-agent) marks it until you have checked
@@ -1651,7 +1656,7 @@ the task unless another Pi pane in the tab already holds it.
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
-| Accept closes Pi | Off by default. **Accept & mark Done** in Electron also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
+| Accept closes Pi | Off by default. Accepting a task in Electron, with **Accept & mark Done** or Multi-select's **Complete**, also closes every running Pi that has the task selected, even with **Keep Pi open** above; with **Close Pi and its pane**, its pane too. A Pi that is working, waits for a background command has its Pinote menu open or has text in its editor stays open; `~/.local/state/pinote/pi.log` says why. **Undo** does not reopen it. Requires pi-note 0.155.0+ and, with an external backend, Pinote 0.126.0+. |
 | Alert session | Model and thinking level of the [alert session](#alert-session). None by default: the first alert you send asks for the model. Launch options don't apply. A change counts from the next alert. Requires pi-note 0.144.0+. |
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |
