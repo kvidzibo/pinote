@@ -51,6 +51,7 @@ With finished, follow_ups lists what deserves a task of its own now. The app sho
 - If to_read is true, list every task the agent suggests, also more than ${MAX_FOLLOW_UPS}. With more than ${MAX_REPORTED}, choose needs_user instead.
 - What the task asks for and can be done now is no follow-up: that is send_back.
 - important is true for what the task itself asks for later, and for risks and defects left behind. It is false for ideas, improvements and extras. If to_read is true, it says instead whether the agent recommends to create the task: true for every task it suggests, unless it advises against it or names only others to create.
+- Put them in the order in which they should be done: first what others need, then what matters most.
 - title says in a few words what to do. text says in one to three sentences why, and what is known about it. Both must make sense to someone who knows neither this conversation nor its abbreviations. Write in the language of the task.
 - If the agent drafted the task in a code block, title is the first line of that block, word for word, and one sentence is enough for text: the app takes the whole block instead.
 - Leave out what one of open_tasks or saved_follow_ups covers, also in other words, what the person turned down, and what the app does by itself, such as merging, removing worktrees or starting the next task.

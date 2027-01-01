@@ -208,7 +208,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.133.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.135.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -718,12 +718,12 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   const id = store.add('Export orders\nAs CSV', { tag: 'work' }), number = Number(id), revision = () => store.get(id).updated_at; store.transition(id, 'start');
   let runs = 0;
   /** The agent stops, and is judged. */
-  const judged = async (reply = 'Done.') => {
+  const judged = async (options = {}, reply = 'Done.') => {
     const run = 'run' + ++runs, at = now + runs * 1000, { tag, text, agent_notes } = store.get(id);
     writeFileSync(file, JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role: 'assistant', stopReason: 'stop', content: reply } }) + '\n');
     LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at - 500, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
     LocalStore.saveTry(paths.database, { run, task: number, stopped: at, started: at, ended: at, model: null, thinking: null, usd: null, session: null, verdict: null, reason: null, failure: null, steps: [] });
-    return { run, ...await call('judge', { id: number, revision: revision(), run, content: judgedContent({ started: store.last_start(id), tag, text, agent_notes }), model: 'hosted/large', prs: [] }) };
+    return { run, ...await call('judge', { id: number, revision: revision(), run, content: judgedContent({ started: store.last_start(id), tag, text, agent_notes }), model: 'hosted/large', prs: [], ...options }) };
   };
   const done = (run: string, review?: true) => call('judge_done', { id: number, revision: revision(), run, merged: [], ...(review && { review }) });
   const snapshot = (view = 'active') => call('snapshot', { view }), suggested = async () => (await snapshot()).suggested?.[number], ticks = async () => (await suggested())?.map(({ title, ticked }: any) => [title, ticked]);
@@ -760,11 +760,19 @@ test('follow-ups the judge suggests are created once, with the task they follow,
   // The judge completes it: what it ticked is created too, and the archive has all of them.
   const finished = await done(last.run); assert.equal(finished.created.length, 1); assert.deepEqual((await snapshot('archive')).finishedTasks[number].followUps.map(({ title }: any) => title), [later.title, 'Warn about size']);
 
+  // With `links`, those created together are a chain in the judge's order, also in a database from before that. A single one is not.
+  const db = new DatabaseSync(paths.database); db.exec('ALTER TABLE suggested_tasks DROP COLUMN linked'); db.close();
+  const steps = ['Add the field', 'Fill it', 'Show it'].map((title, index) => ({ title, text: '', important: index !== 1 }));
+  undo(); says({ follow_ups: steps }); const linked = await judged({ links: true }); assert.ok((await done(linked.run, true)).changed); assert.ok((await suggested()).every((item: any) => item.linked));
+  const both = (await accept()).created; assert.equal(both.length, 2); assert.deepEqual(both.map((made: number) => store.get(BigInt(made)).text.split('\n')[0]), ['Add the field', 'Show it']);
+  assert.deepEqual(store.chains().map(chain => chain.steps.map(step => step.map(task => [Number(task.id), task.status]))), [both.map((made: number) => [[made, 'waiting']])]);
+  undo(); says({ follow_ups: [{ title: 'Alone', text: '', important: true }] }); assert.equal((await done((await judged({ links: true })).run)).created.length, 1); assert.equal(store.chains().length, 1);
+
   // After a report, the tasks the agent drafted are created word for word, once the user accepts: never by the judge itself, whatever the settings say.
   const index = `# Add an index to /stock\n- One index\n\n${'It takes 900 ms. '.repeat(90)}\n\n~~~sql\n  CREATE INDEX stock;\n~~~\nReport: audit.md, F1`, tax = 'Ask for the tax once\n\nNow once for each line.';
   const report = `${'Two requests are slow. '.repeat(300)}\n\n\`\`\`\n${index}\n\`\`\`\n\n2. Later:\n\n   \`\`\`text\n${tax.replace(/^(?=.)/gm, '   ')}\n   \`\`\`\n\nRun \`x\`:\n\`\`\`\nCache the prices\n\`\`\`\n\nWhich should I create?`;
   const short = (title: string) => ({ title, text: 'Short.', important: true }); undo();
-  says({ to_read: true, follow_ups: [short('add an index to /stock'), short('Ask for the tax once'), short('Cache the prices')] }); const audit = await judged(report);
+  says({ to_read: true, follow_ups: [short('add an index to /stock'), short('Ask for the tax once'), short('Cache the prices')] }); const audit = await judged({}, report);
   assert.equal(input().conversation.at(-1).text, report, 'Whole, also over 6,000 characters');
   assert.equal((await done(audit.run)).changed, false); assert.equal(store.get(id).state, 'in_progress'); assert.ok((await done(audit.run, true)).changed); assert.deepEqual((await ticks()).map(([, ticked]: any) => ticked), [true, true, true]);
   const drafted = (await accept()).created.map((created: number) => store.get(BigInt(created)).text); assert.deepEqual(drafted, [index, tax, 'Cache the prices\n\nShort.'].map(text => `${text}\n\nFollow-up of #${id}: Export orders`));

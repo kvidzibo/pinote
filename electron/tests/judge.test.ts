@@ -193,7 +193,7 @@ test('every verdict is acted on once, up to the limit, and never after the user 
   revoke = undefined;
   mergesSince = undefined; marksDone = false; await judged('finished'); assert.deepEqual(await acts(), ['done']); assert.deepEqual(requests.at(-1), { id: 1, revision: 'now', run: 'run' + stop, merged: [], prs: [], review: true }); assert.match(lines.at(-1)!, /Agent complete/); marksDone = true;
   // With something to read it is never Done, also after a restart, and starts nothing.
-  toRead = true; await judged('finished'); toRead = false; ({ tick, withdraw } = judgeRunner(runner)); done = { changed: true, id: 1 }; assert.deepEqual(await acts(), ['done']); assert.equal(requests.at(-1)!.review, true); assert.match(lines.at(-1)!, /Agent complete, as there is something to read$/);
+  toRead = true; await judged('finished'); toRead = false; ({ tick, withdraw } = judgeRunner(runner)); done = { changed: true, id: 1 }; assert.deepEqual(await acts(), ['done']); assert.equal(requests.map(({ review }) => review).at(-1), true); assert.match(lines.at(-1)!, /Agent complete, as there is something to read$/);
   await judged('finished'); tasks = [{ ...task, started: 'again' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Restarted');
   await judged('finished'); tasks = [{ ...task, tag: 'other' }]; assert.deepEqual(await acts(), []); assert.equal(verdict(), 'outdated', 'Another folder');
   await judged('finished', [pr('closed', now + 2000)]); assert.deepEqual(await acts(), []); pass(600_000 + 5000); assert.deepEqual(await acts(), ['recheck'], 'It may be opened and merged again');

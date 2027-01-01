@@ -42,14 +42,13 @@ export interface Deferral { id:number; created:string; event:string|null }
 /** A task shown by its title, such as one that followed from another. */
 export interface OutcomeTask { id:number; title:string; state:string }
 /** A task the judge suggests to create once another one is done. `chosen`: the user ticked or unticked it. `created`: the task made from it. */
-/** A `text` of more than one line is the whole task as its agent drafted it, with its title. */
-export interface SuggestedTask { id:number; title:string; text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null }
+export interface SuggestedTask { id:number; title:string; /** One line about it, or of more than one, the whole task as its agent drafted it, with its title. */ text:string; important:boolean; ticked:boolean; chosen:boolean; created:number|null; /** Created with others, it is the step after them in a chain. */ linked?:true }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
 type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null;
   /** The judge completes the task, for this stop. */ judged?:string;
   /** Hears which suggested tasks were created with it, once both are saved. */ created?:(followUps:CreatedFollowUps)=>void};
-type CreatedFollowUps={task:number;run:string;tasks:{id:number;title:string}[]};
+type CreatedFollowUps={task:number;run:string;tasks:{id:number;title:string}[]; linked?:boolean};
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const missingChain='This task chain no longer exists.';
@@ -817,21 +816,23 @@ export class Store {
   /** What the judge suggested for a task: all of it, or only what a stop of its agent left open. */
   suggestions(id:Id,run?:string):SuggestedTask[] {
     return !this.suggests()?[]:this.query(`SELECT * FROM suggested_tasks WHERE note_id=?${run===undefined?'':' AND run=? AND created_id IS NULL'} ORDER BY id`,id,...(run===undefined?[]:[run]))
-      .map(r=>({id:Number(r.id),title:r.title,text:r.text,important:!!r.important,ticked:!!r.ticked,chosen:!!r.chosen,created:r.created_id===null?null:Number(r.created_id)}));
+      .map(r=>({id:Number(r.id),title:r.title,text:r.text,important:!!r.important,ticked:!!r.ticked,chosen:!!r.chosen,created:r.created_id===null?null:Number(r.created_id),...(r.linked&&{linked:true as const})}));
   }
   /** Replaces what was suggested before, except for what was created already. The user's choice stays with a title, also of a task that is not suggested now but again later. */
-  suggest(id:Id,run:string,tasks:{title:string;text:string;important:boolean}[]):SuggestedTask[] {
+  suggest(id:Id,run:string,tasks:{title:string;text:string;important:boolean}[],linked=false):SuggestedTask[] {
     return this.transaction(()=>{
       if(!tasks.length&&!this.suggests()) return [];
       this.connection.exec(`CREATE TABLE IF NOT EXISTS suggested_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL REFERENCES notes(id), run TEXT NOT NULL,
-        title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id))`);
+        title TEXT NOT NULL, text TEXT NOT NULL, important INTEGER NOT NULL, ticked INTEGER NOT NULL, chosen INTEGER NOT NULL DEFAULT 0, created_id INTEGER REFERENCES notes(id), linked INTEGER NOT NULL DEFAULT 0)`);
+      // Made before 0.134.0.
+      if(!this.row("SELECT 1 FROM pragma_table_info('suggested_tasks') WHERE name='linked'")) this.connection.exec('ALTER TABLE suggested_tasks ADD COLUMN linked INTEGER NOT NULL DEFAULT 0');
       const before=new Map(this.suggestions(id).filter(task=>task.chosen&&task.created===null).map(task=>[caseFold(task.title),task]));
       this.run('DELETE FROM suggested_tasks WHERE note_id=? AND chosen=0 AND created_id IS NULL',id);
       this.run("UPDATE suggested_tasks SET run='' WHERE note_id=? AND created_id IS NULL",id);
       for(const {title,text,important} of tasks) {
         const choice=before.get(caseFold(title));
         if(choice) this.run('DELETE FROM suggested_tasks WHERE id=?',choice.id);
-        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen) VALUES (?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice));
+        this.run('INSERT INTO suggested_tasks(note_id,run,title,text,important,ticked,chosen,linked) VALUES (?,?,?,?,?,?,?,?)',id,run,title,text,Number(important),Number(choice?.ticked??important),Number(!!choice),Number(linked));
       }
       return this.suggestions(id,run);
     });
@@ -852,11 +853,13 @@ export class Store {
       this.run('UPDATE suggested_tasks SET created_id=? WHERE id=?',created,suggestion);
       return {id:Number(created),title};
     });
-    return {task:Number(id),run:run!,tasks};
+    const linked=tasks.length>1&&ticked.every(task=>task.linked);
+    if(linked) this.planChain(tasks.map(task=>[BigInt(task.id)]))();
+    return {task:Number(id),run:run!,tasks,...(linked&&{linked})};
   }
   /** Tells the logs. The tasks are saved, so nothing may fail for this. */
-  noteCreated({task,run,tasks}:CreatedFollowUps):void {
-    log('info',`Task ${task} done: created its ticked follow-ups ${tasks.map(({id})=>id).join(', ')}.`);
+  noteCreated({task,run,tasks,linked}:CreatedFollowUps):void {
+    log('info',`Task ${task} done: created its ticked follow-ups ${tasks.map(({id})=>id).join(', ')}${linked?', linked in this order':''}.`);
     try { LocalStore.addStep(this.database,run,{at:Date.now(),step:'created',tasks}); } catch(error) { log('warning',`Judge log not saved: ${(error as Error).message}`); }
   }
   /** Has a completed task in progress again, or keeps one that still is, once `open` has a session for it. Nothing is saved if that fails, unless `keep` tells it may have one. */

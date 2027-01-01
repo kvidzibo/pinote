@@ -55,7 +55,7 @@ const openStatus = async () => {
 const leave = async () => { await settingsSaved(page,'Actions'); await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'}); };
 try {
   // Both were started an hour ago, and their agents stopped since.
-  const ended = Date.now()-12*60_000, db = new DatabaseSync(database); db.prepare("UPDATE events SET occurred_at=? WHERE action='start'").run(new Date(Date.now()-3_600_000).toISOString()); db.close();
+  const ended = Date.now()-12*60_000, db = new DatabaseSync(database,{timeout:5000}); db.prepare("UPDATE events SET occurred_at=? WHERE action='start'").run(new Date(Date.now()-3_600_000).toISOString()); db.close();
   for (const { id } of [stopped,built]) LocalStore.recordRun(database,{id:`run-${id}`,task:id,file:join(root,`${id}.jsonl`),started:ended-60_000,finished:ended,usd:null});
   await launch(); await shows(built.id,'Waiting','lucide-clock','grey'); await shows(stopped.id,'Your turn · 12m','lucide-rocket','amber');
   // The item in the row keeps its place, and links to its own tab.
