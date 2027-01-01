@@ -71,17 +71,17 @@ try {
   await page.keyboard.type(' text');
   assert.equal(await lines(), 'Typed next\n\nNewer text', 'Typing goes on in the newer text');
 
-  // Overlapping failed adds return in the order they were submitted, and only then turn assigning back on.
-  const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
+  // Overlapping failed adds return in the order they were submitted, and only then turn starting back on.
+  const cat = page.locator('#toolbar #add-start');
   const clear = async () => { await page.keyboard.press('Control+A'); await page.keyboard.press('Delete'); };
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click(); await composer.click();
-  await clear(); await page.keyboard.type('One'); await assign.click(); await composer.click(); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
+  await clear(); await page.keyboard.type('One'); await cat.click(); await composer.click(); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
   await page.keyboard.type('Two'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held(2);
   await app.evaluate(() => globalThis.__gate.held.shift()()); await page.getByText(/invalid: Injected failure/).waitFor();
-  assert.equal(await assign.getAttribute('aria-pressed'), 'false', 'Another task is not assigned in its place');
+  assert.equal(await cat.getAttribute('data-step'), 'off', 'Another task is not started in its place');
   await page.keyboard.type('Three'); await release();
   await until(async () => await lines() === 'One\n\nTwo\n\nThree', 'Failed adds return in order');
-  assert.equal(await assign.getAttribute('aria-pressed'), 'true'); await assign.click(); await composer.click();
+  assert.equal(await cat.getAttribute('data-step'), 'next'); await cat.dblclick(); await composer.click();
   // Indentation typed meanwhile counts as text.
   await clear(); await page.keyboard.type('Failed'); await hold('add','invalid'); await page.keyboard.press('Enter'); await held();
   await page.keyboard.type('    '); await release();
@@ -138,7 +138,7 @@ try {
   await page.locator(`.task-row.progress[data-id="${first.id}"]`).waitFor();
   await settled(first.id); assert.equal(get(first.id).state, 'in_progress');
 
-  // Tag, reminder, assign, accept and reply show that they are being saved; a failure frees them again.
+  // Tag, reminder and the actions of the task page show that they are being saved; a failure frees them again.
   await selectTaskAction(page, second.id, 'Change tag…');
   const tags = page.getByRole('dialog',{name:'Task tag',exact:true});
   await tags.getByRole('searchbox').fill('fresh'); await tags.getByRole('button',{name:/^Create tag/}).click();
@@ -171,33 +171,16 @@ try {
   assert.equal(await remind.getAttribute('aria-busy'), 'true'); await page.screenshot({path:join(root,'reminder-busy.png')});
   await settled(second.id); assert.equal(await remind.getAttribute('aria-busy'), null); await page.keyboard.press('Escape');
 
-  // Agent actions: from the row, then in the preview, where a failed one keeps focus on its button.
-  await hold('agent_action'); await selectTaskAction(page, second.id, 'Assign to agent'); await held();
-  await busy(second.id).waitFor(); await settled(second.id); assert.equal(get(second.id).agent_status, 'assigned');
-  const review = page.getByRole('dialog',{name:/^Task \d+$/}), saving = review.locator('.controls[aria-busy="true"]');
-  const button = name => review.getByRole('button',{name,exact:true});
-  const worker = (command, message) => execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','agent',command,String(second.id),'--expected-updated-at',get(second.id).updated_at,...(message ? ['--message',message] : [])],{env,encoding:'utf8'});
-  worker('work'); await row(second.id).locator('.task-status[data-status=work]').waitFor();
+  // On the task page a failed action keeps focus on its button.
   await row(second.id).locator('.task-title').press('Enter');
-  await button('Reset to Assigned').click();
-  const reset = page.getByRole('dialog',{name:'Reset to Assigned?',exact:true}).getByRole('button',{name:'Reset to Assigned',exact:true});
-  await hold('agent_action','invalid'); await reset.click(); await held();
-  assert.equal(await reset.getAttribute('aria-busy'), 'true'); await page.screenshot({path:join(root,'confirm-busy.png')});
-  await release(); await reset.waitFor({state:'detached'}); await saving.waitFor({state:'detached'});
-  worker('needs-input','Which one?');
-  const answer = review.getByRole('textbox',{name:'Your answer',exact:true}), send = button('Send reply');
-  await answer.fill('This one');
-  await hold('agent_action','invalid'); await send.click(); await held(); await saving.waitFor();
-  assert.ok(await send.isDisabled()); await page.screenshot({path:join(root,'reply-busy.png')});
-  await release(); await saving.waitFor({state:'detached'}); assert.equal(await answer.inputValue(), 'This one');
-  await send.click(); await review.waitFor({state:'detached'}); assert.equal(get(second.id).agent_feedback, 'This one');
-  worker('complete','Finished'); await row(second.id).locator('.task-status[data-status=review]').click();
-  const accept = button('Accept & mark Done');
-  await hold('agent_action','invalid'); await accept.click(); await held(); await saving.waitFor();
-  assert.equal(await accept.getAttribute('aria-busy'), 'true'); await page.screenshot({path:join(root,'accept-busy.png')});
+  const review = page.getByRole('dialog',{name:/^Task \d+$/}), saving = review.locator('.controls[aria-busy="true"]');
+  const button = name => review.getByRole('button',{name,exact:true}), complete = button('Complete');
+  await button('Start').click(); await complete.waitFor();
+  await hold('transition','invalid'); await complete.click(); await held(); await saving.waitFor();
+  assert.equal(await complete.getAttribute('aria-busy'), 'true'); await page.screenshot({path:join(root,'complete-busy.png')});
   await release(); await saving.waitFor({state:'detached'});
-  assert.ok(await accept.evaluate(node => node === document.activeElement), 'A failed action keeps focus on its button');
-  await accept.click(); await review.waitFor({state:'detached'}); await until(() => get(second.id).state === 'done', 'The report is accepted');
+  assert.ok(await complete.evaluate(node => node === document.activeElement), 'A failed action keeps focus on its button');
+  await complete.click(); await review.waitFor({state:'detached'}); await until(() => get(second.id).state === 'done', 'The task is completed');
 
   // Own tasks open on the same page. Starting one there keeps a draft that failed to save, still editable.
   const own = note('add','--json','--','Own task'); await row(own.id).locator('.task-title').click();

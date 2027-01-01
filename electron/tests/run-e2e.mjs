@@ -2,7 +2,7 @@
 // They wait on application timers rather than the CPU, so parallel runs divide the wall time.
 // Every suite runs once, on the screen named beside it below. E2E_SCREEN runs them all on that screen instead,
 // or, with E2E_SPLIT as in CI, only those named for it. E2E_JOBS sets the number of concurrent suites.
-// Extra arguments run only `tests/e2e.mjs` with them, e.g. `--handoff-only` or `--part=queue`.
+// Extra arguments run only `tests/e2e.mjs` with them, e.g. `--handoff-only` or `--part=review`.
 import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
@@ -13,11 +13,11 @@ import { processes } from './close-app.mjs';
 const wide = '1280x900x24', small = '800x600x24';
 const all = [
   [wide, 'tests/custom-actions-e2e.mjs'], [small, 'tests/archive-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tasks'],
-  [wide, 'tests/e2e.mjs', '--part=queue'], [small, 'tests/e2e.mjs', '--part=recovery'], [wide, 'tests/fields-e2e.mjs'],
+  [wide, 'tests/e2e.mjs', '--part=review'], [small, 'tests/e2e.mjs', '--part=recovery'], [wide, 'tests/fields-e2e.mjs'],
   [wide, 'tests/e2e.mjs', '--part=rows'], [wide, 'tests/e2e.mjs', '--part=editor'], [wide, 'tests/autosave-e2e.mjs'],
   [small, 'tests/sessions-e2e.mjs'], [small, 'tests/chains-e2e.mjs'], [small, 'tests/e2e.mjs', '--part=tags'],
   [wide, 'tests/watchers-e2e.mjs'], [wide, 'tests/e2e.mjs', '--part=settings'], [small, 'tests/images-e2e.mjs'],
-  [wide, 'tests/phone-e2e.mjs'], [small, 'tests/instant-actions-e2e.mjs'], [small, 'tests/manager-e2e.mjs'],
+  [wide, 'tests/phone-e2e.mjs'], [small, 'tests/instant-actions-e2e.mjs'],
   [wide, 'tests/pages-e2e.mjs'], [wide, 'tests/above-list-e2e.mjs'], [small, 'tests/turn-menus-e2e.mjs'], [small, 'tests/new-task-e2e.mjs'],
   [small, 'tests/launch-states-e2e.mjs'], [small, 'tests/usage-e2e.mjs'], [wide, 'tests/icons-e2e.mjs'], [wide, 'tests/judge-log-e2e.mjs'],
   [small, 'tests/new-settings-e2e.mjs'], [wide, 'tests/status-e2e.mjs'],

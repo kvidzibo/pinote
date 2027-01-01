@@ -253,7 +253,9 @@ Without `--pi-session-id`, Pinote uses `PI_SESSION_ID` if available. Otherwise
 the creator session is unknown. This is separate from the sessions that work
 on the task. The task's `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
 immutable. Creation does not delegate work. A person can assign an active or
-in-progress task in Electron or from the CLI:
+in-progress task from the CLI. Electron no longer assigns tasks, starts a queue
+manager, or shows controls to answer and review assigned ones: unassign a task
+there is no manager for, and it is an ordinary task again.
 
 ```sh
 pinote show 3 --json
@@ -309,8 +311,8 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 #### Interactive manager
 
 Use pinote 0.65.0+, pi-note 0.101.0+ and Electron 0.108.0+ together.
-[Start the queue manager](electron.md#agent-tasks) to process assignments in
-one dedicated Pi session, or dispatch individual tasks yourself from Pi.
+Dispatch individual tasks yourself from Pi. Electron no longer starts the
+dedicated queue session.
 Only the dedicated session gets queue turns. Each dispatching session gets
 its own workers' responses and human replies. The manager decides what to
 dispatch; a wake-up never reserves or launches a worker by itself.

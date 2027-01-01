@@ -176,8 +176,7 @@ tag, keeping its launch options; an external backend needs 0.96.0+),
   - **Last started first:** agent updates do not move a task. An external backend needs
     Pinote 0.128.0+.
 
-  Pinned tasks are sorted like the not-started ones. Agent-managed tasks come after the
-  in-progress ones you started, except with **By status**. **Group by tag** comes before the chosen
+  Pinned tasks are sorted like the not-started ones. **Group by tag** comes before the chosen
   order: tags A to Z in every list, tasks without a tag last. Linked tasks stay together.
   Later, Archive and other clients keep their own order.
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
@@ -350,9 +349,9 @@ its mark stays until Settings closes. On a first install nothing is marked.
   sit at the right edge. The launch command, model and thinking level and presets
   can be in either place; the launch values start in the corner. **Show** keeps an item **Always**, only while
   Enter adds and starts (green), only while Enter just adds (blue), or **Hidden**;
-  **Settings** always stays, and **Assign next task to agent** stays while it is on. **Style** lets you choose **Icon only** for the new-task tag,
+  **Settings** always stays. **Style** lets you choose **Icon only** for the new-task tag,
   **Template**, all three launch pickers, presets and the filter. By default, new-task
-  controls and **Recent tags** are on the left and **Queue manager**, **Usage**, **Filter**, **Menu** and
+  controls and **Recent tags** are on the left and **Usage**, **Filter**, **Menu** and
   **Settings** on the right. **Move window** and
   **Row items** are hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
   hidden tag picker keeps its value for new tasks. Drag the empty space
@@ -392,7 +391,7 @@ its mark stays until Settings closes. On a first install nothing is marked.
   those fields linked to Default. Hover over the summary or focus it to see what
   the next task will get, including full model names and a preview of a custom prompt.
   The summary starts with what **Enter** does: **↵** and the cat adds and starts the task,
-  **↵** and a plus only adds it, **↵** and the robot assigns it to an agent. A preset in use
+  **↵** and a plus only adds it. A preset in use
   follows as **Next only** or **On**; narrow windows shorten those words before its name.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. Or choose **Prompt…**, type a message and click **Use prompt**
@@ -436,8 +435,7 @@ its mark stays until Settings closes. On a first install nothing is marked.
   - **Start in Kitty** in the preset is **Default**, which follows the cat, or **On**: then Enter
     adds and starts the task while the preset is in use, also with the cat off. It acts only when you add
     the task and is not saved on it. Presets and the cat don't switch each other.
-  - **Assign next task to agent** pauses presets and the cat. Adding the assigned task
-    uses up every **Next only**. In narrow windows the
+  - In narrow windows the
     arrow shows the number of additional toolbar presets in Launch options.
 - **Enter adds and starts in Kitty** (cat icon) switches what **Enter** does in the
   new-task editor. When the editor is
@@ -447,7 +445,7 @@ its mark stays until Settings closes. On a first install nothing is marked.
   tasks not started. Clicking the button never submits the draft.
   Double-click blank space in the editor to turn it on or off;
   double-clicking text still selects the word. The button is unavailable
-  while **Assign next task to agent** is on, or when Start in Kitty is limited to
+  when Start in Kitty is limited to
   other tags; Enter then only adds, also with a preset that starts tasks. Right-clicking the button
   always opens **Launch options**.
   Off or On is also in **Settings → Pi → Enter adds and starts**, where it works with the button hidden.
@@ -600,158 +598,26 @@ the same button in the task editor exports the text as edited, saved or not.
 
 ### Agent tasks
 
-Use **Assign to agent** in the task's Actions menu, or toggle the bot beside
-the composer to assign just the next task you add. Assignment wakes a running
-manager. If the manager loses its connection, assigning a task, resetting
-it to Assigned or requesting changes reconnects it in Kitty. This never
-starts a manager for the first time or overrides **Stop**. Assigning an
-in-progress task asks before moving it back to the active list.
-The [worker commands](usage.md#agent-created-and-delegated-tasks) report
-progress. They cannot sign off.
+Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-tasks).
 
-**Start manager** (network icon beside the bot) opens a dedicated Pi session
-in Kitty. This authorizes processing the assigned queue, including future
-assignments. Use Pi with shell session variables enabled and pi-note 0.88.0+.
-Backend 0.53.0+ puts its bundled `pinote` CLI on the manager's PATH; earlier
-versions need a matching CLI on PATH. Workers still need a tag with a saved
-project folder. Starting or resuming the manager opens it as the first Kitty
-tab. Each new worker it launches goes to the front of the tab list, too.
-Only one queue manager can be active per local profile.
-
-By default Pinote launches ordinary Pi. To use a saved Pi Context preset,
-add `manager_preset = "Manager"` under `[gui]` in [config.toml](#configuration).
-Install Pi Context in your Pi agent directory at `extensions/pi-context`,
-save a named copy with **Launch tools** set to `read,bash`, and keep the
-Pinote extension and your model provider enabled. Start and Resume resolve
-the preset again each time without changing worker settings.
-If the preset limits which extensions load, the Manager cycles through
-available models instead of using Pi’s global model list, which can name
-providers the preset excludes.
-If the plan cannot be loaded, Pinote reports an error instead of starting
-plain Pi. Bash can still edit files; the tool list is not a sandbox.
-
-- With backend 0.57.0+ and pi-note 0.93.0+, Manager workers open as
-  `🤖 [tag] task title` without taking keyboard focus from your current
-  Kitty pane or another app. The icon stays through **Agent complete**,
-  disconnection or manual takeover. It identifies the tab, not permission
-  to close it. Background launch uses Kitty's `kitten` remote-control
-  command with a helper bundled with Pinote.
-  If Pinote can't reach an existing Kitty, it requests a minimized window
-  instead. A window manager or compositor may ignore this request: for
-  example, i3 can give the new window keyboard focus.
-- A green dot means Pi is connected. The count includes reservations and
-  workers waiting for input. Click it to open the tab or stop the manager.
-  Stopping leaves workers running. To prevent automatic reconnection,
-  use **Stop manager** rather than closing the Kitty tab. Closing Electron
-  does not stop Pi.
-- **Resume manager** and automatic reconnection reuse the same session
-  if it still owns a reserved launch or a worker, including a paused worker,
-  one waiting for your reply or review, or one whose exit needs verification.
-  Otherwise **Start manager** opens a fresh session, even if new assignments
-  are queued. Exit notifications for finished or removed work are cleared
-  silently while the manager is stopped.
-  Check Kitty before retrying an uncertain launch. A missed heartbeat can
-  take 15 seconds to detect; startup can take up to two minutes.
-- **Send reply** notifies the owning manager to continue with the same
-  worker. You can instead answer a pending question directly in that
-  Manager's chat. The first recorded answer returns the task to Working.
-  With backend 0.68.0+ and pi-note 0.104.0+, **Agent complete** frees the
-  slot but keeps the original Manager and worker connected. Use **Request
-  changes** or give a correction in that Manager's chat. The task waits in
-  Assigned until a slot is available, then resumes in the same Pi session.
-  A confirmed exit allows a replacement to pick up queued feedback. A pause
-  or manual takeover is not an exit. Neither action authorizes acceptance.
-- Taking over a worker disconnects its inbox, not its process. After a
-  report the Manager can resume verification when that turn settles, without
-  receiving your private conversation. Exit frees the slot but leaves the
-  task for verification, not automatic acceptance or redispatch.
-- On the task's page, **Task total** estimates USD across runs. Hover or Tab to
-  it for Manager, earlier workers, the latest worker and Pi Child. Escape dismisses
-  the breakdown. Pi Child is a separate charge, not part of a worker's own amount, and
-  covers every recorded run of the task. **—** means no estimate, **$0.000** a recorded zero
-  and **≥** a partial sum. The total updates as turns settle.
-- Pi Child cost needs pi-note 0.137.0+ in the worker and, with an external backend,
-  Pinote 0.102.0+. The total stays **≥** when a Pi Child price is missing, when a worker ran
-  with an older version, or when a session used Pi Child after you took it over by hand.
-  Pi Child tasks the Manager itself starts are not counted.
-- With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
-  triggered by notices for a single task are attributable. Shared turns,
-  private input and earlier unrecorded usage aren't split across tasks.
-- Expanded Archive and Later entries show **Estimated worker cost** in USD for the queue
-  worker, including after completion. It uses the latest settled session
-  total, including follow-ups, not the Manager's work or earlier workers.
-  The estimate is unavailable during a turn, when usage is missing, or
-  after a manual takeover of the active task. Private turns aren't tracked.
-  Pi Child usage is not in this total. With pi-note 0.103.0+ and backend
-  0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
-  stay within 30 words; preview steps and verification appear separately.
-
-- Each task has [one status](#who-is-next). In Progress shows manual tasks first, then those
-  a Manager handles, keeping the chosen task order within each group.
-  A grey robot alone marks an agent-created task with no current assignment.
-- Select the title to open the task's [page](#task-page), which adds
-  the agent's report, metrics and review actions. Use the copy buttons for
-  paths and session IDs.
-  Agent summaries and questions display as Markdown when Markdown preview is
-  enabled. A row that does not fit its table is shown as text below it.
-- With backend 0.66.0+, the review clock runs from pickup until **Agent
-  complete**, including time waiting for answers or PR merges. Asking for
-  changes starts a fresh clock on the next pickup. Older reports without a
-  recorded finish time don't show the row.
-- The robot counts the recorded Pi Child tasks of all runs of the task, updated
-  when a run settles. Their cost is in the Task total breakdown.
-  The Pi Review bubble shows **R2** during round two and **×2 ✓** for a clean
-  result after two runs. Hover for the outcome. Metrics without a value are hidden.
-- Review colours each saved PR link like Pi’s bottom bar: green for passing,
+- A grey robot marks a task an agent created. Its [page](#task-page) shows the creator session and the
+  related task number when known. Tasks a Pi agent adds stay unstarted and unselected.
+- Agent summaries display as Markdown when Markdown preview is enabled. A row that does not fit its
+  table is shown as text below it.
+- The page colours each saved PR link like Pi’s bottom bar: green for passing,
   amber for pending, red for failed checks or conflicts, blue for merged and
   neutral for closed or unavailable. The enabled PR watcher supplies added and
   deleted line counts (for example, `+128 −43`); stale or missing checks show
   no counts.
-- Answer a question in the box below it: **Send reply** or **Ctrl+Enter** returns
-  the task to Working. An unsent answer or change request is kept when you
-  leave, also across restarts. If the question or report changes meanwhile, edit
-  the text to send it. **Reset to Assigned**
-  queues work afresh. **Unassign** immediately clears the report and feedback
-  without changing the task’s active/in-progress state or stopping the worker.
-  The manager releases the task, but the original Pi worker keeps it selected
-  as an ordinary task, including on **Resume in Kitty…** (backend 0.69.0+
-  and pi-note 0.105.0+).
-- **Force complete** is available in the Actions menu for every managed task,
-  including **Assigned** and **Review**. It marks the task Done without waiting
-  for PR merges or accepting a report. Confirming frees any reserved worker slot
-  and runs enabled completion handlers, including worktree cleanup. Pi stays
-  open and a running worker can still change files. **Cancel** or **Esc** leaves
-  the task unchanged. **Undo** returns the task to its previous active or
-  in-progress state without reattaching the worker, reopening review or
-  reversing cleanup. Both **Undo** and `pinote restore ID` keep the report
-  and feedback. Pinote asks before reassignment clears them.
-- For tasks with linked PRs, **Working** continues until every current link
-  in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
-  [field watchers](#field-watchers). Open, closed without merge and unavailable
-  PRs keep the report private and the worker slot reserved. Correct any
-  unrecognized entries to one supported PR link per line. Electron checks
-  again on restart. Pinote never merges a PR or accepts a report automatically.
-- **Agent complete** keeps the report, text and handoff fields available for
-  review. **Request changes** opens a box below the report; **Send changes** or
-  **Ctrl+Enter** replaces any prior feedback and returns the task to Assigned. **Accept & mark Done** completes the task and triggers normal
-  completion handlers, including any enabled worktree cleanup. The original
-  idle Pi worker exits normally and its dedicated Kitty tab closes, even if
-  the manager has restarted. This leaves the manager and session history
-  intact. A reused, shared or unverifiable tab is left alone; cleanup failure
-  never reverses acceptance. **Undo** returns the task to review, but does
-  not reopen an exited worker or restore files removed by a handler.
-  `pinote restore ID` instead reopens the task as active and unassigned.
-- Unassign before using ordinary Start, completion, archival, duplication,
-  handoff or Later. You can still open it. Origin is independent: a task
-  created by an agent shows its creator session and related task number when
-  known. Tasks a Pi agent adds stay unstarted and unselected.
+- Electron no longer assigns tasks to agents or runs a queue manager. If a task is still assigned,
+  `pinote agent unassign ID` frees it.
 
 ### Task actions
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
-  **Go to Kitty tab**, **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
+  **Go to Kitty tab**, **Launch options…**), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and in red **Delete**, or **Mark as failed** on a task
   in progress. Both move the task to the [Archive](#archive). Each
   action shows its icon and name, whatever its **Style** in the row, and they wrap in a narrow window. **Start** and **Open task** are left out
@@ -789,18 +655,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   disappear, the first two after their [Undo](#controls) row. Pinning a task, or
   changing the filter, search or task order, restores the usual order.
 - **Settings → Actions** configures the row and the action menu of
-  **Not started**, **Assigned to manager**, **In progress** and
+  **Not started**, **In progress** and
   **Marked for deletion** tasks. It opens on **All states**: each edit changes
   that one setting in every state that supports it and keeps their other
   differences. Choose a state, by its name or its row, to edit only that one.
-  The **Assigned to manager** layout starts
-  as a copy of **Not started** and applies while queued, working, waiting for
-  input or awaiting review. Unassigning a task returns it to **Not started**
-  or **In progress** according to its progress. **Start** never appears in
-  a managed row. After work starts, the menu offers **Reset to Assigned**.
   - In **All states**, a dash in a checkbox or **Mixed** in a list means the
     states differ; the text beside it names them. Checking a box with a dash turns the
-    setting on everywhere. **Not for Assigned** and similar notes name states
+    setting on everywhere. **Not for Marked** and similar notes name states
     that do not support the action.
   - A move in **All states** makes the action pass the same neighbours in the
     other states, so it can move several places in a state with another order. Moving it back
@@ -821,7 +682,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     name; the menu always shows the icon and the name. A field without an icon of its own uses
     the list icon, and **PRs** the pull request icon. Click a field's icon to open it in **Fields**.
   - **Preset** shows a task's [launch preset](#launch-options-for-one-task) by its icon, or by the
-    preset's name or the model and thinking level. Click it for **Launch options**. **Assigned** and
+    preset's name or the model and thinking level. Click it for **Launch options**.
     **Marked** rows never show it.
   - **Task ID** is the task's number, such as `#1706`. On an in-progress task,
     clicking it runs **Go to Kitty tab**.
@@ -836,7 +697,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
   - **Judge** shows a gavel for tasks that [will be judged](#judge), until their agent stops.
-    **Assigned** and **Marked** rows never show it. The task page shows it too, and the verdict.
+    **Marked** rows never show it. The task page shows it too, and the verdict.
   - **Actions button** opens the action menu.
   - Layouts saved by older versions keep their look: every item starts where it stood. **Status** takes the
     place and style of **Your turn** or **Agent status**, whichever showed first, and starts on. So does **Judge**, and a slash command set to **Name only** becomes **Icon + text**.
@@ -857,8 +718,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     whole layout to the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
     the actions only it has. When the selected state shows the other state's
-    first button too, the two change places. Applying **Assigned to manager**
-    leaves actions that queued tasks cannot use in their original positions.
+    first button too, the two change places.
 - **Settings → Actions → Multi-select** controls the selection toolbar across
   all task states. Check actions to show them, choose their **Style**, and drag them in the preview or by
   a handle, or press **←/→** or **↑/↓** there, to change their order. The preview runs nothing. Select all, the count
@@ -951,8 +811,7 @@ you set.
   chosen it is shown on every task. A renamed tag is not followed.
 - **Show in row** adds the action to, or removes it from, the row of each task
   state when it is saved, like the **Row** checkbox of that state, which it
-  follows until changed. **All supported states** sets them together. **Assigned to manager** is disabled for actions
-  that start the task or pass it to Pi. The action's rows are saved with it,
+  follows until changed. **All states** sets them together. The action's rows are saved with it,
   also without Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
@@ -1041,13 +900,12 @@ Electron only.
   filter and always count as visible. New profiles start with every tag shown.
 - To add the same task to several tags, open the new-task tag and check the box
   beside each one, up to 32. Every checked tag gets its own separate task, with the same
-  text, launch options and agent assignment. With **Enter adds and starts in
+  text and launch options. With **Enter adds and starts in
   Kitty** on, they start one after another. The toolbar shows how many tags are
   checked; hover over it for their names. An external backend needs 0.114.0+.
   - **Link** puts the new tasks in a [chain](#task-chains) in the order you
     checked the tags. Only the first is shown and can start; the others
-    wait for the one before. Linked tasks cannot be assigned to agents as they
-    are added.
+    wait for the one before.
   - Right-click the new-task tag in the toolbar to go back to the first checked
     tag. Clicking a tag instead of its box picks only that one.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
@@ -1090,13 +948,11 @@ entries appear as chips in the field's format, including a value still saved as 
     for both does the same.
 - Changes that could not be saved stay on this computer, and the page says so. **Continue editing** opens
   them again; **Recover draft…** appears instead when the task has changed elsewhere or cannot be edited.
-- The footer shows the status and the next action: **Launch options**, **Assign to agent**, and a start button or
-  **Complete**. Tasks assigned to an agent show their [review actions](#agent-tasks) instead.
+- The footer shows the status and the next action: **Launch options**, and a start button or
+  **Complete**. A task ready for review shows [its review actions](#tasks-finished-by-the-agent) instead.
   - The start button does what the first one in the task's row does: **Start in Kitty** or **Start**, whichever
     comes first in **Settings → Actions**. Start in Kitty is skipped where it is not available for the task's tag.
     **Start** only marks the task in progress; it stays in the task's actions too.
-  - **Assign to agent** is left out while the toolbar hides both **Assign next task to agent** and **Queue manager**.
-    It stays in the task's actions.
 - Wide windows show the text and any agent report on the left, fields and Pi sessions on the right.
   In narrower windows they stack. **Created by agent** is below the text.
 - The whole title is at the top of the text. The header shows it after you scroll past it.
@@ -1142,15 +998,14 @@ shown in the rows or not. The task ID is searched only while shown. When the mat
 the title or the shown summary, the matching line appears below the title. When **1d** or **7d** hides matches, a note counts the older
 ones and **Search all** lists them.
 
-For a Manager's agent, time runs from its start to its report, waiting included, and cost is a lower bound (`≥`).
 **Earlier:** marks a summary written before the agent's latest work (**Maybe earlier:** when that is not
-known). A task completed by force keeps the agent's last question there. Listing the Archive never writes
+known). Listing the Archive never writes
 a summary; showing the details of a task with new work can. Electron keeps these choices in
 `electron/state.json`.
 
 **Pi Child tasks** shows how many Pi Child tasks the agent started and their estimated cost, for example
 `3 · ≈$0.030`. That cost is not part of the agent cost; `≥` means some had no complete price. It counts for the
-last task selected in that agent run; an assigned agent's run you take over by hand is not counted. This needs pi-note 0.136.0+ and, with an external backend, Pinote 0.101.0+.
+last task selected in that agent run. This needs pi-note 0.136.0+ and, with an external backend, Pinote 0.101.0+.
 Earlier work is not counted.
 
 ### Command history
@@ -1168,7 +1023,7 @@ on the task's last line or set as Start command:
   withdrawn. **Estimated** ones are tasks that ended with a command when they were started, before recording began.
 - Moving a task to another tag later does not move its runs. Renaming a tag takes them along, and deleting it
   leaves them without a tag.
-- Not listed: earlier Start command runs, commands of assigned agents, commands of extensions and commands run
+- Not listed: earlier Start command runs, commands of extensions and commands run
   without a selected task.
 
 ### Usage
@@ -1230,12 +1085,12 @@ For a task you select in Pi yourself, its preview and expanded Archive entry sho
   such as a run cut off by a crash.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
   A separate model writes it when you open the preview after new work, or once the task is
-  completed and its agent has stopped, if Pinote runs within a day. A Manager worker's report is kept. If that fails, choose **Retry summary**.
+  completed and its agent has stopped, if Pinote runs within a day. If that fails, choose **Retry summary**.
 
 Summaries are off by default. To get them, turn on **Task summaries** and choose a
 **Summary model** in [Settings → Pi → Agent tasks](#configuration). A hosted model receives
 the task's text, its fields, your messages and the agent's final replies, not tool output.
-For a run cut off by a crash, it also receives the agent's progress messages. Assigned tasks keep the worker's own report.
+For a run cut off by a crash, it also receives the agent's progress messages.
 
 The Summary and Alert session models each have their own **Thinking** control.
 Choose the model to use the level shown, or click its level (or press **→**)
@@ -1248,21 +1103,21 @@ Pinote 0.94.0+. Earlier work is not measured.
 
 ### Who is next
 
-A task you started or assigned has one status. It says who is next, and hovering it says why, what
+A task you started has one status. It says who is next, and hovering it says why, what
 else is true of the task and what a click does.
 
 These are the shipped statuses. You can [change them](#your-own-statuses).
 
 | Status | Shown when |
 | --- | --- |
-| **Your turn · 12m** (amber) | An agent asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
-| **Review** (green) | The Manager's agent or the [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
-| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, an alert that an agent gets, or the Manager, also while its agent's report waits for the merge of its PRs |
+| **Your turn · 12m** (amber) | The alert session asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
+| **Review** (green) | The [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
+| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, or an alert that an agent gets |
 | **Working · 4m** (blue) | Its agent or the alert session works on it |
 
 The first of these that is true counts:
 
-1. An agent asks, or the alert session and the task's own agent both work on it: stop one.
+1. The alert session asks, or it and the task's own agent both work on the task: stop one.
 2. An agent works on it.
 3. An alert has no agent, was not fixed or was sent too often. The verdict is **Needs you**, or
    Pinote may not act on it: you typed something since, Judge is off, a PR was closed, or
@@ -1277,7 +1132,7 @@ draft holds up, or one no [watcher](#field-watchers) checks. A task started with
 status, also when it is started again after an agent worked on it. Just after the desktop starts,
 a stopped agent has none until the watchers run.
 
-A click goes where you can act: to the task page for a review, a question of the Manager's agent or a verdict, to the
+A click goes where you can act: to the task page for a review or a verdict, to the
 [alert's menu](#alert-session), to the alert session when it works or asks, to the closed Pi session, which it
 resumes, and otherwise to the task's Kitty tab. The task page shows the alert and the verdict as well, and opens the alert's menu.
 
@@ -1360,8 +1215,8 @@ When it decides:
 - A verdict is outdated, and dimmed on the task page, once the agent works again or an open PR gets another commit. After
   another commit, for example a fix by the alert session, the judge decides again once the PRs are green.
 - PRs and Markdown files of more than 400,000 characters together are too long: the task **Needs you**, without asking the model.
-- A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY` and tasks assigned
-  to an agent are never judged.
+- A stop is not judged if you aborted it. Tasks with a line starting with `READ ONLY`
+  are never judged.
 - When the model's usage limit is reached, Pinote waits for the reset. Other failures are tried
   three times. The [judge log](#judge-log) and the desktop's `app.log` say what was judged, what it waits for and why it failed.
 - Verdicts are kept in `notes.db.local.db` with their reason, model, cost and PR commits, and what you have checked. So are
@@ -1540,8 +1395,7 @@ Requires pi-note 0.153.0+ in the task's session and, with an external backend, P
 recorded Pi sessions. One session opens directly. With several, pick a session
 by ID, most recently linked first. The action runs `pi --session <id>` and
 selects the task there, marking it in progress, if the session no longer has it selected (for example,
-after completing it or switching tasks). This needs pi-note 0.116.2+. An agent task stays with
-its own worker. Resume never sends a prompt and applies no launch pickers. A
+after completing it or switching tasks). This needs pi-note 0.116.2+. Resume never sends a prompt and applies no launch pickers. A
 watcher alert starts a turn only when you choose the task's own agent for it.
 
 With backend 0.120.0+, Pi opens in the task's existing Kitty tab if one has nothing running, such as a
@@ -1549,7 +1403,7 @@ tab Kitty restored after a restart. The tab must still have the name **Start in 
 shell that has not run a command is replaced, so the tab closes with Pi; one that has stays underneath
 and returns when Pi exits. A command typed but not run stays in its pane beside Pi. Detecting an idle
 shell needs Kitty's shell integration, which is on by default. Otherwise a new tab opens. Resuming the
-manager or the alert session works the same way.
+alert session works the same way.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
@@ -1569,8 +1423,7 @@ the task again. An idle session still counts as open. This needs backend
 sessions opened before the update. Tasks never opened in a tracked session, and
 reports waiting for **Review**, don't count as closed, nor do sessions last used before
 the task was started again. A session closed before its
-first reply can't be reopened, so it isn't offered. Resuming an exited agent worker
-continues its session but doesn't reconnect it to the Manager.
+first reply can't be reopened, so it isn't offered.
 
 When the tasks shown have two or more closed sessions between them, an amber plug
 appears in the toolbar. It resumes them one after another, each in its own tab, with `continue`
@@ -1609,7 +1462,7 @@ With such a tag picked for new tasks, the editor's summary shows a tag icon and 
 values the tag gives, or **Differs** if several picked tags disagree. Changing a task's
 tag changes what it starts with. Renaming a tag in Pinote keeps its options, and deleting
 it removes them; after a rename in another client or the CLI, set them again. They stay on
-this computer. Resume and tasks assigned to an agent don't use them.
+this computer. Resume doesn't use them.
 
 #### Launch options for one task
 
@@ -1637,7 +1490,7 @@ changes nothing. **Save** keeps them without starting.
   ignores the corresponding default, also the tag's, for this task, leaving the choice to Pi.
 - Right-click an option to return it to **Use default**.
 - In a chain, turn on **Also apply to later steps** to copy this task's options to
-  the listed number of active, unassigned tasks in later steps. Options those
+  the listed number of active tasks in later steps. Options those
   tasks already set stay. While it is on, each option you pick also replaces
   theirs. Tasks in the same step stay as they were. The switch starts off each
   time. In the editor, changes wait for Save when Autosave is off.
@@ -1648,7 +1501,7 @@ changes nothing. **Save** keeps them without starting.
 They apply to every later Start in Kitty of the task, including **Start next** in a
 [chain](#task-chains), and to `{launch:model}` and
 `{launch:thinking}`; Resume never uses them. They stay on this computer, not in the
-shared task, and a duplicate gets a copy. Tasks assigned to an agent don't use them. For chains, an
+shared task, and a duplicate gets a copy. For chains, an
 external backend needs Pinote 0.107.0+.
 
 Start in Kitty uses the tag's project
@@ -1707,7 +1560,7 @@ that is not the same in all of them; picking one replaces it in each.
 - If a tag has no usable folder or Kitty rejects the launch, the task stays not
   started and a notice names it; no folder chooser opens. Start it from its row. An
   uncertain launch stays in progress and enters [recovery](#shared-tasks-separate-ui-state-and-recovery).
-- **Start next** leaves out tasks in Later, scheduled or delegated. The chain waits until you start and complete them.
+- **Start next** leaves out tasks in Later or scheduled. The chain waits until you start and complete them.
 - Removing a task drops it from its chain without starting anything; start the next step manually.
 
 With a **Start command** in use, Pi runs the personal template or sends your
@@ -1823,8 +1676,6 @@ markdown_preview = true
 - `max_visible_notes` (positive integer) caps the rows used to calculate the
   checklist's automatic height, at no fewer than two rows. It does not hide tasks or override
   a manually sized window.
-- `manager_preset` (optional, backend 0.53.0+) names the saved Pi Context
-  preset for the [queue manager](#agent-tasks) only. Omit it to use plain Pi.
 - `markdown_preview = false` shows task text and agent field values literally in
   the preview and expanded Archive and Later entries.
 
