@@ -17,7 +17,7 @@ import { withoutAppended } from './task-additions.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { describeFailure } from './failure-cause.ts';
-import { childReports, localSessions, NOTICE, ownerRule, queueRule, sessionCost } from './extension/local.ts';
+import { backgroundWork, childReports, sessionCost } from './extension/local.ts';
 import { LocalStore, type CommandUse, type CompactClaim, type OrdinaryRun } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { alertSession } from './extension/alert-session.ts';
@@ -30,7 +30,7 @@ import { agentMessage, database, logLine, noteShellCommand, requestHash, selecta
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
-type ChildRun = { id: string; session: string; from: number; task?: number; open?: boolean };
+type ChildRun = { id: string; session: string; from: number; task?: number };
 const childRunsKey = Symbol.for('pinote.child-runs.v1');
 const childRuns: Map<string, ChildRun> = ((globalThis as any)[childRunsKey] ??= new Map());
 /** Runs that waited for background work at /reload, by Pi session. */
@@ -52,8 +52,8 @@ const WATCHER = 'pinote-field-watcher';
 const AUTOSTART = 'pinote-autostart';
 type Snapshot = { content: string; details?: { requestHash: string } };
 
-function instructions({ id, text, images, files, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated }: AgentTask): TaskRequest {
-  return { id, text, images, files, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated };
+function instructions({ id, text, images, files, textTruncated }: AgentTask): TaskRequest {
+  return { id, text, images, files, textTruncated };
 }
 
 // Look through metadata updates, never past a switch, deselection or failed read.
@@ -123,15 +123,9 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: (Snapshot & { since: number }) | undefined, syncs = Promise.resolve();
-  const live = liveSession(pi, ctx => recordInput(ctx, true)), local = localSessions(pi, kitty, () => {
-    // Pi Child reports only when the whole run settles, so a run taken over halfway is not counted: part of it is private.
-    if (running && children) children.task = undefined;
-  }, ctx => { trackRun(ctx, true); session?.recheckPRs(); }); // The background work may have pushed.
+  const live = liveSession(pi, ctx => recordInput(ctx, true)), background = backgroundWork(pi, ctx => { trackRun(ctx, true); session?.recheckPRs(); }); // The background work may have pushed.
   const alerts = alertSession(pi);
   let phone: { token: string; revision: string } | undefined;
-  let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
-  delete process.env.PINOTE_QUEUE_MANAGER;
-  delete process.env.PINOTE_MANAGER_LEASE; // A Pi child never inherits its parent's queue role.
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
@@ -195,14 +189,14 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id === opened && !used || ctx.mode !== 'tui' || !piSession || !saved) return;
     opened = id;
     clearTimeout(trackRetry);
-    // The write never waits for the Manager's lock: that would freeze typing. Retry for ten seconds instead.
+    // The write never waits for another process's lock: that would freeze typing. Retry for ten seconds instead.
     const save = (retries: number) => {
       try { LocalStore.openTask(database(), piSession, saved, id); }
       catch { if (retries) trackRetry = setTimeout(() => save(retries - 1), 250).unref(); else opened = undefined; }
     };
     save(40);
   };
-  /** Time and price each agent run for the ordinary task it works on. Managed launches keep their own record. */
+  /** Time and price each agent run for the task it works on. */
   let running = false, run: TaskWork | undefined;
   /** Arms closing the Kitty pane too, if completing a task does that. */
   const closePane = async () => taskCompletion() === 'close-pane' ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined;
@@ -218,50 +212,33 @@ export default function pinote(pi: ExtensionAPI): void {
   // A late retry writes the current state, not the one that failed.
   const trackTurn = (ctx: ExtensionContext) => { if (ctx.mode === 'tui') writeLocal('agent turn', () => LocalStore.recordTurn(database(), running)); };
   const writeRun = (record: OrdinaryRun) => writeLocal(`agent run of task ${record.task}`, () => LocalStore.recordRun(database(), record));
-  /** Count and price the Pi Child tasks of each agent run, for the last task it had: ordinary or assigned. */
+  /** Count and price the Pi Child tasks of each agent run, for the last task it had. */
   let children: ChildRun | undefined, childTimer: ReturnType<typeof setTimeout> | undefined;
   const saveChildren = (ctx: ExtensionContext) => {
     if (!children || ctx.sessionManager.getSessionId() !== children.session) return true;
-    const { id, task, from, session } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
+    const { id, task, from } = children, entries = ctx.sessionManager.getEntries(), reports = childReports(entries, from);
     children.from = entries.length;
-    if (reports.length) writeLocal('Pi Child reports', () => task === undefined ? LocalStore.missChildren(database(), session) : LocalStore.recordChildren(database(), task, id, reports));
-    if (reports.length) closeChildren();
+    if (reports.length && task !== undefined) writeLocal('Pi Child reports', () => LocalStore.recordChildren(database(), task, id, reports));
     return reports.length > 0;
-  };
-  // A run taken over by hand stays open: its Pi Child tasks are never recorded.
-  const closeChildren = () => {
-    if (!children?.open || children.task === undefined) return;
-    const { id, task } = children;
-    children.open = false;
-    writeLocal(`Pi Child runs of task ${task}`, () => LocalStore.openChildren(database(), task, id, false));
   };
   // Pi Child reports in a later agent_settled handler, once its children have stopped and been priced.
   const awaitChildren = (ctx: ExtensionContext, retries = 24) => {
     clearTimeout(childTimer);
     try { if (saveChildren(ctx) || !retries) return; } catch { return; /* The session was replaced. */ }
-    childTimer = setTimeout(() => { awaitChildren(ctx, retries - 1); if (retries === 1) closeChildren(); }, 250).unref();
+    childTimer = setTimeout(() => awaitChildren(ctx, retries - 1), 250).unref();
   };
   const trackChildren = (ctx: ExtensionContext, starting = false) => {
-    const state = session?.view?.state, task = state?.selectedId, manager = ctx.sessionManager;
+    const task = session?.view?.state.selectedId, manager = ctx.sessionManager;
     if (starting) {
       awaitChildren(ctx, 0); // A late report belongs to the previous run.
-      closeChildren();
       children = ctx.mode === 'tui' && manager.getSessionFile() ? { id: randomUUID(), session: manager.getSessionId(), from: manager.getEntries().length } : undefined;
     }
-    // After a manual takeover, turns in an assigned task's session are private.
-    if (children && typeof task === 'number' && (state?.dispatchedId === undefined || local.works(task))) {
-      children.task = task;
-      if (state?.dispatchedId !== undefined && !children.open) {
-        const { id } = children;
-        children.open = true;
-        writeLocal(`Pi Child runs of task ${task}`, () => LocalStore.openChildren(database(), task, id, true));
-      }
-    }
+    if (children && typeof task === 'number') children.task = task;
   };
-  /** The task whose time, cost and commands are recorded: selected by hand, in a saved interactive session. */
+  /** The task whose time, cost and commands are recorded: the selected one, in a saved interactive session. */
   const ordinaryTask = (ctx: ExtensionContext) => {
-    const state = session?.view?.state;
-    return ctx.mode === 'tui' && ctx.sessionManager.getSessionFile() && state?.dispatchedId === undefined && typeof state?.selectedId === 'number' ? state.selectedId : undefined;
+    const selected = session?.view?.state.selectedId;
+    return ctx.mode === 'tui' && ctx.sessionManager.getSessionFile() && typeof selected === 'number' ? selected : undefined;
   };
   /** `typed` is the last input sent while idle, `launching` a command Pinote itself sends, `expanded` the command of the run about to start. */
   let typed: string | undefined, launching: string | undefined, expanded: { command: string; args: string } | undefined;
@@ -294,7 +271,7 @@ export default function pinote(pi: ExtensionAPI): void {
   /** Goes on after the judge sent the agent back. Only at rest, and never over what the user is typing. */
   const takeSentBack = (ctx: ExtensionContext) => {
     const task = ordinaryTask(ctx), file = ctx.sessionManager.getSessionFile();
-    if (!ready || compacting || running || local.waiting || watcherDispatchPending || task === undefined || !file || !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
+    if (!ready || compacting || running || background.waiting || watcherDispatchPending || task === undefined || !file || !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
     try {
       // Compacted already, by the user or for this reason, if no reply followed.
       const last = [...ctx.sessionManager.getBranch()].reverse().find(entry => entry.type === 'compaction' || entry.type === 'message' && entry.message.role === 'assistant');
@@ -329,7 +306,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let selecting = false;
   const takeChanges = async (ctx: ExtensionContext) => {
     const owner = session, state = owner?.view?.state, file = ctx.sessionManager.getSessionFile();
-    if (!owner || !ready || running || selecting || local.waiting || watcherDispatchPending || !state || state.dispatchedId !== undefined || ctx.mode !== 'tui' || !file ||
+    if (!owner || !ready || running || selecting || background.waiting || watcherDispatchPending || !state || ctx.mode !== 'tui' || !file ||
       !ctx.isIdle() || ctx.hasPendingMessages?.() || ctx.ui.getEditorText().trim()) return;
     try {
       const changes = LocalStore.requestedChanges(database(), file, typeof state.selectedId === 'number' ? state.selectedId : undefined);
@@ -353,7 +330,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!owner?.view || ctx.mode !== 'tui') return;
     const current = owner.current();
     const busy = () => session !== owner || !current() || !owner.view || owner.view.state.selectedId != null ? 'it went on with something else'
-      : running || local.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ui?.inUse ? 'its Pinote menu is open' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
+      : running || background.waiting || watcherDispatchPending || !ctx.isIdle() || ctx.hasPendingMessages?.() ? 'its agent is working' : ui?.inUse ? 'its Pinote menu is open' : ctx.ui.getEditorText().trim() ? 'its editor has text' : undefined;
     let task: number | undefined;
     try { task = LocalStore.takeClose(database(), ctx.sessionManager.getSessionId(), typeof selected === 'number' ? selected : undefined); }
     catch (error) { logLine(`close request not read: ${(error as Error).message}`); }
@@ -366,26 +343,25 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   const trackRun = (ctx: ExtensionContext, stopped = false) => {
     if (!running && !run) return;
-    const state = session?.view?.state;
     // Completing or clearing the task does not stop its agent: the run lasts until it settles or takes another task.
-    if (running && run && state?.dispatchedId === undefined && typeof state?.selectedId !== 'number') return;
+    if (running && run && typeof session?.view?.state.selectedId !== 'number') return;
     const file = ctx.sessionManager.getSessionFile();
     const task = ordinaryTask(ctx);
     // While background work, such as a pi-job command, will wake the agent again, its run goes on with the task still selected.
-    if (task === run?.task && (running || local.waiting)) return;
-    endRun(ctx, stopped && !local.waiting);
+    if (task === run?.task && (running || background.waiting)) return;
+    endRun(ctx, stopped && !background.waiting);
     if (!running || task === undefined || !file) return;
     run = { id: randomUUID(), task, file, started: Date.now(), finished: null, usd: null, entries: ctx.sessionManager.getEntries().length };
     writeRun(run);
   };
   /** Refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
-    live.check(); local.check();
+    live.check();
     const view = session?.view;
     if (!ready || !view) return;
     trackTask(ctx, typeof view.state.selectedId === 'number' ? view.state.selectedId : null);
     trackRun(ctx); if (running) trackChildren(ctx);
-    const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
+    const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id !== shownSelection) { shownSelection = id; await sync(ctx); }
     takeSentBack(ctx);
     await takeChanges(ctx);
@@ -424,9 +400,8 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
-    let waited = local.waiting ? 0 : undefined; // After /tree the wake-up is still coming.
-    live.stop(); local.stop(); alerts.stop(); phone = undefined; turnStarted = false;
-    const manager = queueRequest; queueRequest = undefined;
+    let waited = background.waiting ? 0 : undefined; // After /tree the wake-up is still coming.
+    live.stop(); background.stop(); alerts.stop(); phone = undefined; turnStarted = false;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
@@ -446,25 +421,19 @@ export default function pinote(pi: ExtensionAPI): void {
         }
         waited = Date.now() + 5000; // Other extensions may still be starting.
       }
-      if (run && waited !== undefined) local.hold(ctx, waited);
-      if (reason === 'reload' && !request && !manager) local.restore(database(), session, ctx);
+      if (run && waited !== undefined) background.hold(ctx, waited);
       session.onFieldNotification = (notice) => {
         // Wait for idle rather than queue an alert that can resolve meanwhile.
         // A fresh view on settle rechecks selection, enablement and current status.
         // Before startup has applied tools and context, the fresh view at its end does.
-        if (!ctx.hasUI || notice.triggerWorker && (!ready || watcherDispatchPending || !ctx.isIdle())) return false;
+        if (!ctx.hasUI || notice.wake && (!ready || watcherDispatchPending || !ctx.isIdle())) return false;
         const owner = session!;
         try { if (!owner.acceptAlert(notice)) { void owner.refresh().catch(() => {}); return false; } } // Another conversation took some of them.
         catch { return false; } // Tried again at the next view.
-        let delivery: boolean | 'notify';
-        try { delivery = notice.triggerWorker ? local.beginWatcher(notice.taskId) : 'notify'; }
-        catch (error) { owner.acceptAlert(notice, true); throw error; }
-        if (!delivery) { owner.acceptAlert(notice, true); return false; }
-        if (delivery !== 'notify') {
+        if (notice.wake) {
           // During agent_settled Pi remains idle until deferred turns start. Reserve
           // one dispatch now; remaining alerts need a fresh check after that turn.
           watcherDispatchPending = true;
-          local.busy();
           let prompt = WATCHER_PROMPT;
           try { prompt = parseWatcherPrompt(readConfigDocument().value); }
           catch (error) { ctx.ui.notify(clean(`Pinote: ${(error as Error).message}`), 'warning'); }
@@ -485,24 +454,20 @@ export default function pinote(pi: ExtensionAPI): void {
       file = ctx.sessionManager.getSessionFile();
       const branch = ctx.sessionManager.getBranch();
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
-      let launch: { task_id: number; updated_at: string; dispatch?: true; launch_id?: string } | undefined;
+      let launch: { task_id: number; updated_at: string } | undefined;
       let resumed: typeof launch; // The task Electron resumed this session for.
       let prompt: string | undefined, startCommand: StartCommand | undefined, ownStartCommand = false, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
           const parsed = JSON.parse(request);
-          // The tab was launched even if the task handoff below is stale or rejected.
-          if (parsed?.dispatch === true && ctx.mode === 'tui') await kitty.rememberDispatch(session.signal);
           const resume = parsed?.resume !== undefined;
           // A fork offered by Pi is another session: it must not take the task.
           if (resume ? reason !== 'startup' || parsed.resume !== ctx.sessionManager.getSessionId() : !fresh) throw new Error('Launch requires a fresh or the resumed Pi session');
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
-          if (resume && ['launch_id', 'dispatch', 'live', 'prompt', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
+          if (resume && ['launch_id', 'live', 'prompt', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
           if (parsed.launch_id !== undefined && (!uuid(parsed.launch_id) || parsed.live !== undefined)) throw new Error('Invalid launch ID');
-          if (parsed.dispatch !== undefined && (parsed.dispatch !== true || !parsed.launch_id || parsed.prompt !== undefined ||
-              ctx.mode !== 'tui' || !ctx.sessionManager.getSessionId())) throw new Error('Invalid dispatch');
           if (parsed.live !== undefined) {
             if (!uuid(parsed.live) || parsed.prompt !== undefined) throw new Error('Invalid live launch');
             liveToken = parsed.live;
@@ -517,7 +482,7 @@ export default function pinote(pi: ExtensionAPI): void {
             startCommand = parsed.startCommand; ownStartCommand = parsed.ownStartCommand === true;
           }
           launchId = parsed.launch_id;
-          launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true, launch_id: parsed.launch_id } : {}) };
+          launch = { task_id: parsed.task_id, updated_at: parsed.updated_at };
           if (resume) { resumed = launch; launch = undefined; }
           else carried = { scope: SCOPE, contextId: randomUUID(), state: { launch } };
         } catch {
@@ -530,13 +495,13 @@ export default function pinote(pi: ExtensionAPI): void {
       if (resumed && session.view?.state.selectedId !== resumed.task_id) {
         launch = resumed; unselected = session.snapshot();
       }
-      if (!manager && request === undefined && (fresh || reason === 'new') && ctx.mode === 'tui' && session.view?.state.selectedId == null) {
+      if (request === undefined && (fresh || reason === 'new') && ctx.mode === 'tui' && session.view?.state.selectedId == null) {
         // A new conversation in a Kitty tab named after a task continues it, unless another Pi in the tab
         // holds that task. Opening Pi there is the consent; resume and reload never pick up. The task is
         // offered as a launch handoff of its current revision, so it is selected the same way, without
         // the previous conversation's selection state.
         const id = await kitty.tabTask(session.signal);
-        const task = id === undefined ? null : await session.tool('get_task', { task_id: id }).catch(() => null) as { updated_at?: unknown; state?: unknown; agent_status?: unknown } | null;
+        const task = id === undefined ? null : await session.tool('get_task', { task_id: id }).catch(() => null) as { updated_at?: unknown; state?: unknown } | null;
         const saved = session.snapshot();
         if (saved && typeof task?.updated_at === 'string' && selectable(task)) {
           launch = { task_id: id!, updated_at: task.updated_at }; unselected = saved;
@@ -577,10 +542,6 @@ export default function pinote(pi: ExtensionAPI): void {
             }
           }
         }
-        // Bind before agent work: a timed-out inbox must leave the task
-        // assigned and its launch explicitly releasable, never half-started.
-        if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!,
-          await kitty.workerTab(launchId!, session.signal));
         await session.action(view, control, command ? 'consume-command' : undefined);
         if (picked && typeof startCommand === 'string') session.startCommand = { id: launch.task_id };
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
@@ -591,8 +552,7 @@ export default function pinote(pi: ExtensionAPI): void {
             if (launchId) pi.appendEntry('pinote-launch', { launch_id: launchId, task_id: launch.task_id, pi_session_id: piSessionId });
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
-            if (launch.dispatch) autostart = 'context';
-            else if (command) autostart = { text: command, command: 'task' };
+            if (command) autostart = { text: command, command: 'task' };
             else {
               if (settings && !picked && canAutostart(settings)) {
                 // Read last: a failed read drops the view, and only the draft and the card depend on it.
@@ -606,7 +566,6 @@ export default function pinote(pi: ExtensionAPI): void {
           }
         }
       } catch (error) {
-        if (launch.dispatch) local.stop();
         if (!unselected) throw error;
         // Not a GUI launch: return to the ordinary unselected view rather than keep the one-task filter.
         // An uncertain write keeps its own warning: the task may have started.
@@ -638,10 +597,8 @@ export default function pinote(pi: ExtensionAPI): void {
     cliExplained = !!cli;
     // Before the startup card, which resources_discover appends.
     ready = true; applyTools(); await selectionChanged(ctx);
-    local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
-      reason === 'reload' || reason === 'tree' ? session : undefined);
     if (ctx.mode === 'tui') alerts.start(ctx, session, reason === 'reload' || reason === 'tree', reason === 'resume');
-    if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
+    if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale action. */ }
   };
   pi.on('provider_stream_event', event => {
     if (event.provider === 'openai-codex') codexStream(event.data);
@@ -672,7 +629,7 @@ export default function pinote(pi: ExtensionAPI): void {
       } else if (run === 'context') {
         // A user or watcher may have started (even finished) a turn during
         // startup. Never queue a promptless follow-up after an assistant reply.
-        if (!local.begin(turnStarted || !ctx.isIdle())) return;
+        if (turnStarted || !ctx.isIdle()) return;
         // The snapshot is already in history. Start a run without duplicating it;
         // before_agent_start still refreshes the task before the first request.
         pi.sendMessage({ customType: AUTOSTART, content: '', display: false }, { triggerTurn: true, deliverAs: 'followUp' });
@@ -697,7 +654,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const ended = !running && event.reason !== 'reload'; // Nothing can wake a closed session.
     if (running) { running = false; trackTurn(ctx); }
     // Ended for now: the extension may be gone after the reload.
-    if (event.reason === 'reload' && run && local.waiting) waitingRuns.set(ctx.sessionManager.getSessionId(), { work: run, entries: ctx.sessionManager.getEntries().length });
+    if (event.reason === 'reload' && run && background.waiting) waitingRuns.set(ctx.sessionManager.getSessionId(), { work: run, entries: ctx.sessionManager.getEntries().length });
     endRun(ctx, ended); awaitChildren(ctx, 0);
     typed = launching = expanded = undefined;
     // Pi Child can still report after /reload has replaced this extension.
@@ -707,7 +664,7 @@ export default function pinote(pi: ExtensionAPI): void {
     clearTimeout(trackRetry); opened = undefined;
     clearInterval(compacting); // Its reason then runs out, unless the compaction still tells how it ended.
     alerts.stop();
-    live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
+    live.stop(); background.stop(); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
       if (transfers.size >= 32) transfers.delete(transfers.keys().next().value!);
@@ -778,9 +735,8 @@ export default function pinote(pi: ExtensionAPI): void {
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);
     if (!event.aborted && session?.hasPendingFieldNotifications) {
-      try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
+      try { await session.refresh(); } catch { /* No reconnect or stale action. */ }
     }
-    if (!watcherDispatchPending) local.afterWatchers();
   });
   const singleLine = (rule: string) => rule.replace(/\n/g, ' ');
   const path = fileURLToPath(import.meta.url);
@@ -806,33 +762,27 @@ export default function pinote(pi: ExtensionAPI): void {
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
   }
 
-  // Describe possible contributions, not whether they are active. Never read settings
-  // or probe manager ownership here.
+  // Describe possible contributions, not whether they are active. Never read settings here.
   pi.events.on('context:sources-v1', (data) => {
     const { reply } = data as { reply(value: unknown): void };
-    const sections = { ...(tools?.agentInterface === 'tools' ? {} : { pinote_cli: 'CLI instructions' }), pinote_manager: 'Manager instructions' };
+    const sections: { pinote_cli?: string } = tools?.agentInterface === 'tools' ? {} : { pinote_cli: 'CLI instructions' };
     const rules: Record<string, string> = {};
     for (const rule of RULES) rules[rule] = 'Rules';
     for (const rule of tools?.fieldRules ?? []) rules[singleLine(rule)] = 'Rules';
-    for (const rule of [ownerRule, queueRule]) rules[rule] = sections.pinote_manager;
     if (sections.pinote_cli) rules[singleLine(cliRule())] = sections.pinote_cli;
     reply({ id: 'pinote', name: 'Pinote', path,
-      messages: { [CONTEXT]: 'Task context', [WATCHER]: 'Field watcher', [NOTICE]: 'Child report', [AUTOSTART]: 'Autostart', [JUDGE]: 'Judge' },
+      messages: { [CONTEXT]: 'Task context', [WATCHER]: 'Field watcher', [AUTOSTART]: 'Autostart', [JUDGE]: 'Judge' },
       sections, rules });
   });
 
   // Selection can change mid-run, even after another extension freezes the rendered prompt.
   // Keep task rules independent of which tools were active at the start.
-  function guidance(selectedTools: readonly string[], managerRule?: string) {
+  function guidance(selectedTools: readonly string[]) {
     const rules = [...RULES], sections: Record<string, string> = {};
     if (tools?.agentInterface === 'cli' && selectedTools.includes('bash')) {
       const guide = cliRule();
       rules.push(guide);
       sections.pinote_cli = guide;
-    }
-    if (managerRule) {
-      rules.push(managerRule);
-      sections.pinote_manager = managerRule;
     }
     return { rules, sections };
   }
@@ -844,7 +794,7 @@ export default function pinote(pi: ExtensionAPI): void {
       reply(value: { path: string } & ({ promptGuidelines: string[] } | { section: string; content: string })): void;
     };
     // Only the real run can commit the CLI tool fallback mode.
-    const { rules, sections } = guidance(selectedTools, local.previewManagerRule);
+    const { rules, sections } = guidance(selectedTools);
     if (customPrompt) {
       for (const [section, content] of Object.entries(sections)) reply({ path, section, content });
     } else {
@@ -867,7 +817,7 @@ export default function pinote(pi: ExtensionAPI): void {
     try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
     catch { latestContextOnly = false; } // Append-only for unreadable or invalid settings.
     const options = event.systemPromptOptions;
-    const { rules, sections } = guidance(tools ? pi.getActiveTools() : [], local.managerRule);
+    const { rules, sections } = guidance(tools ? pi.getActiveTools() : []);
     cliExplained = !!cli && 'pinote_cli' in sections;
     (options.promptGuidelines ??= []).push(...rules);
     // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
@@ -883,5 +833,5 @@ export default function pinote(pi: ExtensionAPI): void {
     syncs = run.catch(() => {});
     return run;
   });
-  registerExit(pi, () => session, closePane, local.observeSubmit, noteTyping);
+  registerExit(pi, () => session, closePane, noteTyping);
 }

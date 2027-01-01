@@ -409,11 +409,6 @@ async function boot() {
       const { startFieldWatchers } = await watcherHost() as WatcherHost;
       const started = await startFieldWatchers({
         log: event => log(`Pinote field watchers: ${event}`),
-        publishReview: async params => {
-          if (readonly || state.warning || closing || exiting || params.database !== database) return;
-          const result = await backend.call('pr_review', params);
-          if (!result.ok) log('Could not release a pending review; will recheck.');
-        },
       });
       log('Pinote field watchers started');
       return watching = { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
@@ -811,7 +806,7 @@ async function boot() {
   };
   /** `allowed`: asked just before the backend runs, for a call that nobody clicked. */
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks, allowed?: () => boolean) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'judge_merge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'alert_session' || op === 'summarize' || op === 'judge' || op === 'judge_merge' || op === 'claude_usage' || op === 'codex_usage' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {

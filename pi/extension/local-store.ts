@@ -936,25 +936,6 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
-  /** An assigned agent's run stays open, and its task's Pi Child cost a lower bound, until its report is in or none is coming. */
-  static openChildren(database: string, task: number, run: string, open: boolean) {
-    const store = LocalStore.open(database);
-    try {
-      store?.write(() => {
-        if (open) store.db.prepare('INSERT OR IGNORE INTO open_child_runs VALUES(?,?)').run(run, task);
-        else store.db.prepare('DELETE FROM open_child_runs WHERE run=?').run(run);
-      }, true);
-    } finally { store?.close(); }
-  }
-
-  /** An assigned agent's session used Pi Child in work that is not recorded, so its launches no longer count as complete. */
-  static missChildren(database: string, session: string) {
-    const store = LocalStore.open(database);
-    try {
-      store?.write(() => { store.db.prepare('DELETE FROM child_launches WHERE launch_id IN (SELECT launch_id FROM executions WHERE worker_session=?)').run(session); }, true);
-    } finally { store?.close(); }
-  }
-
   private static childUsage(db: DatabaseSync): Record<string, ChildUsage> {
     return Object.fromEntries(db.prepare('SELECT task_id,COUNT(*) AS count,SUM(usd) AS usd,MAX(partial) AS partial FROM task_children GROUP BY task_id').all()
       .map(row => [String(row.task_id), { count: Number(row.count), usd: row.usd === null ? null : Number(row.usd), partial: !!row.partial }]));
@@ -1155,10 +1136,6 @@ export class LocalStore {
     });
   }
 
-  ownsLaunch(manager: string) {
-    return !!this.db.prepare('SELECT 1 FROM executions WHERE manager_session=? LIMIT 1').get(manager);
-  }
-
   recordUsage(key: Binding, usage: WorkerUsage) {
     if (!validWorkerUsage(usage)) return;
     this.write(() => {
@@ -1199,10 +1176,6 @@ export class LocalStore {
       this.db.prepare(`INSERT INTO manager_costs(task_id,event_id,usd) VALUES(?,?,?)
         ON CONFLICT(task_id,event_id) DO UPDATE SET usd=excluded.usd WHERE manager_costs.usd IS NULL`).run(task, event, usd);
     }, true);
-  }
-
-  tracksCost(launch: string) {
-    return !!this.db.prepare('SELECT 1 FROM worker_costs WHERE launch_id=?').get(launch);
   }
 
   workerCost(launch: string, manager: string) {
@@ -1360,34 +1333,6 @@ export class LocalStore {
     });
   }
 
-  // Only the original runtime can hand off the live inbox on /reload. Validate
-  // both records: neither the Pi transcript nor a PID grants ownership.
-  ownsDispatch(database: string, key: Binding, task: number, manager: string) {
-    if (this.pendingActivity(key.launch_id)) return false;
-    const run = this.db.prepare(`SELECT identity FROM executions LEFT JOIN worker_processes USING(launch_id)
-      WHERE launch_id=? AND task_id=? AND manager_session=? AND worker_session=? AND pid=?
-        AND status IN ('running','idle','review','paused','queued')
-        AND seq=(SELECT max(seq) FROM executions WHERE task_id=?)`)
-      .get(key.launch_id, task, manager, key.worker_session, process.pid, task);
-    if (!run || (run.identity && run.identity !== processIdentity(process.pid))) return false;
-    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
-    try {
-      return !!notes.prepare(`SELECT 1 FROM agent_dispatches d JOIN notes n ON n.id=d.note_id
-        WHERE note_id=? AND launch_id=? AND pi_session_id=? AND coalesce(manager_session,'')=?
-          AND agent_status IN ('working','needs_input','complete','assigned')`).get(task, key.launch_id, key.worker_session, manager);
-    } finally { notes.close(); }
-  }
-
-  // A detached session may recover lifecycle signals only.
-  disconnected(worker: string) {
-    const row = this.db.prepare(`SELECT launch_id,worker_session,task_id,status,identity FROM executions
-      LEFT JOIN worker_processes USING(launch_id)
-      WHERE worker_session=? AND pid=? ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as (Execution & { identity: string | null }) | undefined;
-    if (row?.identity && row.identity !== processIdentity(process.pid)) return;
-    if (row && (['closed','detached','retired'].includes(row.status) || this.pendingActivity(row.launch_id)))
-      return { launch_id: row.launch_id, worker_session: worker, task_id: row.task_id };
-  }
-
   // Serialize publication with every way an idle worker can resume. A failed
   // revision/merge check must leave the worker eligible for its next turn.
   publishReview<T>(launch: string, publish: () => T) {
@@ -1519,8 +1464,6 @@ export class LocalStore {
     const phase: Activity = value === 'settled' || value === 'interrupted' ? value : 'busy';
     return { phase, id: id || randomUUID(), reconnect: flag === 'reconnect' };
   }
-
-  deferred(key: Binding) { return this.marker(key)?.phase; }
 
   // A lock refusal can precede even the first interruption. Record that
   // transition once, before any subsequent settlement or confirmed exit.
@@ -1693,41 +1636,6 @@ export class LocalStore {
       for (const id of previous.keys()) this.db.prepare('DELETE FROM wakes WHERE manager=? AND task_id=?').run(manager, id);
       if (token && epoch !== owner?.capacity_epoch) this.db.prepare('UPDATE queue_manager SET capacity_epoch=?').run(epoch);
       return result;
-    });
-  }
-
-  // Two copies of the same manager session must not both wake for a result.
-  // A crash before Pi journals the message leaves a short, recoverable lease.
-  claimNotices(manager: string, events: (Notice | WakeNotice | PRNotice)[], worker?: Binding, token?: string) {
-    if (!events.length) return [];
-    return this.write(() => {
-      if (!this.allowsManager(manager, token)) return [];
-      // A nested dispatch can wake an idle worker. Reserve its next response
-      // atomically with the notices, without racing a queued parent reply.
-      if (worker && (this.pendingActivity(worker.launch_id) || !this.db.prepare(`SELECT 1 FROM executions
-          WHERE launch_id=? AND worker_session=? AND status='idle'
-          AND seq=(SELECT max(e.seq) FROM executions e WHERE e.task_id=executions.task_id)`)
-        .get(worker.launch_id, manager))) return [];
-      const now = Date.now();
-      const claim = this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
-        AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
-      const wake = this.db.prepare('UPDATE wakes SET lease=? WHERE event_id=? AND lease<=? AND notified=0 AND manager=?');
-      const pr = this.db.prepare(`UPDATE pr_events SET lease=? WHERE event_id=? AND lease<=? AND notified=0
-        AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
-      const fresh = events.filter(event => (event.outcome === 'pr' ? pr : event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
-        .run(now + 30000, event.event_id, now, manager).changes);
-      // Reserve one unknown price per task in the claim transaction. Shared
-      // wakes, crashes and failed settlements must leave a partial total.
-      if (token && fresh.length) {
-        const reserve = this.db.prepare('INSERT OR IGNORE INTO manager_costs(task_id,event_id) VALUES(?,?)');
-        const seen = new Set<number>();
-        for (const { task_id, event_id } of fresh) {
-          if (!seen.has(task_id)) reserve.run(task_id, event_id);
-          seen.add(task_id);
-        }
-      }
-      if (worker && fresh.length) this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=?").run(worker.launch_id);
-      return fresh;
     });
   }
 

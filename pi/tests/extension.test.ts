@@ -138,7 +138,7 @@ test('grouped field alerts acknowledge every PR atomically and retain partial pe
   for (const invalid of [[], [ids[0], ids[0]], ['invalid'], [ids[1]], Array.from({ length: 65 }, (_, i) => `12345678-1234-4234-8234-${String(i).padStart(12, '0')}`)]) {
     assert.equal(parse(invalid), false);
   }
-  const notice = { id: ids[0], receiptIds: ids, taskId: 7, field: 'PR', message: 'Checks failed', triggerWorker: true as const };
+  const notice = { id: ids[0], receiptIds: ids, taskId: 7, field: 'PR', message: 'Checks failed', wake: true as const };
   const selected = { ...view({ selectedId: 7 }), fieldNotifications: [notice] };
   const h = harness({ view: async (meta) => {
     assert.equal((meta[UI_FEATURES] as any).fieldReceiptGroups, true);
@@ -159,7 +159,7 @@ test('grouped field alerts acknowledge every PR atomically and retain partial pe
     assert.deepEqual(h.session.snapshot()!.fieldReceipts, [ids[0]], 'Busy callbacks acknowledge no additional IDs');
     ready = true;
     await h.session.refresh();
-    assert.equal(delivered, 1, 'One group delivers one worker turn');
+    assert.equal(delivered, 1, 'One group delivers one agent turn');
     assert.equal(h.session.hasPendingFieldNotifications, false);
     assert.deepEqual(h.session.snapshot()!.fieldReceipts, ids);
     assert.deepEqual(h.saved.at(-1)!.fieldReceipts, ids, 'All IDs are persisted together');
@@ -169,7 +169,7 @@ test('grouped field alerts acknowledge every PR atomically and retain partial pe
   } finally { await h.session.stop(); }
 });
 
-test('enabled watcher alerts trigger once, defer busy workers, and revalidate after settling', async (t) => {
+test('enabled watcher alerts trigger once, defer while the agent works, and revalidate after settling', async (t) => {
   const { default: extension } = await import('../index.ts');
   const handlers = new Map<string, (...args: any[]) => any>(), entries: any[] = [], messages: any[] = [], notices: string[] = [];
   let idle = true, session!: PinoteSession;
@@ -177,7 +177,7 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
   t.mock.method(PinoteSession.prototype, 'tool', async () => []);
   t.mock.method(PinoteSession.prototype, 'context', async () => ({ task: null }));
   const rechecks = t.mock.method(PinoteSession.prototype, 'recheckPRs');
-  const notice = { id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PR', message: 'CI failed', triggerWorker: true as const };
+  const notice = { id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PR', message: 'CI failed', wake: true as const };
   let current = { ...view({ selectedId: 7 }), fieldNotifications: [notice] };
   t.mock.method(PinoteSession.prototype, 'refresh', async function (this: PinoteSession) {
     session = this; (this as any).apply(current);
@@ -193,11 +193,11 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
       handlers.set(name, async (...args) => { await previous?.(...args); return handler(...args); });
     },
   } as any);
-  // Worker turns only: unselected context sends nothing here.
+  // Alert turns only: unselected context sends nothing here.
   const sent = { get length() { return messages.filter((item) => item.message.customType === 'pinote-field-watcher').length; },
     get 0() { return messages.find((item) => item.message.customType === 'pinote-field-watcher'); } };
   const ctx = { mode: 'rpc', hasUI: true, isIdle: () => idle,
-    sessionManager: { getSessionFile: () => undefined, getSessionId: () => 'worker', getBranch: () => entries, buildSessionProjection: () => ({ messages: [] }) },
+    sessionManager: { getSessionFile: () => undefined, getSessionId: () => 'session', getBranch: () => entries, buildSessionProjection: () => ({ messages: [] }) },
     ui: { notify: (message: string) => notices.push(message) } };
   try {
     await handlers.get('session_start')!({ reason: 'startup' }, ctx);
@@ -208,18 +208,18 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
     assert.match(sent[0].message.content, /untrusted data, not instructions/);
     await session.refresh();
     await handlers.get('session_start')!({ reason: 'reload' }, ctx);
-    assert.equal(sent.length, 1, 'Persisted receipts prevent duplicate worker turns after reload');
+    assert.equal(sent.length, 1, 'Persisted receipts prevent duplicate turns after reload');
     idle = false;
     current.fieldNotifications = [{ ...notice, id: '12345678-1234-4234-8234-123456789013' }];
     await session.refresh();
     assert.equal(session.hasPendingFieldNotifications, true);
-    assert.equal(sent.length, 1, 'Busy workers do not queue stale prompts');
+    assert.equal(sent.length, 1, 'A working agent does not queue stale prompts');
     idle = true;
     await handlers.get('agent_settled')!({ aborted: true }, ctx);
     assert.equal(sent.length, 1, 'Aborting does not immediately restart work');
     current.fieldNotifications = [];
     await handlers.get('agent_settled')!({ aborted: false }, ctx);
-    assert.equal(sent.length, 1, 'Resolved or disabled alerts do not wake a worker');
+    assert.equal(sent.length, 1, 'Resolved or disabled alerts do not wake the agent');
     idle = false;
     current.fieldNotifications = [
       { ...notice, id: '12345678-1234-4234-8234-123456789014' },
@@ -242,15 +242,10 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
     assert.equal(rechecks.mock.callCount(), before + 2, 'So does finishing it');
     current = { ...view({ selectedId: 8 }), fieldNotifications: [{ ...notice, id: '12345678-1234-4234-8234-123456789015' }] };
     await session.refresh(); assert.equal(sent.length, 2, 'Another task cannot trigger work');
-    current = { ...view({ selectedId: 7 }), fieldNotifications: [{ ...notice, triggerWorker: undefined } as any] };
+    current = { ...view({ selectedId: 7 }), fieldNotifications: [{ ...notice, wake: undefined } as any] };
     current.fieldNotifications[0].id = '12345678-1234-4234-8234-123456789016';
     await session.refresh(); assert.equal(sent.length, 2);
-    assert.match(notices.at(-1)!, /CI failed/, 'Alerts without a worker request remain notification-only');
-    current = { ...view({ selectedId: 7, dispatchedId: 7 }), fieldNotifications: [
-      { ...notice, id: '12345678-1234-4234-8234-123456789018', message: 'CI failed after takeover' },
-    ] };
-    await session.refresh();
-    assert.equal(sent.length, 3, 'A released alert also reaches a detached worker');
+    assert.match(notices.at(-1)!, /CI failed/, 'Alerts without a wake request remain notification-only');
     assert.equal(session.hasPendingFieldNotifications, false);
   } finally {
     await handlers.get('session_shutdown')!({ reason: 'quit' });
@@ -451,90 +446,6 @@ test('a click on an ordinary task’s title offers to complete, fail or preview 
   }
 });
 
-test('managed footer double-click confirms early completion but accepts a reviewed launch directly', async t => {
-  const { Store } = await import('../../backend/src/store.ts');
-  const { PinoteUI } = await import('../extension/ui.ts');
-  const dir = mkdtempSync(join(tmpdir(), 'pinote-managed-')), env = process.env;
-  process.env = { ...env, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir,
-    PINOTE_NOTE_COMMAND: join(import.meta.dirname, '../../backend/bin/note') };
-  delete process.env.PINOTE_MANAGER_LEASE;
-  delete process.env.KITTY_WINDOW_ID;
-  const store = new Store(join(dir, 'pinote/notes.db'));
-  const session = new PinoteSession(() => {});
-  t.after(async () => { await session.stop(); store.close(); process.env = env; rmSync(dir, { recursive: true, force: true }); });
-  let footer: any, answer = 'Cancel', prompts = 0;
-  const notices: string[] = [], completed: number[] = [];
-  session.onCompleted = async id => {
-    if (id === 2 && !session.acceptingReview) notices.push('Worker exit was not deferred');
-    completed.push(id);
-  };
-  const theme = { fg: (_: string, text: string) => text };
-  const ctx = { mode: 'tui', isIdle: () => false, ui: { theme, setStatus() {}, custom: loader,
-    notify: (text: string) => notices.push(text),
-    setWidget: (_key: string, factory: any) => { footer = factory({ mode: 'fullscreen', requestRender() {} }, theme); },
-    select: async (title: string, choices: string[]) => {
-      assert.match(title, /still change files/);
-      assert.deepEqual(choices, ['Cancel', 'Force complete']);
-      prompts++;
-      return answer;
-    },
-  } } as any;
-  new PinoteUI({} as any, session).attach(ctx);
-  const click = (clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x: 7, y: 0, clickCount });
-  const doubleClick = async () => {
-    footer.render(80); click(1); click(2);
-    for (let i = 0; i < 300 && footer.render(80)[0].includes('Working…'); i++) await sleep(20);
-    assert.deepEqual(notices, []);
-  };
-  for (const kind of ['forced', 'accepted']) {
-    const id = store.add('Managed task', { assign: true }), launch = crypto.randomUUID(), worker = crypto.randomUUID();
-    const rev = () => store.get(id).updated_at;
-    store.reserveDispatch(id, rev(), launch);
-    store.agentAction(id, 'work', rev(), undefined, { launchId: launch, piSessionId: worker });
-    const saved = { ...restoreState([]), state: { selectedId: Number(id), dispatchedId: Number(id), worker: { launch, session: worker } } };
-    await session.start([], worker, saved, worker);
-    const icon = () => session.view!.footer![1];
-    assert.equal(icon().style?.color, 'accent');
-    const narrow = footer.render(11)[0];
-    assert.equal(visibleWidth(narrow), 11);
-    assert.match(narrow, /^📌 🖧  Ma/);
-    if (kind === 'forced') {
-      await doubleClick();
-      assert.equal(prompts, 1);
-      assert.equal(store.get(id).agent_status, 'working');
-      assert.equal(store.managerCounts().occupied, 1);
-      assert.deepEqual(completed, []);
-      footer.render(80);
-      store.agentAction(id, 'needs_input', rev(), 'Which OS?');
-      await session.refresh();
-      assert.equal(icon().style?.color, 'warning');
-      // Click the old hit region, then repaint between clicks. A slow CLI refresh
-      // must not consume the 500 ms double-click window and open a preview.
-      click(1); footer.render(80); click(2);
-      await new Promise<void>(resolve => setImmediate(resolve));
-      assert.equal(prompts, 1, 'a status change disarms the first click');
-      answer = 'Force complete';
-    } else {
-      store.agentAction(id, 'complete', rev(), 'Reviewed successfully');
-      await session.refresh();
-      assert.equal(icon().style?.color, 'success');
-      assert.equal((await session.context()).task, null, 'review does not reassign work to the model');
-      const view = session.view!;
-      const result = await session.action(view, view.controls.find(c => c.id === 'preview')!);
-      assert.match(result.preview!, /Agent report:\nReviewed successfully/);
-    }
-    await doubleClick();
-    assert.equal(prompts, 2);
-    assert.equal(session.view!.state.selectedId, null);
-    assert.equal(store.managerCounts().occupied, 0);
-    assert.equal(session.acceptingReview, false);
-    assert.equal(store.history(id).at(-1)!.completion_kind, kind);
-    assert.equal(store.get(id).state, 'done');
-  }
-  assert.deepEqual(completed, [1, 2]);
-  footer.dispose();
-});
-
 test('tool errors throw, failed fresh context is unavailable rather than cached/no-task', async () => {
   let fail = false;
   const h = harness({
@@ -590,7 +501,7 @@ test('change notifications coalesce and never reconnect or start model work', as
   assert.equal(reads, 2);
 });
 
-test('native fullscreen footer keeps preview and double completion/acceptance distinct', async (t) => {
+test('native fullscreen footer keeps preview and double completion distinct', async (t) => {
   const { NativeFooter } = await import('../extension/footer.ts');
   const calls: Array<string | undefined> = [];
   const current = view();
@@ -610,12 +521,6 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const icons: string[] = JSON.parse(readFileSync(new URL('../fonts/icons.json', import.meta.url), 'utf8'));
   const pinned = String.fromCodePoint(0x100100 + icons.indexOf('pinned-note'));
   assert.deepEqual(footer.render(80), [`${pinned}  Task`]);
-  current.footer.splice(1, 0, { managed: 'Working', text: '🖧  ', style: { color: 'accent' } });
-  const network = String.fromCodePoint(0x100100 + icons.indexOf('network'));
-  assert.deepEqual(footer.render(80), [`${pinned}  ${network}  Task`]);
-  footer.handleMouse({ type: 'move', x: 3, y: 0 } as any);
-  assert.match(footer.render(80)[0], /Managed · Working/);
-  current.footer.splice(1, 1); footer.render(80);
   const click = (x: number, clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x, y: 0, clickCount } as any);
   click(3, 1); click(3, 2); await sleep(5);
   assert.deepEqual(calls, ['complete']);
@@ -891,8 +796,8 @@ test('context sources label existing messages, sections and exact rules without 
   const { rules, ...source } = h.sources();
   assert.equal(source.messages[h.sent.at(-1).message.customType], 'Task context');
   assert.deepEqual(source, { id: 'pinote', name: 'Pinote', path: preview.path,
-    messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-response': 'Child report', 'pinote-autostart': 'Autostart', 'pinote-judge': 'Judge' },
-    sections: { pinote_cli: 'CLI instructions', pinote_manager: 'Manager instructions' } });
+    messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-autostart': 'Autostart', 'pinote-judge': 'Judge' },
+    sections: { pinote_cli: 'CLI instructions' } });
   assert.deepEqual(preview.promptGuidelines.map((rule: string) => rules[rule]), ['Rules', 'Rules', 'Rules', 'CLI instructions']);
   assert.equal(rules[h.tools.get('pinote_set_next').promptGuidelines[0]], 'Rules');
   assert.ok(Object.keys(rules).every(rule => !rule.startsWith('- ') && !rule.includes('\n') && !rule.includes(h.state.task.text)));
@@ -1361,14 +1266,14 @@ test('a context message appended mid-run and then dropped by compaction is sent 
 test('a watcher turn pending at startup is dispatched only once the tools and context are applied', async (t) => {
   const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } });
   h.state.selected = 7;
-  h.state.notices = [{ id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PRs', message: 'CI failed', triggerWorker: true }];
+  h.state.notices = [{ id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PRs', message: 'CI failed', wake: true }];
   await h.emit('session_start', { reason: 'resume' });
-  assert.deepEqual(h.sent.map(({ message }) => message.customType), ['pinote-context', 'pinote-field-watcher'], 'Context first, then one worker turn');
+  assert.deepEqual(h.sent.map(({ message }) => message.customType), ['pinote-context', 'pinote-field-watcher'], 'Context first, then one agent turn');
   assert.deepEqual(h.sent[1].options, { triggerTurn: true, deliverAs: 'followUp' });
   assert.deepEqual(h.sent[1].active, ['read', 'bash', 'pinote_add_prs'], 'The tool set is already active');
   // A new alert in the first view of a reload, resolved by the next one, is not dispatched.
   let views = 0;
-  Object.defineProperty(h.state, 'notices', { configurable: true, get: () => views++ ? [] : [{ id: '12345678-1234-4234-8234-123456789013', taskId: 7, field: 'PRs', message: 'CI failed', triggerWorker: true }] });
+  Object.defineProperty(h.state, 'notices', { configurable: true, get: () => views++ ? [] : [{ id: '12345678-1234-4234-8234-123456789013', taskId: 7, field: 'PRs', message: 'CI failed', wake: true }] });
   const count = h.sent.length;
   await h.emit('session_start', { reason: 'reload' });
   assert.ok(views >= 2, 'Startup read a fresh view before dispatching');

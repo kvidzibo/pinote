@@ -72,11 +72,6 @@ export function notesVersion(path?: string) {
       if (!db || !supported()) return;
       return !!db.prepare(`SELECT 1 FROM notes WHERE state='scheduled' AND remind_at<=? LIMIT 1`).get(new Date().toISOString().replace('Z', '000+00:00'));
     },
-    managedDispatches() {
-      if (!db || !supported()) return new Map<number, string>();
-      return new Map(db.prepare(`SELECT note_id,launch_id FROM agent_dispatches
-        WHERE manager_session<>'' AND pi_session_id IS NOT NULL`).all().map(row => [Number(row.note_id), String(row.launch_id)]));
-    },
     /** The last event and each open task's committed fields; undefined means the caller must read history.
      * Editor drafts are left out: undoing one emits no event. */
     openFields() {
@@ -89,32 +84,21 @@ export function notesVersion(path?: string) {
         .map(row => ({ eventId: Number(row.id), taskId: Number(row.note_id), fields: JSON.parse(String(row.value)) as Record<string, string | string[]> }));
       return { cursor, tasks };
     },
-    // Read only the fields needed to check the gate, never the private report.
-    // Wait for any editor draft to be checkpointed before freezing it for review.
-    pendingReviews() {
-      if (!db || !supported()) return [];
-      return db.prepare(`SELECT n.id,n.updated_at,n.agent_notes FROM pending_reviews p
-        JOIN notes n ON n.id=p.note_id WHERE n.agent_status='working'
-        AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
-        { id: number; updated_at: string; agent_notes: string }[];
-    },
-    /** Started tasks no Manager handles, and whether one is being edited. */
+    /** Started tasks, and whether one is being edited. */
     ownTasks() {
       if (!db || !supported()) return [];
       return db.prepare(`SELECT id,created_at,updated_at,tag,text,agent_notes,${LAST_START} AS started,EXISTS (SELECT 1 FROM pending_edits WHERE note_id=notes.id) AS editing
-        FROM notes WHERE state='in_progress' AND agent_status IS NULL`).all().map(row => ({ editing: !!row.editing, started: String(row.started), tag: row.tag as string | null,
+        FROM notes WHERE state='in_progress'`).all().map(row => ({ editing: !!row.editing, started: String(row.started), tag: row.tag as string | null,
         id: Number(row.id), created_at: String(row.created_at), updated_at: String(row.updated_at), text: String(row.text), agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]> }));
     },
     /** Started tasks whose agent can act on a watcher alert. */
     startedTasks() {
       if (!db || !supported()) return [];
       return db.prepare(`SELECT id,state,updated_at,agent_notes,
-        (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
-        (SELECT default_folder FROM tags WHERE name=notes.tag) AS folder,
-        EXISTS (SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting
-        FROM notes WHERE state='in_progress' AND agent_status IS NOT 'complete'`).all().map(row => ({ id: Number(row.id), state: String(row.state), updated_at: String(row.updated_at),
-        agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]>, waiting_for_prs: !!row.waiting,
-        ...(row.folder ? { folder: String(row.folder) } : {}), ...(row.worker_launch_id ? { worker_launch_id: String(row.worker_launch_id) } : {}) }));
+        (SELECT default_folder FROM tags WHERE name=notes.tag) AS folder
+        FROM notes WHERE state='in_progress'`).all().map(row => ({ id: Number(row.id), state: String(row.state), updated_at: String(row.updated_at),
+        agent_notes: JSON.parse(String(row.agent_notes)) as Record<string, string | string[]>,
+        ...(row.folder ? { folder: String(row.folder) } : {}) }));
     },
     close,
   };

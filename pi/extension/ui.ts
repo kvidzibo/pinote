@@ -135,7 +135,6 @@ export class PinoteUI {
     completion = this.completion()): Promise<boolean> {
     if (ctx.mode !== 'tui') throw new Error('Pinote UI actions require TUI mode');
     if (this.acting) return false;
-    if ((control.id === 'force-done' || control.id === 'accept-done') && !footerConfirmed) return false;
     const finishes = control.id === 'done' || control.id === 'fail';
     if (finishes && !ctx.isIdle()) {
       ctx.ui.notify(`Wait for the current agent run before ${control.id === 'done' ? 'completing this task' : 'marking this task as failed'}.`, 'warning'); return false;
@@ -144,12 +143,6 @@ export class PinoteUI {
     const current = this.session.current(), signal = this.session.signal;
     try {
       if (typeof value === 'string') editorText(value);
-      if (control.id === 'force-done') {
-        const title = view.footer?.find(item => item.action === 'preview')?.text ?? '';
-        const prompt = `Pinote / Mark task #${view.state.selectedId} Done now?\n${truncateToWidth(line(title), 100)}\n` +
-          'This frees the worker slot and runs enabled cleanup.\nPi stays open. A running worker can still change files.';
-        if (await ctx.ui.select(prompt, ['Cancel', 'Force complete'], { signal }) !== 'Force complete') return false;
-      }
       if (finishes && !footerConfirmed) {
         const exits = completion !== 'keep-open';
         const accept = `${control.id === 'done' ? 'Complete task' : 'Mark as failed'}${exits ? ' and exit' : ''}`;
@@ -166,7 +159,6 @@ export class PinoteUI {
       if (control.id === 'continue' && ctx.ui.getEditorText().length) {
         ctx.ui.notify('Draft not inserted: your editor already contains text. Clear or save it first.', 'warning'); return false;
       }
-      if (control.id === 'accept-done') this.session.acceptingReview = true;
       const result = await working(ctx, control.id === 'preview' ? 'Loading preview…' : 'Applying Pinote action…',
         () => this.session.action(view, control, value, () => !finishes || ctx.isIdle()), signal);
       if (!current() || !result) return false;
@@ -201,7 +193,6 @@ export class PinoteUI {
       }
       return false;
     } finally {
-      if (control.id === 'accept-done') this.session.acceptingReview = false;
       this.acting = false;
     }
   }
