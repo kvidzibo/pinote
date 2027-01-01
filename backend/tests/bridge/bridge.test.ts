@@ -450,16 +450,16 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   writeFileSync(file, entry(500, says('Earlier task')) + entry(1000, { role: 'user', content: 'Please fix it' }) + entry(1100, says('Looking', 'toolUse')) +
     entry(1200, { role: 'toolResult', content: [{ type: 'text', text: 'secret output' }] }) + entry(1500, says('Fixed. Tests pass.')));
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
-  const answer = (script: string) => writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\n" + script + '\n', { mode: 0o700 });
+  const answer = (script: string) => writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncase \" $* \" in *' --list-models '*) echo 'pinote-provider \"/opt/bridge.ts\"'; exit;; esac\ncat > '" + asked + "'\n" + script + '\n', { mode: 0o700 });
   const run = { id: 'one', task: Number(id), file, started: 1000, finished: 2000, usd: 0.1 };
   LocalStore.recordRun(paths.database, run);
   const pending = async () => (await call('snapshot', { view: 'active' })).taskRuns[String(id)].pending;
-  const summarize = (launchThinking?: string) => respond(request('summarize', { id: Number(id), model: 'hosted/small', ...(launchThinking && { launchThinking }) }), paths), revision = store.get(id).updated_at;
+  const summarize = (launchThinking?: string) => respond(request('summarize', { id: Number(id), model: 'bridge/small', ...(launchThinking && { launchThinking }) }), paths), revision = store.get(id).updated_at;
   answer('exit 1');
   assert.equal((await summarize()).ok, false);
   assert.ok(await pending(), 'A failure can be retried');
   assert.equal((await summarize('invalid')).error.code, 'invalid');
-  answer("case \" $* \" in *' --thinking high '*) ;; *) exit 1;; esac\n" + piSays('Build fixed.\n\nVerification: tests pass\n'));
+  answer("case \" $* \" in *' --thinking high '*' --no-extensions -e /opt/bridge.ts '*) ;; *) exit 1;; esac\n" + piSays('Build fixed.\n\nVerification: tests pass\n'));
   assert.deepEqual((await summarize('high')).result, { changed: true });
   answer(piSays('Build fixed.\n\nVerification: tests pass\n'));
   assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')), { task: 'Fix the build', fields: {},
@@ -739,7 +739,7 @@ test('work cut off by a crash keeps its time, marks the cost partial and can be 
   assert.deepEqual((await work())[String(id)], { worked: 2000, running: [], finished: 3000, usd: null, partial: true, pending: true });
 
   mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
-  writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncat > '" + asked + "'\n" + piSays('Interrupted after finding the cause.') + '\n', { mode: 0o700 });
+  writeFileSync(join(bin, 'pi'), "#!/bin/sh\ncase \" $* \" in *' --list-models '*) exit;; esac\ncat > '" + asked + "'\n" + piSays('Interrupted after finding the cause.') + '\n', { mode: 0o700 });
   assert.deepEqual((await respond(request('summarize', { id: Number(id), model: 'hosted/small' }), paths)).result, { changed: true });
   assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')).conversation,
     [{ from: 'person', text: 'Please fix it', interrupted: true }, { from: 'agent', text: 'Found the cause', interrupted: true }]);

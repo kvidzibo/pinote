@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Store } from '../../src/store.ts';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
-// CI builds first. Standalone test runs must not depend on a possibly stale dist/.
+// `npm test` builds first. Running one file directly must not depend on a possibly stale dist/.
 export const entry = resolve(import.meta.dirname, process.env.PINOTE_TEST_WRAPPERS === '1' ? '../../bin/pinote' : '../../src/cli-entry.ts');
 export function fixture(t: {after(fn:()=>void):void}) {
   const root = mkdtempSync(join(tmpdir(),'pinote-cli-'));

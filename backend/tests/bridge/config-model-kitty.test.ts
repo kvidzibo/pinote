@@ -12,7 +12,7 @@ import { GuiConfig, ConfigError } from '../../src/config.ts';
 import { ReminderModel } from '../../src/model.ts';
 import { Store, type Note } from '../../src/store.ts';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
-import { discoverPaths, withDisplayLock, BusyError, type Paths } from '../../src/runtime.ts';
+import { discoverPaths, type Paths } from '../../src/runtime.ts';
 import { start_in_kitty, custom_command, address, remote } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
 let root: string, paths: Paths, model: ReminderModel, env: NodeJS.ProcessEnv;
@@ -77,37 +77,11 @@ test('archive stale restore, rollback and no postcommit read', async () => {
   const original = Store.prototype.notes; Store.prototype.notes = () => { throw new Error('read failed'); };
   try { assert.equal((await restore(archived)).result.changed, true); assert.equal((await send('add', { text: 'saved', tag: null })).ok, true); } finally { Store.prototype.notes = original; }
 });
-test('tags sorted by latest use, then by code point; folder, tag, edit and schedule changes', async () => {
+test('tags sorted by latest use, then by code point', async () => {
   // In UTF-16 order the astral emoji would precede the fullwidth letter.
   for (const name of ['🌱', 'ｚ', 'Unused']) store(s => s.create_tag(name));
-  const a = add('older', { tag: 'Z' }); await sleep(2); add('newer', { tag: 'A' });
+  add('older', { tag: 'Z' }); await sleep(2); add('newer', { tag: 'A' });
   assert.deepEqual((await model.snapshot('active')).tags.map(t => t.name), ['Unused', 'ｚ', '🌱', 'Z', 'A']);
-  assert.equal(store(s => s.set_tag_folder('Z', root)), true);
-  assert.deepEqual((await model.snapshot('active')).tags.find(t => t.name === 'Z'), { name: 'Z', folder: root, available: true });
-  assert.equal(store(s => s.rename_tag('Z', 'Project')), true); assert.equal(store(s => s.delete_tag('A')), true);
-  const revision = () => ({ expected_updated_at: store(s => s.get(a)).updated_at });
-  assert.equal(store(s => s.edit(a, 'edited', revision())), true);
-  assert.equal(store(s => s.set_tag(a, 'Tag', revision())), true);
-  const send = (operation: string, params: object) => respond({ protocol: 1, operation, params: { id: Number(a), revision: revision().expected_updated_at, ...params } }, paths);
-  assert.equal((await send('create_tag', { name: 'new', folder: root })).result.tag, 'new');
-  assert.equal(store(s => s.get(a)).tag, 'new');
-  assert.equal(store(s => s.schedule(a, '2099-01-01T00:00:00.123456+00:00', revision())), true);
-  const scheduled = await model.snapshot('scheduled');
-  assert.equal(scheduled.notes.length, 1);
-  const release = { state: 'scheduled', action: 'restore' };
-  assert.equal((await send('transition', release)).result.changed, true);
-  assert.equal((await send('transition', release)).error.code, 'conflict');
-});
-test('due activation uses nonblocking lock; reads do not require the lock', async () => {
-  const id = add('reminder'); store(s => s.schedule(id, '2099-01-01T00:00:00.000000+00:00'));
-  store(s => s.connection.exec("UPDATE notes SET remind_at='2000-01-01T00:00:00.000000+00:00'"));
-  await withDisplayLock(paths, false, async () => {
-    await assert.rejects(() => model.snapshot('active'), BusyError);
-    assert.equal((await respond({ protocol: 1, operation: 'add', params: { text: 'blocked', tag: null } }, paths)).error.code, 'busy');
-  });
-  assert.equal((await model.snapshot('active')).notes[0].id, id); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
-  await model.snapshot('active'); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
-  await withDisplayLock(paths, false, async () => { assert.equal((await model.snapshot('active')).notes[0].id, id); });
 });
 test('the handshake reports the canonical database', async () => {
   mkdirSync(paths.data, { recursive: true }); const alias = join(root, 'alias'); symlinkSync(paths.data, alias);

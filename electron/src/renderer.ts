@@ -2041,7 +2041,7 @@ function configurePi(modal: Pane, select?: string): void {
   // Pi: shared with Pi settings in pi-note.json.
   const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), acceptCloses = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
-  const sendPrompt = settingSwitch(true), commandOnStart = settingSwitch(), agentsComplete = settingSwitch(), commandPrefix = el('input');
+  const sendPrompt = settingSwitch(true), commandOnStart = settingSwitch(), agentStart = settingSwitch(), agentDone = settingSwitch(), agentRemove = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
   const updates = segmented<TaskContextUpdates>('Context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
   const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
@@ -2108,7 +2108,7 @@ function configurePi(modal: Pane, select?: string): void {
   const ruleRow = settingRow('Text by title ending', ruleList, addRule, undoRule, ruleMoved);
   ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority). Older pi-note releases may not support multiple rules.', 'tag-hint'));
   for (const input of [name, prompt, autoPrompt, alertTab, alertPrompt, endings, commandPrefix, ...alertLimits.map(limit => limit.input)]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [enter, duplicate, acceptCloses, toggle, autostart, sendPrompt, commandOnStart, agentsComplete, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
+  for (const input of [enter, duplicate, acceptCloses, toggle, autostart, sendPrompt, commandOnStart, agentStart, agentDone, agentRemove, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid text out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
     if (settings && !sendPrompt.checked && !validKittyStartPrompt(autoPrompt.value)) autoPrompt.value = settings.autostartPrompt;
@@ -2162,33 +2162,36 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.'),
     settingRow('Accept closes Pi', acceptCloses, 'Accept & mark Done here also closes the Pi that has the task, and its pane if chosen above. A Pi that is working or has text in its editor stays open.')),
   settingSection('Agent tasks',
-    settingRow('Agents mark tasks Done', agentsComplete, 'Off: an agent’s shell cannot complete tasks with the pinote command. Completing them yourself, in Pi or here, and the judge are not affected.'),
     settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
     settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens, which reuses an idle tab of this name.'),
     settingRow('Watcher alerts', alertModes.box, alertHint), ownRow, cacheRow, triesRow,
     settingRow('Alert prompt', alertPrompt, 'Sent with every alert, to the alert session or the task’s own agent. Leave empty for the default.'),
     ruleRow,
     settingRow('Task summaries', summaries, 'Summarize what the agent did when you open a task’s preview or complete it. Needs a summary model.', summaryNotice),
-    settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions don’t work here.'),
+    settingRow('Summary model', summaryRow, summaryLevel, 'A hosted model receives the task’s text, its fields and your conversation with the agent, without tool output. Hosted summaries default to low thinking. Local llama.cpp models must be loaded and always run with thinking off. Models added by Pi extensions work here.'),
     settingRow('Judge model', judgeRow, judgeLevel, 'Decides whether an agent that stopped has finished, for tasks with Judge on in Launch options. It waits until the task’s PRs are green, compares them with the task, and approves them, sends the agent back or leaves the task to you. It receives the same text as the summary model, plus the diffs of open PRs, the Markdown files the task names, and the state of its PRs and worktrees. Models added by Pi extensions work here. None: no task is judged. Menu → Judge log shows every judgement live and keeps it as a Pi session, with all the text the model got.'),
     settingRow('Reason length', judgeReason.box, 'How much the judge writes to explain a verdict. Short: at most 15 words. Medium: at most 30. Long: up to three sentences. What an agent still has to do is always named in full.'),
     settingRow('Accept suggested tasks', judgeAccepts, 'An agent that only waits for your OK to save follow-up tasks is sent back to save them. They are chained at most to each other, never to this or another existing task, and nothing starts them. Off: one that asks waits for you.'),
     settingRow('Merge approved PRs', judgeMerges, 'Pinote merges the PRs of a task the judge finds finished, one after the other: only the commit the judge read, while it is green, and only into the default branch. Drafts, PRs from forks and those with requested changes are left to you. It never bypasses a rule of the repository. Counts for verdicts from now on. Off: you merge.'),
     settingRow('When finished', judgeEnds.box, 'Once its PRs are merged. Agent complete: the task stays in progress until you accept it. Done: Pinote completes it and starts the next one in its chain.')),
+  settingSection('Permissions', el('p', 'What agents may do with the pinote command in a Pi session. What you do yourself, in Pi or here, and the judge are not affected.', 'tag-hint'),
+    settingRow('Start tasks', agentStart, 'Also selecting and assigning them. Agents can always create tasks without starting them, and dispatch tasks you assigned.'),
+    settingRow('Mark tasks Done', agentDone, 'Never a managed task: you accept those.'),
+    settingRow('Remove tasks', agentRemove, 'Archives a task: as failed if it is in progress, otherwise as deleted. You can restore it.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
     settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
     settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
     settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow)];
-  const { bar: sectionBar, show, mark } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
+  const { bar: sectionBar, show, mark } = sectionTabs('Pi settings', 'pi', [addStartIcon, { src: customIconUrl('play') }, { src: customIconUrl('layers') }, { src: customIconUrl('list-checks') }, { src: 'icons/lucide-shield-check.svg' }, { src: 'icons/lucide-panel-bottom.svg' }], sections, section => { piSection = section; });
   modal.panel.append(sectionBar, ...sections); modal.show = show; show(piSection);
   let settings: KittySettings | undefined, saving = false, stale = false, failure = '', loadFailure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: readEndings(), autostartWithoutPrompt: !sendPrompt.checked, autostartPrompt: autoPrompt.value, watcherPrompt: alertPrompt.value.trim() ? alertPrompt.value : settings?.watcherPromptDefault ?? '',
-      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority, agentsCompleteTasks: agentsComplete.checked,
+      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority, agentPermissions: { start: agentStart.checked, done: agentDone.checked, remove: agentRemove.checked },
       taskAdditions: titleRules.filter(rule => !blankRule(rule)).map(rule => ({ endings: lines(rule.endings), prepend: rule.prepend.trim(), append: rule.append.trim() })) };
   };
   /** Each wrong value: its control and why it is not saved. */
@@ -2217,7 +2220,7 @@ function configurePi(modal: Pane, select?: string): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, sendPrompt, autoPrompt, alertPrompt, commandOnStart, agentsComplete, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, sendPrompt, autoPrompt, alertPrompt, commandOnStart, agentStart, agentDone, agentRemove, commandPrefix]) input.disabled = toggle.disabled;
     addRule.disabled = undoRule.disabled = toggle.disabled || titleRules.length >= MAX_TASK_ADDITIONS; undoRule.hidden = !removedRule;
     for (const control of ruleList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>('input, textarea, button')) control.disabled = toggle.disabled;
     for (const handle of ruleList.querySelectorAll<HTMLElement>('.action-drag')) handle.draggable = !toggle.disabled;
@@ -2255,7 +2258,7 @@ function configurePi(modal: Pane, select?: string): void {
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
       sendPrompt.checked = !settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt; alertPrompt.value = settings.watcherPrompt; alertPrompt.placeholder = settings.watcherPromptDefault;
-      commandOnStart.checked = settings.commandOnStart; agentsComplete.checked = settings.agentsCompleteTasks; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
+      commandOnStart.checked = settings.commandOnStart; agentStart.checked = settings.agentPermissions.start; agentDone.checked = settings.agentPermissions.done; agentRemove.checked = settings.agentPermissions.remove; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
       titleRules = settings.taskAdditions.map(rule => ({ ...rule, endings: rule.endings.join('\n') })); removedRule = undefined;
     }
     if (footer) {

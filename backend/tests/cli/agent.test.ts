@@ -67,22 +67,26 @@ test('an agent shell cannot start, select, launch or assign tasks', t => {
   Object.assign(f.env, { PI_SESSION_ID: undefined, PINOTE_MANAGER_LEASE: 'lease' });
   assert.equal(JSON.parse(f.ok('agent', 'start', '1', ...revision)).state, 'in_progress');
 });
-test('an agent shell completes tasks only if the settings allow it', t => {
+test('the settings decide whether an agent shell starts, completes and removes tasks', t => {
   const f = fixture(t), agent = join(f.root, 'agent');
   Object.assign(f.env, { PI_SESSION_ID: 'worker', PI_CODING_AGENT_DIR: agent });
-  const task = JSON.parse(f.ok('agent', 'create', '--text=First', '--tag=Docs'));
-  f.ok('agent', 'create', '--text=Second', '--tag=Docs');
-  const guarded = ['agent', 'done', '1', '--expected-updated-at', task.updated_at];
-  const refused = () => { for (const args of [guarded, ['done', '2']]) {
-    const result = f.cli(...args);
-    assert.equal(result.status, 1, args.join(' ')); assert.match(result.stdout, /Agents cannot mark tasks Done/);
-  } };
+  const ids = ['1', '2', '3', '4', '5', '6'], revision = (id: string) => ['--expected-updated-at', f.person('agent', 'get', id).updated_at];
+  for (const id of ids) f.ok('agent', 'create', `--text=Task ${id}`, '--tag=Docs');
   const settings = (text: string) => { mkdirSync(agent, { recursive: true }); writeFileSync(join(agent, 'pi-note.json'), text); };
-  refused(); settings('{"agentsCompleteTasks":"true"}'); refused(); settings('{'); refused();
-  assert.equal(f.person('agent', 'done', ...guarded.slice(2)).state, 'done');
-  settings('{"agentsCompleteTasks":true}');
-  f.ok('done', '2');
-  assert.equal(JSON.parse(f.ok('agent', 'get', '2')).state, 'done');
+  const refused = (message: RegExp, ...commands: string[][]) => { for (const args of commands) {
+    const result = f.cli(...args);
+    assert.equal(result.status, 1, args.join(' ')); assert.match(result.stdout, message);
+  } };
+  const done = [['done', '1'], ['agent', 'done', '1', ...revision('1')]], remove = [['rm', '1'], ['agent', 'rm', '1', ...revision('1')]];
+  // By default, and with only other permissions set.
+  refused(/Agents cannot complete tasks/, ...done); f.ok('rm', '6');
+  settings('{"agentPermissions":{"start":true}}'); refused(/Agents cannot complete tasks/, ...done);
+  f.ok('agent', 'start', '2', ...revision('2')); f.ok('rm', '5');
+  settings('{"agentPermissions":{"done":true,"remove":false}}'); refused(/Agents cannot remove tasks/, ...remove);
+  refused(/Agents cannot start/, ['start', '3']);
+  f.ok('done', '3'); f.ok('agent', 'done', '4', ...revision('4'));
+  for (const text of ['{', '{"agentPermissions":{"done":"true"}}', '{"agentPermissions":[]}']) { settings(text); refused(/cannot be read/, ...done, ...remove, ['start', '1']); }
+  assert.deepEqual(ids.map(id => f.person('agent', 'get', id).state), ['active', 'in_progress', 'done', 'done', 'removed', 'removed']);
 });
 test('an agent shell creates at once and sees the notes that were already open', t => {
   const f = fixture(t);
@@ -324,7 +328,7 @@ test('managed footer finishes only the current launch and revision, never throug
       ['--no-notify', 'done', String(id), '--from-footer', kind, '--pi-session-id', worker, '--launch-id', token, '--expected-updated-at', rev];
     const before = revision();
     // Even an agent allowed to complete tasks cannot accept or force its own.
-    const agent = join(f.root, 'agent'); mkdirSync(agent, { recursive: true }); writeFileSync(join(agent, 'pi-note.json'), '{"agentsCompleteTasks":true}');
+    const agent = join(f.root, 'agent'); mkdirSync(agent, { recursive: true }); writeFileSync(join(agent, 'pi-note.json'), '{"agentPermissions":{"done":true}}');
     Object.assign(f.env, { PI_SESSION_ID: session, PI_CODING_AGENT_DIR: agent });
     const own = f.cli(...args());
     assert.equal(own.status, 1); assert.match(own.stdout, /from the Pi footer/);
