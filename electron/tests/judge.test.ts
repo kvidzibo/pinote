@@ -31,6 +31,7 @@ test('Judge follows the task, then Default, and skips tasks for an answer, told 
   assert.equal(judgeSource({ judgeModel, launchJudge, ...own(null, 'before') }, task), 'default', 'Options of another database');
   assert.equal(judgeSource({ judgeModel }, task), undefined);
   assert.equal(judgeSource({ launchJudge, ...own(true) }, task), undefined, 'No judge model');
+  assert.equal(judgeSource({ judgeModel, judgeOff: true, launchJudge, ...own(true) }, task), undefined, 'Off for all tasks');
   assert.ok(judgeable({ text: 'Fix' }));
   for (const text of ['Why?\n\nREAD ONLY', '# READ ONLY: Why?', 'Why?\n- READ ONLY']) assert.ok(!judgeable({ text }), text);
   for (const text of ['Why?', 'Judge tasks\nREADME ONLY', 'Judge tasks\n- Skip READ ONLY tasks']) assert.ok(judgeable({ text }), text);

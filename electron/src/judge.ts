@@ -9,7 +9,7 @@ export type JudgeTask = { editing?: boolean; /** When it was started last. */ st
 export type LinkedPR = { url: string; state?: string; noChecks: boolean; head?: string; merge?: string; checks?: MergedPR['checks']; begunAt: number; /** A check of it comes. */ planned?: true; /** Pending only because it is a draft. */ draft?: true };
 export type JudgeRunner = {
   database: string;
-  /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
+  /** The saved settings, or nothing while no task can be judged. Without a model, or with its switch off, Judge is off for every task. `mergesSince`: when the user let Pinote
    * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them, as is always one with something to read.
    * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, and how often without a message from the user.
    * `expired`: what to do before that with a session of `expiredTokens` or more that was not used for `cacheMinutes`; it is compacted first without this. `length`: of the reasons. `links`: suggested follow-ups become a chain. */
