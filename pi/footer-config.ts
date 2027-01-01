@@ -26,6 +26,12 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
   if (!taskCompletionActions.includes(value as TaskCompletionAction)) throw new Error(`onTaskComplete in pi-note.json must be one of ${taskCompletionActions.join(", ")}.`);
   return value as TaskCompletionAction;
 }
+/** Whether `pinote done` and `pinote agent done` work from an agent's shell. The CLI reads this key itself. */
+export function parseAgentsCompleteTasks(root: Record<string, unknown>): boolean {
+  const value = Object.hasOwn(root, "agentsCompleteTasks") ? root.agentsCompleteTasks : false;
+  if (typeof value !== "boolean") throw new Error("agentsCompleteTasks in pi-note.json must be true or false.");
+  return value;
+}
 export type AgentInterface = "cli" | "tools";
 export function parseAgentInterface(root: Record<string, unknown>): AgentInterface {
   const value = Object.hasOwn(root, "agentInterface") ? root.agentInterface : "cli";
@@ -292,10 +298,11 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   // Older desktop versions don't send these keys; preserve any saved preference.
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
   const priority = Object.hasOwn(settings, "startPriority") ? { startPriority: parseStartPriority(settings) } : {};
+  const agentsComplete = Object.hasOwn(settings, "agentsCompleteTasks") ? { agentsCompleteTasks: parseAgentsCompleteTasks(settings) } : {};
   const watcherPrompt = Object.hasOwn(settings, "watcherPrompt") ? parseWatcherPrompt(settings) : undefined;
   const rules = Object.hasOwn(settings, "taskAdditions") ? parseTaskAdditions(settings) : undefined;
   return replaceConfigDocument(expectedRaw, (root) => {
-    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority };
+    const next: Record<string, unknown> = { ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority, ...agentsComplete };
     // One rule stays an object, which pi-note before 0.140.0 needs.
     if (rules && !rules.length) delete next.taskAdditions; else if (rules) next.taskAdditions = rules.length === 1 ? rules[0] : rules;
     if (watcherPrompt === WATCHER_PROMPT) delete next.watcherPrompt; else if (watcherPrompt !== undefined) next.watcherPrompt = watcherPrompt;

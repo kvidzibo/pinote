@@ -728,6 +728,7 @@ export type KittyShared = {
   oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
   autostart: AutostartMode; autostartSuffix: string[]; autostartWithoutPrompt: boolean; autostartPrompt: string;
   commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[]; watcherPrompt: string; taskAdditions: TaskAdditions[];
+  agentsCompleteTasks: boolean;
 };
 export type KittySettings = KittyShared & { raw: string | null; watcherPromptDefault: string };
 export function validKittyEndings(value: unknown): value is string[] {

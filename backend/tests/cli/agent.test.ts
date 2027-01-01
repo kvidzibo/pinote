@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { statSync, existsSync } from 'node:fs';
+import { statSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { arguments_ } from '../../src/cli.ts';
 import { Store } from '../../src/store.ts';
@@ -67,11 +67,28 @@ test('an agent shell cannot start, select, launch or assign tasks', t => {
   Object.assign(f.env, { PI_SESSION_ID: undefined, PINOTE_MANAGER_LEASE: 'lease' });
   assert.equal(JSON.parse(f.ok('agent', 'start', '1', ...revision)).state, 'in_progress');
 });
+test('an agent shell completes tasks only if the settings allow it', t => {
+  const f = fixture(t), agent = join(f.root, 'agent');
+  Object.assign(f.env, { PI_SESSION_ID: 'worker', PI_CODING_AGENT_DIR: agent });
+  const task = JSON.parse(f.ok('agent', 'create', '--text=First', '--tag=Docs'));
+  f.ok('agent', 'create', '--text=Second', '--tag=Docs');
+  const guarded = ['agent', 'done', '1', '--expected-updated-at', task.updated_at];
+  const refused = () => { for (const args of [guarded, ['done', '2']]) {
+    const result = f.cli(...args);
+    assert.equal(result.status, 1, args.join(' ')); assert.match(result.stdout, /Agents cannot mark tasks Done/);
+  } };
+  const settings = (text: string) => { mkdirSync(agent, { recursive: true }); writeFileSync(join(agent, 'pi-note.json'), text); };
+  refused(); settings('{"agentsCompleteTasks":"true"}'); refused(); settings('{'); refused();
+  assert.equal(f.person('agent', 'done', ...guarded.slice(2)).state, 'done');
+  settings('{"agentsCompleteTasks":true}');
+  f.ok('done', '2');
+  assert.equal(JSON.parse(f.ok('agent', 'get', '2')).state, 'done');
+});
 test('an agent shell creates at once and sees the notes that were already open', t => {
   const f = fixture(t);
   f.ok('agent', 'create', '--text=Fix backups\n\nPrivate details', '--tag=Docs');
   f.ok('agent', 'create', '--text=Later', '--tag=Docs'); f.ok('schedule', '2', '2099-01-01 09:00');
-  f.ok('agent', 'create', '--text=Finished', '--tag=Docs'); f.ok('done', '3');
+  f.ok('agent', 'create', '--text=Finished', '--tag=Docs'); f.person('done', '3');
   f.ok('add', 'x'.repeat(300));
   const docs = [{ id: 1, tag: 'Docs', title: 'Fix backups' }, { id: 2, tag: 'Docs', title: 'Later' }];
   assert.deepEqual(JSON.parse(f.ok('agent', 'open', '--tag=docs')).notes, docs);
@@ -91,7 +108,7 @@ test('an agent shell creates at once and sees the notes that were already open',
   assert.equal(create('agent', 'create', '--checked', '--text=New', '--tag=Docs').open_notes, undefined);
   assert.equal(f.ok('add', '--checked', 'New'), 'Added note 10.\n');
   const first = ['agent', 'create', '--text=First', '--tag=Empty', '--follow-up-to=1', '--request-id', randomUUID()];
-  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.ok('done', '11');
+  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.person('done', '11');
   const child = f.ok(...first);
   assert.equal(f.ok(...first), child, 'A retry returns the committed follow-up instead of listing it');
   assert.equal(count(), 12);

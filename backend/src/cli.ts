@@ -1,5 +1,6 @@
 import { workerCostLabel } from './worker-cost.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
+import { getAgentDir } from '../../pi/config-path.js';
 import { watcherPullRequests } from '../../pi/pull-requests.js';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_START_PROMPT, start_in_kitty, tab_title, UncertainLaunch } from './kitty.ts';
@@ -301,8 +302,16 @@ function checkAgentStart(args: Arguments): void {
     args.command === 'agent' && (['start', 'select', 'assign'].includes(args.agent_action!) || args.agent_action === 'create' && args.cwd !== undefined);
   if (starts && checkedEnv('PI_SESSION_ID')) throw new NoteError('Agents cannot start, select or assign tasks. Ask the user to do it in Pinote.');
 }
+function checkAgentDone(args: Arguments): void {
+  if (args.command !== 'done' && !(args.command === 'agent' && args.agent_action === 'done') || !checkedEnv('PI_SESSION_ID')) return;
+  const path = join(getAgentDir(), 'pi-note.json');
+  let allowed: unknown;
+  try { allowed = JSON.parse(readFileSync(path, 'utf8')).agentsCompleteTasks; }
+  catch (error: any) { if (error.code !== 'ENOENT') throw new NoteError(`Agents cannot mark tasks Done: ${path} cannot be read (${error.message}).`); }
+  if (allowed !== true) throw new NoteError('Agents cannot mark tasks Done. Ask the user to do it in Pinote, or to allow it in Settings → Pi → Agent tasks.');
+}
 function validateCommand(args: Arguments): void {
-  checkAgentStart(args);
+  checkAgentStart(args); checkAgentDone(args);
   if (['add', 'edit'].includes(args.command)) validate_text(args.text!.join(' '));
   if (args.command === 'message') validate_text(args.message!);
   if (args.command === 'schedule' && parse_reminder_time(args.when!) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
@@ -727,7 +736,7 @@ function help(args: Arguments): string {
     add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --after  link the note into the chain step after these tasks; starts a chain if they have none\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --file  attach a Markdown (.md) file (UTF-8 text, max 1 MiB); repeat for up to 10\n  --checked  from an agent shell, do not list the notes already open\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters\n  --expected-updated-at REVISION  only if the note has not changed since',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --tag TAG  only notes with this tag\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
-    done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
+    done: 'mark a note done (from an agent shell only if allowed in settings)\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
     rm: 'archive a note without erasing history\n  id  positive note ID',
     restore: 'return an archived/scheduled note to active, or clear progress\n  id  positive note ID',
     history: 'show timestamped activity, optionally for one note\n  [id]  positive note ID',

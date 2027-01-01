@@ -299,6 +299,7 @@ try {
     await piSection(page,'Autostart'); await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
   }
   await piSection(page,'Agent tasks'); await kitty.getByRole('textbox',{name:'Alert prompt',exact:true}).fill('Fix it, then stop.');
+  const agentsDone = kitty.getByLabel('Agents mark tasks Done',{exact:true}); assert.equal(await agentsDone.isChecked(),false,'Agents cannot complete tasks by default'); await agentsDone.check();
   const rule = n => kitty.getByRole('group',{name:`Rule ${n}`,exact:true}), ruleField = (n,name) => rule(n).getByRole('textbox',{name,exact:true}), add = kitty.getByRole('button',{name:'Add title ending rule',exact:true});
   assert.equal(await rule(1).count(),0,'No rules by default');
   await add.click(); await page.keyboard.type('!!'); await ruleField(1,'Prepend to task').fill('URGENT');
@@ -315,7 +316,7 @@ try {
   assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
   assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartWithoutPrompt:true,autostartPrompt:'Check scope\nthen wait',
-    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.',taskAdditions:[{endings:['?','!!'],prepend:'',append:'- READ ONLY'},{endings:['!!'],prepend:'URGENT',append:''}]},'Only the Kitty keys change');
+    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart'],watcherPrompt:'Fix it, then stop.',agentsCompleteTasks:true,taskAdditions:[{endings:['?','!!'],prepend:'',append:'- READ ONLY'},{endings:['!!'],prepend:'URGENT',append:''}]},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
   await piSection(page,'Autostart'); assert.deepEqual([await sendPrompt.isChecked(),await autoPrompt.count()],[false,0],'The saved prompt-free setting loads');

@@ -1318,16 +1318,16 @@ async function boot() {
     },
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
     'save-kitty-settings': async (_event, settings: unknown, raw: unknown) => {
-      const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt, taskAdditions } = (settings ?? {}) as Record<string, unknown>;
+      const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt, taskAdditions, agentsCompleteTasks } = (settings ?? {}) as Record<string, unknown>;
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Pi settings.');
       if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
         !TASK_CONTEXT_UPDATES.includes(taskContextUpdates as TaskContextUpdates) ||
         !AUTOSTART_MODES.includes(autostart as AutostartMode) || !validKittyEndings(autostartSuffix) ||
         typeof autostartWithoutPrompt !== 'boolean' || typeof autostartPrompt !== 'string' || autostartPrompt.length > 8000 ||
-        typeof watcherPrompt !== 'string' || watcherPrompt.length > 8000 || typeof commandOnStart !== 'boolean' ||
+        typeof watcherPrompt !== 'string' || watcherPrompt.length > 8000 || typeof commandOnStart !== 'boolean' || typeof agentsCompleteTasks !== 'boolean' ||
         typeof commandPrefix !== 'string' || !validKittyCommandPrefix(commandPrefix) || !validStartPriority(startPriority) || !validTaskAdditions(taskAdditions) ||
         !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Pi settings');
-      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt, taskAdditions }, raw);
+      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority, watcherPrompt, taskAdditions, agentsCompleteTasks }, raw);
     },
     'window-settings': () => {
       const current = window!.getBounds();

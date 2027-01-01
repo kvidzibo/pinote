@@ -2017,7 +2017,7 @@ function configurePi(modal: Pane, select?: string): void {
   // Pi: shared with Pi settings in pi-note.json.
   const enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), acceptCloses = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
-  const sendPrompt = settingSwitch(true), commandOnStart = settingSwitch(), commandPrefix = el('input');
+  const sendPrompt = settingSwitch(true), commandOnStart = settingSwitch(), agentsComplete = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
   const updates = segmented<TaskContextUpdates>('Context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
   const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
@@ -2084,7 +2084,7 @@ function configurePi(modal: Pane, select?: string): void {
   const ruleRow = settingRow('Text by title ending', ruleList, addRule, undoRule, ruleMoved);
   ruleList.before(el('p', 'Adds text to tasks by how their title ends. One ending per line; every matching rule applies, top to bottom. Pi saves the text in the task just before giving it to the agent, unless it is already there. Prepend goes at the start of the first line, Append at the end. Skipped when a slash command starts the task instead of autostart (see Start priority). Older pi-note releases may not support multiple rules.', 'tag-hint'));
   for (const input of [name, prompt, autoPrompt, alertTab, alertPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [enter, duplicate, acceptCloses, toggle, autostart, sendPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
+  for (const input of [enter, duplicate, acceptCloses, toggle, autostart, sendPrompt, commandOnStart, agentsComplete, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid text out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
     if (settings && !sendPrompt.checked && !validKittyStartPrompt(autoPrompt.value)) autoPrompt.value = settings.autostartPrompt;
@@ -2138,6 +2138,7 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.'),
     settingRow('Accept closes Pi', acceptCloses, 'Accept & mark Done here also closes the Pi that has the task, and its pane if chosen above. A Pi that is working or has text in its editor stays open.')),
   settingSection('Agent tasks',
+    settingRow('Agents mark tasks Done', agentsComplete, 'Off: an agent’s shell cannot complete tasks with the pinote command. Completing them yourself, in Pi or here, and the judge are not affected.'),
     settingRow('Alert session', alertRow, alertLevel, 'One separate Pi session in Kitty fixes watcher alerts, such as PR conflicts and failed checks, one at a time. A small, inexpensive model is enough for most. Launch options don’t apply. A change counts from the next alert.'),
     settingRow('Alert tab name', alertTab, 'Name of the alert session’s Kitty tab. A [tag] at the start works as on task tabs. A change counts from the next time the tab opens, which reuses an idle tab of this name.'),
     settingRow('Send all alerts', alertAuto, alertHint),
@@ -2161,7 +2162,7 @@ function configurePi(modal: Pane, select?: string): void {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: readEndings(), autostartWithoutPrompt: !sendPrompt.checked, autostartPrompt: autoPrompt.value, watcherPrompt: alertPrompt.value.trim() ? alertPrompt.value : settings?.watcherPromptDefault ?? '',
-      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority,
+      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority, agentsCompleteTasks: agentsComplete.checked,
       taskAdditions: titleRules.filter(rule => !blankRule(rule)).map(rule => ({ endings: lines(rule.endings), prepend: rule.prepend.trim(), append: rule.append.trim() })) };
   };
   /** Each wrong value: its control and why it is not saved. */
@@ -2189,7 +2190,7 @@ function configurePi(modal: Pane, select?: string): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, sendPrompt, autoPrompt, alertPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, sendPrompt, autoPrompt, alertPrompt, commandOnStart, agentsComplete, commandPrefix]) input.disabled = toggle.disabled;
     addRule.disabled = undoRule.disabled = toggle.disabled || titleRules.length >= MAX_TASK_ADDITIONS; undoRule.hidden = !removedRule;
     for (const control of ruleList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>('input, textarea, button')) control.disabled = toggle.disabled;
     for (const handle of ruleList.querySelectorAll<HTMLElement>('.action-drag')) handle.draggable = !toggle.disabled;
@@ -2225,7 +2226,7 @@ function configurePi(modal: Pane, select?: string): void {
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
       sendPrompt.checked = !settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt; alertPrompt.value = settings.watcherPrompt; alertPrompt.placeholder = settings.watcherPromptDefault;
-      commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
+      commandOnStart.checked = settings.commandOnStart; agentsComplete.checked = settings.agentsCompleteTasks; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
       titleRules = settings.taskAdditions.map(rule => ({ ...rule, endings: rule.endings.join('\n') })); removedRule = undefined;
     }
     if (footer) {
