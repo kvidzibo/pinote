@@ -649,7 +649,7 @@ export type UIState = LaunchSelection & {
   creationTag?: string | string[] | null;
   /** The tasks added for several tags are linked in a chain. */
   creationLinked?: boolean;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; /** Of the tasks in progress; as `taskSort` without it. */ progressSort?: ProgressSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; tasksAboveList?: boolean; taskSort?: TaskSort; /** Of the tasks in progress; as `taskSort` without it. */ progressSort?: ProgressSort; archiveSort?: ArchiveSort; groupByTag?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; phoneOnce?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; taskSummaries?: boolean; summaryModel?: string; alertSession?: AlertSession; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; /** What the user has seen of Settings, or had from the start: see new-settings.ts. */ seenSettings?: string[]; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -883,6 +883,8 @@ export type PinoteApi = BackendApi & {
   backups(action: BackupAction, policy?: BackupPolicy): Promise<BackupInfo>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
   tagFolderStatus(tag: string | null, path: string): Promise<TagFolderStatus>;
+  /** Logs which new or changed settings were seen, or were not shown until Settings closed. */
+  logSettings(ids: string[], shown: boolean): Promise<void>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
   /** Replaces the custom actions. A new or changed command is confirmed in a native dialog first; false when declined. */
   saveCustomActions(actions: CustomAction[]): Promise<boolean>;
