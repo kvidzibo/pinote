@@ -405,6 +405,8 @@ try {
     assert.equal(await row(review).isVisible(),false);
     const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
     await pr.getByText('Merged').waitFor({timeout:15000});
+    // Each PR has its own watcher, and one can be read before the other.
+    await details.locator(`aside li[data-pr="${forgejoPR}"][data-color=accent]`).waitFor({timeout:15000});
     assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
     assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
     const table = details.locator('.report-body > .table-scroll table');
