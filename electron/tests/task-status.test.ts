@@ -10,7 +10,7 @@ import { LocalStore } from '../../pi/extension/local-store.ts';
 import { checksAhead, judgeRunner, type JudgeRunner, type JudgeTask, type LinkedPR } from '../src/judge.ts';
 import { initialState, type TaskOutlook, type WatcherAlert } from '../src/protocol.ts';
 import { validState } from '../src/security.ts';
-import { adoptStatusIcons, defaultStatuses, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusInk, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
+import { adoptStatusIcons, defaultStatuses, newStatus, savedStatuses, SITUATION_IDS, SITUATIONS, situationOf, statusFor, statusInk, statusProblem, statusText, taskStatuses, type Opens, type Situation, type StatusFacts, type TaskStatus } from '../src/task-status.ts';
 
 const stopped = 1000, alert = (more: Partial<WatcherAlert> = {}): WatcherAlert => ({ taskId: 1, ids: ['a'], messages: ['PR #1 checks failed'], waiting: false, released: false, open: true, agentBusy: false, ...more });
 const session = (state: NonNullable<WatcherAlert['session']>['state'], more: Partial<WatcherAlert> = {}) => alert({ session: { state }, ...more });
@@ -25,6 +25,7 @@ test('each situation belongs to one status, also in lists saved before or after 
   assert.equal(where(defaultStatuses())('ci'), 'wait'); assert.deepEqual(taskStatuses(undefined), defaultStatuses());
   // One that is missing joins its default status, which comes back if the list has it no more.
   assert.deepEqual(['ci', 'judge', 'works', 'judging'].map(id => where([turn, own, { ...wait, on: [] }])(id as Situation)), ['own-1', 'wait', 'work', 'judge']);
+  const full = [turn, review, wait, work, ...Array.from({ length: 26 }, (_, at) => newStatus(`own-${at}`))]; assert.equal(where(full)('judging'), 'wait', 'A full list takes no other one');
   // What a newer version knows is kept.
   const newer = taskStatuses([{ ...work, color: 'teal', on: ['reviewed', ...work.on] }]).find(({ id }) => id === 'work')!; assert.equal(statusInk(newer.color), 'grey'); assert.deepEqual([savedStatuses([newer])![0].color, savedStatuses([newer])![0].on[0]], ['teal', 'reviewed']);
   assert.equal(savedStatuses(defaultStatuses().map(status => ({ ...status, name: status.name + ' ', on: [...status.on].reverse() }))), undefined, 'The defaults are not saved');

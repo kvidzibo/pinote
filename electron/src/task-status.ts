@@ -49,7 +49,8 @@ export function taskStatuses(saved?: readonly TaskStatus[]): TaskStatus[] {
   for (const [at, status] of usual.entries()) {
     const on = status.on.filter(situation => !known.has(situation)), own = list.find(({ id }) => id === status.id);
     if (!on.length) continue;
-    if (own || list.length >= STATUS_LIMITS.count) (own ?? list[0]).on.push(...on); else list.splice(at, 0, { ...status, on });
+    // A full list takes no other one: the status for what Pinote does next then has it, as you are not the one to act.
+    if (own || list.length >= STATUS_LIMITS.count) (own ?? list.find(({ on }) => on.includes('judge')) ?? list[0]).on.push(...on); else list.splice(at, 0, { ...status, on });
   }
   return list;
 }
