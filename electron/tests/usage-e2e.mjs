@@ -1,12 +1,13 @@
 // The shared usage gauge and page, with live local Codex data and canned Claude readings.
 import { codexStream } from '../../pi/extension/codex-limits.ts';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { launchApp } from './launch.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { closeApp } from './close-app.mjs';
+import { DEFAULT_LIMIT_CONTENT, DEFAULT_USAGE_SETTINGS } from '../src/protocol.ts';
 
 const root = await mkdtemp(join(tmpdir(), 'pinote-usage-e2e-'));
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'), NO_AT_BRIDGE: '1', GIO_USE_VFS: 'local', GSETTINGS_BACKEND: 'memory' };
@@ -32,23 +33,25 @@ try {
   const says = text => page.waitForFunction(text => document.querySelector('#toolbar .usage-control').getAttribute('aria-label').includes(text), text);
   await page.locator('.task-row').nth(1).waitFor();
   // No provider is on at first: no gauge and no reading, until Settings turns one on.
-  await app.evaluate(({ ipcMain }) => { const real = ipcMain._invokeHandlers.get('usage'); globalThis.reads = 0; ipcMain.removeHandler('usage'); ipcMain.handle('usage', (...args) => { globalThis.reads++; return real(...args); }); });
+  // Settings cannot be saved until the window is placed.
+  const save = settings => page.evaluate(settings => window.pinote.saveUsageSettings(settings), settings);
+  for (const end = Date.now() + 5000; ;) try { await save(DEFAULT_USAGE_SETTINGS); break; } catch (error) { if (Date.now() > end || !String(error).includes('still placing')) throw error; await new Promise(done => setTimeout(done, 50)); }
   const settingsTab = async () => { await page.locator('#toolbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('#settings-tab-usage').click(); };
   const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
   const provider = name => page.locator('#settings-pane-usage').getByRole('checkbox', { name, exact: true });
   const stored = async () => JSON.parse(await readFile(join(env.XDG_DATA_HOME, 'pinote/electron/window.json'), 'utf8'));
   const storedProviders = async expected => { for (const end = Date.now() + 5000; JSON.stringify((await stored()).usageProviders) !== JSON.stringify(expected);) { assert.ok(Date.now() < end, 'The providers are saved'); await new Promise(done => setTimeout(done, 50)); } };
   await settingsTab(); for (const name of ['Claude', 'Codex']) { await provider(name).and(page.locator(':enabled')).waitFor(); assert.equal(await provider(name).isChecked(), false); }
-  assert.equal(await gauge.isVisible(), false); assert.equal(await app.evaluate(() => globalThis.reads), 0);
+  assert.equal(await gauge.isVisible(), false); await assert.rejects(page.evaluate(() => window.pinote.usage('Claude')), /Claude is off/);
+  const cached = async () => (await readdir(env.XDG_STATE_HOME, { recursive: true })).some(name => name.includes('claude-usage-')); assert.equal(await cached(), false);
   await provider('Codex').check(); await storedProviders(['Codex']); await says('Codex usage');
   await provider('Claude').check(); await storedProviders(['Claude', 'Codex']); await back(); await gauge.waitFor(); await says('Claude usage: no reading yet');
   // The list can appear before the first reading ends. Readings queue, so another one ends after it.
   // The minutes reach the real backend, and its reading comes back.
   const minutes = () => page.evaluate(async () => { const reading = await window.pinote.usage('Claude'); return reading.ok ? reading.result.recent.minutes : reading.error.message; });
-  const count = minutes => page.evaluate(minutes => window.pinote.saveUsageSettings({ usageProviders: ['Claude', 'Codex'], limitStrip: 'red', limitContent: { show: ['pace', 'safe', 'forecast', 'agents', 'models'], models: 2, minutes } }), minutes);
-  assert.equal(await minutes(), 30);
-  // Settings cannot be saved until the window is placed.
-  for (const end = Date.now() + 5000; ;) try { await count(60); break; } catch (error) { if (Date.now() > end || !String(error).includes('still placing')) throw error; await new Promise(done => setTimeout(done, 50)); }
+  const count = minutes => save({ ...DEFAULT_USAGE_SETTINGS, usageProviders: ['Claude', 'Codex'], limitContent: { ...DEFAULT_LIMIT_CONTENT, minutes } });
+  assert.equal(await minutes(), 30); assert.equal(await cached(), true);
+  await count(60);
   assert.equal(await minutes(), 60); await count(30);
   // A weekly primary is the only tank. The real backend supplies the chart, not local tokens.
   const previous = process.env.PI_CODING_AGENT_DIR;

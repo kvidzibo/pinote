@@ -1029,6 +1029,7 @@ async function boot() {
     // The default stays unsent: external backends before 0.110.0 refuse it.
     usage: (_event, provider: unknown) => {
       if (provider !== 'Claude' && provider !== 'Codex') throw new Error('Invalid usage provider.');
+      if (!usageSettings.usageProviders.includes(provider)) throw new Error(`${provider} is off in Settings → Usage.`);
       const { minutes } = usageSettings.limitContent;
       return usage.call(provider === 'Codex' ? 'codex_usage' : 'claude_usage', minutes === DEFAULT_LIMIT_CONTENT.minutes ? {} : { minutes });
     },

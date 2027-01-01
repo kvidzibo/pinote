@@ -1430,6 +1430,8 @@ function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLEleme
       : copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window, and shows the Enter mode it is for.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
+    // Settings arranges the gauge also while no provider is on.
+    if (copy && id === 'usage') node.hidden = false;
     if (copy && id === 'addStart') { (node as HTMLButtonElement).disabled = false; node.removeAttribute('aria-disabled'); pressStep(node as HTMLButtonElement, preview === 'starts' ? 'on' : 'off'); }
     if (copy && id === 'launch') { node.textContent = '▾'; node.className = 'launch-drop'; showArrow(node, shownItems(settings, preview!)); node.ariaLabel = 'Launch options · Default and presets'; }
     if (copy && id === 'recentTags') recentTagsFit.observe(node);
