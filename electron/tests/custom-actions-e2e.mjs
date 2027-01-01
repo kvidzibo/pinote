@@ -117,7 +117,7 @@ try {
   };
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.
-  holder = spawn('sleep',['600'],{env,stdio:'ignore'});
+  if (runs('actions','launch')) holder = spawn('sleep',['600'],{env,stdio:'ignore'});
   const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{id:7,user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
   // The launch options that the composer part picks, for the parts that only use them. Their pickers are in the toolbar.
   const pickers = { toolbar:{...defaultToolbar(),corner:[]}, kittyStartCommand:'review', launchModel:'example/org/astra', launchThinking:'low',
@@ -725,7 +725,7 @@ try {
   await page.keyboard.press('Escape');
   await max.dblclick();
   await until(async()=>(await saved()).pinnedPreset===nextId,'Two fast clicks turn it on');
-  assert.equal((await saved()).modelHistory[0].model,'other/mini','A cancelled edit did not reorder the models');
+  assert.deepEqual((await saved()).modelHistory[0],{model:'other/mini',thinking:'max'},'A cancelled edit did not reorder the models');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
   assert.match(await nextSummary.textContent(),/On: Max/);
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
@@ -1238,7 +1238,7 @@ try {
 } finally {
   holder?.kill();
   const closed = exitedItself || await closeApp(app);
-  if (passed) await until(async()=>{ try { process.kill(Number(await readFile(join(project,'pid'),'utf8')),0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
+  if (passed && runs('actions')) await until(async()=>{ const pid = Number(await readFile(join(project,'pid'),'utf8')); try { process.kill(pid,0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }
