@@ -11,6 +11,7 @@ import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 import { judgedContent, LocalStore } from '../../pi/extension/local-store.ts';
+import { Store } from '../../backend/src/store.ts';
 import { settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -114,13 +115,13 @@ try {
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     await merges.click({force:true});
     // What needs another choice first is out of sight until then.
-    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session','Save follow-up tasks','Accept suggested tasks'];
+    const act = name => kittyPane.getByRole('checkbox',{name,exact:true}), most = kittyPane.getByRole('spinbutton',{name:'Most send-backs',exact:true}), sends = ['Resume closed session'];
     for (const name of ['Start next chain step',...sends]) assert.equal(await act(name).count(),0,name); assert.equal(await act('Send agent back').isChecked(),false); await act('Send agent back').scrollIntoViewIfNeeded(); await shot('judge-actions-off');
     await ends('Done').check({force:true}); for (const name of ['Start next chain step','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
     assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5');
     const size = kittyPane.getByRole('spinbutton',{name:'From size',exact:true}), lifetime = kittyPane.getByRole('spinbutton',{name:'Cache lifetime',exact:true}); assert.ok(await ends('Compact first').isChecked()); assert.equal(await size.inputValue(),'100'); assert.ok(await lifetime.isVisible());
     await ends('Continue anyway').check({force:true}); assert.deepEqual([await size.count(),await lifetime.isVisible()],[0,false]); await ends('Ask me').check({force:true}); await size.fill('80'); await ends('Short').press('Space'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
-    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeFollowUps && state.judgeAcceptsTasks && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
+    await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
     await merges.click({force:true}); await size.fill('100'); await ends('Compact first').check({force:true}); await most.fill('3'); await ends('Long').press('Space'); for (const name of ['Start next chain step',...sends.toReversed(),'Send agent back']) await act(name).press('Space'); await ends('Agent complete').check({force:true}); await page.keyboard.press('Control+s');
     await until(async()=>{ const state = await saved(); return !Object.keys(state).some(key=>key.startsWith('judge') && !['judgeModel','judgeThinking'].includes(key)); },'The defaults are not saved');
@@ -172,17 +173,23 @@ try {
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await planned.waitFor(); await mark('work','its agent works on it').waitFor(); assert.equal(await icon.count(),0,'The judge comes again');
     // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.
-    await says('{"reason":"All of it is done.","verdict":"finished"}');
+    const suggests = reason => says(JSON.stringify({reason,verdict:'finished',follow_ups:[{title:'Delete old exports',text:'They hold addresses.',important:true},{title:'Measure it',text:'In two days.',important:true},{title:'Export as XLSX',text:'Dates keep their format.',important:false}]}));
+    await suggests('All of it is done.');
     await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+1500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is blue.'}})+'\n');
     await record({id:'next',task:judged.id,file,started:at+1000,finished:at+2000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'next'); return true; },'The stop is recorded');
     const review = mark('review','Judge: Finished.'); await review.waitFor(); await page.mouse.move(0,0); await shot('judge-complete-row');
-    assert.match(await review.getAttribute('title'),/^Review for \S+: the judge found it finished\nJudge: Finished\. All of it is done\.\nClick: opens the task page$/); assert.equal(await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).count(),0,'Review is the only mark');
+    assert.match(await review.getAttribute('title'),/^Review for \S+: the judge found it finished\nJudge: Finished\. All of it is done\.\nSuggested follow-ups: 2 of 3 created when you accept\nClick: opens the task page$/); assert.equal(await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).count(),0,'Review is the only mark');
     await says('It is blue.'); await review.click();
     const pane = page.locator('.review-page'), card = pane.locator('.judge-card'); await card.waitFor(); await shot('judge-complete-page');
     assert.match(await card.textContent(),/^Judge: Finished. All of it is done.MergedNo PR.Sent backNeverJudge/);
+    // The judge ticked the important ones. The user's choice stays after a refresh and in the next list.
+    const tick = name => card.getByRole('checkbox',{name:new RegExp(`^${name}`)}), accepts = text => pane.getByRole('button',{name:`Accept & mark Done${text}`,exact:true}), ticks = () => card.getByRole('checkbox').evaluateAll(boxes=>boxes.map(box=>box.checked));
+    assert.deepEqual(await ticks(),[true,true,false]); await accepts(' + 2 tasks').waitFor();
+    await tick('Measure it').uncheck(); await accepts(' + 1 task').waitFor(); await tick('Delete old').press('Space'); await accepts('').waitFor(); assert.ok(await tick('Delete old').evaluate(box=>box===document.activeElement),'The focus stays'); await tick('Export as').check();
+    await until(async()=>call('snapshot',{view:'active'}).suggested[judged.id].map(({ticked})=>ticked).join()==='false,false,true','The ticks are saved'); await page.waitForTimeout(1500); assert.deepEqual(await ticks(),[false,false,true]); await shot('judge-follow-ups');
     await pane.getByRole('button',{name:'Request changes',exact:true}).click(); const changes = pane.locator('.review-reply textarea'); await changes.fill('Make it green'); await shot('judge-complete-changes');
     // Text kept unsent is not about what the agent does after it.
-    await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'}); await says('{"reason":"It is red now.","verdict":"finished"}');
+    await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'}); await suggests('It is red now.');
     await appendFile(file, JSON.stringify({type:'message',timestamp:new Date(at+3500).toISOString(),message:{role:'assistant',stopReason:'stop',content:'It is red.'}})+'\n');
     await record({id:'last',task:judged.id,file,started:at+3000,finished:at+4000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,judged.id,'last'); return true; },'The stop is recorded');
     await until(async()=>LocalStore.verdicts(database)[judged.id]?.reason==='It is red now.','It is judged again'); await says('It is red.');
@@ -192,7 +199,15 @@ try {
     const toPi = pane.getByRole('button',{name:'Go to Kitty tab',exact:true}); assert.equal(await toPi.count(),0,'No Pi has it open');
     await until(async()=>{ LocalStore.openTask(database,one,file,judged.id); return true; },'This process has the task');
     await toPi.waitFor(); await shot('page-kitty'); await toPi.click(); await page.getByText(`Task #${judged.id} is not open in a running Pi in Kitty.`).waitFor();
-    await pane.getByRole('button',{name:'Accept & mark Done',exact:true}).click(); await pane.waitFor({state:'detached'});
+    // A tick that cannot be saved also stops Accept, which would create something else than it says.
+    await app.evaluate(({ipcMain})=>{ const real = ipcMain._invokeHandlers.get('backend'); ipcMain.removeHandler('backend'); ipcMain.handle('backend',async(event,op,...rest)=>{ if (op!=='judge_tick') return real(event,op,...rest);
+      ipcMain.removeHandler('backend'); ipcMain.handle('backend',real); await new Promise(done=>setTimeout(done,500)); return {protocol:1,ok:false,error:{code:'busy',message:'Database is busy.'}}; }); });
+    await tick('Export as').uncheck(); await accepts('').click(); await accepts(' + 1 task').waitFor(); await page.waitForTimeout(300); assert.equal(note('agent','get',String(judged.id)).state,'in_progress');
+    assert.deepEqual(await ticks(),[false,false,true]); await accepts(' + 1 task').click(); await pane.waitFor({state:'detached'});
+    const created = page.locator('.task-row',{hasText:'Export as XLSX'}); await created.waitFor(); assert.equal(await page.locator('.task-row',{hasText:/Delete old|Measure it/}).count(),0);
+    // Undo keeps it, and accepting again creates no other one.
+    await page.getByRole('button',{name:`Undo: restore task ${judged.id}`,exact:true}).click(); const again = page.locator(`.task-row.progress[data-id="${judged.id}"]`).getByRole('checkbox',{name:/^Task \d+: /}); await again.waitFor(); await again.click();
+    await until(async()=>note('agent','get',String(judged.id)).state==='done','Accepted again'); await page.waitForTimeout(500); assert.equal(await created.count(),1); await shot('judge-follow-up-created');
     assert.equal(LocalStore.takeClose(database,one),judged.id,'Its Pi is asked to close');
     assert.equal(note('agent','get',String(judged.id)).state,'done');
     // The ring of such a task accepts it too, and closes its Pi only if that is chosen.
@@ -208,10 +223,11 @@ try {
       await record({id:run,task:id,file,started:now-2000,finished:now-1000,usd:null}); await until(async()=>{ LocalStore.recordStop(database,id,run); return true; },'The stop is recorded');
       const content = judgedContent({started:starts[id],tag,text,agent_notes});
       await until(async()=>LocalStore.recordVerdict(database,id,run,{verdict:'finished',reason:'Nothing is left.',model:'example/org/astra',thinking:'low',usd:0.01,commits:{}},content),'The verdict is recorded');
+      if (closesPi) { const store = new Store(database); store.suggest(BigInt(id),run,[{title:'From the ring',text:'It was ticked.',important:true}]); store.close(); }
       await until(async()=>LocalStore.finish(database,id,run,content,[],()=>true,true),'It waits as Agent complete'); await until(async()=>{ LocalStore.openTask(database,one,file,id); return true; },'This process has the task');
       await row.locator('.task-status.review').waitFor();
-      const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done; right-click reset`,exact:true}); await ring.click();
-      await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it');
+      const ring = row.getByRole('checkbox',{name:`Task ${id}: Accept & mark Done${closesPi ? ' + 1 task' : ''}; right-click reset`,exact:true}); await ring.click();
+      await until(async()=>note('agent','get',String(id)).state==='done','The ring completes it'); assert.equal(call('snapshot',{view:'active'}).notes.filter(({text})=>text===`From the ring\n\nIt was ticked.\n\nFollow-up of #${id}: Accept me`).length,closesPi ? 1 : 0);
       assert.equal(LocalStore.takeClose(database,one),closesPi ? id : undefined);
     }
   }

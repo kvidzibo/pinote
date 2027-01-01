@@ -11,7 +11,8 @@ export type JudgeEntry = Pick<JudgeTry, 'run' | 'task' | 'stopped' | 'started' |
 export type JudgeMessage = { from: string; text: string; interrupted?: true };
 /** What the judge got, as in its session. */
 export type JudgeInput = { task: string; specs: { name: string; text?: string }[]; fields: Record<string, string | string[]>; conversation: JudgeMessage[];
-  prs: { url: string; state: string; checks?: string; draft?: true; title?: string; description?: string; diff?: string }[]; worktrees: { path: string; merged: boolean }[] };
+  prs: { url: string; state: string; checks?: string; draft?: true; title?: string; description?: string; diff?: string }[]; worktrees: { path: string; merged: boolean }[];
+  /** What it must not suggest again, and what it suggested before. Missing when there was nothing of it. */ tasks?: { open: string[]; saved: string[]; previous: { title: string; text: string; ticked?: true; chosen_by: string; created?: true }[] } };
 /** One try in full. `path` is its session, null when that is gone, and missing when it never had one. */
 export type JudgeDetails = { id: number; steps: JudgeStep[]; model: string | null; thinking: string | null; usd: number | null; session?: string; path?: string | null;
   prompt?: string; input?: JudgeInput; thought?: string; answer?: string; tokens?: { input: number; output: number } };
@@ -40,10 +41,11 @@ function readInput(text: string): JudgeInput | undefined {
   let value: any;
   try { value = JSON.parse(text); } catch { return; }
   if (!record(value) || typeof value.task !== 'string') return;
-  const { task, specs, fields, work, conversation } = value;
+  const { task, specs, fields, work, conversation, open_tasks: open, saved_follow_ups: saved, previous_follow_ups: previous } = value, names = (value: unknown) => list(value).map(String);
   return { task, specs: list(specs).map(spec => ({ name: '', ...texts(spec, ['name', 'text']) })), conversation: list(conversation).map(item => ({ from: '', text: '', ...texts(item, ['from', 'text']), ...(item?.interrupted === true && { interrupted: true as const }) })),
     fields: record(fields) ? Object.fromEntries(Object.entries(fields).map(([name, saved]) => [name, Array.isArray(saved) ? saved.map(String) : String(saved)])) : {},
-    prs: list(work?.pull_requests).map(pr => ({ url: '', state: '', ...texts(pr, ['url', 'state', 'checks', 'title', 'description', 'diff']), ...(pr?.draft === true && { draft: true as const }) })), worktrees: list(work?.worktrees).map(({ path, merged }) => ({ path: String(path), merged: merged === true })) };
+    prs: list(work?.pull_requests).map(pr => ({ url: '', state: '', ...texts(pr, ['url', 'state', 'checks', 'title', 'description', 'diff']), ...(pr?.draft === true && { draft: true as const }) })), worktrees: list(work?.worktrees).map(({ path, merged }) => ({ path: String(path), merged: merged === true })),
+    ...((open || saved || previous) && { tasks: { open: names(open), saved: names(saved), previous: list(previous).map(item => ({ title: '', text: '', chosen_by: '', ...texts(item, ['title', 'text', 'chosen_by']), ...(item?.ticked === true && { ticked: true as const }), ...(item?.created === true && { created: true as const }) })) } }) };
 }
 function readSession(path: string): Partial<JudgeDetails> {
   const found: Partial<JudgeDetails> = {}, tokens = { input: 0, output: 0 }, count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
@@ -62,15 +64,17 @@ function readSession(path: string): Partial<JudgeDetails> {
   }
   return { ...found, ...((tokens.input || tokens.output) && { tokens }) };
 }
-/** Undefined when there is no such try. */
-export function judgeDetails(database: string, id: number): JudgeDetails | undefined {
+/** Undefined when there is no such try. Without `tasks`, for an older Electron, nothing about other tasks, which it would refuse. */
+export function judgeDetails(database: string, id: number, tasks = false): JudgeDetails | undefined {
   const found = LocalStore.tries(database, id)[0];
   if (!found) return;
   const { steps, model, thinking, usd, session, taken, stopped, ended, verdict, reason } = found;
   // The session that took the reason notes only that. A verdict from before tries were saved has nothing but itself.
-  const all: JudgeStep[] = [...steps, ...id < 0 && verdict ? [{ at: ended ?? stopped, step: 'answered' as const, verdict, why: reason ?? '' }] : [], ...taken === null ? [] : [{ at: taken, step: 'taken' as const }]].sort((a, b) => a.at - b.at);
+  const all: JudgeStep[] = [...steps, ...id < 0 && verdict ? [{ at: ended ?? stopped, step: 'answered' as const, verdict, why: reason ?? '' }] : [], ...taken === null ? [] : [{ at: taken, step: 'taken' as const }]].map(step => tasks ? step : { ...step, tasks: undefined }).sort((a, b) => a.at - b.at);
   const result: JudgeDetails = { id, steps: all, model, thinking, usd };
   if (session === null) return result;
   const directory = judgeSessions(database), name = existsSync(directory) ? readdirSync(directory).find(name => name.endsWith(`_${session}.jsonl`)) : undefined, path = name === undefined ? null : join(directory, name);
-  return { ...result, session, path, ...(path && readSession(path)) };
+  const read = path === null ? {} : readSession(path);
+  if (!tasks) delete read.input?.tasks;
+  return { ...result, session, path, ...read };
 }

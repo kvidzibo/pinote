@@ -208,7 +208,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.132.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.133.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -540,17 +540,16 @@ test('each stop of an agent is judged once, until the agent goes on', async t =>
   assert.ok(readFileSync(asked, 'utf8').includes(`"worktrees":[{"path":"${repo}","merged":false}]`), 'Uncommitted work');
   assert.ok(!existsSync(ran), 'Nothing from the repository ran');
   assert.match(readFileSync(asked, 'utf8'), /--no-extensions -e \/opt\/bridge\.ts .*"checks":"passed"/s);
-  assert.match(readFileSync(asked, 'utf8'), /"reason": "one to three sentences: what is left/); assert.doesNotMatch(readFileSync(asked, 'utf8'), /agreed in advance/);
+  assert.match(readFileSync(asked, 'utf8'), /"reason": "one to three sentences: what is left/);
   const input = JSON.parse(readFileSync(asked, 'utf8').split('\n').at(-1)!);
   assert.deepEqual(input.work.pull_requests, [{ url, state: 'open', checks: 'passed', title: 'Fix it', description: 'Because', diff }]);
   assert.deepEqual(input.specs, [{ name: 'spec.md', text: 'Attached' }, { name: 'attached.md', text: 'Wish' }, { name: 'docs/plan.md', text: 'Step 1' }, { name: 'README.md', text: 'Readme' }, { name: '../private.md', text: 'Private' }, { name: 'docs/文.md', text: '文'.repeat(40_000) }, { name: 'long.md' }, { name: "docs/team's notes.md", text: 'Spaces' }]);
   assert.deepEqual({ ...await shown(), at: 0 }, { verdict: 'finished', reason: 'Nothing is left.', model: 'bridge/large', thinking: 'low', usd: 0.01, at: 0, outdated: false });
   assert.deepEqual(await judge('one'), { changed: false }, 'Once');
   assert.deepEqual(LocalStore.judgedCommits(paths.database, [id]), [{ task: id, run: 'one', commits: { [url]: open.head } }]);
-  const asksFirst = () => /only the person can allow that/.test(readFileSync(asked, 'utf8')); assert.ok(asksFirst(), 'Follow-up tasks are left to the user');
   // Only what is approved while Pinote may merge can be merged.
   const read = () => Object.keys(LocalStore.openVerdicts(paths.database, [id])[0].diffs); assert.deepEqual(read(), []);
-  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true, length: 'short', followUps: true, acceptsTasks: true })).changed); assert.match(readFileSync(asked, 'utf8'), /agreed in advance to every follow-up task.*"reason": "at most 15 words, /s); assert.deepEqual(read(), [url]); assert.ok(!asksFirst());
+  LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); assert.ok((await judge('one', [open], { merges: true, length: 'short', followUps: true, acceptsTasks: true })).changed); assert.match(readFileSync(asked, 'utf8'), /"reason": "at most 15 words, /, 'Also for an Electron that still sends the other two'); assert.deepEqual(read(), [url]);
   LocalStore.outdateVerdict(paths.database, 'one'); assert.equal((await shown()).outdated, true);
 
   // What is too long needs no model. A run that goes on hides the verdict, and its end needs a new stop.
@@ -638,7 +637,7 @@ test('a task the judge completed waits for a check, and changes reopen it only w
     LocalStore.recordVerdict(paths.database, number, run, { verdict: outcome, reason: outcome, model: 'x/large', thinking: 'low', usd: 0.01, commits: {} }, judgedContent({ started: store.last_start(id), tag: 'work', text: 'First', agent_notes: store.get(id).agent_notes }));
   };
   // One that another commit outdated still counts.
-  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one', true);
+  const now = Date.now(); verdict('one', 'send_back', now); LocalStore.sendBack(paths.database, 'one');
   assert.ok(LocalStore.takeSentBack(paths.database, number, file)); LocalStore.outdateVerdict(paths.database, 'one', true); LocalStore.judgeAgain(paths.database, 'one'); verdict('two', 'finished', now + 1);
   store.add_note('For another task', { tag: 'work', origin: { session } });
   const prs = [{ url, merge: 'b'.repeat(40), checks: 'passed' }];
@@ -708,6 +707,58 @@ test('an approved pull request is merged only for the open verdict, and Agent co
   // Accepted, it is the user's own completion.
   finished('two', Date.now() + 1000); assert.equal((await done('two')).changed, true); assert.ok(await active()); store.transition(id, 'done');
   assert.equal(await active(), undefined); const archive = await call('snapshot', { view: 'archive' }); assert.deepEqual([archive.finishedTasks, archive.unchecked], [undefined, undefined]);
+});
+
+test('follow-ups the judge suggests are created once, with the task they follow, as the user ticked them', async t => {
+  const store = new Store(paths.database); t.after(() => store.close());
+  const file = join(root, 'session.jsonl'), bin = join(root, 'bin'), asked = join(root, 'asked'); mkdirSync(bin); process.env.PATH = bin + ':' + process.env.PATH; process.env.PI_CODING_AGENT_DIR = root;
+  const says = (answer: object) => writeFileSync(join(bin, 'pi'), `#!/bin/sh\ncase " $* " in *' --list-models '*) exit;; esac\ncat > '${asked}'\n${piSays(JSON.stringify({ reason: 'All done.', verdict: 'finished', ...answer }), { usd: 0.01 })}\n`, { mode: 0o700 });
+  const input = () => JSON.parse(readFileSync(asked, 'utf8')), now = Date.now();
+  store.create_tag('work'); store.add('# Rotate logs', { tag: 'work' }); store.add('Elsewhere');
+  const id = store.add('Export orders\nAs CSV', { tag: 'work' }), number = Number(id), revision = () => store.get(id).updated_at; store.transition(id, 'start');
+  let runs = 0;
+  /** The agent stops, and is judged. */
+  const judged = async () => {
+    const run = 'run' + ++runs, at = now + runs * 1000, { tag, text, agent_notes } = store.get(id);
+    writeFileSync(file, JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role: 'assistant', stopReason: 'stop', content: 'Done.' } }) + '\n');
+    LocalStore.recordRun(paths.database, { id: run, task: number, file, started: at - 500, finished: at, usd: null }); LocalStore.recordStop(paths.database, number, run);
+    LocalStore.saveTry(paths.database, { run, task: number, stopped: at, started: at, ended: at, model: null, thinking: null, usd: null, session: null, verdict: null, reason: null, failure: null, steps: [] });
+    return { run, ...await call('judge', { id: number, revision: revision(), run, content: judgedContent({ started: store.last_start(id), tag, text, agent_notes }), model: 'hosted/large', prs: [] }) };
+  };
+  const done = (run: string, review?: true) => call('judge_done', { id: number, revision: revision(), run, merged: [], ...(review && { review }) });
+  const snapshot = (view = 'active') => call('snapshot', { view }), suggested = async () => (await snapshot()).suggested?.[number], ticks = async () => (await suggested())?.map(({ title, ticked }: any) => [title, ticked]);
+  const tick = async (title: string, ticked: boolean, run: string) => (await call('judge_tick', { id: number, run, suggestion: (await suggested()).find((item: any) => item.title === title).id, ticked })).changed;
+  const accept = () => call('transition', { id: number, revision: revision(), state: 'in_progress', action: 'done' }), undo = () => { store.transition(id, 'restore'); store.transition(id, 'start'); };
+  const titles = () => store.notes().map(({ text }) => text.split('\n')[0]), before = titles().length;
+
+  // What exists already is neither asked for nor suggested again.
+  const later = { title: 'Delete old exports', text: 'They hold addresses.', important: true }, idea = { title: 'Export as XLSX', text: 'Dates keep their format.', important: false };
+  says({ follow_ups: [later, { title: 'rotate LOGS', text: 'x', important: true }, idea] }); const first = await judged();
+  assert.deepEqual(first.followUps.map(({ title, ticked }: any) => [title, ticked]), [[later.title, true], [idea.title, false]]); assert.deepEqual(input().open_tasks, ['# Rotate logs']); assert.equal(input().previous_follow_ups, undefined);
+  assert.equal(await suggested(), undefined, 'Not before it waits for the user'); assert.ok((await done(first.run, true)).changed);
+  assert.deepEqual(await ticks(), [[later.title, true], [idea.title, false]]);
+  assert.ok(await tick(later.title, false, first.run)); assert.ok(await tick(idea.title, true, first.run)); assert.deepEqual(await ticks(), [[later.title, false], [idea.title, true]], 'Kept by a refresh');
+
+  // The choice stays with a title, in the next list and for the judge. A list of no finished task changes nothing.
+  says({ verdict: 'needs_user', follow_ups: [later] }); await judged(); assert.equal(await suggested(), undefined);
+  says({ follow_ups: [{ ...later, text: 'Changed.' }, { ...idea, title: 'Measure it' }] }); const next = await judged(); assert.ok((await done(next.run, true)).changed);
+  assert.deepEqual(input().previous_follow_ups, [{ title: later.title, text: later.text, ticked: false, chosen_by: 'person' }, { title: idea.title, text: idea.text, ticked: true, chosen_by: 'person' }]);
+  assert.deepEqual(await ticks(), [[later.title, false], ['Measure it', false]]);
+  // None ticked: nothing is created.
+  assert.equal((await accept()).created, undefined); assert.equal(titles().length, before - 1); undo(); assert.equal(await suggested(), undefined, 'Started again');
+
+  says({ follow_ups: [later, idea] }); const third = await judged(); assert.ok((await done(third.run, true)).changed); assert.deepEqual(await ticks(), [[later.title, false], [idea.title, true]], 'As chosen before');
+  assert.ok(await tick(idea.title, false, third.run)); assert.ok(await tick(later.title, true, third.run));
+  const { created } = await accept(); assert.equal(created.length, 1); const task = store.get(BigInt(created[0]));
+  assert.deepEqual([task.text, task.tag, task.state, task.related_task_id, store.chains().length], [`${later.title}\n\n${later.text}\n\nFollow-up of #${id}: Export orders`, 'work', 'active', id, 0]);
+  assert.deepEqual(LocalStore.tries(paths.database)[0].steps.map(({ step, tasks }) => [step, tasks]), [['created', [{ id: created[0], title: later.title }]]]);
+  assert.deepEqual((await snapshot('archive')).followUps, { [number]: [{ id: created[0], title: later.title, state: 'active' }] });
+  // Undo keeps the task, and accepting again creates no other one. The judge hears of it.
+  undo(); assert.equal((await accept()).created, undefined); undo(); assert.equal(titles().length, before + 1);
+  says({ follow_ups: [later, { ...idea, title: 'Warn about size', important: true }] }); const last = await judged(); assert.deepEqual(last.followUps.map(({ title }: any) => title), ['Warn about size']);
+  assert.deepEqual(input().previous_follow_ups[0], { title: later.title, text: later.text, ticked: true, chosen_by: 'person', created: true });
+  // The judge completes it: what it ticked is created too, and the archive has all of them.
+  const finished = await done(last.run); assert.equal(finished.created.length, 1); assert.deepEqual((await snapshot('archive')).finishedTasks[number].followUps.map(({ title }: any) => title), [later.title, 'Warn about size']);
 });
 
 test('accepting a task asks the Pi that has it to close, unless it was not accepted', async () => {

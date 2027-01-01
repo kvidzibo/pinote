@@ -682,7 +682,8 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 - With [task summaries](electron.md#agent-time-cost-and-summary) on, Pinote sends the summary model
   the task text, fields and your conversation with the agent on that task, never tool output.
 - With the [judge](electron.md#judge) on for a task, Pinote sends the judge model the same, plus the diffs of its
-  open PRs, the Markdown files it names or has attached, and the state of its PRs and worktrees. It reads the PRs
+  open PRs, the Markdown files it names or has attached, the state of its PRs and worktrees, and the titles of
+  open tasks with the same tag. It reads the PRs
   from GitHub or your Forgejo instance, and merges them there if you allow that.
 - The display lock lives in the data directory; it serializes mutations and
   notifications. Relative XDG paths are ignored. App directories and new files are private to

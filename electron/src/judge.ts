@@ -11,9 +11,9 @@ export type JudgeRunner = {
   database: string;
   /** The saved settings, or nothing while no task can be judged. Without a model, Judge is off for every task. `mergesSince`: when the user let Pinote
    * merge what the judge approves. `marksDone`: whether finished tasks are Done, or else Agent complete until the user accepts them.
-   * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, saving follow-up tasks without asking, also those they ask about (`acceptsTasks`), and how often without a message from the user.
+   * The rest is off unless set: starting the next step of a chain, and since when agents are sent back. For those: resuming a closed session, and how often without a message from the user.
    * `expired`: what to do before that with a session of `expiredTokens` or more that was not used for `cacheMinutes`; it is compacted first without this. `length`: of the reasons. */
-  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; followUps?: boolean; acceptsTasks?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
+  settings(): { model: string; launchThinking?: string; mergesSince?: number; marksDone?: boolean; startsNext?: boolean; sendsSince?: number; /** Why nobody is sent back all the same. */ sendsBarred?: string; resumes?: boolean; length?: JudgeRequest['length']; sends?: number; expired?: ExpiredCache; expiredTokens?: number; cacheMinutes?: number; on(task: Pick<JudgeTask, 'id' | 'created_at'>): boolean } | undefined;
   /** Started tasks that no Manager handles. */
   tasks(): JudgeTask[];
   prs(task: JudgeTask): LinkedPR[];
@@ -156,7 +156,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if ('failure' in result) { hold(item.run, id, result.failure); pauses.set(item.run, now() + RETRY_MS); return; }
     if (result.problem) return change(item, 'needs_user', result.problem, 'its worktrees could not be confirmed');
     if (!result.changed) return hold(item.run, id, 'the task or its agent went on');
-    log(`Judge marked task ${id} ${review ? 'Agent complete' : 'Done'}${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
+    log(`Judge marked task ${id} ${review ? 'Agent complete' : 'Done'}${result.created ? `; created its ticked follow-ups ${result.created.join(', ')}` : ''}${result.next?.length ? `; ready in its chain: ${result.next.map(task => task.id).join(', ')}` : ''}`);
     record(item.run, { step: review ? 'complete' : 'done' });
     for (const task of result.next ?? []) {
       // The settings may change while an earlier one opens, or this one waits for its turn.
@@ -172,8 +172,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (now() - since > TAKE_MS) change(item, 'needs_user', `Its Pi session cannot be reached (${why}): ${item.reason}`, why); else hold(item.run, item.task, why);
   };
   /** Why a reason may not wait for its session any longer. */
-  const revoked = ({ task, at, sends, followUps }: OpenVerdict, own: NonNullable<ReturnType<typeof settings>>, note: JudgeTask) => !own.on(note) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT
-    : followUps && !own.followUps ? 'saving follow-up tasks is off in the settings' : sends > (own.sends ?? JUDGE_SENDS.default) ? 'it was sent back often enough' : alerted(task) ? 'the alert session works on it' : undefined;
+  const revoked = ({ task, at, sends }: OpenVerdict, own: NonNullable<ReturnType<typeof settings>>, note: JudgeTask) => !own.on(note) ? 'Judge is off' : !(at >= own.sendsSince!) ? NOT_SENT
+    : sends > (own.sends ?? JUDGE_SENDS.default) ? 'it was sent back often enough' : alerted(task) ? 'the alert session works on it' : undefined;
   /** A large session whose prompt cache expired, and what the settings say about it. Nothing for one that goes on as it is. */
   const expiredCache = ({ task, file }: OpenVerdict, { expired, expiredTokens = EXPIRED_TOKENS.default, cacheMinutes = ALERT_DEFAULTS.cacheMinutes }: NonNullable<ReturnType<typeof settings>>, state: string): { ask?: string; compacts?: string } | undefined => {
     const use = sessionUse(file), at = now(), costly = !!use?.tokens && use.tokens >= expiredTokens && cacheGone(use, cacheMinutes, at), choice = !costly ? 'send' : expired ?? 'compact';
@@ -191,14 +191,8 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     return own?.sendsSince === undefined || own.sendsBarred ? own?.sendsBarred ?? NOT_SENT : at < own.sendsSince ? 'it is from before sending agents back was turned on' : undefined; // Left to the user.
   };
   const sendBack = async (item: OpenVerdict, note: JudgeTask) => {
-    const { task, run, reason, sent, followUps } = item, own = settings(), barred = notSent(item);
+    const { task, run, reason, sent } = item, own = settings(), barred = notSent(item);
     if (barred || !own) return hold(run, task, barred ?? NOT_SENT);
-    if (followUps && !own.followUps) {
-      // Follow-up tasks are left to the user since: they alone are no reason to send the agent back, so the judge decides again.
-      const why = 'saving follow-up tasks was switched off in the settings';
-      if (sent !== null && !LocalStore.takeBack(database, run)) return;
-      LocalStore.outdateVerdict(database, run, true); log(`Verdict on task ${task} outdated: ${why}`); return record(run, { step: 'outdated', why });
-    }
     if (sent !== null) {
       // An agent that took the reason works again, and its verdict no longer counts.
       // One that began to compact since this was read has more time.
@@ -218,9 +212,9 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
     if (state === 'closed' && !own.resumes) return closed();
     const { ask, compacts } = expiredCache(item, own, state) ?? {};
     if (ask) return change(item, 'needs_user', `${ask}: ${reason}`, 'its prompt cache expired, and the settings say to ask');
-    if (!LocalStore.sendBack(database, run, !!own.followUps, !!compacts)) return;
-    log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${most}, ${own.followUps ? 'and may save follow-up tasks' : 'without permission for follow-up tasks: off in the settings'}`);
-    record(run, { step: 'sent_back', count: item.sends + 1, of: most, why: state, ...(!own.followUps && { asks: true }), ...(compacts && { compacts }) });
+    if (!LocalStore.sendBack(database, run, !!compacts)) return;
+    log(`Task ${task} sent back to its ${state} Pi session, ${item.sends + 1} of ${most}`);
+    record(run, { step: 'sent_back', count: item.sends + 1, of: most, why: state, asks: true, ...(compacts && { compacts }) });
     if (state === 'open') { pauses.set(run, now() + NOTIFY_MS); notify(); return; }
     // The user may open it, or type something, while this waits for its turn. After too long the session would not take the reason.
     const begun = now();
@@ -294,7 +288,7 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
       add(retryAt ? { step: 'limit', until: retryAt } : failed + 1 < TRIES ? { step: 'retry', count: failed + 2, of: TRIES, until: now() + RETRY_MS * 5 ** failed } : { step: 'gave_up', count: TRIES });
     } else if (verdict) {
       Object.assign(entry, { ended: now(), verdict, reason: reason ?? '', model: result.model ?? null, thinking: result.thinking ?? null, usd: result.usd ?? null });
-      add({ step: 'answered', verdict, why: reason ?? '' }); if (!result.changed) add({ step: 'dropped' });
+      add({ step: 'answered', verdict, why: reason ?? '' }); if (result.followUps) add({ step: 'suggested', tasks: result.followUps.map(({ title, ticked }) => ({ title, ...(ticked && { ticked: true }) })) }); if (!result.changed) add({ step: 'dropped' });
     } else if (row.id === undefined) { if (result.moved) recordBefore(run, { step: 'waited', why: 'another check, as a pull request changed since the last one' }); return result; }
     else entry.ended = now();
     save(); before.delete(run); noted.set(task, (noted.get(task) ?? []).filter(({ at }) => at > started)); return result;
@@ -378,13 +372,14 @@ export function judgeRunner({ database, settings, tasks, prs, recheck, judge, me
         waits.delete(run);
         if (tried && (tried.failed >= TRIES || tried.next > now()) || limit?.model === own.model && limit.until > now()) continue;
         LocalStore.judgeAgain(database, run); for (const known of [pauses, holds, blocked, unmerged]) known.delete(run); // Those are about the verdict before.
-        const started = now(), { model, launchThinking, mergesSince, sendsSince, followUps, acceptsTasks, length } = own;
-        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(length && { length }), ...(sendsSince !== undefined && followUps && { followUps: true, ...(acceptsTasks && { acceptsTasks: true }) }), prs: found }, at, tried?.failed ?? 0);
+        const started = now(), { model, launchThinking, mergesSince, length } = own;
+        const result = await ask({ id, revision: note.updated_at, run, content: judgedContent(note), model, ...(launchThinking && { launchThinking }), ...(mergesSince !== undefined && { merges: true }), ...(length && { length }), prs: found }, at, tried?.failed ?? 0);
         open = new Map(tasks().map(task => [task.id, task])); // They may have changed meanwhile.
         if (result.moved) { log(`Task ${id} not judged: a pull request changed since its last check`); recheck(id); tries.set(run, { failed: tried?.failed ?? 0, next: now() + NOTIFY_MS }); continue; }
         if (result.failure === undefined) {
           log(!result.changed ? `Task ${id} not judged: it changed or its agent went on` : `Judged task ${id}: ${result.verdict} ` +
-            (result.model ? `by ${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'without a model: too long for it'));
+            (result.model ? `by ${model}, ${result.thinking} thinking, ${result.usd == null ? 'cost unknown' : '$' + result.usd.toFixed(4)}, ${now() - started} ms` : 'without a model: too long for it') +
+            (result.followUps ? `; suggested follow-ups ${result.followUps.map(({ id, ticked }) => id + (ticked ? ' (ticked)' : '')).join(', ')}` : ''));
           continue;
         }
         if (result.retryAt) { limit = { model, until: result.retryAt }; log(`Task ${id} not judged by ${model}: ${result.failure} Trying again at ${new Date(result.retryAt).toISOString()}`); continue; }

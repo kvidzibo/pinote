@@ -58,7 +58,7 @@ await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700
 if (runs('rows','settings','queue','editor','tags')) await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:360}));
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',seenSettings,filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
   // Saved by versions with a separate Light worker or automatic duplicate detection; must not make the state unreadable.
-  lightModel:'example/light',clearedLaunch:{lightThinking:'low'},duplicateDetection:true,decisionModel:'example/decide'}));
+  lightModel:'example/light',clearedLaunch:{lightThinking:'low'},duplicateDetection:true,decisionModel:'example/decide',judgeFollowUps:true,judgeAcceptsTasks:true}));
 const faultFile=join(root,'backend-fault');
 const slowAddMarker=join(root,'slow-add-dispatched');
 const completeMarker=join(root,'completion-committed');

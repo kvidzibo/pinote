@@ -46,7 +46,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 
 | Changed path | Jobs |
 | --- | --- |
-| `backend/**`, `pi/config-path.js`, `pi/extension/changes-message.ts`, `pi/extension/codex-limits.ts`, `pi/extension/local-store.ts`, `pi/extension/pr-events.ts`, `pi/extension/worker-usage.ts`, `pi/field-values.ts`, `pi/forgejo-instances.js`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js` | `backend`, `desktop`, `pi`, `electron`, `macos` |
+| `backend/**`, `pi/config-path.js`, `pi/extension/changes-message.ts`, `pi/extension/codex-limits.ts`, `pi/extension/local-store.ts`, `pi/extension/pr-events.ts`, `pi/extension/worker-usage.ts`, `pi/field-values.ts`, `pi/forgejo-instances.js`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js`, `pi/task-title.ts` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | Other `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
 | `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch`, `android-launch-comment` |

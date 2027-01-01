@@ -11,7 +11,7 @@ export const SETTING_NOTES: Record<string, {
   'kitty/Accept closes Pi': { first: true },
   'kitty/Watcher alerts': { changed: 'New choice: Judge decides. Its limits show once it is chosen.' },
   'kitty/Reason length': { first: true },
-  'kitty/When finished': { changed: 'Done can now also start the next chain step. That setting shows once Done is chosen.' },
+  'kitty/When finished': { changed: 'Done and Accept now also create the ticked follow-up tasks the judge suggests. Done can start the next chain step, too: that setting shows once it is chosen.' },
   'kitty/Send agent back': { first: true },
   'kitty/Start tasks': { first: true }, 'kitty/Mark tasks Done': { first: true }, 'kitty/Remove tasks': { first: true },
   'window/Sort tasks': { changed: 'In-progress tasks now have their own order. Your turn first follows the new Status.' },
