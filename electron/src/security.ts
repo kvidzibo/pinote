@@ -1,4 +1,4 @@
-import { ALERT_LIMITS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_REQUIRED, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { ALERT_LIMITS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, TASK_SORTS, type ArchiveSort, type TaskSort } from './task-order.ts';
 import { validPromptName, validStartCommand } from '../../pi/config-path.js';
@@ -144,7 +144,8 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
   if (!record(value)) return false;
-  const optional = legacy ? [] : ['styles', 'when', 'hideAgentOrigin', 'hideSlashCommand', 'slashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon'].filter(key => Object.hasOwn(value, key));
+  // The flags after `shown` are from layouts saved before every row item had a place and a style of its own.
+  const optional = legacy ? [] : ['styles', 'when', 'shown', 'hideAgentOrigin', 'hideSlashCommand', 'slashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon'].filter(key => Object.hasOwn(value, key));
   if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
   for (const key of ['hideAgentOrigin', 'hideSlashCommand', 'hideBodyCount', 'hideRunState', 'launchIcon', 'judgeIcon']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
   if (Object.hasOwn(value, 'slashCommand') && value.slashCommand !== 'name' && value.slashCommand !== 'icon') return false;
@@ -153,20 +154,22 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || id === 'focus' || id === 'pin' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
-  const elements = [...ids, 'task-id', 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
+  const elements = [...ids, ...ROW_ITEMS];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
   const fields = value.row.filter(validLayoutField);
   if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...elements, ...fields]) ||
       !value.row.includes('task-tag') || !value.row.includes('task-text')) return false;
-  return !Object.hasOwn(value, 'styles') || record(value.styles) && Object.entries(value.styles).every(([id, style]) =>
-    (id === 'task-tag' || fields.includes(id)) && (style === 'text' || style === 'both' || style === 'icon'));
+  const items = [...ROW_ITEMS, ...fields].filter(id => id !== 'task-text');
+  return (!Object.hasOwn(value, 'shown') || record(value.shown) && Object.entries(value.shown).every(([id, show]) => items.includes(id) && typeof show === 'boolean')) &&
+    (!Object.hasOwn(value, 'styles') || validStyles(value.styles, id => items.includes(id) || action(id)));
 }
+const validStyles = (value: unknown, allowed: (id: string) => boolean) => record(value) && Object.entries(value).every(([id, style]) => allowed(id) && (ROW_STYLES as readonly unknown[]).includes(style));
 function validArchiveLayout(value: unknown): boolean {
   if (!record(value) || !exact(value, ['title', 'below', 'hidden', ...(Object.hasOwn(value, 'styles') ? ['styles'] : [])]) || !Array.isArray(value.below) || value.below.length > MAX_LAYOUT_FIELDS + ARCHIVE_DETAIL_ITEMS.length) return false;
   const below = [...ARCHIVE_DETAIL_ITEMS, ...value.below.filter(validLayoutField)];
   return uniqueList(value.title, [...ARCHIVE_TITLE_ITEMS]) && uniqueList(value.below, below) &&
-    uniqueList(value.hidden, [...ARCHIVE_TITLE_ITEMS, ...below].filter(id => !(ARCHIVE_REQUIRED as readonly string[]).includes(id))) &&
-    (!Object.hasOwn(value, 'styles') || record(value.styles) && Object.entries(value.styles).every(([id, style]) => (id === 'task-tag' || validLayoutField(id)) && ['text', 'both', 'icon'].includes(style as string)));
+    uniqueList(value.hidden, [...ARCHIVE_TITLE_ITEMS, ...below].filter(id => id !== 'task-text')) &&
+    (!Object.hasOwn(value, 'styles') || validStyles(value.styles, id => id !== 'task-text' && (ARCHIVE_TITLE_ITEMS as readonly string[]).includes(id) || (ARCHIVE_DETAIL_ITEMS as readonly string[]).includes(id) || validLayoutField(id)));
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
@@ -214,8 +217,8 @@ const validLaunchTargets = (value: unknown) => record(value) && Object.entries(v
   Object.entries(change.tasks).every(([task, created]) => /^[1-9]\d*$/.test(task) && id(Number(task)) && str(created, 128)));
 // Remembered rows only order the items put back, so they may name custom actions deleted since.
 const validRowToggles = (value: unknown) => record(value) && Object.keys(value).every(key => key === 'last' || key === 'was') &&
-  (!Object.hasOwn(value, 'last') || str(value.last, 128)) && record(value.was) && Object.keys(value.was).length <= 1000 &&
-  Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
+  (!Object.hasOwn(value, 'last') || str(value.last, 256)) && record(value.was) && Object.keys(value.was).length <= 1000 &&
+  Object.entries(value.was).every(([item, rows]) => str(item, 256) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown, saving = false): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
@@ -283,8 +286,9 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'archiveLayout') && !validArchiveLayout(value.archiveLayout)) return false;
   if (Object.hasOwn(value, 'bulkActions')) {
     const bulk = value.bulkActions;
-    if (!exact(bulk, ['order', 'hidden'])) return false;
+    if (!exact(bulk, ['order', 'hidden', ...(record(bulk) && Object.hasOwn(bulk, 'styles') ? ['styles'] : [])])) return false;
     const { order, hidden } = bulk;
+    if (Object.hasOwn(bulk, 'styles') && !validStyles(bulk.styles, id => (BULK_ACTIONS as readonly string[]).includes(id))) return false;
     // Saved selection toolbars can predate Move to Later and Link; they still contain every other action.
     if (!uniqueList(order, BULK_ACTIONS) || !BULK_ACTIONS.every(id => id === 'later' || id === 'link' || order.includes(id)) ||
         !uniqueList(hidden, order)) return false;

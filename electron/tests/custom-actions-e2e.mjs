@@ -667,26 +667,26 @@ try {
   await rowLaunch.waitFor(); await shot('row-launch-active');
   await showLaunch('inactive'); await rowLaunch.waitFor({state:'detached'});
   await showLaunch();
-  // Off by default, the start button can show the matching preset, and its options then have a Save button.
-  const startIcons = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="kitty"] img`);
+  // Off by default, the preset can stand beside the start button. The options always have a Save button.
+  const startButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="kitty"]`), presetButton = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="preset"]`), presetIcon = presetButton.locator('img');
   const showPreset = async () => {
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click(); await page.getByRole('tab',{name:'Not started',exact:true}).click();
-    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), preset = actionsPane.getByRole('checkbox',{name:'Show Preset icon in row',exact:true}), on = !await preset.isChecked();
+    const actionsPane = page.getByRole('dialog',{name:'Settings',exact:true}), preset = actionsPane.getByRole('checkbox',{name:'Show Preset in row',exact:true}), on = !await preset.isChecked();
     await actionsPane.getByRole('checkbox',{name:'Show Start in Kitty… in row',exact:true}).setChecked(on); await preset.setChecked(on); await shot('preset-icon-setting'); await page.keyboard.press('Control+s');
-    await until(async()=>!!(await saved()).taskActions.active.launchIcon===on,'The preset icon setting is saved');
+    await until(async()=>!!(await saved()).taskActions.active.shown?.preset===on,'The preset icon setting is saved');
     await page.keyboard.press('Escape'); await actionsPane.waitFor({state:'detached'});
   };
-  await showPreset(); await until(async()=>await startIcons.count()===2,'The start button shows the launch options');
-  const kittyCalls = await readFile(kittyLog,'utf8'), startButton = startIcons.first().locator('..');
-  assert.match(await startButton.getAttribute('title'),/Start in Kitty… · Launch thinking: off; right-click for launch options$/);
+  await showPreset(); await presetButton.waitFor();
+  const kittyCalls = await readFile(kittyLog,'utf8');
+  assert.match(await presetButton.getAttribute('title'),/: Launch options · .*no thinking · Launch thinking: off$/); await presetButton.click(); await ownDialog.waitFor(); await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   const pickAndSave = async (name) => {
     await startButton.click({button:'right'}); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click();
     await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name,exact:true}).click();
     await shot('launch-save'); await ownDialog.getByRole('button',{name:'Save without starting',exact:true}).click(); await ownDialog.waitFor({state:'detached'});
     await until(()=>startButton.evaluate(node=>node===document.activeElement),'Saving returns the focus to the start button');
   };
-  await pickAndSave('Use default: low'); await until(async()=>await startIcons.count()===1 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
-  await pickAndSave('off'); await until(async()=>await startIcons.count()===2 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
+  await pickAndSave('Use default: low'); await until(async()=>await presetButton.count()===0 && !(await saved()).taskLaunch?.[other.id],'Following Default shows no second icon');
+  await pickAndSave('off'); await until(async()=>await presetButton.count()===1 && (await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','Saved without a start');
   assert.equal(await readFile(kittyLog,'utf8'),kittyCalls); await shot('preset-icon-row');
   // Like a start, Save keeps no picks for a task changed meanwhile.
   const otherText = tasks().find(note=>note.id===other.id).text, otherTitle = text => page.locator(`.task-row[data-id="${other.id}"] .task-title`,{hasText:text}).waitFor();
@@ -698,17 +698,17 @@ try {
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
   execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','edit',String(other.id),otherText],{env}); await otherTitle(otherText.split('\n')[0]);
   // A preset that the options match gives its icon as soon as it exists.
-  const launchIconSrc = await startIcons.last().getAttribute('src');
+  const launchIconSrc = await presetIcon.getAttribute('src');
   await page.locator('#toolbar .launch-drop').click(); await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
   await card.getByLabel('Name',{exact:true}).fill('No thinking'); await card.getByRole('button',{name:/^Launch thinking:/}).click();
   await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:'off',exact:true}).click();
   await card.getByRole('button',{name:'Create preset'}).click(); await card.waitFor({state:'detached'});
-  assert.match(await startButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off; /); assert.notEqual(await startIcons.last().getAttribute('src'),launchIconSrc);
+  assert.match(await presetButton.getAttribute('title'),/ · Preset: No thinking · Launch thinking: off$/); assert.notEqual(await presetIcon.getAttribute('src'),launchIconSrc);
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
   await page.locator('#toolbar .next-action').last().click({button:'right'}); await card.getByRole('button',{name:'Remove No thinking',exact:true}).click();
   await page.getByRole('button',{name:'Remove preset',exact:true}).click(); await card.waitFor({state:'detached'});
-  assert.equal(await startIcons.last().getAttribute('src'),launchIconSrc);
-  await showPreset(); await startIcons.first().waitFor({state:'detached'});
+  assert.equal(await presetIcon.getAttribute('src'),launchIconSrc);
+  await showPreset(); await presetButton.waitFor({state:'detached'});
   assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
   const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
   assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
@@ -737,7 +737,7 @@ try {
     await openTag(from); await settings.getByLabel('Tag name',{exact:true}).fill(to); await settings.getByRole('button',{name:'Rename tag',exact:true}).click();
     await settings.getByRole('heading',{name:to,exact:true}).waitFor(); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
   };
-  await showPreset(); await until(async()=>await startIcons.count()===1,'Following Default shows no second icon');
+  await showPreset(); await startButton.waitFor(); assert.equal(await presetButton.count(),0,'Following Default shows no preset');
   await openTag(tag); await settings.getByRole('button',{name:'Launch model: Use default (example/org/astra)',exact:true}).click();
   await models.getByRole('button',{name:'other/mini',exact:true}).click(); await settings.getByRole('button',{name:/^Launch model: other\/mini/}).waitFor();
   await shot('tag-launch'); await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
@@ -746,8 +746,8 @@ try {
   assert.ok(level && level!=='low','The model brings its last thinking level');
   assert.deepEqual(await expanded(other.id),['pi','other/mini',level]);
   // The row shows the preset that the tag's options match, or that they come from the tag.
-  await until(async()=>/ · Preset: .+ · From tag /.test(await startButton.getAttribute('title')),'The matching preset is shown');
-  assert.doesNotMatch(await startIcons.last().getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
+  await until(async()=>/ · Preset: .+ · From tag /.test(await presetButton.getAttribute('title',{timeout:1000}).catch(()=>'')),'The matching preset is shown');
+  assert.doesNotMatch(await presetIcon.getAttribute('src'),/tag-play/); await shot('tag-launch-preset');
   await selectTaskAction(page,other.id,'Launch options…'); await ownDialog.getByRole('button',{name:`Launch thinking: Use tag default (${level})`,exact:true}).waitFor(); await shot('tag-launch-task');
   await pickOwn('Launch thinking','off'); await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The task has its own level');
   assert.deepEqual(await expanded(other.id),['pi','other/mini','off']);
@@ -756,8 +756,8 @@ try {
     await openTag(tag); await settings.getByRole('button',{name:/^Launch thinking:/}).click(); await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:value,exact:true}).click();
     await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'}); await until(async()=>(await tagLaunch())[tag].launchThinking===value,'The level of the tag is saved');
   };
-  await setLevel('minimal'); await until(async()=>/tag-play/.test(await startIcons.last().getAttribute('src')),'Without a match the row shows the tag icon');
-  assert.match(await startButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal; `)); await shot('tag-launch-row');
+  await setLevel('minimal'); await until(async()=>/tag-play/.test(await presetIcon.getAttribute('src')),'Without a match the row shows the tag icon');
+  assert.match(await presetButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal$`)); await shot('tag-launch-row');
   await setLevel(level);
   assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
   await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
@@ -883,7 +883,7 @@ try {
       await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
       await page.getByRole('tab',{name:'In progress',exact:true}).click();
       await page.getByRole('checkbox',{name:'Show Task ID in row',exact:true}).setChecked(on); await page.keyboard.press('Control+s');
-      await until(async()=>!!(await saved()).taskActions?.in_progress.row.includes('task-id')===on,'The task number setting is saved');
+      await until(async()=>!!(await saved()).taskActions?.in_progress.shown?.['task-id']===on,'The task number setting is saved');
       await page.keyboard.press('Escape'); await page.getByRole('tab',{name:'In progress',exact:true}).waitFor({state:'detached'});
     };
     await showId(true); await writeFile(kittyLog,'');

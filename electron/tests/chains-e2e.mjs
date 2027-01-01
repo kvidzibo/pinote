@@ -106,6 +106,7 @@ try {
   await shared.waitFor({state:'detached'});
   await startAll.click({button:'right'});
   await shared.getByRole('button',{name:/^Launch thinking: Differs between tasks/}).waitFor();
+  assert.ok(await shared.getByRole('button',{name:'Save without starting',exact:true}).isVisible());
   assert.deepEqual(await launched(),[],'Choosing options starts nothing');
   const later = shared.getByRole('checkbox',{name:'Also apply to later steps (1 task)'});
   await later.check(); await pick('medium'); await later.uncheck(); await later.check(); await pick('high');
