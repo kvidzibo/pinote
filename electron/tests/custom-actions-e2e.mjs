@@ -119,12 +119,16 @@ try {
   // Its environment names the database, as Pi's does.
   holder = spawn('sleep',['600'],{env,stdio:'ignore'});
   const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{id:7,user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
-  // Launch options saved in the picker's place: a toolbar with the pickers in it. The composer part picks them instead.
+  // The launch options that the composer part picks, for the parts that only use them. Their pickers are in the toolbar.
   const pickers = { toolbar:{...defaultToolbar(),corner:[]}, kittyStartCommand:'review', launchModel:'example/org/astra', launchThinking:'low',
     modelHistory:[{model:'example/org/astra',thinking:'low'}] };
   const seed = async changes => {
-    await page.evaluate(async changes=>window.pinote.saveState({...await window.pinote.loadState(),...changes}),changes);
-    await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+    // A save that the page still had pending can undo this one: then once more.
+    await until(async()=>{
+      await page.evaluate(async changes=>window.pinote.saveState({...await window.pinote.loadState(),...changes}),changes);
+      await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+      return (await saved()).kittyStartCommand===changes.kittyStartCommand;
+    },'The launch options are saved');
   };
   await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
   await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'---\nargument-hint: "[--cl] [scope]"\n---\nReview this task.');
@@ -778,6 +782,7 @@ try {
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
   await addStart.click(); // Later adds must not start by themselves.
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  await until(async()=>(await saved()).enterStarts===false,'No save is pending that would replace the next one');
 
   // Even a renderer that loaded history can fill the entire 1 MiB draft budget.
   {
