@@ -1300,6 +1300,8 @@ try {
     await setAutosave(page,false);
     // Shared legacy preferences migrate to rows, with preview appended to menus.
     await page.evaluate(async order => {
+      // Settings queued a save of the whole state (180 ms), which would replace this one if the reload is slow.
+      await new Promise(resolve => setTimeout(resolve,200));
       const state=await window.pinote.loadState();
       await window.pinote.saveState({...state,taskActions:{order,hidden:[],primary:'start'}});
     },original);
