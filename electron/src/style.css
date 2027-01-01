@@ -863,8 +863,6 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .agent-review { margin-top: 5px; padding-top: 2px; border-top: 1px solid #4b5563; }
 .agent-review > h3 { color: #a0efda; }
 .agent-review > p, .report-body > p { white-space: pre-wrap; }
-@media (min-width: 620px) {
-}
 @media (max-width: 370px) {
   .agent-status { padding-inline: 2px; margin-inline: 0; }
 }

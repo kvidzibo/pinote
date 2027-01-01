@@ -610,7 +610,8 @@ Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-t
   deleted line counts (for example, `+128 −43`); stale or missing checks show
   no counts.
 - Electron no longer assigns tasks to agents or runs a queue manager. If a task is still assigned,
-  `pinote agent unassign ID` frees it.
+  `pinote agent unassign ID --expected-updated-at REVISION` frees it, with the `updated_at` that
+  `pinote show ID` prints.
 
 ### Task actions
 

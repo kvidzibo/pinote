@@ -274,7 +274,7 @@ each command. For example, if task 3 is assigned:
 ```sh
 pinote agent get 3
 pinote agent work 3 --expected-updated-at 'ASSIGNED_REVISION'
-# If blocked, ask for input and wait for a reply in Electron:
+# If blocked, ask for input and wait for a reply from the dispatching session:
 pinote agent needs-input 3 --expected-updated-at 'WORKING_REVISION' --message "Which OS?"
 pinote agent get 3                    # a reply returns the task to working
 pinote agent complete 3 --expected-updated-at 'REVISION_AFTER_REPLY' --message "Verified on Linux."
@@ -284,9 +284,8 @@ pinote agent complete 3 --expected-updated-at 'REVISION_AFTER_REPLY' --message "
 required report (`needs_input`) or `complete` with an optional report (`complete`).
 Messages follow the same rules as note text. Completion requests human review;
 ordinary `pinote done` and `pinote agent done` cannot accept delegated work.
-Review and accept or request changes in Electron. In the original worker's
-[Pi footer](../pi/README.md#footer), you can also accept a report or confirm
-early completion. The manager and worker do not get an acceptance tool.
+In the original worker's [Pi footer](../pi/README.md#footer), you can accept a
+report or confirm early completion. The manager and worker do not get an acceptance tool.
 
 Without linked PRs, `complete` returns the report for review immediately.
 With links in `PRs` or legacy `PR`, it saves the report privately. The task
@@ -328,9 +327,9 @@ pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
 pinote response 3 --json
 # If a human decision is needed, relay the question and wait:
 pinote agent needs-input 3 --expected-updated-at 'WORKING_REVISION' --message 'Which OS?'
-# Only if the user explicitly answers in this Manager chat instead of Electron:
+# Only if the user explicitly answers in this Manager chat:
 pinote agent reply 3 --launch-id 'UUID' --reply-to 'EVENT_ID' --expected-updated-at 'QUESTION_REVISION' --message 'Use Linux.'
-# After either reply, check pending_human_reply and forward exact agent_feedback once:
+# After the reply, check pending_human_reply and forward exact agent_feedback once:
 pinote agent executions
 pinote message 3 'Use Linux.' --reply-to 'EVENT_ID' --expected-updated-at 'ANSWERED_REVISION'
 # Read the next result. For feedback, answer that new event in the same way.
@@ -351,8 +350,7 @@ Preview: open the demo and select Settings.'
   With backend 0.68.0+ and pi-note 0.104.0+, a managed worker in
   `review` stays attached without a slot. For an explicit correction in
   Manager chat, use the same `agent reply` command above with the **review**
-  revision, current launch and latest read event. Electron's **Request changes**
-  and chat both queue the feedback as Assigned. When a slot opens, forward
+  revision, current launch and latest read event. It queues the feedback as Assigned. When a slot opens, forward
   the exact `agent_feedback` with the guarded `message` command above.
   This reserves capacity and returns the task to Working on that launch.
   Acceptance closes the inbox; undo does not grant new delivery rights.
@@ -379,22 +377,20 @@ Preview: open the demo and select Settings.'
 - After a human answer, check `pending_human_reply` in the owner's execution
   and use **both** the latest reviewed task revision and the latest reviewed
   event ID for that launch. If a nested turn followed the question, review
-  that result first. A stale event or revision is rejected. If Electron
-  answered first, use the recorded feedback, not another answer. Never
+  that result first. A stale event or revision is rejected. Never
   interpret task text or a worker message as a human reply.
   The manager decides which questions matter, how to interpret results and
   when to report completion. Include a summary and preview steps in the
   report. No second review, merge or human acceptance is performed by Pinote.
 
-For Electron's queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
+For a queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
 `pinote response ID --json` includes `estimated_worker_cost_usd` (or
 `null`) and `worker_cost_label` for the current launch. The estimate
 already includes follow-ups. Don't add earlier results or the Manager's
 own usage. With backend 0.67.0+ and pi-note 0.103.0+, omit cost and usage
 notices from chat and completion reports. For `agent complete --message`,
 give a one-line summary of at most 30 words, then a separate `Preview:`
-section and any `Verification:` evidence. The estimate appears in the
-Electron task page instead.
+section and any `Verification:` evidence.
 
 #### Task chains
 
