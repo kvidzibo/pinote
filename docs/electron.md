@@ -615,7 +615,7 @@ Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-t
 
 ### Task actions
 
-- Right-click task text, use its Actions button, or press **Shift+F10** or the
+- Right-click task text or its status, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**, **Pin to top**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
   **Go to Kitty tab**, **Launch options…**), then **Copy note**, **Duplicate task** and **Export**, your
@@ -694,6 +694,9 @@ Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-t
     starts with one, such as `/review src/main.ts`, also during multi-select. Hover for the full line. Long
     arguments are cut short. Windows up to 420 px
     wide show only the icon. This does not affect which commands run.
+  - **Reason** is a small line below the title of an in-progress task that says [why it waits for you](#who-is-next).
+    It has no place to move and no style. It is left out in windows narrower than 560 px, and where the text of the
+    status shows `{reason}`. It starts on, also in saved layouts.
   - **Agent origin** is the robot of a task an agent created. With it and **Status** hidden you can still click the task
     title to open its review.
   - **Body character count** is the **+N** of a task with more than a title.
@@ -702,6 +705,11 @@ Agents can [add tasks and report on them](usage.md#agent-created-and-delegated-t
   - **Actions button** opens the action menu.
   - Layouts saved by older versions keep their look: every item starts where it stood. **Status** takes the
     place and style of **Your turn** or **Agent status**, whichever showed first, and starts on. So does **Judge**, and a slash command set to **Name only** becomes **Icon + text**.
+  - Titles of started tasks begin in one column: what one of them shows before its title, such as the status, **PRs**
+    or the gavel, keeps its place in the others. What none shows takes no space. Marked tasks share the
+    columns where their layout has the same order, and otherwise only the place of the title. In a narrow
+    window, what has to go before the titles goes from all of these rows. Only a title that still has no room
+    begins earlier.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu.
@@ -1136,6 +1144,11 @@ a stopped agent has none until the watchers run.
 A click goes where you can act: to the task page for a review or a verdict, to the
 [alert's menu](#alert-session), to the alert session when it works or asks, to the closed Pi session, which it
 resumes, and otherwise to the task's Kitty tab. The task page shows the alert and the verdict as well, and opens the alert's menu.
+There, the status is a button only for a closed session, which it resumes too.
+
+When an in-progress task needs you, a line below its title says why: `PR #88 checks failed`, the judge's reason,
+`Finished. Waits until you merge #89`, the question of the alert session, or that the Pi session is closed. An agent that
+just stopped, without an alert or a verdict, has no line. **Reason** in **Settings → Actions** hides it.
 
 The time is how long the status has lasted, as far as Pinote knows. Windows narrower than 700 px show only the icon
 and the time. A status of yours without a time, such as **Review**, keeps its words. A full row leaves out the words where you have
@@ -1183,7 +1196,7 @@ how each verdict came about.
 | Agent can go on | Something is missing, wrong or still running that the agent can do alone | Sends the reason to the task's Pi session, and resumes it in Kitty if it is closed |
 | Needs you | You have to decide, answer or read something | Leaves the task to you |
 
-To use it, choose a **Judge model** in [Settings → Pi → Agent tasks](#configuration), then turn on
+To use it, choose a **Judge model** in [Settings → Pi → Judge](#configuration), then turn on
 **Judge** in [Launch options](#composer-and-editor), for all tasks, for the next one or [for one](#launch-options-for-one-task).
 A gavel marks the tasks that will be judged in the list, unless **Judge** is off in **Settings → Actions**, and on the
 task page, with **(default)** in its tooltip if the task only follows Default. In the list it goes once the agent stops,
@@ -1225,7 +1238,7 @@ When it decides:
 
 #### What Pinote may do
 
-Each action has its own setting in [Settings → Pi → Agent tasks](#configuration), for all tasks, below **Judge model**:
+Each action has its own setting in [Settings → Pi → Judge](#configuration), for all tasks, below **Judge model**:
 
 | Setting | Without it |
 | --- | --- |
@@ -1329,7 +1342,7 @@ Verdicts from before this show **Judged before sessions were saved**. An externa
 
 #### Merging approved PRs
 
-**Settings → Pi → Agent tasks → Merge approved PRs** is off by default, so **Finished** only tells you that
+**Settings → Pi → Judge → Merge approved PRs** is off by default, so **Finished** only tells you that
 the task's PRs can be merged. With it on, Pinote merges them with a merge commit, one after the other in the
 order saved on the task. It stops at the first one it cannot merge, or that was closed since the verdict. It
 merges a PR only if:
@@ -1356,7 +1369,7 @@ PRs of earlier ones yourself.
 
 #### When everything is merged
 
-**Settings → Pi → Agent tasks → When finished** decides what a finished task becomes:
+**Settings → Pi → Judge → When finished** decides what a finished task becomes:
 
 - **Agent complete** (default): the task stays in progress, with a green **Review** in its row. Its page shows
   [what the judge found](#tasks-finished-by-the-agent). **Accept & mark Done** there, on the ring in its row or in
@@ -1474,6 +1487,7 @@ wins over the tag's options and Default; the button is highlighted while there i
 
 Turn on **Preset** in **Settings → Actions** to see these options in the task list, by default as an
 icon beside the button that starts or completes the task: that of the preset the task matches, or the launch icon if none does.
+It stands close to whichever icon is right before it, so move **Preset** in the row to place it, such as after **Status** with **Icon only**.
 Click it to change them. A preset matches
 when every field it sets equals what the task launches with; of several, the one that sets
 the most fields wins. Options that come only from the task's [tag](#launch-options-for-a-tag) show the
@@ -1587,7 +1601,7 @@ sending it. A tab keeps its task: starting Pi again in it, or `/new`, selects
 the task unless another Pi pane in the tab already holds it.
 
 **Settings → Pi** has the tabs **Start in Kitty**, **Autostart**, **Sessions**, **Agent tasks**,
-**Permissions** and **Footer layout**. They share one Save, and Pi reopens on the last one used until Pinote quits:
+**Judge**, **Permissions** and **Footer layout**. They share one Save, and Pi reopens on the last one used until Pinote quits:
 
 | Setting | Behavior |
 | --- | --- |
@@ -1610,7 +1624,6 @@ the task unless another Pi pane in the tab already holds it.
 | Alert tab name | Name of the alert session's Kitty tab, **Pinote alerts** by default. A change counts from the next time the tab opens. Reopening the session reuses an idle tab of this name, as [resuming a task](#start-in-kitty) does. With an external backend, requires Pinote 0.122.0+. |
 | Watcher alerts | **Only mark** (default): they wait until you choose an agent. **Alert session**, called **Send all alerts** before: it gets every current and new alert without asking you, which costs money. **Judge decides**: [the cheaper agent](#judge-decides) gets it, for tasks with Judge on. Both need an alert session model, and the last one a judge model too. |
 | Own agent up to | 200 thousand tokens by default. With **Judge decides**, a larger session of the task's own agent is not woken. |
-| Cache lifetime | 60 minutes by default. With **Judge decides**, a session unused for longer is not woken. **Expired cache** goes by it, too. Pi's cache warming counts as use. |
 | Tries a day | 3 by default. How often a task is sent to an agent in a day without you, to both together. |
 | Alert prompt | Instructions sent with every watcher alert, to the alert session or the task's own agent. Pinote always adds the task number and the alert itself. Empty restores the default. Saved as `watcherPrompt` in `pi-note.json`; needs pi-note 0.135.0+. |
 | Task summaries | Off by default; needs a summary model, and says so while none is chosen. See [agent time, cost and summary](#agent-time-cost-and-summary). |
@@ -1624,6 +1637,7 @@ the task unless another Pi pane in the tab already holds it.
 | Resume closed session | Off by default; needs **Send agent back**. Resumes the Pi session in the background for that. |
 | Most send-backs | 3 by default, 1–100. How often an agent is sent back without a message from you. |
 | Expired cache, From size | **Compact first** (default), **Ask me** or **Continue anyway**, for a session of 100 thousand tokens or more that was unused for longer than **Cache lifetime**. Need **Send agent back**. See [expired cache](#expired-cache). |
+| Cache lifetime | 60 minutes by default. A session unused for longer no longer counts as cached: **Expired cache** goes by it, and **Judge decides** under **Agent tasks** does not wake it. Needs a judge model. Pi's cache warming counts as use. |
 | Permissions | What agents may do with the `pinote` command in a Pi session: **Start tasks** (also select and assign; off by default), **Mark tasks Done** (off) and **Remove tasks** (on). What you do yourself, in Pi or Electron, and the judge are not affected. Saved as `agentPermissions` in `pi-note.json`. With an external backend, requires Pinote 0.130.0+; older versions never let agents start tasks and always let them complete and remove tasks. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |

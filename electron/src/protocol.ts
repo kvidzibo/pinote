@@ -295,14 +295,16 @@ export function normalizeArchiveLayout(value: ArchiveLayout = defaultArchiveLayo
 export const ROW_ITEMS = ['preset', 'task-id', 'task-tag', 'progress', 'task-text', 'status', 'slash', 'origin', 'more-lines', 'judge', 'actions'] as const;
 /** Items of saved layouts that Status has replaced. */
 export const OLD_ROW_ITEMS = ['run-state', 'agent-status'] as const;
-export type RowItemId = typeof ROW_ITEMS[number] | LayoutFieldId;
-export const isRowItem = (id: string): id is RowItemId => isLayoutField(id) || (ROW_ITEMS as readonly string[]).includes(id);
+/** Why a started task waits for the user. It has a line of its own below the title, so no place in `row`, and no style. */
+export const ROW_REASON = 'reason';
+export type RowItemId = typeof ROW_ITEMS[number] | typeof ROW_REASON | LayoutFieldId;
+export const isRowItem = (id: string): id is RowItemId => isLayoutField(id) || id === ROW_REASON || (ROW_ITEMS as readonly string[]).includes(id);
 export type TaskRowElementId = TaskActionId | RowItemId;
 export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 /** Shows a row icon only while its action is active, or only while it is not. */
 export type TaskRowCondition = 'active' | 'inactive';
-/** `row` holds every row item and the actions shown as buttons. `shown` has the items switched on or off against their default. */
+/** `row` holds every row item but the reason, and the actions shown as buttons. `shown` has the items switched on or off against their default. */
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; when?: Partial<Record<TaskActionId, TaskRowCondition>>; shown?: Partial<Record<RowItemId, boolean>>; styles?: Partial<Record<TaskRowElementId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 /** How layouts said what to show before each item had a place and a style of its own. */
@@ -316,7 +318,7 @@ export function showRowItem(preferences: TaskActionPreferences, id: RowItemId, s
   if (Object.keys(shown).length) preferences.shown = shown; else delete preferences.shown;
 }
 /** Whether rows in `state` can have the item. The others keep its place. */
-export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id !== 'status' || state !== 'active';
+export const rowItemIn = (state: TaskActionState, id: RowItemId) => id === 'preset' || id === 'judge' ? state === 'active' || state === 'in_progress' : id === ROW_REASON ? state === 'in_progress' : id !== 'status' || state !== 'active';
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'resume' | 'link' | 'launch' | 'focus' | 'pin'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
@@ -442,7 +444,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
     if (!order.includes('pin')) order.splice(order.indexOf('schedule') + 1, 0, 'pin');
     const when = Object.fromEntries(known(Object.keys(conditions) as TaskActionId[]).map(id => [id, conditions[id]]));
-    const has = (id: string) => id !== 'task-text' && (isRowItem(id) ? row.includes(id) : (order as string[]).includes(id));
+    const has = (id: string) => id === ROW_REASON || id !== 'task-text' && (isRowItem(id) ? row.includes(id) : (order as string[]).includes(id));
     const shown = Object.fromEntries(Object.entries({ ...placed.shown, ...preferences.shown }).filter(([id, show]) => has(id) && isRowItem(id) && (isLayoutField(id) || show !== defaultShown(id, false))));
     const styles = Object.fromEntries(Object.entries({ ...placed.styles, ...preferences.styles }).filter(([id]) => has(id) && !(old && (iconless as string[]).includes(id))));
     return { order, hidden: known(preferences.hidden), row, ...(Object.keys(when).length && { when }), ...(Object.keys(shown).length && { shown }), ...(Object.keys(styles).length && { styles }) };

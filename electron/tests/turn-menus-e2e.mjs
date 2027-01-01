@@ -184,6 +184,19 @@ try {
   assert.match(await row(waiting).locator('.badge').getAttribute('title'),/ in progress$/,'The tooltip of the tag keeps the number'); await shot('own-places');
   await closeApp(app); app = undefined;
 
+  // Without the button that completes the task, the preset stands close to the status, whose right-click menu completes it.
+  const places = JSON.parse(await readFile(file,'utf8')), { in_progress } = places.taskActions, lead = ['status','actions','preset']; // Actions is off.
+  await writeFile(file,JSON.stringify({...places,taskActions:{...places.taskActions,in_progress:{...in_progress,row:[...lead,...in_progress.row.filter(id=>![...lead,'done'].includes(id))],shown:{...in_progress.shown,actions:false},styles:{...in_progress.styles,status:'icon',preset:'icon'}}}}));
+  await launch(); await until(async()=>await badge(waiting).count()===1 && await badge(working).count()===1,'Runs show');
+  assert.deepEqual((await elements()).slice(0,2),['status','preset']); assert.equal(await row(working).locator('.preset').count(),0);
+  const left = async (id, part) => (await row(id).locator(part).boundingBox()).x, status = await badge(waiting).boundingBox();
+  assert.ok(await left(waiting,'.preset')-status.x-status.width<=2,'The preset stands close to the status');
+  assert.equal(await left(waiting,'.badge'),await left(working,'.badge'),'A task on Default keeps the place of the preset'); await shot('preset-by-status');
+  await badge(waiting).click({button:'right'}); const actionBar = row(waiting).getByRole('toolbar');
+  await actionBar.getByRole('button',{name:/^Launch options…/}).waitFor(); await actionBar.getByRole('button',{name:'Complete',exact:true}).waitFor(); await shot('status-menu');
+  await page.keyboard.press('Escape'); await actionBar.waitFor({state:'detached'}); assert.ok(await badge(waiting).evaluate(node=>node===document.activeElement));
+  await closeApp(app); app = undefined;
+
   // A collapsed window has no room beside its controls.
   const last = JSON.parse(await readFile(join(saved,'state.json'),'utf8'));
   await writeFile(join(saved,'state.json'),JSON.stringify({...last,collapsed:true}));

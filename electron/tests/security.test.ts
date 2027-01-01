@@ -358,6 +358,10 @@ test('what rows show and how is validated, kept and copied between the states th
   assert.deepEqual(settings.in_progress.styles, { slash: 'icon', judge: 'text', copy: 'both', done: 'text' });
   assert.deepEqual(settings.marked.styles, { slash: 'icon', copy: 'both', unmark: 'both' });
   assert.notStrictEqual(settings.in_progress.styles, settings.active.styles);
+  // The reason has no place in the row and no style. Hidden in progress, it stays so whatever the others get.
+  settings.in_progress.shown = { reason: false }; assert.deepEqual(normalizeTaskActions(settings).in_progress.shown, { reason: false }); assert.ok(validState({ ...initialState(), taskActions: settings }));
+  applyTaskActions(settings, 'active'); assert.equal(settings.in_progress.shown?.reason, false);
+  assert.ok(!accepts({ row: [...settings.active.row, 'reason'] }) && !accepts({ styles: { reason: 'icon' } }));
 });
 
 test('row icon conditions are validated, kept and copied to other states', () => {

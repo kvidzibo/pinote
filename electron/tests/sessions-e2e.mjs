@@ -108,10 +108,10 @@ try {
     // A task with Judge on is judged once its agent stopped. What agents did before a start says nothing about it.
     const startedEarlier = () => { const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db')); db.exec('PRAGMA busy_timeout=5000'); db.prepare("UPDATE events SET occurred_at=? WHERE action='start'").run(new Date(Date.now()-3_600_000).toISOString()); db.close(); };
     await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
-    await kittyPane.getByRole('tab',{name:'Agent tasks',exact:true}).click();
+    await kittyPane.getByRole('tab',{name:'Judge',exact:true}).click();
     const judgeRow = kittyPane.getByRole('button',{name:'Judge model: None',exact:true});
     const merges = kittyPane.getByRole('checkbox',{name:'Merge approved PRs',exact:true}), ends = name => kittyPane.getByRole('radio',{name,exact:true});
-    await until(async()=>!await judgeRow.isDisabled(),'Agent task settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
+    await until(async()=>!await judgeRow.isDisabled(),'Judge settings load'); assert.ok(await merges.isDisabled(),'Only a judge approves'); await judgeRow.click();
     await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
     await merges.click({force:true});
     // What needs another choice first is out of sight until then.
@@ -120,6 +120,10 @@ try {
     await ends('Done').check({force:true}); for (const name of ['Start next chain step','Send agent back',...sends]) { assert.equal(await act(name).isChecked(),false,name); await act(name).click({force:true}); }
     assert.equal(await most.inputValue(),'3'); await most.fill('0'); assert.ok(await kittyPane.getByText('Most send-backs takes a whole number from 1 to 100.').isVisible()); await most.fill('5');
     const size = kittyPane.getByRole('spinbutton',{name:'From size',exact:true}), lifetime = kittyPane.getByRole('spinbutton',{name:'Cache lifetime',exact:true}); assert.ok(await ends('Compact first').isChecked()); assert.equal(await size.inputValue(),'100'); assert.ok(await lifetime.isVisible());
+    // Without a judge model it can't be changed, and a wrong number doesn't stay.
+    const choose = async (from,to) => { await kittyPane.getByRole('button',{name:`Judge model: ${from}`,exact:true}).click(); await page.getByRole('dialog',{name:'Judge model',exact:true}).getByRole('button',{name:to,exact:true}).click(); };
+    await lifetime.fill('0'); await choose('example/org/astra','None'); assert.deepEqual([await lifetime.isVisible(),await lifetime.isDisabled(),await lifetime.inputValue()],[true,true,'60']);
+    await choose('None','example/org/astra'); assert.ok(await lifetime.isEnabled());
     await ends('Continue anyway').check({force:true}); assert.deepEqual([await size.count(),await lifetime.isVisible()],[0,false]); await ends('Ask me').check({force:true}); await size.fill('80'); await ends('Short').press('Space'); await most.scrollIntoViewIfNeeded(); await shot('judge-actions-on'); await page.keyboard.press('Control+s');
     await until(async()=>{ const { judgeModel, judgeMergesSince, judgeMarksDone, ...state } = await saved(); return state.judgeStartsNext && state.judgeSendsSince>Date.now()-60_000 && state.judgeResumes && state.judgeReason==='short' && state.judgeSends===5 && state.judgeExpired==='ask' && state.judgeExpiredTokens===80_000 && judgeModel==='example/org/astra' && judgeMergesSince>Date.now()-60_000 && judgeMarksDone; },'Judge settings saved');
     await ends('Agent complete').scrollIntoViewIfNeeded(); await shot('judge-model');
@@ -268,6 +272,10 @@ try {
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
   assert.equal(JSON.parse(reopened.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).draft,'continue');
+  // So does the status on the task's page.
+  assert.equal(await lostRow.locator('.task-reason').textContent(),'Its Pi session is closed'); await writeFile(kittyLog,''); await lostRow.locator('.task-title').click({position:{x:5,y:5}});
+  await page.locator('.review-page').getByRole('button',{name:`Task ${lostTask.id}: Your turn: its Pi session is closed. Click: resumes its Pi session in Kitty`,exact:true}).click(); await shot('lost-session-page');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes(':'+carried),'the status on the page resumes the session'); await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
   // A watcher alert waits on the row. Its status hands it to the running Pi, or resumes a closed one without a draft.
