@@ -76,9 +76,9 @@ test('an agent the judge sent back links new tasks only to each other, until the
 
 test('--after creates the task in the step after the listed tasks, or creates nothing', t => {
   const f = chains(t, 5), { ok, json, steps, rejects } = f;
-  assert.equal(json('add', '--tag=Docs', '--after', '2,1', 'After both').id, 6);
+  assert.equal(json('add', '--after', '2,1', 'After both').id, 6);
   assert.deepEqual(steps(1), [['1 next', '2 next'], ['6 waiting']], 'Unlinked tasks become step 1 together');
-  ok('add', '--tag=Docs', '--after=2', '--tag=Docs', '--no-notify', 'Parallel');
+  ok('add', '--after=2', '--tag=Docs', '--no-notify', 'Parallel');
   ok('agent', 'create', '--text=Last', '--tag=Docs', '--after=1,7');
   assert.deepEqual(steps(1), [['1 next', '2 next'], ['6 waiting', '7 waiting'], ['8 waiting']]);
   json('chain', 'create', '3', '4');
