@@ -116,20 +116,10 @@ test('restoring a completed task neither restarts nor stops the tasks after it',
   assert.deepEqual(startReady(store), []);
 });
 
-test('a delegated task completes its step only once accepted', t => {
-  const { store, ids: [a, b] } = fixture(t, 2), act = (action: string, message?: string) => store.agentAction(a, action, store.get(a).updated_at, message, { desktop: true });
-  store.save_chain([[a], [b]]);
-  act('assign'); act('work'); act('complete', 'Report');
-  assert.deepEqual(startReady(store), []);
-  act('accept');
-  assert.deepEqual(startReady(store), [b]);
-});
-
-test('scheduled, deferred and delegated tasks wait for the user', t => {
-  const { store, ids: [a, b, c, d, e] } = fixture(t, 5);
-  store.save_chain([[a], [b, c, d, e]]);
+test('scheduled and deferred tasks wait for the user', t => {
+  const { store, ids: [a, b, c, e] } = fixture(t, 4);
+  store.save_chain([[a], [b, c, e]]);
   store.schedule(b, '2099-01-01T00:00:00.000000+00:00');
-  store.agentAction(d, 'assign', store.get(d).updated_at);
   store.transition(a, 'done');
   const later = [{ id: Number(c), created: store.get(c).created_at, event: null }, { id: Number(e), created: 'another task', event: null }];
   assert.deepEqual(startReady(store, later), [e]);

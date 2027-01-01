@@ -3545,7 +3545,7 @@ function syncSelection(): void {
   countSelected.title = search ? `Selecting from tasks matching “${search}”` : '';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
   if (n < 2) bulkButtons.link.disabled = true;
-  // The backend refuses these for a task the CLI assigned, after the others have changed.
+  // A backend before 0.136.0 refuses these for an assigned task, after the others have changed.
   if (active?.notes.some(task => task.agent_status && selectedTasks.has(task.id))) bulkButtons.edit.disabled = bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
   fitBars();
   if ([...selectedTasks].some(id => busyTasks.has(id))) bulkButtons.later.disabled = true;

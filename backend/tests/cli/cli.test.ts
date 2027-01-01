@@ -164,12 +164,14 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.135.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.136.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
   assert.equal(removed.status, 2);
   assert.match(removed.stderr, /use pinote agent create/);
+  // No longer commands, so ordinary text.
+  for (const word of ['response', 'message']) assert.deepEqual(arguments_([word, '1']), arguments_(['add', word, '1']));
   f.ok('--help');
   for (const args of [['agent', 'show', '1'], ['agent', 'show']]) {
     const read = f.cli(...args);

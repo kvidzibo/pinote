@@ -118,7 +118,7 @@ export async function mergeJudged(database: string, { id, revision, run, url, he
   const wanted = () => {
     const { note, content } = readTask(database, id);
     const item = LocalStore.openVerdicts(database, [id]).find(item => item.run === run && item.verdict === 'finished' && !item.touched && item.content === content && item.commits[url] === head);
-    return note.updated_at === revision && note.state === 'in_progress' && !note.agent_status && reviewLinks(note.agent_notes)?.includes(url) ? item?.diffs[url] : undefined;
+    return note.updated_at === revision && note.state === 'in_progress' && reviewLinks(note.agent_notes)?.includes(url) ? item?.diffs[url] : undefined;
   };
   const digest = wanted(), result: MergeResult = digest ? await mergePull(url, head, digest, () => wanted() === digest) : { waits: 'the task or its agent went on' };
   return { changed: 'merged' in result, ...result };
@@ -199,7 +199,7 @@ export async function judgeTask(database: string, { id, revision, run, content, 
   // Which tasks and pull requests to judge was decided for this revision.
   const read = <T>(use: (store: Store, note: Note, folder: string | null) => T): T | undefined => {
     const store = new Store(database, { timeout: 1, readOnly: true });
-    try { const [note, folder] = store.get_with_folder(BigInt(id)); return note.updated_at === revision && note.state === 'in_progress' && !note.agent_status ? use(store, note, folder) : undefined; }
+    try { const [note, folder] = store.get_with_folder(BigInt(id)); return note.updated_at === revision && note.state === 'in_progress' ? use(store, note, folder) : undefined; }
     finally { store.close(); }
   };
   if (!read(() => true)) return { changed: false };
