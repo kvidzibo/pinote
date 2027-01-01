@@ -505,7 +505,7 @@ try {
     inbox.recordUsage(key,{...usage,review:'none',rounds:0});
     const children = usd => LocalStore.recordChildren(database,review,'run',[1,2].map(child=>({child,usd,partial:true})));
     children(null);
-    await filter('work');
+    await filter('agent');
     await row(review).locator('.task-title').click();
     const metrics = details.locator('.review-metrics');
     await metrics.getByRole('img',{name:'Pi Child tasks: 2'}).waitFor();
@@ -535,7 +535,7 @@ try {
     const afterTable = 'Ran **tests** | tee log | build | all passed\n\n```\nA | B\n---|---\n1 | 2\n```';
     worker(review,'complete','Patch verified on Linux. **Results**\n\n'+reportTable+'\n'+afterTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example')+'\n\n- Nested\n\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n  | 3 | 4 | extra cell |\n\n> | C | D |\n> |---|---|\n> 5 | 6 | quoted cell');
-    await checkBadge(review,'Working','orbit','its agent works on it');
+    await row(review).locator('.task-status.wait').waitFor(); await checkBadge(review,'Waiting','clock','its agent has reported, and the report comes once its PRs are merged');
     await row(review).locator('.agent-status').click();
     // FieldAutomation backs off for 30s after a failed read. Allow one retry
     // plus the usual 15s for both providers to publish their initial results.

@@ -2793,7 +2793,7 @@ function agentStatus(task: Pick<Task, 'agent_status'> & { id?: number }): Task['
 type ShownStatus = { status: TaskStatus; since?: number };
 /** Who is next on a task: the only mark for that in its row and on its page. */
 function statusOf(task: Task): ShownStatus & Situated | undefined {
-  const run = active?.taskRuns?.[task.id], progress = isProgress(task), agent = task.agent_status, complete = !!judgedComplete(task), outlook = progress && !agent ? outlooks?.get(task.id) : undefined;
+  const run = active?.taskRuns?.[task.id], progress = isProgress(task), agent = task.agent_status, complete = !!judgedComplete(task), outlook = progress ? outlooks?.get(task.id) : undefined;
   const found = !progress && !agent ? undefined : situationOf({ agent, changed: Date.parse(task.updated_at), asked: active?.questions?.[task.id], complete, outlook,
     ...(run?.running.length && { running: Math.min(...run.running) }), finished: (agent && active?.agentRuns?.[task.id]?.finished) ?? run?.finished ?? undefined,
     picked: active?.agentRuns?.[task.id]?.started,
@@ -2814,7 +2814,7 @@ function statusReason(task: Task, { situation }: Situated): string {
     case 'ci': return (outlook!.checks === 'running' ? 'the checks of its PRs run' : 'its PRs are checked next') + (outlook!.reads ? ', then the judge reads it' : '');
     case 'judge': return outlook!.next!.why + (outlook!.next!.until ? `, until ${new Date(outlook!.next!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
     case 'fix-queued': return alert ? alertLook(alert).text : 'the alert session reported a fix, and the next check tells if it worked';
-    case 'assigned': return 'it waits for the Manager';
+    case 'assigned': return outlook?.reported ? 'its agent has reported, and the report comes once its PRs are merged' : 'it waits for the Manager';
     case 'works': return 'its agent works on it';
   }
 }

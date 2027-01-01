@@ -49,8 +49,6 @@ export function situationOf({ agent, changed, asked, complete, running, finished
   if (works !== undefined || alert?.agentBusy) return is('works', agent ? 'page' : 'kitty', works ?? (agent ? changed : undefined));
   // Something needs you.
   if (alert && !inHand(alert)) return is('fix', 'alert', alert.since ?? stopped ?? finished);
-  // To the Manager a task counts as worked on until its report is released. An alert says that its agent is in no turn.
-  if (agent === 'working') return is('works', 'page', picked ?? changed);
   if (!complete && (left || current?.verdict === 'needs_user' && !next)) return is('needs-you', 'page', current?.at ?? stopped);
   if (agent === 'complete' || complete) return is('complete', 'page', finished ?? changed);
   // Something comes by itself, unless you typed since the stop: Pinote then does nothing.
@@ -60,7 +58,9 @@ export function situationOf({ agent, changed, asked, complete, running, finished
     if (outlook.checks) return is('ci', 'kitty', stopped);
     if (next) return is('judge', current ? 'page' : 'kitty', stopped);
   }
-  if (agent === 'assigned') return is('assigned', 'page', changed);
-  if (closed && (stopped !== undefined || outlook.used)) return is('closed', 'resume', stopped);
+  // To the Manager a task counts as worked on until its report is released. An alert says that its agent is in no turn.
+  if (agent === 'assigned' || outlook.reported) return is('assigned', 'page', changed);
+  if (agent === 'working' && !closed) return is('works', 'page', picked ?? changed);
+  if (closed && (agent || stopped !== undefined || outlook.used)) return is('closed', 'resume', stopped);
   return stopped === undefined ? undefined : is('stopped', 'kitty', stopped);
 }

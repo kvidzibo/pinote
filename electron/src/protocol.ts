@@ -30,7 +30,7 @@ export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerd
 /** A stopped agent that is judged now or next. `since`: when it stopped or, while it is judged, when that began. `id` is its try in the log, once there is one. */
 export type JudgeNow = { task: number; run: string; state: 'judging' | 'next' | 'waiting' | 'limit' | 'retry'; stopped: number; since: number; steps: JudgeStep[]; why?: string; until?: number; count?: number; of?: number;
   id?: number; model?: string; thinking?: string; session?: string; /** What the model has said so far. */ thought?: string; answer?: string };
-/** What only the main process knows about a task in progress without a Manager, for its status. Only what has happened since the task was started. */
+/** What only the main process knows about a task in progress, for its status. Without a Manager, only what has happened since the task was started. */
 export type TaskOutlook = { task: number;
   /** Since when its agent works, or when it stopped. */ works?: number; stopped?: number;
   /** A Pi session had a turn on it, or selected it. */ used?: true;
@@ -40,7 +40,8 @@ export type TaskOutlook = { task: number;
   /** The judge reads the task after those checks. */ reads?: true;
   /** What the judge or Pinote does next. */ next?: { why: string; until?: number };
   /** Why the current verdict is left to you. */ left?: string;
-  /** The judge failed too often. */ gaveUp?: true };
+  /** The judge failed too often. */ gaveUp?: true;
+  /** The Manager's agent has reported, and the report waits for the merge of its PRs. */ reported?: true };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };

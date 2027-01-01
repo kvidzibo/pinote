@@ -556,7 +556,10 @@ export class FieldAutomation {
     // Also a first check, which has no result yet.
     const planned = new Set(urls.length ? this.enabled.flatMap((watcher) => (this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
-      return unboundGitHub(watcher, job) || job.due === null || failedChecks(job) >= 2 || job.event.value !== noteText(task, job.event.field) ? [] : watcherPullRequests(job.event.value ?? undefined).map(({ url }) => url);
+      if (unboundGitHub(watcher, job) || job.due === null || failedChecks(job) >= 2 || job.event.value !== noteText(task, job.event.field)) return [];
+      // A watcher checks only the PRs of its own hosts.
+      const links = watcherPullRequests(job.event.value ?? undefined).map(({ url }) => url), { items, state } = job.result ?? {};
+      return !job.checkedAt ? links : items ? items.map(({ url }) => url) : state && links.length === 1 ? links : [];
     })) : []);
     return urls.map((url) => {
       const { status, result } = prObservation(statuses, url), { head, merge, failed, pending, passed } = result?.observation ?? {};

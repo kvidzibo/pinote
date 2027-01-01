@@ -1238,7 +1238,7 @@ else is true of the task and what a click does.
 | --- | --- |
 | **Your turn · 12m** (amber) | An agent asks you, an alert needs you to choose who fixes it, the judge leaves the task to you, its Pi session was closed, or its agent stopped and nothing else comes |
 | **Review** (green) | The Manager's agent or the [judge](#when-everything-is-merged) reports it as finished. Accept it or ask for changes |
-| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, an alert that an agent gets, or the Manager |
+| **Waiting** (grey) | Something comes by itself: PR checks, the judge, a merge or another step of Pinote, an alert that an agent gets, or the Manager, also while its agent's report waits for the merge of its PRs |
 | **Working · 4m** (blue) | Its agent or the alert session works on it |
 
 The first of these that is true counts:
