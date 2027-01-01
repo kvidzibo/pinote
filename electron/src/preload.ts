@@ -41,6 +41,7 @@ const api: PinoteApi = {
   dataStats: () => ipcRenderer.invoke('data-stats'),
   showDataFile: which => ipcRenderer.invoke('show-data-file', which),
   tagFolderStatus: (tag, path) => ipcRenderer.invoke('tag-folder-status', tag, path),
+  logSetting: (id, found) => ipcRenderer.invoke('log-setting', id, found),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   copy: text => ipcRenderer.invoke('copy', text),
   saveCustomActions: actions => ipcRenderer.invoke('save-custom-actions', actions),

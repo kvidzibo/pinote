@@ -32,6 +32,7 @@ import type { DoneResult, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
+import { NEW_SETTINGS } from './new-settings.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { ALERT_DEFAULTS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
@@ -359,6 +360,7 @@ async function boot() {
       }
       value.launchHistory = [...commands].map(kittyStartCommand => ({ kittyStartCommand }));
     }
+    if (value.seenSettings) value.seenSettings = value.seenSettings.filter(id => NEW_SETTINGS.some(entry => entry.id === id));
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
@@ -1333,6 +1335,9 @@ async function boot() {
         const target = entry.isSymbolicLink() ? await stat(path).catch(missing) : entry;
         return target?.isDirectory() ? 'exists' : 'blocked';
       } catch { return 'unknown'; }
+    },
+    'log-setting': async (_event, id: unknown, found: unknown) => {
+      if (NEW_SETTINGS.some(entry => entry.id === id)) log(found === true ? `Setting ${id} was seen` : `Setting ${id} is listed as new but not in Settings: counted as seen`);
     },
     'choose-folder': async () => {
       const result = await dialog.showOpenDialog(window!, { properties: ['openDirectory'] }), folder = result.canceled ? null : result.filePaths[0] ?? null;
