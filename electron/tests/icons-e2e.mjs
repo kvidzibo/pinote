@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
+import { settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -87,6 +88,22 @@ try {
   await row(waiting.id).locator('.task-title').click();
   await shows(page.getByRole('button',{name:'Copy note',exact:true}).locator('img'),'lucide-code.svg');
   await page.keyboard.press('Escape'); await page.getByRole('button',{name:'Copy note',exact:true}).waitFor({state:'detached'});
+  // The selection toolbar takes its order from the preview, and the style of each button. Text beside icons makes room before a button wraps.
+  const multi = await open('Actions'), bulkPreview = multi.locator('.bulk-bar'), bulkButton = name => page.locator('.bulk-bar').getByRole('button',{name,exact:true});
+  await multi.getByRole('tab',{name:'Multi-select',exact:true}).click();
+  await bulkPreview.getByRole('button',{name:'Reorder Edit in selection toolbar',exact:true}).press('ArrowLeft');
+  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Reorder Edit in selection toolbar','The moved button keeps the focus');
+  await multi.getByRole('combobox',{name:'Move to Later style',exact:true}).selectOption({label:'Text only'});
+  for (const name of ['Complete','Delete']) await multi.getByRole('checkbox',{name:`Show ${name} in selection toolbar`,exact:true}).check();
+  for (const name of ['Edit','Complete','Delete','Send to Phone']) await multi.getByRole('combobox',{name:`${name} style`,exact:true}).selectOption({label:'Icon + text'});
+  await settingsSaved(page,'Actions'); await shot('multi-styles'); await leave();
+  await row(waiting.id).locator('.task-title').click({modifiers:['Control']});
+  assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.slice(0,3).map(node=>[node.textContent,!!node.querySelector('img')])),[['Edit',true],['Link',true],['Move to Later',false]]);
+  const width = await page.evaluate(()=>innerWidth), resize = async to => { await app.evaluate(({BrowserWindow},to)=>{ const window = BrowserWindow.getAllWindows()[0]; window.setSize(to,window.getSize()[1]); },to); await page.waitForFunction(to=>innerWidth===to,to); };
+  assert.ok(await bulkButton('Send to Phone').locator('span').isVisible()); await resize(560);
+  assert.equal(await bulkButton('Send to Phone').locator('span').isVisible(),false); assert.ok(await bulkButton('Move selected tasks to Later').getByText('Move to Later').isVisible());
+  assert.ok(await page.locator('.bulk-bar').evaluate(bar=>bar.clientHeight<45),'The buttons stay on one line'); await shot('multi-560');
+  await resize(width); assert.ok(await bulkButton('Send to Phone').locator('span').isVisible()); await page.keyboard.press('Escape');
   // They are read back, with the file still there.
   await page.reload(); await ready(); await check();
   // Back to one shipped icon, then to all of a tab.

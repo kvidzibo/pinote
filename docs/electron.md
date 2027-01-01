@@ -797,7 +797,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     **Show in task list**.
   - **Style** is **Text only**, **Icon + text** or **Icon only**, for every item and button except
     the **Task text**, per state. Whatever a style leaves out stays in the tooltip. A button's text is its
-    name in the list; the menu always shows the icon and the text. A field without an icon of its own uses
+    name; the menu is not affected. A field without an icon of its own uses
     the list icon, and **PRs** the pull request icon. Click a field's icon to open it in **Fields**.
   - **Preset** shows a task's [launch preset](#launch-options-for-one-task) by its icon, or by the
     preset's name or the model and thinking level. Click it for **Launch options**. **Assigned** and

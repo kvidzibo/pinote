@@ -1352,6 +1352,10 @@ try {
     // Cancel deletion mark moves in the menu of Marked, the only one with it. An item moves in every row.
     await settings.getByRole('button',{name:'Reorder Cancel deletion mark',exact:true}).press('ArrowDown');
     const unmarked = await saveOpen(); assert.deepEqual(unmarked.marked.order.slice(0,2),['edit','unmark']); assert.deepEqual(unmarked.active,reached.active);
+    await tab('Marked for deletion').click(); for (let i=0;i<2;i++) await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).press('ArrowUp');
+    await tab('All states').click(); await settings.getByRole('button',{name:'Reorder Cancel deletion mark',exact:true}).press('ArrowDown');
+    assert.deepEqual((await saveOpen()).marked.order.slice(0,3),['tag','unmark','edit'],'It moves as shown, also where Marked has another order');
+    await tab('Marked for deletion').click(); for (let i=0;i<2;i++) await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).press('ArrowDown'); await tab('All states').click();
     await settings.getByRole('button',{name:'Reorder Tag',exact:true}).press('ArrowDown');
     for (const [state, { row }] of Object.entries(await saveOpen())) assert.equal(row.indexOf('task-tag'),row.indexOf('progress')+1,state);
     const orderNote = settings.locator('.headings:has(+ .action-settings-list)').getByText(/^Order differs in/); assert.equal(await orderNote.textContent(),'Order differs in In progress');

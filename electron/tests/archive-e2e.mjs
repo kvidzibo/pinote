@@ -173,6 +173,16 @@ try {
     await search().fill('');
   };
   await check(); await shot('archive-fields');
+  // Without Show details a click on the row, or the title by keyboard, still opens them. An item moves in the preview too, on its own line.
+  const gear = () => archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click(), back = async () => { await settingsSaved(page,'Actions'); await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click(); };
+  const moving = settings.locator('.archive-preview').getByRole('button',{name:'Reorder Task ID in Archive row',exact:true}), duplicateStyle = settings.getByRole('combobox',{name:'Duplicate task style',exact:true});
+  await gear(); await shown('Show details').uncheck(); await duplicateStyle.selectOption({label:'Icon + text'}); await moving.press('ArrowRight');
+  assert.ok(await moving.evaluate(node=>node===document.activeElement)); await back();
+  await until(async()=>(await items(login,'.aux-heading')).join()==='archive-state,task-text,task-id,archived-at,duplicate','The title line follows');
+  assert.equal(await row(login).locator('[data-item="duplicate"]').textContent(),'Duplicate task');
+  await row(login).locator('.task-title').press('Enter'); await row(login).locator('.preview').waitFor();
+  await row(login).locator('.aux-heading').click({position:{x:3,y:3}}); await row(login).locator('.preview').waitFor({state:'detached'}); await shot('no-details');
+  await gear(); await shown('Show details').check(); await duplicateStyle.selectOption({label:'Icon only'}); await moving.press('ArrowLeft'); await back(); await check();
   // A hidden summary that matches still says that it is old.
   await archive().getByRole('button',{name:'Choose what Archive rows show…',exact:true}).click(); await shown('Agent summary').uncheck(); await settingsSaved(page,'Actions');
   await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Back',exact:true}).click();

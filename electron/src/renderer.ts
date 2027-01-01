@@ -2661,7 +2661,7 @@ function iconOnly(label: HTMLElement): void {
 function styledItem<T extends HTMLElement>(node: T, icon: IconSource, text: string, style: TaskRowStyle, title = node.title): T {
   node.title = title;
   if (style !== 'text') node.append(iconImage(icon));
-  if (style !== 'icon') node.append(el('span', text)); else iconOnly(node);
+  if (style !== 'icon') node.append(el('span', text, style === 'both' ? 'spare' : undefined)); else iconOnly(node);
   return node;
 }
 function rowStyle(preferences: { styles?: Partial<Record<string, TaskRowStyle>> }, id: TaskRowElementId | ArchiveItemId, fields = rowFields): TaskRowStyle {
@@ -2927,7 +2927,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
       const b = withText(button(id === 'preview' && unread(task) ? actionIcons.unread : pinnedCheck ? actionIcons.pinned : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id)),
-        actionChoice(id, taskActionState(task)).label.replace(/…$/, ''), style);
+        (sample ? actionChoice(id, taskActionState(task)) : action).label.replace(/…$/, ''), style);
       b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
       if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
@@ -3039,7 +3039,16 @@ function fitTaskRows(): void {
   taskActions?.syncOverflow();
   if (rowItemsBar) drawRowItems();
 }
-window.addEventListener('resize', fitTaskRows);
+/** A bar that wraps drops the text beside its icons before its buttons move to another line. */
+function fitBars(): void {
+  for (const bar of document.querySelectorAll<HTMLElement>(':is(.bulk-bar, .archive-row > .aux-heading):has(.spare)')) {
+    const spare = Array.from(bar.querySelectorAll<HTMLElement>('.spare')), wraps = () => { const end = bar.firstElementChild!.getBoundingClientRect().bottom; return Array.from(bar.children).some(item => item.getBoundingClientRect().top >= end); };
+    if (!bar.getClientRects().length) continue;
+    for (const text of spare) text.hidden = false;
+    for (const text of spare.reverse()) { if (!wraps()) break; text.hidden = true; }
+  }
+}
+window.addEventListener('resize', () => { fitTaskRows(); fitBars(); });
 // Selection follows the displayed order (pinned tasks can be above the list,
 // and hovering can temporarily freeze the order across refreshes).
 const selectedTasks = new Set<number>();
@@ -3065,7 +3074,7 @@ const bulkLabel = (id: BulkActionId) => bulkButtons[id].title.replace(' selected
 function bulkNodes(settings: BulkActions, linking = false, node = (id: BulkActionId) => bulkButtons[id]): HTMLElement[] {
   return [selectVisible, countSelected, ...settings.order.filter(id => !settings.hidden.includes(id) || linking && id === 'link').map(id => {
     const b = node(id), style = bulkStyle(settings, id);
-    b.replaceChildren(...style === 'text' ? [] : [iconImage(bulkIcons[id])], ...style === 'icon' ? [] : [el('span', bulkLabel(id))]);
+    b.replaceChildren(...style === 'text' ? [] : [iconImage(bulkIcons[id])], ...style === 'icon' ? [] : [el('span', bulkLabel(id), style === 'both' ? 'spare' : undefined)]);
     b.classList.toggle('labelled', style !== 'icon'); return b;
   }), cancelSelection];
 }
@@ -3268,6 +3277,7 @@ function syncSelection(): void {
   countSelected.title = search ? `Selecting from tasks matching “${search}”` : '';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
   if (n < 2) bulkButtons.link.disabled = true;
+  fitBars();
   const selected = active?.notes.filter(t => selectedTasks.has(t.id)) ?? [];
   if (selected.some(t => t.agent_status)) bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
   if (selected.some(t => t.agent_status === 'complete')) bulkButtons.edit.disabled = true;
@@ -4034,15 +4044,16 @@ async function chainLaunchMenu(chain: Chain, ready: ChainTask[]): Promise<void> 
   // A closed editor may still be saving the options picked there.
   await Promise.all(ready.map(task => closedEdits.get(task.id)));
   const tasks = ready.flatMap(({ id }) => active?.notes.find(note => note.id === id) ?? []);
-  if (tasks.length && !closing) launchMenu(tasks, undefined, async save => {
+  const saved = (save: () => boolean) => {
     // Nothing is saved for a step that is no longer the one shown.
     const now = startable.get(chain.id) ?? [];
     if (now.length !== ready.length || !ready.every(task => now.some(({ id }) => id === task.id)) || !tasks.every(sameTask)) {
       report('Tasks changed while their launch options were open. Reopen them to use the latest version.');
-      return;
+      return false;
     }
-    if (save()) await startChain(chain, ready);
-  });
+    return save();
+  };
+  if (tasks.length && !closing) launchMenu(tasks, undefined, { run: async save => { if (saved(save)) await startChain(chain, ready); }, keep: save => { saved(save); } });
 }
 /** Starts the tasks that are next in the chain, each in its own Kitty tab. */
 async function startChain(chain: Chain, ready: ChainTask[]): Promise<void> {
@@ -4845,7 +4856,12 @@ function configureTaskActions(modal: Pane, select?: string): void {
     if (trail?.key !== key || trail.last !== JSON.stringify(start)) trail = { key, last: '', steps: new Map() };
     trail.steps.set(before.join(), start);
     const known = trail.steps.get(after.join());
-    for (const state of every ? TASK_ACTION_STATES : [shown]) {
+    // Only Marked has Cancel deletion mark: it goes where the list shows it, as the others' order is not its own.
+    if (every && id === 'unmark') {
+      const rest: TaskActionId[] = draft.marked.order.filter(item => item !== id), at = after.indexOf(id);
+      draft.marked.order = known?.marked as TaskActionId[] ?? rest.toSpliced(at ? rest.indexOf(after[at - 1] as TaskActionId) + 1 : 0, 0, id);
+    }
+    else for (const state of every ? TASK_ACTION_STATES : [shown]) {
       // Only Marked has Cancel deletion mark: for the others nothing passed it.
       const all: TaskRowElementId[] = draft[state][kind], has = (ids: TaskRowElementId[]) => state === 'marked' ? ids : ids.filter(item => item !== 'unmark');
       const own = state === shown ? after.filter(item => all.includes(item)) : moveAlike(all.filter(item => item === id || shows(item, state)), id, has(before), has(after));
@@ -4896,6 +4912,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     if (focus) rows[states.indexOf(from)]?.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true }); else tab?.focus({ preventScroll: true });
   }
   function fitRows(): void {
+    fitBars();
     const next = page.clientWidth <= 500 || innerHeight <= 765; // The new-task editor takes part of the height.
     if (!page.clientWidth || next === compact) return;
     // The focus stays on the row item that is drawn again.
@@ -4955,12 +4972,12 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const [all, count, ...rest] = bulkNodes(bulk, false, id => { const clone = bulkButtons[id].cloneNode(true) as HTMLButtonElement; clone.disabled = false; clones.push([id, clone]); order.push(id); return clone; });
     const box = all.cloneNode(true) as HTMLInputElement, text = count.cloneNode() as HTMLElement, cancel = rest.pop()!.cloneNode(true) as HTMLElement;
     box.indeterminate = true; text.textContent = '2 selected'; text.removeAttribute('role'); box.inert = cancel.inert = true;
-    bulkPreview.replaceChildren(box, text, ...rest, cancel);
-    movable(clones, order, bulkLabel, 'selection toolbar', (id, to) => { bulk.order = moveBeside(bulk.order, order, id); drawBulk(); previewBulk(id); bulkMoved(id, to, order.length); });
+    bulkPreview.replaceChildren(box, text, ...rest, cancel); fitBars();
+    movable(clones, order, bulkLabel, 'selection toolbar', (id, to) => { bulk.order = moveBeside(bulk.order, order, id); drawBulk(id, true); bulkMoved(id, to, order.length); });
     if (focus) clones.find(([id]) => id === focus)?.[1].focus({ preventScroll: true });
   }
-  function drawBulk(focus?: BulkActionId): void {
-    previewBulk();
+  function drawBulk(focus?: BulkActionId, inPreview = false): void {
+    previewBulk(inPreview ? focus : undefined);
     orderedList(bulkList, bulk.order, bulkLabel, id => named(bulkLabel(id), icons.control(bulkIcons[id], bulkLabel(id))), locked, (id, to) => { drawBulk(id); bulkMoved(id, to, bulk.order.length); }, (row, id) => {
       const select = styleSelect(bulkLabel(id)), input = check(`Show ${bulkLabel(id)} in selection toolbar`, !bulk.hidden.includes(id), shown => {
         bulk.hidden = shown ? bulk.hidden.filter(value => value !== id) : [...bulk.hidden, id]; previewBulk();
@@ -4969,7 +4986,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       select.onchange = () => { setStyle(bulk, id, select.value as TaskRowStyle, bulkStyle({}, id)); previewBulk(); mark(); };
       nameSwitches(row, input); row.append(select, input);
     });
-    focusHandle(bulkList, focus);
+    if (!inPreview) focusHandle(bulkList, focus);
   }
   // Pi's settings turn summaries on and off while this page stays open.
   let summariesOff = false;
@@ -5017,7 +5034,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
       });
       archiveBox.append(heading, box); return box;
     });
-    const hint = el('p', 'Saved fields are added and edited in Fields. “Show in task list” there does not affect the Archive.', 'settings-hint'); archiveBox.append(hint);
+    const hint = el('p', 'Saved fields are added and edited in Fields. “Show in task list” there does not affect the Archive.', 'settings-hint'); archiveBox.append(hint); fitBars();
     summariesOff = !summaryModel(state);
     if (summariesOff) lists[1].querySelector('[data-element="summary"]')?.after(el('p', 'Saved summaries are shown. To get new ones for your own tasks, turn on Task summaries in Pi.', 'settings-hint archive-hint'));
     fitSample(); for (const list of lists) focusHandle(list, focus);
@@ -5409,10 +5426,10 @@ async function kittyLaunchMenu(task: Task): Promise<void> {
     if (actionBlocked(now, 'kitty')) { report('Task is busy. Try again in a moment.'); return; }
     return save() ? now : undefined;
   };
-  launchMenu([task], undefined, async save => {
-    const now = saved(save);
-    if (now) await startAction(now, 'kitty');
-  }, customAction('kitty'), save => { if (saved(save)) restoreFocus(true); });
+  launchMenu([task], undefined, {
+    run: async save => { const now = saved(save); if (now) await startAction(now, 'kitty'); },
+    keep: save => { if (saved(save)) restoreFocus(true); },
+  }, customAction('kitty'));
 }
 /** The latest version of a task, unless it is no longer the one a launch dialog was opened for. Its folder follows the tag. */
 function sameTask(task: Task): Task | undefined {
@@ -6972,8 +6989,8 @@ function launchPicker(key: LaunchKey, label: string, iconName: string, searchFor
   return { icon, label, node, badge, sample, compact, set: (next: NextLaunch) => next.differs(key) || !!effective(next.options) || next.options?.[key] === null, render, summary, ownSummary, pendingSummary, row };
 }
 /** Task actions save immediately; the editor queues the same changes until Save. Several tasks are of one chain step; without any, the options are global.
- * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. `keep` adds a button that only saves, in the same way. */
-function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => boolean) => Promise<void>, action = KITTY_ACTION, keep?: (save: () => boolean) => void): void {
+ * With `start`, picks wait for the button named after `action`: `save` keeps them and closes the dialog, or returns false. `keep` is the same for the button that only saves. */
+function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: { run: (save: () => boolean) => Promise<void>; keep: (save: () => boolean) => void }, action = KITTY_ACTION): void {
   const [task] = tasks, about = tasks.length > 1 ? `these ${tasks.length} tasks` : 'this task';
   const menu = layer(task ? `Launch options for ${about}` : 'Launch options', 'launch');
   const later = task ? laterLaunchTasks(task) : [], apply = settingSwitch();
@@ -7031,8 +7048,7 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
   launchPanel(menu, launchIcon);
   const update = own ? undefined : presetList(menu.panel, rows.map(row => row.line));
   if (own) menu.panel.append(...rows.map(row => row.line), el('p',
-    (keep ? '' : start ? tasks.length > 1 ? 'Saved with these tasks when they start. ' : 'Saved with this task when it starts. ' :
-      'Applies every time this task starts in Kitty. ') + 'Right-click a field to use its default.', 'tag-hint'));
+    (start ? '' : 'Applies every time this task starts in Kitty. ') + 'Right-click a field to use its default.', 'tag-hint'));
   if (start) {
     const commit = () => {
       if (readonly || closing || !menu.panel.isConnected || !store(staged, stagedTargets, Object.keys(staged) as LaunchKey[])) return false;
@@ -7040,9 +7056,9 @@ function launchMenu(tasks: Task[] = [], edit?: LaunchEdit, start?: (save: () => 
       menu.close(); return true;
     };
     const name = action.name.replace(/…$/, '');
-    dialogButtons(menu.panel, menu.close, name, () => start(commit), false, { src: customIconUrl(action.icon) });
+    dialogButtons(menu.panel, menu.close, name, () => start.run(commit), false, { src: customIconUrl(action.icon) });
     const confirm = menu.panel.querySelector<HTMLButtonElement>('.dialog-buttons .primary')!;
-    if (keep) { const only = labelled(button('save', 'Save without starting', () => keep(commit)), 'Save'); only.classList.add('launch-save'); confirm.before(only); }
+    const only = labelled(button('save', 'Save without starting', () => start.keep(commit)), 'Save'); only.classList.add('launch-save'); confirm.before(only);
     confirm.classList.add('launch-start'); confirm.title = `${name} (Ctrl+Enter)`;
     menu.panel.addEventListener('keydown', e => { if (!e.isComposing && !e.repeat && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); confirm.click(); } });
   }
@@ -7552,7 +7568,8 @@ function configureFields(modal: Pane): void {
   };
   const turnInList = (item: FieldDefinition, on: boolean) => {
     turned.delete(item.name); delete item.taskList;
-    if (on === inList(item)) { if (settings?.footer.fields.find(field => field.name === item.name)?.taskList) item.taskList = true; return; }
+    const id = layoutFieldId(item.name), layouts = actionSettings();
+    if (rowFields.has(id) ? TASK_ACTION_STATES.every(shown => rowShows(layouts[shown], id) === on) : !on) { if (settings?.footer.fields.find(field => field.name === item.name)?.taskList) item.taskList = true; return; }
     turned.set(item.name, on); if (on) item.taskList = true;
   };
   const draftText = () => draft && JSON.stringify([footerInput(draft), ...turned]);
@@ -7603,13 +7620,17 @@ function configureFields(modal: Pane): void {
     const sent = JSON.stringify(footerInput(draft)), footer = structuredClone(draft), quiet = autosave(), followed = [...turned];
     try {
       const from = settings.raw, to = await api.saveFieldSettings(footerInput(draft), from); modal.saved(from, to, footer); note = ''; stale = false;
-      // The states drop their own choices for these fields and follow the definition.
-      for (const [name, on] of followed) if (turned.get(name) === on) turned.delete(name);
+      // The states drop their own choices for these fields and follow the definition. Until that is saved too, the fields stay changed.
       const changed = followed.map(([name]) => layoutFieldId(name));
       if (changed.length) {
         for (const name of changed) { const field = rowFields.get(name), own = footer.fields.find(field => layoutFieldId(field.name) === name); if (field && own) field.taskList = own.taskList; }
-        if (state.taskActions) { const next = actionSettings(); for (const shown of TASK_ACTION_STATES) for (const id of changed) delete next[shown].shown?.[id]; state.taskActions = next; await persist(); }
+        if (state.taskActions) {
+          const previous = state.taskActions, next = actionSettings(); for (const shown of TASK_ACTION_STATES) for (const id of changed) delete next[shown].shown?.[id];
+          state.taskActions = next;
+          try { await persist(); } catch (reason) { if (state.taskActions === next) state.taskActions = previous; settings = { raw: to, footer }; throw reason; }
+        }
         refreshTaskRow?.(changed); rowKeys.clear(); renderTasks();
+        for (const [name, on] of followed) if (turned.get(name) === on) turned.delete(name);
       }
       // A Save shows the file as written when nothing changed meanwhile. Otherwise, and always after an autosave, the
       // draft and its controls are kept: they hold what was saved, or newer edits. The sent draft is what is saved, even
@@ -8116,10 +8137,10 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       if (style === 'icon' && finished?.checked !== false) return image;
       const box = el('span', undefined, 'archive-status'); box.classList.toggle('archive-unchecked', finished?.checked === false);
       if (style !== 'icon') box.title = status;
-      box.append(...style === 'text' ? [] : [image], ...style === 'icon' ? [] : [el('span', outcome)]); return box;
+      box.append(...style === 'text' ? [] : [image], ...style === 'icon' ? [] : [el('span', outcome, style === 'both' ? 'spare' : undefined)]); return box;
     }
     if (id === 'task-text') { const title = matched(compactTitle(task.text), query, 'task-title'); title.title = taskHover(task.text); return title; }
-    if (id === 'task-id') return styledItem(el('span', undefined, 'task-id'), archiveIcons.id, style === 'text' ? `#${task.id}` : String(task.id), style, style === 'icon' ? `Task #${task.id}` : '');
+    if (id === 'task-id') return styledItem(el('span', undefined, 'task-id'), archiveIcons.id, style === 'text' ? `#${task.id}` : String(task.id), style, style === 'text' ? '' : `Task #${task.id}`);
     if (id === 'more-lines') return hiddenCharacters(task.text, archiveIcons.count, style);
     if (id === 'archived-at') return styledItem(el('span', undefined, 'archive-time'), archiveIcons.at, (data.dated ? at?.toLocaleDateString() : at?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) ?? '', style, status);
     // Without its button, the title opens the details by keyboard: see below.
@@ -8605,7 +8626,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number)
       next.classList.add('archive-more'); list.append(next);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : onlyFinished ? 'No tasks finished by the agent yet. With Judge on in Launch options, tasks it finds finished appear here.' : 'The archive is empty.', 'empty'));
-    list.scrollTop = top;
+    fitBars(); list.scrollTop = top;
     if (held && held === reply?.text) held.focus({ preventScroll: true });
     else if (held) {
       const now = controls(heldTask), same = (node: HTMLElement) => held.dataset.item ? node.dataset.item === held.dataset.item : node.title === held.title && node.textContent === held.textContent;
