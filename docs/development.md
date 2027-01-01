@@ -82,10 +82,12 @@ When changing CI:
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
-CI sets `PINOTE_TEST_WRAPPERS=1` after building the backend. CLI and identity
-tests then use the shipped wrappers instead of loading TypeScript on every call.
-Local tests default to source so they never pick up a stale build. Node's compile
-cache is shared by subprocesses within a test job, not between runners.
+`npm test` in `backend/` builds first and sets `PINOTE_TEST_WRAPPERS=1`. CLI and
+identity tests then use the shipped wrappers instead of loading TypeScript on
+every call. A test file run directly uses the source, so it never picks up a stale
+build. The build replaces `backend/dist` one file at a time, so commands using it
+keep working. In CI, Node's compile cache is shared by subprocesses within a test
+job, not between runners.
 
 In `pi/`, shard 1 runs `node --import ./tests/clean-env.mjs --test --experimental-strip-types tests/{engine,kitty-*}.test.ts`
 in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
@@ -195,7 +197,7 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 
 `test:e2e` builds, then runs every suite once, on the screen CI uses for it; that
 takes about a minute. On constrained hosts, set `E2E_JOBS`. Never run it twice at
-a time in one checkout: both builds replace `backend/dist`.
+a time in one checkout: both builds replace `electron/dist`.
 
 - Always use Xvfb and a private D-Bus session, never the actual desktop. The
   harness uses its own HOME/XDG directories and private i3 socket, and clears

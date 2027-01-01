@@ -1,4 +1,5 @@
 dist/
+/backend/dist-*/
 /electron/out/
 /electron/out.next/
 /electron/test-results/
