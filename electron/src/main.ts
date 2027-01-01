@@ -32,7 +32,7 @@ import type { DoneResult, JudgeResult } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
-import { NEW_SETTINGS } from './new-settings.ts';
+import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { ALERT_DEFAULTS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
@@ -40,6 +40,8 @@ import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, valid
 
 /** Set by build.mjs from Git. */
 declare const PINOTE_VERSION: string;
+/** Set by build.mjs from settings-list.mjs. */
+declare const SETTINGS_LIST: readonly ListedSetting[];
 const processStarted = Date.now() - processAge(process.getCreationTime());
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -360,10 +362,11 @@ async function boot() {
       }
       value.launchHistory = [...commands].map(kittyStartCommand => ({ kittyStartCommand }));
     }
-    if (value.seenSettings) value.seenSettings = value.seenSettings.filter(id => NEW_SETTINGS.some(entry => entry.id === id));
+    value.seenSettings = seenBefore(SETTINGS_LIST, value.seenSettings);
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = UNREADABLE_STATE; }
+    else state.seenSettings = allSeen(SETTINGS_LIST); // Nothing is new on a first install.
   }
   // Icon files nothing saved uses were picked for a change that was never saved, or replaced since.
   if (!readonly) {
@@ -1336,8 +1339,9 @@ async function boot() {
         return target?.isDirectory() ? 'exists' : 'blocked';
       } catch { return 'unknown'; }
     },
-    'log-setting': async (_event, id: unknown, found: unknown) => {
-      if (NEW_SETTINGS.some(entry => entry.id === id)) log(found === true ? `Setting ${id} was seen` : `Setting ${id} is listed as new but not in Settings: counted as seen`);
+    'log-settings': async (_event, ids: unknown, shown: unknown) => {
+      const known = SETTINGS_LIST.map(({ id }) => id).filter(id => Array.isArray(ids) && ids.includes(id));
+      if (known.length) log(`New or changed settings ${shown === true ? 'seen' : 'not shown until Settings closed, so they count as seen'}: ${known.join(', ')}`);
     },
     'choose-folder': async () => {
       const result = await dialog.showOpenDialog(window!, { properties: ['openDirectory'] }), folder = result.canceled ? null : result.filePaths[0] ?? null;

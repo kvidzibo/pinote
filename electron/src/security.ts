@@ -280,9 +280,8 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;
   if (Object.hasOwn(value, 'exportFolder') && (typeof value.exportFolder !== 'string' || !validTagBaseFolder(value.exportFolder))) return false;
   if (Object.hasOwn(value, 'settingsTab') && !(SETTINGS_TABS as readonly unknown[]).includes(value.settingsTab)) return false;
-  // May name settings no longer listed, until the next load drops them.
   const seen = value.seenSettings;
-  if (Object.hasOwn(value, 'seenSettings') && (!Array.isArray(seen) || seen.length > 1000 || ![...seen].every(id => str(id, 64) && id) || new Set(seen).size !== seen.length)) return false;
+  if (Object.hasOwn(value, 'seenSettings') && (!Array.isArray(seen) || seen.length > 10000 || ![...seen].every(id => str(id, 512) && id) || new Set(seen).size !== seen.length)) return false;
   const templates = value.templates;
   if (Object.hasOwn(value, 'templates') && (!Array.isArray(templates) || templates.length > TEMPLATE_LIMITS.count ||
     ![...templates].every((t, index) => Object.hasOwn(templates, index) && exact(t, ['name','text']) && str(t.name, 1024) && str(t.text, 65536)) || templateProblem(templates as Template[]) !== undefined)) return false;

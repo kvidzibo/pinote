@@ -4,7 +4,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
-import { NEW_SETTINGS, markSetting, settingInSight, type NewSetting } from './new-settings';
+import { freshSettings, markSetting, settingInSight, type FreshSetting, type ListedSetting, type SettingPlace } from './new-settings';
 import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
@@ -30,6 +30,8 @@ import type { ReasonLength } from '../../backend/src/judge.ts';
 import { launchDescription } from '../../pi/extension/task-images.ts';
 import { fieldItems, fieldText, formatPlaceholders, isListType } from '../../pi/field-values.ts';
 import { watcherPullRequests } from '../../pi/pull-requests.js';
+/** Set by build.mjs from settings-list.mjs. */
+declare const SETTINGS_LIST: readonly ListedSetting[];
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const kept = $('kept'), ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -1697,31 +1699,32 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
     nameTab(tabs[index], text, dirty ? 'unsaved changes' : '', unseenIn(id));
   };
   // New and changed settings keep their mark until Settings closes. The tabs count those not seen yet.
-  const fresh = NEW_SETTINGS.filter(({ id }) => !state.seenSettings?.includes(id)), unseen = new Set(fresh), marked = new Map<NewSetting, HTMLElement>(), since = new Map<NewSetting, number>();
-  const unseenIn = (tab: SettingsTab, section?: string) => fresh.filter(entry => unseen.has(entry) && entry.tab === tab && (!section || entry.section === section)).length;
-  const saw = (entry: NewSetting, found: boolean) => {
-    unseen.delete(entry); state.seenSettings = [...state.seenSettings ?? [], entry.id]; saveSoon(); void api.logSetting(entry.id, found).catch(() => undefined);
-    label(settingsTabs.findIndex(([id]) => id === entry.tab)); countSections(entry.tab);
+  const fresh = state.seenSettings ? freshSettings(SETTINGS_LIST, state.seenSettings) : [], unseen = new Set(fresh), places = new Map<FreshSetting, SettingPlace>(), since = new Map<FreshSetting, number>();
+  // Until a tab is built, all its settings count.
+  const unseenIn = (tab: SettingsTab, section?: string) => fresh.filter(entry => { const place = places.get(entry); return unseen.has(entry) && entry.tab === tab && (place?.counts ?? true) && (!section || place?.section === section); }).length;
+  const saw = (entries: FreshSetting[], shown: boolean) => {
+    if (!entries.length) return;
+    for (const entry of entries) { unseen.delete(entry); since.delete(entry); }
+    state.seenSettings = [...state.seenSettings!, ...entries.flatMap(({ seen }) => seen)]; saveSoon(); void api.logSettings(entries.map(({ id }) => id), shown).catch(() => undefined);
     if (!unseen.size) clearInterval(looking);
   };
-  const countSections = (tab: SettingsTab) => panes.get(tab)?.count?.(section => unseenIn(tab, section));
+  const countUnseen = () => settingsTabs.forEach(([id], index) => { label(index); panes.get(id)?.count?.(section => unseenIn(id, section)); });
   const markFresh = () => {
-    for (const entry of fresh) if (panes.has(entry.tab)) {
-      const row = markSetting(panels[settingsTabs.findIndex(([id]) => id === entry.tab)], entry);
-      if (row) marked.set(entry, row); else if (row === null && !marked.has(entry) && unseen.has(entry)) saw(entry, false);
-    }
+    for (const entry of fresh) if (panes.has(entry.tab)) places.set(entry, markSetting(panels[settingsTabs.findIndex(([id]) => id === entry.tab)], entry));
+    countUnseen();
   };
-  // Lists draw their rows again.
+  // Lists draw their rows again, and a choice can show or hide settings.
   const redrawn = new MutationObserver(markFresh);
   // Seen after a second in sight, without a break.
   const looking = fresh.length ? setInterval(() => {
-    const now = performance.now(), focused = document.hasFocus();
+    const now = performance.now(), focused = document.hasFocus(), done: FreshSetting[] = [];
     for (const entry of unseen) {
-      const row = marked.get(entry);
+      const row = places.get(entry)?.row;
       if (!focused || !row || !settingInSight(row)) since.delete(entry);
       else if (!since.has(entry)) since.set(entry, now);
-      else if (now - since.get(entry)! >= 1000) saw(entry, true);
+      else if (now - since.get(entry)! >= 1000) done.push(entry);
     }
+    if (done.length) { saw(done, true); countUnseen(); }
   }, 250) : undefined;
   // A break can be too short for the timer to notice.
   const restart = (event: Event) => { if (event.type === 'blur' || (event.target as Element).closest('[role="tab"]')) since.clear(); };
@@ -1813,7 +1816,7 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
         dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); status(); } };
       panes.set(chosen, pane); built = () => {
         panels[index].append(foot); show();
-        if (fresh.some(entry => entry.tab === chosen)) { markFresh(); countSections(chosen); redrawn.observe(panels[index], { childList: true, subtree: true }); }
+        if (fresh.some(entry => entry.tab === chosen)) { markFresh(); redrawn.observe(panels[index], { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] }); }
       };
     }
     current = chosen;
@@ -1840,7 +1843,7 @@ async function openSettings(section?: SettingsTab, item?: string, create = false
     event.preventDefault(); save.click();
   });
   const close = page.close, leave = () => {
-    observer.disconnect(); redrawn.disconnect(); clearInterval(looking); window.removeEventListener('blur', restart); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
+    observer.disconnect(); redrawn.disconnect(); clearInterval(looking); window.removeEventListener('blur', restart); saw([...unseen].filter(entry => places.get(entry)?.counts === false), false); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
     for (const done of settled.splice(0)) done();
   };
   page.close = () => {

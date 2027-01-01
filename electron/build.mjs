@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { settingsList } from './settings-list.mjs';
 import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 // The commit count increases with every merge, so branches need no version of their own. The commit identifies the build.
 let version = '0.0.0';
@@ -9,6 +10,7 @@ try {
   version = `0.${git('rev-list', '--count', 'HEAD')}.0+${git('describe', '--always', '--dirty', '--exclude=*', '--abbrev=8')}`;
 } catch (error) { console.warn(`Cannot read the version from Git: ${error.message}`); }
 console.log(`Building Pinote desktop ${version}`);
+const settings = JSON.stringify(settingsList());
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
 execFileSync(process.execPath, ['build.mjs'], { cwd: fileURLToPath(new URL('../backend/', import.meta.url)), stdio: 'inherit' });
@@ -21,10 +23,10 @@ const watchers = watcherFiles.filter(name => name.endsWith('.mjs'));
 const [served, watched] = await Promise.all([
   build({ ...service, entryPoints: ['../pi/watcher-host.ts'], outfile: 'dist/pinote-backend/service/watcher-host.mjs' }),
   build({ ...service, banner: {}, entryPoints: watchers.map(name => `../pi/watchers/${name}`), outdir: 'dist/pinote-backend/service/watchers', outExtension: { '.js': '.mjs' } }),
-  build({ entryPoints: ['src/main.ts'], outfile: 'dist/main.cjs', bundle: true, platform: 'node', format: 'cjs', external: ['electron'], target: 'node22', define: { PINOTE_VERSION: JSON.stringify(version) } }),
+  build({ entryPoints: ['src/main.ts'], outfile: 'dist/main.cjs', bundle: true, platform: 'node', format: 'cjs', external: ['electron'], target: 'node22', define: { SETTINGS_LIST: settings, PINOTE_VERSION: JSON.stringify(version) } }),
   build({ entryPoints: ['src/preload.ts'], outfile: 'dist/preload.cjs', bundle: true, platform: 'node', format: 'cjs', external: ['electron'], target: 'node22' }),
   build({ entryPoints: ['src/image.ts'], outfile: 'dist/image.js', bundle: true, platform: 'browser', target: 'chrome132' }),
-  build({ entryPoints: ['src/renderer.ts'], outfile: 'dist/renderer.js', bundle: true, platform: 'browser', target: 'chrome132' }),
+  build({ entryPoints: ['src/renderer.ts'], outfile: 'dist/renderer.js', bundle: true, define: { SETTINGS_LIST: settings }, platform: 'browser', target: 'chrome132' }),
 ]);
 await Promise.all(watchers.map(name => chmod(`dist/pinote-backend/service/watchers/${name}`, 0o755)));
 // Parameter declarations are read from beside each script.
