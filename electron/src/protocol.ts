@@ -52,7 +52,7 @@ export type Operations = {
   /** `tags` adds the text once per tag, all or none; `ids` has these tasks. `link` chains them in that order. */
   add: { params: { text: string; assign?: boolean } & ({ tag: string | null } | { tags: string[]; link?: boolean }); result: Mutation & { ids?: number[] } };
   pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
-  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
+  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string; closePi?: true }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
   duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
@@ -62,7 +62,7 @@ export type Operations = {
   alert_session: { params: { action: 'start' | 'focus'; pid?: number; session?: string; launchModel?: string; launchThinking?: string; tabTitle?: string }; result: { found: boolean } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
-  transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
+  transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string; /** Only with `done`: Pi sessions that have the task close. */ closePi?: true }; result: Mutation };
   tag: { params: Target & { tag: string | null }; result: Mutation };
   agent: { params: Target & { autosave?: boolean; fields: Record<string, FieldValue | null> }; result: Mutation };
   schedule: { params: Target & { when: string }; result: Mutation };
@@ -561,6 +561,8 @@ export type UIState = LaunchSelection & {
   judgeMergesSince?: number;
   /** Finished tasks are Done. Without this they are Agent complete until the user accepts them. */
   judgeMarksDone?: boolean;
+  /** Accept & mark Done also closes the Pi that has the task. */
+  acceptClosesPi?: boolean;
   /** Slash commands saved in tasks, latest first. */
   promptHistory?: string[];
   /** What each launch picker held before it was last cleared. */

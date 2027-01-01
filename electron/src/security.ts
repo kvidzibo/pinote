@@ -63,11 +63,11 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   agent_action: { id, revision,
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
-    message: v => v === undefined || agentText(v) },
+    message: v => v === undefined || agentText(v), closePi: v => v === undefined || v === true },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   alert_session: { action: v => v === 'start' || v === 'focus', pid: v => v === undefined || id(v), session: v => v === undefined || absolute(v), ...launchOptions, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v) },
   duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str }, focus_kitty: { id },
-  transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
+  transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)), closePi: v => v === undefined || v === true },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, tag_usage: { name: str }, command_history: {}, claude_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, codex_usage: { minutes: v => v === undefined || validLimitMinutes(v) }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
@@ -217,7 +217,7 @@ const validRowToggles = (value: unknown) => record(value) && Object.keys(value).
   Object.entries(value.was).every(([item, rows]) => str(item, 128) && record(rows) && Object.entries(rows).every(([state, row]) =>
     (TASK_ACTION_STATES as readonly string[]).includes(state) && Array.isArray(row) && row.length <= 1000 && row.every(id => str(id, 256)) && new Set(row).size === row.length));
 export function validState(value: unknown, saving = false): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','pins','edits','replies','warning','taskActions','archiveLayout','creationTag','creationLinked','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','tasksAboveList','taskSort','archiveSort','groupByTag','slashOnLastLine','autosave','enterStarts','phoneOnce','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','taskSummaries','summaryModel','summaryThinking','judgeModel','judgeThinking','judgeMergesSince','judgeMarksDone','acceptClosesPi','alertSession','pinnedPreset','modelHistory','kittyStartCommand','launchModel','launchThinking','launchJudge','launchHistory','promptHistory','clearedLaunch','taskLaunch','tagLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','rowToggles','bulkActions','icons'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && !tagNames(Array.isArray(value.creationTag) ? value.creationTag : [value.creationTag])) return false;
   // Saved by versions with new-task field pickers.
@@ -261,7 +261,7 @@ export function validState(value: unknown, saving = false): value is UIState {
   if (Object.hasOwn(value, 'kittyLaunchOptions') && typeof value.kittyLaunchOptions !== 'boolean') return false;
   if (Object.hasOwn(value, 'taskSummaries') && typeof value.taskSummaries !== 'boolean') return false;
   if (Object.hasOwn(value, 'summaryModel') && !validLaunchModel(value.summaryModel)) return false;
-  if (Object.hasOwn(value, 'judgeMergesSince') && !count(value.judgeMergesSince) || Object.hasOwn(value, 'judgeMarksDone') && typeof value.judgeMarksDone !== 'boolean') return false;
+  if (Object.hasOwn(value, 'judgeMergesSince') && !count(value.judgeMergesSince) || Object.hasOwn(value, 'judgeMarksDone') && typeof value.judgeMarksDone !== 'boolean' || Object.hasOwn(value, 'acceptClosesPi') && typeof value.acceptClosesPi !== 'boolean') return false;
   if (Object.hasOwn(value, 'judgeModel') && !validLaunchModel(value.judgeModel) || Object.hasOwn(value, 'judgeThinking') && !validLaunchThinking(value.judgeThinking)) return false;
   if (Object.hasOwn(value, 'alertSession')) {
     const own = value.alertSession;
