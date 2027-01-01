@@ -1,4 +1,4 @@
-import { OLD_ROW_ITEMS, ALERT_LIMITS, EXPIRED_CACHE, EXPIRED_TOKENS, JUDGE_SENDS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { ROW_REASON, OLD_ROW_ITEMS, ALERT_LIMITS, EXPIRED_CACHE, EXPIRED_TOKENS, JUDGE_SENDS, validLimitMinutes, LAUNCH_ITEMS, TAG_LAUNCH_KEYS, BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, MAX_ADD_TAGS, MAX_LAYOUT_FIELDS, MAX_NEXT_ACTIONS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, ROW_ITEMS, ROW_STYLES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validActionIcon, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, NextAction, Template } from './protocol.ts';
 import { ARCHIVE_SORTS, PROGRESS_SORTS, TASK_SORTS, type ArchiveSort, type ProgressSort, type TaskSort } from './task-order.ts';
 import { STATUS_FILTERS, statusProblem, STATUS_LIMITS } from './task-status.ts';
@@ -162,7 +162,7 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...elements, ...fields]) ||
       !value.row.includes('task-tag') || !value.row.includes('task-text')) return false;
   const items = [...ROW_ITEMS, ...OLD_ROW_ITEMS, ...fields].filter(id => id !== 'task-text');
-  return (!Object.hasOwn(value, 'shown') || record(value.shown) && Object.entries(value.shown).every(([id, show]) => items.includes(id) && typeof show === 'boolean')) &&
+  return (!Object.hasOwn(value, 'shown') || record(value.shown) && Object.entries(value.shown).every(([id, show]) => (items.includes(id) || id === ROW_REASON) && typeof show === 'boolean')) &&
     (!Object.hasOwn(value, 'styles') || validStyles(value.styles, id => items.includes(id) || action(id)));
 }
 const validStyles = (value: unknown, allowed: (id: string) => boolean) => record(value) && Object.entries(value).every(([id, style]) => allowed(id) && (ROW_STYLES as readonly unknown[]).includes(style));

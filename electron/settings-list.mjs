@@ -2,11 +2,11 @@
 // which are new. It fails on a setting it cannot name, rather than leave it out.
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, BULK_ACTIONS, ROW_ITEMS, TASK_ACTION_IDS, TOOLBAR_ITEMS } from './src/protocol.ts';
+import { ARCHIVE_DETAIL_ITEMS, ARCHIVE_TITLE_ITEMS, BULK_ACTIONS, ROW_ITEMS, ROW_REASON, TASK_ACTION_IDS, TOOLBAR_ITEMS } from './src/protocol.ts';
 import { SETTING_NOTES } from './src/setting-notes.ts';
 
 // Lists whose items are settings too. Their rows have the item as `data-element`.
-const ITEMS = [['actions', 'Tasks', [...ROW_ITEMS, ...TASK_ACTION_IDS, 'unmark']], ['actions', 'Archive', [...ARCHIVE_TITLE_ITEMS, ...ARCHIVE_DETAIL_ITEMS]],
+const ITEMS = [['actions', 'Tasks', [...ROW_ITEMS, ROW_REASON, ...TASK_ACTION_IDS, 'unmark']], ['actions', 'Archive', [...ARCHIVE_TITLE_ITEMS, ...ARCHIVE_DETAIL_ITEMS]],
   ['actions', 'Status', ['statuses']], ['actions', 'Multi-select', BULK_ACTIONS], ['editor', 'Input corner and toolbar', TOOLBAR_ITEMS]];
 
 /** @returns {import('./src/new-settings.ts').ListedSetting[]} */

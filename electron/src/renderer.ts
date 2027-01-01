@@ -10,7 +10,7 @@ import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, ROW_REASON, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
 import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -2886,6 +2886,32 @@ function shortReason(task: Task, { situation }: Situated): string {
   if (situation === 'assigned' && outlooks?.get(task.id)?.reported) return 'merge';
   return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'send back' : 'finishing';
 }
+/** Why a task needs the user, for the line below its title. Nothing where there is no more to say than its status does. */
+function neededFor(task: Task, found: Situated): string | undefined {
+  const { situation } = found, alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id), verdict = active?.verdicts?.[task.id], sentence = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+  if (!SITUATIONS[situation].yours) return;
+  if (situation === 'asks') return [sentence(statusReason(task, found)), alert?.session?.note].filter(Boolean).join(': ');
+  if (situation === 'complete') return judgedComplete(task)?.reason;
+  if (situation === 'fix' && alert!.session?.state === 'working') return sentence(statusReason(task, found));
+  if (alert && situation !== 'needs-you') return alert.messages.join(' · ');
+  if (verdict && !verdict.outdated) {
+    if (verdict.verdict !== 'finished') return verdict.reason;
+    const states = prStates.get(task.id), open = linkedPRs(task).filter(({ url }) => states?.[url] !== 'merged');
+    if (open.length && !open.some(({ url }) => states?.[url] === 'closed')) return `Finished. Waits until you merge ${open.map(({ number }) => `#${number}`).join(', ')}`;
+    return `Finished. ${outlook?.left ? sentence(outlook.left) : verdict.reason}`;
+  }
+  return situation === 'closed' ? sentence(statusReason(task, found)) : outlook?.gaveUp && 'The judge failed too often, and gave up';
+}
+/** Whether the text of a status in the row has the reason already. The line is then hidden, unless a narrow window leaves that text out. */
+const saysReason = (status: TaskStatus, preferences: TaskActionPreferences) => !status.hidden && rowShows(preferences, 'status') && rowStyle(preferences, 'status') !== 'icon' && status.text.includes('{reason}');
+/** Draws that line, or takes it away. Like the status it changes without a new row, which would close an open action menu. */
+function drawReason(row: HTMLElement, task: Task, found: ShownStatus | undefined, preferences: TaskActionPreferences): void {
+  const title = row.querySelector<HTMLElement>('.task-title')!, shown = title.querySelector<HTMLElement>('.task-reason');
+  const text = found && taskActionState(task) === 'in_progress' && rowShows(preferences, ROW_REASON) && neededFor(task, found)?.replace(/\s+/g, ' ').trim();
+  if (!text) { shown?.remove(); return; }
+  const line = shown ?? title.appendChild(el('span', undefined, 'task-reason')); line.dataset.rowElement = ROW_REASON; line.classList.toggle('in-status', saysReason(found!.status, preferences));
+  if (line.textContent !== text) line.textContent = line.title = text;
+}
 const opensText: Record<Opens, string> = { page: 'opens the task page', alert: 'opens the alert menu', session: 'goes to the alert session', resume: 'resumes its Pi session in Kitty', kitty: 'goes to its Kitty tab' };
 /** The status and its reason, then what else is true of the task. */
 function statusTip(task: Task, found: ShownStatus): string {
@@ -3033,6 +3059,7 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     if (!found || found.status.hidden) return;
     const badge = statusBadge(found.status, style, live ? () => openStatus(task) : undefined, found.opens === 'resume' && actionBlocked(task, 'resume'));
     if (live && (found.opens === 'page' || found.opens === 'alert')) badge.setAttribute('aria-haspopup', 'dialog');
+    if (live) badge.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, badge); });
     drawStatus(badge, task, found); return badge;
   }
   if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? originBadge(task, live, style) : undefined;
@@ -3101,11 +3128,13 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     else if (id === 'preset') {
       if (!rowShows(preferences, id) || task.agent_status || mark) continue;
       const look = sample ? { icon: ownLaunchIcon, label: '', name: 'Opus Max' } : launchLook(task);
-      // Tasks on Default keep the place of its icon beside the button that starts or completes them, so titles line up.
-      const beside = style === 'icon' && content.lastElementChild?.matches(`[data-row-element="kitty"]${isProgress(task) ? ', [data-row-element="done"]' : ''}`);
+      // It stands close to an icon right before it, but not to the count, which comes and goes without a new row.
+      // Tasks on Default keep its place there, so titles line up.
+      const before = (Array.from(content.children) as HTMLElement[]).findLast(item => item.dataset.rowElement)?.dataset.rowElement as TaskRowElementId | undefined;
+      const beside = style === 'icon' && !!before && before !== 'task-text' && before !== 'progress' && rowStyle(preferences, before) === 'icon';
       if (!look) { if (beside) content.append(el('span', undefined, 'preset-gap')); continue; }
       node = withText(button(look.icon, `Task ${task.id}: Launch options · ${look.label}`, event => { if (!sample) return runTaskAction(task, 'launch', event); }, !sample && actionBlocked(task, 'launch')), look.name, style);
-      node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', !!beside);
+      node.setAttribute('aria-haspopup', 'dialog'); node.classList.add('preset'); node.classList.toggle('beside', beside);
     }
     else if (id === 'judge') {
       const plan = sample ? 'Judge: On' : judgePlanned(task);
@@ -3156,8 +3185,56 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
   }
   return content;
 }
+/** The rows lined up last, with their moved items. */
+const movedItems = new Map<HTMLElement, HTMLElement[]>();
+/** What a row shows, as columns know it: a marked task has Cancel deletion mark where the others have Complete. */
+const columnId = (node: HTMLElement) => node.matches('.preset-gap') ? 'preset' : node.matches('[data-overflow-menu]') ? 'actions' : node.dataset.rowElement === 'unmark' ? 'done' : node.dataset.rowElement;
+/** What at least one started task shows before its title keeps its place in the others, so their titles begin in one column. What none of them shows takes no space. */
+function lineUpTitles(): void {
+  // A row that leaves keeps its places until it is gone.
+  const lined = '.task-row.progress:not(.finished, .undoable, .completed, .leaving) > .task-content';
+  for (const [content, nodes] of movedItems) if (content.matches(lined)) { content.classList.remove('lined'); for (const node of nodes) node.style.marginLeft = ''; }
+  movedItems.clear();
+  const contents = [...checklist.querySelectorAll<HTMLElement>(lined)].filter(content => content.getClientRects().length);
+  // The place a preset would have is for the presets of the others.
+  if (!contents.some(content => content.querySelector('.preset')?.getClientRects().length)) for (const content of contents) { const gap = content.querySelector<HTMLElement>('.preset-gap'); if (gap) gap.hidden = true; }
+  if (contents.length < 2) return;
+  for (const content of contents) content.classList.add('lined');
+  // Assigned and marked tasks have layouts of their own. Where they have the same order, they share the columns too.
+  const settings = checklistActions(), front = (state: TaskActionState) => { const { row } = settings[state]; return row.slice(0, row.indexOf('task-text')).filter(id => rowSupports(state, id)).map(id => id === 'unmark' ? 'done' : id); };
+  const main = front('in_progress'), orders = new Map<string, TaskRowElementId[]>();
+  for (const state of TASK_ACTION_STATES) { const own = front(state); orders.set(state, main.filter(id => own.includes(id)).join() === own.join() ? main : own); }
+  type Column = { id: string; node: HTMLElement; left: number; margin: number };
+  const rows = contents.map(content => {
+    const title = content.querySelector<HTMLElement>(':scope > .task-title')!, start = content.getBoundingClientRect().left, items: Column[] = [];
+    for (const node of content.children as HTMLCollectionOf<HTMLElement>) {
+      const id = columnId(node);
+      if (id && node.getClientRects().length) items.push({ id, node, left: node.getBoundingClientRect().left - start, margin: parseFloat(getComputedStyle(node).marginLeft) });
+      if (node === title) break;
+    }
+    return { content, items, order: orders.get(content.parentElement!.dataset.state!) ?? main };
+  });
+  // From the left edge of an item to that of the next one.
+  const begins = Math.max(...rows.map(({ items }) => items[0].left)), widths = new Map<TaskRowElementId[], Map<string, number>>();
+  for (const { items, order } of rows) {
+    const known = widths.get(order) ?? new Map<string, number>(); widths.set(order, known);
+    items.slice(0, -1).forEach(({ id, left }, index) => known.set(id, Math.max(known.get(id) ?? 0, items[index + 1].left - left)));
+  }
+  const placeOf = (order: TaskRowElementId[], id: string) => order.slice(0, id === 'task-text' ? order.length : order.indexOf(id as TaskRowElementId)).reduce((sum, before) => sum + (widths.get(order)!.get(before) ?? 0), begins);
+  const title = Math.max(...[...widths.keys()].map(order => placeOf(order, 'task-text')));
+  for (const { content, items, order } of rows) {
+    let moved = 0; const nodes: HTMLElement[] = [];
+    for (const { id, node, left, margin } of items) {
+      const more = (id === 'task-text' ? title : placeOf(order, id)) - left - moved;
+      if (more < .05) continue;
+      node.style.marginLeft = `${margin + more}px`; moved += more; nodes.push(node);
+    }
+    movedItems.set(content, nodes);
+  }
+}
 // Keep required fields visible; overflowing actions remain available even when hidden in the menu.
 function fitTaskRows(): void {
+  const rows: { content: HTMLElement; row: HTMLElement; overflow: HTMLElement | null; items: HTMLElement[]; goes: HTMLElement[] }[] = [];
   for (const content of document.querySelectorAll<HTMLElement>('.task-content')) {
     if (!content.getClientRects().length) continue;
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
@@ -3178,6 +3255,7 @@ function fitTaskRows(): void {
     const preset = content.querySelector<HTMLElement>('.preset, .preset-gap'), spare = Array.from(content.querySelectorAll<HTMLElement>('.spare'));
     for (const item of [...actions, ...labels, ...spare, ...preset ? [preset] : []]) item.hidden = false;
     if (overflow) overflow.hidden = true;
+    const title = content.querySelector<HTMLElement>('.task-title'); if (title) title.style.minWidth = '';
     const row = content.closest<HTMLElement>('.task-row')!;
     if (labels.length > 1 && !row.classList.contains('layout-preview')) {
       // Short values take only what they need; the rest share the original 32% limit.
@@ -3193,29 +3271,46 @@ function fitTaskRows(): void {
         remaining -= width;
       }
     }
-    const hideAction = (action: HTMLElement) => {
-      if (content.scrollWidth <= content.clientWidth) return;
-      action.hidden = true;
-      if (overflow) overflow.hidden = false;
-    };
     // The command's arguments go first, so its name stays longer, then the text beside icons. The preset goes before any button does.
-    if (args && content.scrollWidth > content.clientWidth) args.hidden = true;
-    for (const text of spare.reverse()) { if (content.scrollWidth <= content.clientWidth) break; text.hidden = true; }
-    if (preset && content.scrollWidth > content.clientWidth) preset.hidden = true;
     // The pin of a pinned task tells it apart, so it goes last.
     const pin = actions.find(action => action.classList.contains('pinned-check')), [main, ...others] = actions.filter(action => action !== pin);
-    for (const action of others.reverse()) hideAction(action);
     // The count, command and number go before the main button, then the time beside the icon of the status.
-    for (const item of [characterCount, command, taskId, runTime]) if (item && content.scrollWidth > content.clientWidth) item.hidden = true;
-    if (main) hideAction(main);
-    // Many icon-only fields can still crowd out the title and menu after every action moved.
-    for (const label of labels.reverse()) {
-      if (content.scrollWidth <= content.clientWidth) break;
-      label.hidden = true;
+    // Many icon-only fields can still crowd out the title and menu after every action moved. Origin, status and tag together still can at minimum width.
+    const items = [args, ...spare.reverse(), preset, ...others.reverse(), characterCount, command, taskId, runTime, main, ...labels.reverse(), origin, pin].filter(item => !!item);
+    rows.push({ content, row, overflow, items, goes: [...items] });
+  }
+  lineUpTitles();
+  const full = (content: HTMLElement) => content.scrollWidth > content.clientWidth, lined = (one: typeof rows[number]) => movedItems.has(one.content);
+  const hide = ({ overflow }: typeof rows[number], item: HTMLElement) => { item.hidden = true; if (overflow && item.classList.contains('row-action')) overflow.hidden = false; };
+  const front = ({ content }: typeof rows[number]) => { const shown = [...content.children] as HTMLElement[]; return shown.slice(0, shown.findIndex(node => node.matches('.task-title'))); };
+  const placeOf = (one: typeof rows[number], item: HTMLElement) => lined(one) ? front(one).find(node => node.contains(item)) : undefined;
+  // Columns that change can fill a row that had room.
+  let changed = true;
+  /** Hides an item. What stands before the title goes in every row lined up with this one, and its column with it. */
+  const drop = (one: typeof rows[number], item: HTMLElement) => {
+    const { overflow } = one, opens = overflow?.hidden, place = placeOf(one, item); hide(one, item);
+    if (place) {
+      const part = item === place ? undefined : ['.command-args', '.status-time', '.spare'].find(part => item.matches(part));
+      for (const other of rows) if (other !== one) for (const same of other.items) { const at = placeOf(other, same); if (at && columnId(at) === columnId(place) && (part ? same.matches(part) : same === at)) hide(other, same); }
     }
-    // Origin, status and tag together can still crowd out the menu at minimum width.
-    if (origin && content.scrollWidth > content.clientWidth) origin.hidden = true;
-    if (pin) hideAction(pin);
+    // The Actions button that comes with the first hidden action may stand there too.
+    else if (!opens || overflow!.hidden || !lined(one) || !front(one).includes(overflow!)) return;
+    lineUpTitles(); changed = true;
+  };
+  while (changed) {
+    changed = false;
+    for (const one of rows) while (full(one.content)) {
+      const item = one.goes.shift();
+      if (item) { if (!item.hidden) drop(one, item); continue; }
+      // Then what only the others show before their titles.
+      const spared = lined(one) ? rows.flatMap(other => other.items.filter(item => item.getClientRects().length && placeOf(other, item)).map(item => [other, item] as const))[0] : undefined;
+      if (!spared) break;
+      drop(...spared);
+    }
+  }
+  for (const { content, row } of rows) {
+    // A row that still has no room shortens its title beyond the usual least width, and only then gives its places up, or its buttons would be cut off.
+    if (movedItems.has(content) && full(content)) { content.querySelector<HTMLElement>('.task-title')!.style.minWidth = '12px'; if (full(content)) { content.classList.remove('lined'); for (const node of movedItems.get(content)!) node.style.marginLeft = ''; } }
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .tag-progress, .task-status, .command-chip:not([hidden]), .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
@@ -3941,7 +4036,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion(), managerShown()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
-    const shown = bar.querySelector('.agent-status'), next = pageStatus(task); if (shown && shown.outerHTML !== next.outerHTML) shown.replaceWith(next);
+    const shown = bar.querySelector('.agent-status'), next = pageStatus(task); if (shown && shown.outerHTML !== next.outerHTML) { const focused = shown === document.activeElement; shown.replaceWith(next); if (focused) next.focus(); }
     if (key !== rendered) {
       rendered = key; painted = '';
       const stay = awayFrom(page);
@@ -4119,7 +4214,8 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
 function pageStatus(task: Task): HTMLElement {
   const found = statusOf(task);
   if (!found) return el('span', actionStateLabels[isProgress(task) ? 'in_progress' : 'active'], 'agent-status plain');
-  const badge = statusBadge(found.status, 'both'); drawStatus(badge, task, found); return badge;
+  // The page has the rest of what a click in the row opens, but nothing else to resume a closed session.
+  const badge = statusBadge(found.status, 'both', found.opens === 'resume' ? () => openStatus(task) : undefined, actionBlocked(task, 'resume') || closedEdits.has(task.id)); drawStatus(badge, task, found); return badge;
 }
 /** Whether the toolbar has anything of the queue manager: it is in use. */
 const managerShown = () => { const { hidden } = normalizeToolbar(state.toolbar); return !hidden.includes('assign') || !hidden.includes('manager'); };
@@ -4156,7 +4252,7 @@ function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof r
 
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
-  row.dataset.id = String(task.id);
+  row.dataset.id = String(task.id); row.dataset.state = taskActionState(task);
   if (busyTasks.has(task.id)) row.setAttribute('aria-busy', 'true');
   row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
   return row;
@@ -4385,6 +4481,7 @@ function drawTasks(): void {
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = finished ? finishedRow(task) : makeRow(task, settings[taskActionState(task)]), held = row?.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-row-element]')?.dataset.rowElement ?? 'task-text' : undefined; row?.replaceWith(next); if (held) (next.querySelector<HTMLElement>('[data-row-element="' + held + '"]:not(:disabled)') ?? next.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true }); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     const badge = !finished && !exiting.has(task.id) && row.querySelector<HTMLElement>('.task-status'), found = badge && shown(task);
     if (found) drawStatus(badge, task, found);
+    if (!finished && !exiting.has(task.id)) drawReason(row, task, shown(task), settings[taskActionState(task)]);
     if (!finished && task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = !finished && starting.has(task.id) ? pinned : placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
@@ -4844,7 +4941,7 @@ function rowItemChoice(id: RowItemId): { icon: IconSource; label: string } {
   if (isLayoutField(id)) return { icon: fieldIcon(rowFields.get(id) ?? { name: id.slice(6) }), label: id.slice(6) };
   const choices: Record<Exclude<RowItemId, LayoutFieldId>, [IconSource, string]> = { preset: [ownLaunchIcon, 'Preset'], 'task-id': [taskIdIcon, 'Task ID'], 'task-tag': [tagIcon, 'Tag'], progress: [progressIcon, 'In-progress count'],
     'task-text': ['edit', 'Task text'], status: [{ src: customIconUrl(statusList()[0].icon) }, 'Status'], slash: [badgeIcons.slash, 'Slash command'], origin: [badgeIcons.origin, 'Agent origin'],
-    'more-lines': [countIcon, 'Body character count'], judge: [badgeIcons.judge, 'Judge'], actions: [actionIcons.actions, 'Actions button'] };
+    'more-lines': [countIcon, 'Body character count'], judge: [badgeIcons.judge, 'Judge'], reason: [{ src: customIconUrl('message-circle-question-mark') }, 'Reason'], actions: [actionIcons.actions, 'Actions button'] };
   const [icon, label] = choices[id]; return { icon, label };
 }
 const styleNames: Record<TaskRowStyle, string> = { text: 'Text only', both: 'Icon + text', icon: 'Icon only' };
@@ -5057,6 +5154,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const itemHints: Partial<Record<TaskRowElementId, string>> = {
     preset: 'The icon of the task’s launch preset. A click opens its launch options.', progress: 'How many tasks with the same tag are in progress.', slash: 'The slash command on the last line of the task.', origin: 'A robot on agent-created tasks without an assignment.',
     'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started or assigned: you, Pinote or an agent. Hover it for the reason. Names, icons and colours are in the Status tab.',
+    reason: 'Why a started task waits for you, in a line below its title. It has no place of its own to move. Windows narrower than 560 px leave it out.',
     judge: 'A gavel on tasks the judge will check once their agent stops. The task page shows it too, and the verdict.',
   };
   /** The row's items in its order, also those not shown. The action buttons between them have their own list, and move in the preview. */
@@ -5074,6 +5172,11 @@ function configureTaskActions(modal: Pane, select?: string): void {
       row.append(select, input);
       if (mixed) { row.classList.add('noted'); row.append(note(mixed)); }
     });
+    if (every || rowSupports(selected, ROW_REASON)) {
+      const line = el('div', undefined, 'action-setting'), input = inRow(ROW_REASON), limit = limits(ROW_REASON); line.dataset.element = ROW_REASON; line.title = itemHints[ROW_REASON]!;
+      line.append(el('span'), name(ROW_REASON), el('span'), input); nameSwitches(line, input); if (limit) line.querySelector('.action-name')!.append(note(limit));
+      rowItems.querySelector('[data-element="task-text"]')!.after(line);
+    }
     focusHandle(rowItems, focus);
   }
   // All states lists the menu of Not started, with the slot it saves for Go to Kitty tab.
@@ -5116,6 +5219,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const sample: Task = { id: 0, text: 'Configure the task row\n/review src/main.ts', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     const content = taskContent(sample, { ...preferences, row }, true), nodes = Array.from(content.querySelectorAll<HTMLElement>('[data-row-element]'), (item): [TaskRowElementId, HTMLElement] => [item.dataset.rowElement as TaskRowElementId, item]);
     const badge = content.querySelector<HTMLElement>('.task-status'); if (badge) drawSampleStatus(badge, sample, statuses);
+    if (shown === 'in_progress' && rowShows(preferences, ROW_REASON)) content.querySelector('.task-title')!.append(el('span', 'PR #12 checks failed', `task-reason${saysReason(statusFor('stopped', statuses), preferences) ? ' in-status' : ''}`));
     movable(nodes, row, id => choice(id, shown).label, 'row', (id, to) => {
       moveAll('row', shown, id, before, row, (item, state) => previewed(state, item)); drawPreview(id, shown); drawItems(); position(id, to, row.length);
     });
@@ -9443,7 +9547,7 @@ document.addEventListener('keydown', e => {
 // Row items: one switch for each optional row item, applied to every task state. Settings → Actions keeps the finer choices.
 type RowItem = Exclude<RowItemId, 'task-text'> | TaskActionId;
 let rowItemsBar: HTMLElement | undefined, rowItemsNamed: RowItem | undefined;
-const rowItemIds = (settings = actionSettings().active): RowItem[] => [...settings.row.filter((id): id is Exclude<RowItemId, 'task-text'> => isRowItem(id) && id !== 'task-text' && rowItemStates(id).length > 0), ...settings.order, 'unmark'];
+const rowItemIds = (settings = actionSettings().active): RowItem[] => [...settings.row.map(id => id === 'task-text' ? ROW_REASON : id).filter((id): id is Exclude<RowItemId, 'task-text'> => isRowItem(id) && rowItemStates(id).length > 0), ...settings.order, 'unmark'];
 function lastRowItem(): RowItem | undefined { const last = state.rowToggles?.last as RowItem | undefined; return last && rowItemIds().includes(last) ? last : undefined; }
 function rowItemLook(id: RowItem): { icon: IconSource; label: string } {
   if (isRowItem(id)) return rowItemChoice(id);
@@ -9460,7 +9564,7 @@ function rowItemStatus(id: RowItem): string {
   const off = all.filter(shown => !on.includes(shown)), names = (states: TaskActionState[]) => states.map(shown => actionStateNames[shown]).join(', ');
   const selector = id === 'progress' ? '.tag-progress' : `[data-row-element="${CSS.escape(id)}"]`;
   const nodes = Array.from(checklist.querySelectorAll<HTMLElement>(`.task-row ${selector}`));
-  const missing = !nodes.length ? ' · no listed task has it' : nodes.every(node => node.hidden) ? ' · no room at this width' : '';
+  const missing = !nodes.length ? ' · no listed task has it' : nodes.every(node => !node.getClientRects().length) ? ' · no room at this width' : '';
   const limits = (!off.length ? '' : off.length < on.length ? ` except ${names(off)}` : ` on ${names(on)}`) + (when ? ` if ${when === 'active' ? '' : 'not '}active` : '');
   return 'shown' + missing + (missing && limits && ' ·') + limits; // The reason nothing appeared comes first, so clipping never hides it.
 }
