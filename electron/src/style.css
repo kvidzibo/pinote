@@ -1451,7 +1451,7 @@ input.check { flex: none; width: 16px; height: 16px; margin: 0; }
 .archive-row .aux-heading { flex-wrap: wrap; }
 .archive-row .task-title { flex: 1 1 14ch; min-width: min(14ch, 100%); }
 .aux-list .archive-row :is(.aux-heading, .task-title) { cursor: pointer; }
-@media (width < 380px) { .archive-time { display: none; } }
+@media (width < 380px) { .aux-list .archive-time { display: none; } }
 .archive-older { display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: #bac4d3; font-size: 11px; }
 .archive-older[hidden] { display: none; }
 .archive-older button, button.archive-more { border: 1px solid #66758b; padding: 3px 9px; font-size: 11px; }

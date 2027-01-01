@@ -11,6 +11,7 @@ import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 import { LocalStore } from '../../pi/extension/local-store.ts';
+import { settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -145,12 +146,19 @@ try {
     const icon = page.locator(`.task-row[data-id="${judged.id}"] .verdict:not(.planned)`); await icon.waitFor();
     assert.equal(await icon.getAttribute('title'),'Judge: Needs you\nThe person has to choose a color.');
     await shot('judge-row'); await says('All fixed.');
+    // Without Judge the row shows neither verdict nor gavel; the task page still has the verdict.
+    const showJudge = async on => {
+      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
+      await page.getByRole('checkbox',{name:'Show Judge in row',exact:true}).setChecked(on); await settingsSaved(page,'Actions');
+      await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
+    };
+    await showJudge(false); await page.locator(`.task-row[data-id="${judged.id}"] .verdict`).waitFor({state:'detached'});
     await selectTaskAction(page,judged.id,'Open task');
     const line = page.locator('.review-page .verdict-line'); await line.waitFor();
     assert.equal(await line.textContent(),'Judge: Needs you. The person has to choose a color.');
     assert.match(await line.getAttribute('title'),/^example\/org\/astra · high thinking · \$0\.015 · /); await shot('judge-page');
     assert.equal(note('agent','get',String(judged.id)).state,'in_progress','Needs you leaves it open');
-    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'});
+    await page.keyboard.press('Escape'); await page.locator('.review-page').waitFor({state:'detached'}); await showJudge(true); await icon.waitFor();
     await record({id:'next',task:judged.id,file,started:at+1000,finished:null,usd:null});
     await page.locator(`.task-row[data-id="${judged.id}"] .verdict.outdated`).waitFor();
     // With nothing left it waits for the user as Agent complete. Changes go to its session, and it can be accepted.

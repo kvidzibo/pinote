@@ -100,10 +100,10 @@ try {
   await row(waiting.id).locator('.task-title').click({modifiers:['Control']});
   assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.slice(0,3).map(node=>[node.textContent,!!node.querySelector('img')])),[['Edit',true],['Link',true],['Move to Later',false]]);
   const width = await page.evaluate(()=>innerWidth), resize = async to => { await app.evaluate(({BrowserWindow},to)=>{ const window = BrowserWindow.getAllWindows()[0]; window.setSize(to,window.getSize()[1]); },to); await page.waitForFunction(to=>innerWidth===to,to); };
-  assert.ok(await bulkButton('Send to Phone').locator('span').isVisible()); await resize(560);
-  assert.equal(await bulkButton('Send to Phone').locator('span').isVisible(),false); assert.ok(await bulkButton('Move selected tasks to Later').getByText('Move to Later').isVisible());
+  const phoneText = bulkButton('Send to Phone').locator('span');
+  await phoneText.waitFor(); await resize(560); await phoneText.waitFor({state:'hidden'}); assert.ok(await bulkButton('Move selected tasks to Later').getByText('Move to Later').isVisible());
   assert.ok(await page.locator('.bulk-bar').evaluate(bar=>bar.clientHeight<45),'The buttons stay on one line'); await shot('multi-560');
-  await resize(width); assert.ok(await bulkButton('Send to Phone').locator('span').isVisible()); await page.keyboard.press('Escape');
+  await resize(width); await phoneText.waitFor(); await page.keyboard.press('Escape');
   // They are read back, with the file still there.
   await page.reload(); await ready(); await check();
   // Back to one shipped icon, then to all of a tab.

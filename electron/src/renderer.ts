@@ -2815,9 +2815,9 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
   if (!rowShows(preferences, id)) return;
   const style = rowStyle(preferences, id);
   if (id === 'task-id') {
-    const number = sample ? 1234 : task.id, node = styledItem(el('span', undefined, 'task-id'), taskIdIcon, style === 'text' ? `#${number}` : String(number), style, style === 'icon' ? `Task #${number}` : '');
+    const number = sample ? 1234 : task.id, node = styledItem(el('span', undefined, 'task-id'), taskIdIcon, style === 'text' ? `#${number}` : String(number), style, style === 'text' ? '' : `Task #${number}`);
     if (live && !unavailable(task, 'focus')) {
-      node.title = style === 'icon' ? `#${number}: Go to Kitty tab` : 'Go to Kitty tab'; node.tabIndex = 0;
+      node.title = style === 'text' ? 'Go to Kitty tab' : `#${number}: Go to Kitty tab`; node.tabIndex = 0;
       node.setAttribute('role', 'button'); node.setAttribute('aria-label', `Task ${task.id}: Go to Kitty tab`);
       node.addEventListener('click', () => void focusKitty(task));
       node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void focusKitty(task); } });
@@ -4857,7 +4857,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     trail.steps.set(before.join(), start);
     const known = trail.steps.get(after.join());
     // Only Marked has Cancel deletion mark: it goes where the list shows it, as the others' order is not its own.
-    if (every && id === 'unmark') {
+    if (every && kind === 'order' && id === 'unmark') {
       const rest: TaskActionId[] = draft.marked.order.filter(item => item !== id), at = after.indexOf(id);
       draft.marked.order = known?.marked as TaskActionId[] ?? rest.toSpliced(at ? rest.indexOf(after[at - 1] as TaskActionId) + 1 : 0, 0, id);
     }
@@ -5280,6 +5280,8 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (problem) { status.textContent = problem; return; }
     busy = true; save.disabled = true; status.textContent = '';
     try {
+      // The main process knows no field icons, which a layout of an older version needs to keep its look.
+      if (state.taskActions) { state.taskActions = actionSettings(); await persist(); }
       if (!await api.saveCustomActions(list)) { status.textContent = 'Not saved.'; return; }
       if (list.length) state.customActions = list; else delete state.customActions;
       // Like the main process: placements of deleted actions go with them.
@@ -7569,7 +7571,8 @@ function configureFields(modal: Pane): void {
   const turnInList = (item: FieldDefinition, on: boolean) => {
     turned.delete(item.name); delete item.taskList;
     const id = layoutFieldId(item.name), layouts = actionSettings();
-    if (rowFields.has(id) ? TASK_ACTION_STATES.every(shown => rowShows(layouts[shown], id) === on) : !on) { if (settings?.footer.fields.find(field => field.name === item.name)?.taskList) item.taskList = true; return; }
+    // A save under way still changes what the states show, so a click meanwhile is saved after it.
+    if (!busy && (rowFields.has(id) ? TASK_ACTION_STATES.every(shown => rowShows(layouts[shown], id) === on) : !on)) { if (settings?.footer.fields.find(field => field.name === item.name)?.taskList) item.taskList = true; return; }
     turned.set(item.name, on); if (on) item.taskList = true;
   };
   const draftText = () => draft && JSON.stringify([footerInput(draft), ...turned]);

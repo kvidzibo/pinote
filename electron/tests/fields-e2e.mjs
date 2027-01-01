@@ -312,6 +312,16 @@ try {
   const rowEngine = previewRow.getByRole('button',{name:'Reorder Engine in row'});
   await rowEngine.waitFor(); assert.ok(await engineShown.isChecked());
   await until(async () => (await engineStyle.inputValue()) === 'both','Actions inherits Show icon');
+  // Actions hides it in one state. The switch in Fields then turns it off, and on again, in every state.
+  const listed = dialog.getByRole('checkbox',{name:'Show in task list',exact:true}), perState = async () => { const { taskActions } = JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')); return ['active','assigned','in_progress','marked'].map(state => taskActions[state].shown?.['field:Engine']); };
+  await actions.getByRole('tab',{name:'In progress',exact:true}).click(); await engineShown.uncheck(); await settingsSaved(page,'Actions');
+  assert.deepEqual(await perState(),[undefined,undefined,false,undefined]);
+  for (const on of [false,true]) {
+    await page.getByRole('tab',{name:'Fields',exact:true}).click(); assert.equal(await listed.isChecked(),!on); await listed.setChecked(on);
+    await until(async () => !!(await model())?.taskList === on && !(await perState()).some(shown => shown !== undefined),'Every state follows the field');
+    await page.getByRole('tab',{name:'Actions',exact:true}).click(); assert.equal(await engineShown.isChecked(),on);
+  }
+  await actions.getByRole('tab',{name:'All states',exact:true}).click();
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
   await page.locator('#draft').click(); await page.keyboard.type('Engine task'); await page.keyboard.press('Enter');
   const row = page.locator('.task-row',{hasText:'Engine task'});
