@@ -82,6 +82,38 @@ if (args[0] === '--version') {
   assert.equal(await readFile(log, 'utf8'), 'add --json -- Once\n');
 });
 
+test('delegation before or during selection prevents selecting the task', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-select-'));
+  const env = process.env;
+  const command = join(dir, 'note');
+  process.env = { ...env, PINOTE_NOTE_COMMAND: command, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
+  t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
+  await writeFile(command, `#!${process.execPath}
+const args = process.argv.slice(2), task = { id: 1, text: 'Existing task', tag: null, state: 'active' };
+if (args[0] === '--version') console.log('pinote 0.47.0');
+else if (args[1] === 'list') console.log(JSON.stringify([task, { ...task, id: 2, agent_status: 'assigned' }]));
+else if (args[2] === 'get') console.log(JSON.stringify({ ...task, agent_status: 'assigned', updated_at: 'new' }));
+else process.exit(1);
+`, { mode: 0o700 });
+  const client = connectEngine();
+  t.after(() => client.close());
+  const meta: { 'native-ui/context': { conversationId: string; state: object } } = { 'native-ui/context': { conversationId: 'test', state: {} } };
+  const read = async () => JSON.parse(await client.readView(meta));
+  const { controls, revision } = await read();
+  assert.deepEqual(controls.map((c: { id: string }) => c.id).filter((id: string) => id.startsWith('select:')), ['select:1']);
+  await assert.rejects(client.act({ revision, action: 'select:1', _meta: meta }), /changed/);
+
+  // An existing selection also becomes unavailable on delegation, including
+  // the title double-click, legacy check button and exit confirmation.
+  meta['native-ui/context'].state = { selectedId: 1 };
+  for (const native of [false, true]) {
+    const view = JSON.parse(await client.readView({ ...meta, 'native-ui/features': { footerNativeActions: native, footerDoubleActions: native } }));
+    assert.equal(view.state.selectedId, null);
+    assert.ok(!view.controls.some((control: { id: string }) => control.id === 'done'));
+    assert.ok(!view.footer.some((item: { action?: string; doubleAction?: string }) => item.action === 'done' || item.doubleAction === 'done'));
+  }
+});
+
 test('a note without image support reports that and keeps working', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-version-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

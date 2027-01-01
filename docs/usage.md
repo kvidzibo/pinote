@@ -289,12 +289,9 @@ ordinary `pinote done` and `pinote agent done` cannot accept delegated work.
 Without linked PRs, `complete` returns the report for review immediately.
 With links in `PRs` or legacy `PR`, it saves the report privately. The task
 stays `working` and `in_progress`, with `waiting_for_prs: true` in `agent get`
-and `agent executions`. Keep Electron open with the corresponding
-[PR watchers](../pi/README.md#field-watchers) enabled. Only a confirmed merge
-for every current link releases the saved report. Open, closed without merge,
-unavailable and unwatched PRs all block review. Unrecognized entries also
-block review: use one [supported PR link](../pi/README.md#multiple-prs) per line.
-No need to resubmit after a restart. Unassigning, requeuing, asking a new human
+and `agent executions`. Since pi-note 0.164.0 the PR watchers no longer release
+it once the PRs merge: unassign the task and review the work in its session, or
+remove the links before `complete`. Unassigning, requeuing, asking a new human
 question or [requesting worker clarification](#local-pi-responses) discards the pending report.
 
 `list --json` adds `agent_status` only when delegated and `agent_origin` only

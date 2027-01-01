@@ -47,7 +47,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
 type State = z.infer<typeof Context>['state'];
-type Task = { id: number; text: string; state: string; agent_origin?: 'agent' | null; agent_report?: string | null; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
+type Task = { id: number; text: string; state: string; agent_origin?: 'agent' | null; agent_status?: string | null; agent_report?: string | null; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
 type Scalar = string | number | boolean | null;
 type Control = { id: string; label: string; revision?: string; kind: 'action' | 'text' | 'number' | 'toggle' | 'select'; value?: Scalar; icon?: string; description?: string; multiline?: boolean; confirm?: string; options?: { label: string; value: Scalar }[] };
 const Action = z.object({
@@ -135,8 +135,8 @@ function viewReads(files: readonly string[]) {
     } };
   };
 }
-// The picker and Kitty pickup both run ordinary Start.
-export const selectable = (task: { state?: unknown }) => task.state === 'active' || task.state === 'in_progress';
+// The picker and Kitty pickup both run ordinary Start, which the CLI refuses for a task it still has assigned.
+export const selectable = (task: { state?: unknown; agent_status?: unknown }) => !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
 async function selected(state: State, signal: AbortSignal, run = (args: string[]) => note(args, signal)): Promise<Task | null> {
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await run(['agent', 'get', String(state.selectedId)]));

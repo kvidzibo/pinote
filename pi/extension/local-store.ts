@@ -6,7 +6,6 @@ import { validWorkerUsage, type WorkerUsage } from './worker-usage.ts';
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { setTimeout as delay } from 'node:timers/promises';
 import { pendingPRs, recordPRs, type PRItem, type PRNotice } from './pr-events.ts';
 
 const BUSY_MS = 2000;
@@ -1436,19 +1435,6 @@ export class LocalStore {
       gate.exec(`PRAGMA busy_timeout=${timeout}; BEGIN EXCLUSIVE`);
       action();
     } finally { gate.close(); }
-  }
-
-  // Publish intent without waiting on *either* database. If a report already
-  // passed its final check, let that COMMIT finish before Pi starts new work.
-  // Otherwise the marker prevents the report. Never block Pi's event loop.
-  async beforeManualWork(key: Binding) {
-    while (this.pendingActivity(key.launch_id)) {
-      try { this.withActivityLock(() => {}, 0); return; }
-      catch (error) {
-        if ((error as { errcode?: number }).errcode !== 5) throw error;
-        await delay(25);
-      }
-    }
   }
 
   defer(key: Binding, phase: Activity, reconnect = false) {
