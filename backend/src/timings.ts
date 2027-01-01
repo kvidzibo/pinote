@@ -1,4 +1,4 @@
-// Only the bridge worker enables timing; the CLI and protocol 1 are unchanged.
+// Only the bridge enables timing; the CLI and protocol 1 are unchanged.
 let locking: { ms: number } | undefined;
 
 export const lockStarted = () => locking ? performance.now() : 0;

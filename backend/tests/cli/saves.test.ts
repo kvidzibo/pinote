@@ -59,6 +59,23 @@ test('SQLite contention cannot unblock and commit a terminated mutation', async 
     assert.equal(holder.prepare('SELECT count(*) AS count FROM notes').get()!.count,1);
   } finally { child.kill('SIGKILL'); holder.close(); }
 });
+test('a read waiting for a locked database ends at once on SIGTERM', async t=>{
+  const f=fixture(t); f.ok('--no-notify','seed');
+  const log=join(f.root,'state/pinote/app.log'); rmSync(log);
+  const holder=new DatabaseSync(f.database); holder.exec('BEGIN EXCLUSIVE');
+  const child=spawn(process.execPath,['--experimental-strip-types',entry,'list'],{env:f.env,stdio:'ignore'});
+  const closed=new Promise<NodeJS.Signals|null>((resolve,reject)=>{child.once('close',(_code,signal)=>resolve(signal));child.once('error',reject);});
+  try {
+    // The log is created just before the database is opened.
+    const deadline=Date.now()+10000;
+    while(!existsSync(log)&&child.exitCode===null&&Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,5));
+    assert.ok(existsSync(log),'the read has started');
+    await new Promise(resolve=>setTimeout(resolve,200));
+    const stopped=Date.now(); child.kill('SIGTERM');
+    assert.equal(await closed,'SIGTERM');
+    assert.ok(Date.now()-stopped<2000,'it did not wait for the database');
+  } finally { child.kill('SIGKILL'); holder.close(); }
+});
 test('cancellation during a large synchronous import rolls back every imported note', async t=>{
   const f=fixture(t); f.ok('--no-notify','seed');
   const source=join(f.root,'large.md'); writeFileSync(source,Array.from({length:30000},(_,i)=>`- [ ] imported ${i}\n`).join(''));
