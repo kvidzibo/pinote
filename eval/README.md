@@ -206,7 +206,8 @@ $0.02 without diffs or files, up to $0.39 with them. The stops were not chosen f
 mistakes in diffs, so this does not show how well the judge notices them. It does
 not replace a review: two pull requests it found finished got small fixes later.
 
-All of this is from before the judge suggested follow-ups. The prompt for those was not measured yet.
+All of this is from before the judge suggested follow-ups. The prompt for those was only measured with
+`--suggestions`, on made-up stops.
 
 ## Run
 
