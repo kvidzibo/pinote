@@ -3697,7 +3697,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   let rendered = '', painted = '', request = 0;
   let lastFocus: HTMLElement | null = null; page.panel.addEventListener('focusin', e => { lastFocus = bar.contains(e.target as Node) ? bar : null; });
   page.update = () => {
-    const task = current(); toPi.hidden = !active?.openTasks?.includes(id);
+    const task = current(); put(toPi, { hidden: !active?.openTasks?.includes(id) });
     if (editing) return;
     // The page outlasts filters: a question answered elsewhere must not close it while you type.
     if (!task) {
