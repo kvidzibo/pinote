@@ -1,4 +1,5 @@
-// Starts the built app for a suite, with the two waits that every suite sits out again and again made shorter.
+// Starts the built app for a suite, with the two waits that every suite sits out again and again made shorter
+// and `fill` made safe for the text editors.
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import './diagnostics.mjs';
@@ -9,10 +10,10 @@ import { closeApp } from './close-app.mjs';
 // less than 2.5 s in all: then every 100 ms. Waiting in such short calls, up to the same limit, ends sooner.
 const STEP = 2400;
 let patched = false;
-function waitInSteps(locator) {
+function patchLocators(locator) {
   if (patched) return;
   patched = true;
-  const prototype = Object.getPrototypeOf(locator), { waitFor } = prototype;
+  const prototype = Object.getPrototypeOf(locator), { waitFor, fill } = prototype;
   prototype.waitFor = async function (options = {}) {
     const deadline = performance.now() + (options.timeout ?? 30_000);
     for (;;) {
@@ -22,6 +23,16 @@ function waitInSteps(locator) {
       try { return await waitFor.call(this, { ...options, timeout: STEP }); }
       catch (error) { if (error.name !== 'TimeoutError') throw error; }
     }
+  };
+  // `fill` selects the old text, then presses Delete or inserts the new text. CodeMirror puts its own selection back
+  // 10 ms after the focus changed: in between, the old text would stay. A timer set after CodeMirror's fires after it.
+  prototype.fill = async function (value, options = {}) {
+    await this.evaluate(node => {
+      if (!node.isContentEditable) return;
+      node.focus();
+      return new Promise(done => setTimeout(done, 10));
+    }, undefined, { timeout: options.timeout });
+    return fill.call(this, value, options);
   };
 }
 
@@ -42,7 +53,7 @@ export async function launchApp({ args = ['--class=pinote-electron'], ...options
       window.__skipUndo = () => { for (const [id, run] of undo) { window.clearTimeout(id); run(); } };
     });
     await app.evaluate(() => globalThis.__open());
-    waitInSteps((await app.firstWindow()).locator('body'));
+    patchLocators((await app.firstWindow()).locator('body'));
   } catch (error) { await closeApp(app); throw error; }
   return app;
 }
