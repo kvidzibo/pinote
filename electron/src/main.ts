@@ -254,7 +254,7 @@ function saveGeometry() {
   return geometryWrites;
 }
 
-function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
+function popupMenu(request: MenuRequest, judged: boolean): Promise<MenuAction | null> {
   if (!window || closing || activeMenu) return Promise.resolve(null);
   const owner = window;
   return new Promise(resolve => {
@@ -266,7 +266,7 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
     const menu = Menu.buildFromTemplate([
       item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, item('filter', 'Filter by tag…', 'view-filter'), separator,
       item('later', 'Later and reminders', 'preferences-system-notifications'),
-      item('archive', request.unchecked ? `Archive (${request.unchecked} to check)` : 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), item('usage', 'Usage', 'claude-usage'), separator,
+      item('archive', request.unchecked ? `Archive (${request.unchecked} to check)` : 'Archive', 'archive'), item('commands', 'Command history', 'command-history'), ...(judged ? [item('judgeLog', 'Judge log', 'scroll')] : []), item('usage', 'Usage', 'claude-usage'), separator,
       collapsed ? item('collapse', 'Expand checklist', 'view-expand') : item('collapse', 'Collapse checklist', 'view-collapse'),
       phoneOn ? item('phoneOff', 'Stop phone connection', 'smartphone') : item('phoneOn', 'Allow phone connection', 'smartphone'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
@@ -752,13 +752,16 @@ async function boot() {
     } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
     finally { routing = false; }
   };
+  // The page follows a judgement in steps of a tenth of a second.
+  let watched: ReturnType<typeof setTimeout> | undefined;
+  const showJudging = () => { watched = undefined; if (window && !window.isDestroyed() && !closing) window.webContents.send('judge-live', judge.live() ?? null); };
   const judge = judgeRunner({
-    database, log,
+    database, log, changed: text => { if (!text) { clearTimeout(watched); showJudging(); } else watched ??= setTimeout(showJudging, 100); },
     settings: judgeSettings, tasks: ownTasks,
     prs: task => watching?.linkedPRs(task.id, task.agent_notes) ?? [],
     recheck: id => watching?.recheckPRs(id),
-    judge: async request => {
-      const response = await judging.call('judge', request);
+    judge: async (request, progress) => {
+      const response = await judging.call('judge', request, 0, undefined, progress);
       return response.ok ? response.result as JudgeResult : { changed: false, failure: response.error.message };
     },
     merge: async (request, signal) => {
@@ -769,7 +772,7 @@ async function boot() {
       const response = await callBackend('judge_done', request, undefined, () => stillJudged(task)() && !request.review === !!judgeSettings()?.marksDone) as Result<DoneResult>;
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
-    start: async task => { await startChain([task.id], stillJudged(task)); },
+    start: async task => { const started = await startChain([task.id], stillJudged(task)); return started.ok && started.result.started.includes(task.id); },
     resume: async (task, session, wanted) => {
       const { id, updated_at: revision } = task;
       const settled = await tagFolder(id).catch(() => undefined);
@@ -997,7 +1000,8 @@ async function boot() {
       return new TextDecoder().decode(file.bytes);
     },
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
-    'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request); },
+    'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request, !!state.judgeModel || LocalStore.anyTry(database)); },
+    'judge-now': () => closing ? [] : judge.upcoming(),
     'data-version': () => {
       const { notes, local } = dataVersions();
       if (notes !== undefined && local !== undefined) return `${notes} ${local}`;

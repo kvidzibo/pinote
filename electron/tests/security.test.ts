@@ -727,14 +727,14 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge', 'settings', 'recentTags', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], corner: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge', 'settings', 'recentTags', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'usage', 'addStart', 'launch', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'], corner: ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'], compact: ['tag'] });
   // The previous default takes the new one; any change to it is a custom toolbar and stays.
   const order = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const;
   const previous = { order: [...order], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later', 'commands'] as const, compact: [] };
   const saved = (change = {}) => normalizeToolbar({ ...previous, hidden: [...previous.hidden], ...change });
   assert.deepEqual(saved(), defaults);
-  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'rowItems']);
-  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'usage' && id !== 'rowItems' && id !== 'launch' && id !== 'recentTags' && id !== 'launchJudge'), order);
+  assert.deepEqual(saved({ hidden: [...previous.hidden, 'phone'] }).hidden, [...previous.hidden, 'phone', 'rowItems', 'judgeLog']);
+  assert.deepEqual(saved({ compact: ['tag'] }).order.filter(id => id !== 'usage' && id !== 'rowItems' && id !== 'judgeLog' && id !== 'launch' && id !== 'recentTags' && id !== 'launchJudge'), order);
   // The Launch options arrow hides on its own. Layouts saved without it show it whenever they show the cat, after its presets.
   const arrowHidden = { ...defaults, hidden: [...defaults.hidden, 'launch' as const] };
   assert.ok(accepts(arrowHidden)); assert.deepEqual(normalizeToolbar(arrowHidden), arrowHidden);

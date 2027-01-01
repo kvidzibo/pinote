@@ -13,7 +13,8 @@ import { VERSION, MAX_REQUEST, discoverPaths, resolvePath, withDisplayLock, Busy
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
-import { completeJudged, judgeTask, mergeJudged, type DoneRequest, type JudgeRequest, type MergeRequest } from './judge-task.ts';
+import { completeJudged, judgeTask, mergeJudged, type DoneRequest, type JudgeProgress, type JudgeRequest, type MergeRequest } from './judge-task.ts';
+import { judgeDetails, judgeLog } from './judge-log.ts';
 import { summarize } from './task-summary.ts';
 import { validLaunchModel, validLaunchThinking } from './launch.ts';
 import { changesMessage } from '../../pi/extension/changes-message.ts';
@@ -25,7 +26,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], duplicate_open: ['id', 'revision', 'keepFields'], focus_kitty: ['id'], alert_session: ['action'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], tag_usage: ['name'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], command_history: [], judge_log: [], judge_try: ['try'], claude_usage: [], codex_usage: [], template_uses: ['tag', 'texts'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], summarize: ['id', 'model'], judge: ['id', 'revision', 'run', 'content', 'model', 'prs'], judge_merge: ['id', 'revision', 'run', 'url', 'head'], judge_done: ['id', 'revision', 'run', 'merged'], judge_check: ['id', 'run', 'checked'], request_changes: ['id', 'revision', 'run', 'message', 'command'], manager: ['action'], phone_transfer: ['batch', 'tasks'], save_chain: ['steps'], remove_chain: ['chain'], chain_start: ['database', 'later', 'command', 'handoff'] };
 const judgedPR = (v: any) => isObject(v) && exact(v, ['url', 'state', ...['checks', 'head'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
   ['open', 'merged', 'closed'].includes(v.state) && ['passed', 'none', undefined].includes(v.checks) && (v.checks !== undefined) === (v.state === 'open') && (v.head === undefined || /^[0-9a-f]{40,64}$/.test(v.head));
 const mergedPR = (v: any) => isObject(v) && exact(v, ['url', ...['merge', 'checks'].filter(key => Object.hasOwn(v, key))]) && wellFormed(v.url) && v.url.length <= 2048 &&
@@ -115,7 +116,8 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
-    if (key === 'id' || key === 'chain' || key === 'pid') { if (!safe_id(v)) invalid(); }
+    if (key === 'try') { if (!Number.isSafeInteger(v) || v === 0) invalid(); }
+    else if (key === 'id' || key === 'chain' || key === 'pid') { if (!safe_id(v)) invalid(); }
     else if (key === 'steps') { if (!Array.isArray(v) || v.length < 2 || !v.every(step => Array.isArray(step) && step.length && step.every(safe_id)) || v.flat().length > 1000 || new Set(v.flat()).size !== v.flat().length) invalid(); }
     else if (key === 'later') { if (!Array.isArray(v) || !v.every(deferral)) invalid(); }
     else if (key === 'startCommand') { if (!validStartCommand(v)) invalid(); }
@@ -321,6 +323,12 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
   } finally { local?.close(); store.close(); }
 }
 
+/** Writes how a judgement goes to stderr, only for a caller that reads it. Never through log(): it holds what the model thinks about a conversation. */
+function judgeProgress(): ((part: JudgeProgress) => void) | undefined {
+  const wanted = process.env.PINOTE_PROGRESS === '1';
+  delete process.env.PINOTE_PROGRESS; // Not for programs launched by the bridge.
+  return wanted ? part => { process.stderr.write(`pinote-progress ${JSON.stringify(part)}\n`); } : undefined;
+}
 export async function dispatch(op: string, p: Record<string, any>, paths: Paths): Promise<any> {
   checkCancelled();
   if (op === 'handshake') return { version: VERSION, protocol: PROTOCOL, database: resolvePath(paths.database) };
@@ -339,7 +347,12 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
-  if (op === 'judge') return judgeTask(paths.database, p as JudgeRequest);
+  if (op === 'judge') return judgeTask(paths.database, p as JudgeRequest, judgeProgress());
+  if (op === 'judge_try') return judgeDetails(paths.database, p.try) ?? conflict();
+  if (op === 'judge_log') {
+    const store = new Store(paths.database, { timeout: 0.1 });
+    try { return judgeLog(store, paths.database); } finally { store.close(); }
+  }
   if (op === 'judge_merge') return mergeJudged(paths.database, p as MergeRequest);
   if (op === 'judge_done') return completeJudged(paths, p as DoneRequest);
   if (op === 'judge_check') return { changed: LocalStore.checkFinished(paths.database, p.id, p.run, p.checked), id: p.id };

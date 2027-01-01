@@ -3,10 +3,11 @@ import type { StartCommand } from '../../pi/config-path.js';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { ClaudeUsage, Usage } from '../../backend/src/usage.ts';
+import type { JudgeDetails, JudgeEntry } from '../../backend/src/judge-log.ts';
 import type { DoneRequest, DoneResult, JudgeRequest, JudgeResult, MergeRequest } from '../../backend/src/judge-task.ts';
 import type { MergeResult } from '../../backend/src/pull-request.ts';
 import type { CommandHistory } from '../../backend/src/command-history.ts';
-import type { ChildUsage, FinishedTask, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
+import type { ChildUsage, FinishedTask, JudgeStep, TaskCosts, TaskRun, TaskVerdict } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 import type { ArchiveSort, TaskSort } from './task-order.ts';
@@ -23,7 +24,10 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type { ChildUsage, TaskRun, TaskVerdict };
+export type { ChildUsage, JudgeDetails, JudgeEntry, JudgeStep, TaskRun, TaskVerdict };
+/** A stopped agent that is judged now or next. `since`: when it stopped or, while it is judged, when that began. `id` is its try in the log, once there is one. */
+export type JudgeNow = { task: number; run: string; state: 'judging' | 'next' | 'waiting' | 'limit' | 'retry'; stopped: number; since: number; steps: JudgeStep[]; why?: string; until?: number; count?: number; of?: number;
+  id?: number; model?: string; thinking?: string; session?: string; /** What the model has said so far. */ thought?: string; answer?: string };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 /** `ready` tasks can start: the step before them is done. `failed` ones could not and wait for a manual start. */
 export type ChainTask = { id: number; title: string; state: string; status: 'waiting' | 'ready' | 'started' | 'failed'; error?: string };
@@ -75,6 +79,9 @@ export type Operations = {
   completions: { params: { ids: number[] }; result: number[] };
   /** Every slash command run, newest first. */
   command_history: { params: Record<string, never>; result: CommandHistory };
+  /** Every try to judge a task, newest first. */
+  judge_log: { params: Record<string, never>; result: JudgeEntry[] };
+  judge_try: { params: { try: number }; result: JudgeDetails };
   /** Only the main process sends it: its first run can take a minute. */
   claude_usage: { params: { minutes?: number }; result: ClaudeUsage };
   codex_usage: { params: { minutes?: number }; result: Usage };
@@ -462,7 +469,7 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 export const LAUNCH_ITEMS = ['startCommand', 'launchModel', 'launchThinking', 'launchJudge'] as const;
 export type LaunchItemId = typeof LAUNCH_ITEMS[number];
 // The items of that corner and of the toolbar under the editor. `space` pushes the toolbar items after it to the right edge.
-export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'recentTags', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems'] as const;
+export const TOOLBAR_ITEMS = [...LAUNCH_ITEMS, 'tag', 'template', 'assign', 'addStart', 'launch', 'recentTags', 'space', 'manager', 'usage', 'filter', 'menu', 'settings', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later', 'commands', 'rowItems', 'judgeLog'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_NEXT_ACTIONS = 32, MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS + MAX_NEXT_ACTIONS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -509,7 +516,7 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   if (order.join() === previous.join() && !compact.length &&
     hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
   // Added later: hidden until chosen in Settings.
-  if (!withUsage.includes('rowItems')) { withUsage.push('rowItems'); hidden.add('rowItems'); }
+  for (const id of ['rowItems', 'judgeLog'] as const) if (!withUsage.includes(id)) { withUsage.push(id); hidden.add(id); }
   const starts = (value.starts ?? []).filter(current), adds = (value.adds ?? []).filter(current);
   // The Launch options arrow used to stand after the cat and its presets, shown whenever the cat was.
   if (!withUsage.includes('launch')) {
@@ -674,7 +681,7 @@ export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['par
 export type MenuPoint = { x: number; y: number };
 /** `unchecked`: how many tasks finished by the agent wait for a check. */
 export type MenuRequest = MenuPoint & { kind: 'app'; unchecked?: number };
-export type MenuAction = 'select' | 'find' | 'filter' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'usage' | 'later' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'filter' | 'collapse' | 'phoneOn' | 'phoneOff' | 'archive' | 'commands' | 'judgeLog' | 'usage' | 'later' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;
@@ -879,6 +886,10 @@ export type PinoteApi = BackendApi & {
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   /** Something the main process has to tell, outside any request. */
   onNotice(callback: (text: string) => void): void;
+  /** The stopped agents that are judged now or next. */
+  judgeNow(): Promise<JudgeNow[]>;
+  /** What is judged right now as it goes on; nothing when the log has to be read again. */
+  onJudge(callback: (live: JudgeNow | null) => void): void;
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
   /** Starts these tasks of a chain, if they are ready, each in its own Kitty tab. */
   startChain(ids: number[]): Promise<Result<ChainStart>>;
