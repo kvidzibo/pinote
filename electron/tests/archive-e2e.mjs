@@ -221,7 +221,7 @@ try {
 
   // A long archive is drawn in parts, and searched whole.
   await page.getByRole('button',{name:'Back to tasks',exact:true}).click();
-  const db = new DatabaseSync(database), columns = db.prepare('PRAGMA table_info(notes)').all().map(c=>c.name).filter(name=>name!=='id');
+  const db = new DatabaseSync(database,{timeout:2000}), columns = db.prepare('PRAGMA table_info(notes)').all().map(c=>c.name).filter(name=>name!=='id');
   const copy = db.prepare(`INSERT INTO notes (${columns}) SELECT ${columns.map(name=>name==='text' ? '?' : name)} FROM notes WHERE id=?`);
   copy.run('A title '+'that goes on '.repeat(30)+'to its lastword',trip);
   db.exec('BEGIN'); for (let i=1;i<=250;i++) copy.run(`Bulk ${String(i).padStart(3,'0')}`,trip); db.exec('COMMIT'); db.close();
