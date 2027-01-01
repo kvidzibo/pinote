@@ -624,6 +624,8 @@ export type UIState = LaunchSelection & {
   /** When Pinote was allowed to send back agents that can go on, in milliseconds. Earlier verdicts send nobody back. The rest is about that: resuming its closed Pi session, letting it save follow-up tasks without asking,
    * and how often without a message from the user. */
   judgeSendsSince?: number; judgeResumes?: boolean; judgeFollowUps?: boolean; judgeSends?: number;
+  /** What to do before that with a session whose prompt cache expired, by the alert session's `cacheMinutes`, and which has at least `judgeExpiredTokens`. It is compacted first without this. */
+  judgeExpired?: ExpiredCache; judgeExpiredTokens?: number;
   /** The judge has agents save also those follow-up tasks for which they wait for the user. */
   judgeAcceptsTasks?: boolean;
   /** How long the judge's reasons are; up to three sentences without this. */
@@ -737,8 +739,12 @@ export type WatcherAlert = { taskId: number; ids: string[]; messages: string[]; 
 export type AlertSession = { auto?: boolean | 'judge'; model?: string; thinking?: string; tabTitle?: string; ownTokens?: number; cacheMinutes?: number; tries?: number };
 export const ALERT_DEFAULTS = { ownTokens: 200_000, cacheMinutes: 60, tries: 3 };
 /** The judge, and what the user lets Pinote do about its verdicts. These are only saved together. */
-export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeFollowUps', 'judgeAcceptsTasks', 'judgeSends', 'judgeReason'] as const;
+export const JUDGE_ACTS = ['judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'judgeStartsNext', 'judgeSendsSince', 'judgeResumes', 'judgeFollowUps', 'judgeAcceptsTasks', 'judgeSends', 'judgeExpired', 'judgeExpiredTokens', 'judgeReason'] as const;
 export const JUDGE_SENDS = { default: 3, min: 1, max: 100 };
+/** Without one of these, a large session is compacted before its agent goes on. 'ask': the task needs the user. 'send': it goes on as it is. */
+export const EXPIRED_CACHE = ['ask', 'send'] as const;
+export type ExpiredCache = typeof EXPIRED_CACHE[number];
+export const EXPIRED_TOKENS = { default: 100_000, min: 1000, max: 10_000_000 };
 export const ALERT_LIMITS = { ownTokens: [1000, 10_000_000], cacheMinutes: [1, 1440], tries: [1, 100] } as const;
 /** One rule: text Pi saves into a task whose title has one of the endings, before giving it to the agent. */
 export type TaskAdditions = { endings: string[]; prepend: string; append: string };

@@ -33,7 +33,7 @@ import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { ALERT_DEFAULTS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -698,9 +698,9 @@ async function boot() {
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
   };
   const judgeSettings: JudgeRunner['settings'] = () => {
-    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeFollowUps: followUps, judgeSends: sends, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
+    const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone, judgeStartsNext: startsNext, judgeSendsSince: sendsSince, judgeResumes: resumes, judgeFollowUps: followUps, judgeSends: sends, judgeExpired: expired, judgeExpiredTokens: expiredTokens, judgeReason: length, judgeAcceptsTasks: acceptsTasks } = durableState;
     if (!watching || watchersStop || closing || exiting || readonly || state.warning || !supportsBackend(identity.version, 125)) return;
-    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, followUps, sends, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }),
+    return { model: model ?? '', launchThinking, mergesSince, marksDone, startsNext, sendsSince, resumes, followUps, sends, expired, expiredTokens, cacheMinutes: durableState.alertSession?.cacheMinutes, ...(supportsBackend(identity.version, 129) && { length, acceptsTasks }),
       // An older backend judges as if the agent may save follow-up tasks, so it would be sent back for those alone.
       ...(!followUps && !supportsBackend(identity.version, 131) && { sendsBarred: 'this needs Pinote 0.131.0+ while saving follow-up tasks is off' }), on: task => !!judgeSource(durableState, task) };
   };
@@ -1042,8 +1042,8 @@ async function boot() {
         throw error;
       }
       judge.withdraw();
-      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeSends = JUDGE_SENDS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
-        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'save follow-up tasks': judgeFollowUps, 'accept suggested tasks': judgeAcceptsTasks }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs`;
+      const acts = ({ judgeMergesSince, judgeMarksDone, judgeStartsNext, judgeSendsSince, judgeResumes, judgeFollowUps, judgeAcceptsTasks, judgeSends = JUDGE_SENDS.default, judgeExpired, judgeExpiredTokens = EXPIRED_TOKENS.default }: Proposal) => `merge ${judgeMergesSince === undefined ? 'off' : 'on'}, finished tasks ${judgeMarksDone ? 'Done' : 'Agent complete'}, ` +
+        Object.entries({ 'start next step': judgeStartsNext, 'send back': judgeSendsSince !== undefined, 'resume closed sessions': judgeResumes, 'save follow-up tasks': judgeFollowUps, 'accept suggested tasks': judgeAcceptsTasks }).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ') + `, at most ${judgeSends} send-backs, expired cache ${judgeExpired ?? 'compact'} from ${judgeExpiredTokens} tokens`;
       if (acts(proposal) !== acts(previous)) log(`Judge settings: ${acts(proposal)}`);
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
