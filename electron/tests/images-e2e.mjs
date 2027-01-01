@@ -303,9 +303,9 @@ try {
   assert.equal((await readFile(join(exports,'draft (1).assets',`${image.hash.slice(0,16)}.webp`))).length, image.size);
   await page.keyboard.press('Control+s'); await noteDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await page.keyboard.press('Escape');
-  // The Manager attaches just the chosen design, not a path to its temporary source.
+  // An agent attaches just the chosen design, not a path to its temporary source.
   const agent = (...args) => {
-    const result = spawnSync(env.PINOTE_NOTE_COMMAND, ['agent', ...args], { env:{ ...env, PI_SESSION_ID:'test-manager' }, encoding:'utf8' });
+    const result = spawnSync(env.PINOTE_NOTE_COMMAND, ['agent', ...args], { env:{ ...env, PI_SESSION_ID:'test-session' }, encoding:'utf8' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     return JSON.parse(result.stdout);
   };

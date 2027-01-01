@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { LocalStore } from '../../pi/extension/local-store.ts';
+import { judgedContent, LocalStore } from '../../pi/extension/local-store.ts';
 import { saveFailure } from './diagnostics.mjs';
 import { launchApp } from './launch.mjs';
 import { closeApp } from './close-app.mjs';
@@ -144,22 +144,22 @@ try {
   await launch(); await resize(880,700);
   await tagButton().click(); await beside(menu('New-task tag'),tagButton(),'below',420); await shot('top-tags'); await page.keyboard.press('Escape');
   await row(plain).getByRole('button',{name:/^Change tag:/}).click(); await beside(menu('Task tag'),row(plain),'below',420); await shot('top-row'); await page.keyboard.press('Escape');
-  // Your turn first: then tasks to review, waiting and working ones, then the rest. An assigned agent's task is among them.
-  const assigned = add('Import rates from a second bank','ledger'), revision = () => call('snapshot',{view:'active'}).notes.find(note=>note.id===assigned).updated_at;
-  call('agent_action',{id:assigned,revision:revision(),action:'assign'});
-  const worker = (command, ...message) => cli('agent',command,String(assigned),'--expected-updated-at',revision(),...message);
-  const taskOrder = async () => { const ids = await page.locator('#pinned .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id))); return ids.filter(id=>[waiting,working,assigned,plain].includes(id)).join(); };
+  // Your turn first: then tasks to review, waiting and working ones, then the rest.
+  const bank = add('Import rates from a second bank','ledger',true), begun = Date.now();
+  const taskOrder = async () => { const ids = await page.locator('#pinned .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id))); return ids.filter(id=>[waiting,working,bank,plain].includes(id)).join(); };
   const pointer = type => page.evaluate(type=>{ document.documentElement.dispatchEvent(new PointerEvent(type)); },type);
-  await pointer('pointerleave'); worker('work'); await until(async()=>await taskOrder()===[working,waiting,assigned,plain].join(),'An assigned agent works');
-  await pointer('pointerenter'); worker('needs-input','--message','Which bank?'); await row(assigned).locator('.task-status[data-status=turn]').waitFor();
-  assert.equal(await taskOrder(),[working,waiting,assigned,plain].join(),'The pointer holds the rows');
-  await pointer('pointerleave'); await until(async()=>await taskOrder()===[assigned,working,waiting,plain].join(),'Its question is your turn');
-  call('agent_action',{id:assigned,revision:revision(),action:'reply',message:'The second'}); worker('complete','--message','Imported'); await until(async()=>await taskOrder()===[working,waiting,assigned,plain].join(),'Its report comes after that');
+  await pointer('pointerleave'); record('bank',bank,begun,null); await until(async()=>await taskOrder()===[working,waiting,bank,plain].join(),'An agent works');
+  await pointer('pointerenter'); record('bank',bank,begun,Date.now()); await row(bank).locator('.task-status[data-status=turn]').waitFor();
+  assert.equal(await taskOrder(),[working,waiting,bank,plain].join(),'The pointer holds the rows');
+  await pointer('pointerleave'); await until(async()=>await taskOrder()===[bank,working,waiting,plain].join(),'Its stop is your turn');
+  const { notes, starts } = call('snapshot',{view:'active'}), { tag, text, agent_notes } = notes.find(note=>note.id===bank), content = judgedContent({started:starts[bank],tag,text,agent_notes});
+  LocalStore.recordStop(database,bank,'bank'); assert.ok(LocalStore.recordVerdict(database,bank,'bank',{verdict:'finished',reason:'The rates are there.',model:'example/large',thinking:'low',usd:null,commits:{}},content));
+  assert.ok(LocalStore.finish(database,bank,'bank',content,[],()=>true,true)); await until(async()=>await taskOrder()===[working,waiting,bank,plain].join(),'Its review comes after that');
   // Settings can hide the badge, for tasks in progress only.
   await resize(880,800); await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
   const pane = page.locator('#settings-pane-actions'), shown = pane.getByRole('checkbox',{name:'Show Status in row',exact:true});
   await shot('settings');
-  assert.equal(await pane.locator('.layout-preview .task-status').count(),3,'All but Not started');
+  assert.equal(await pane.locator('.layout-preview .task-status').count(),2,'All but Not started');
   await pane.getByRole('tab',{name:'Not started',exact:true}).click(); assert.equal(await shown.count(),0);
   await pane.getByRole('tab',{name:'In progress',exact:true}).click(); await shown.uncheck(); await settingsSaved(page,'Actions');
   await page.keyboard.press('Escape'); await badge(waiting).waitFor({state:'detached'});

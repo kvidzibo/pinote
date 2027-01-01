@@ -89,15 +89,6 @@ test('a task has one status: who is next on it', () => {
     ['READ ONLY, Judge off, aborted stop, judge gave up', ended({ gaveUp: true }), 'Your turn', 'stopped', 'kitty'],
     ['Draft PR, or a PR no watcher checks', ended(), 'Your turn', 'stopped', 'kitty'],
     ['Judge at its usage limit', ended({ next: { why: 'the judge waits for its usage limit', until: 5000 } }), 'Waiting', 'judge', 'kitty'],
-    ['Manager’s task in review', { agent: 'complete', changed: 5 }, 'Review', 'complete', 'page'],
-    ['Manager’s task in review, alert without an agent', { agent: 'complete', alert: alert() }, 'Your turn', 'fix', 'alert'],
-    ['Manager’s agent asks', { agent: 'needs_input', asked: 7, changed: 9 }, 'Your turn', 'asks', 'page'],
-    ['Manager’s agent works', { agent: 'working', changed: 9 }, 'Working', 'works', 'page'],
-    ['Manager’s agent waits for its PRs, alert without an agent', { agent: 'working', changed: 9, alert: alert() }, 'Your turn', 'fix', 'alert'],
-    ['The same once it is queued', { agent: 'working', changed: 9, alert: session('queued') }, 'Waiting', 'fix-queued', 'alert'],
-    ['Manager’s agent has reported, and its PRs are open', { agent: 'working', changed: 9, closed: true, outlook: { task: 1, reported: true } }, 'Waiting', 'assigned', 'page'],
-    ['Manager’s agent crashed', { agent: 'working', changed: 9, closed: true }, 'Your turn', 'closed', 'resume'],
-    ['Assigned, not started', { agent: 'assigned', changed: 9 }, 'Waiting', 'assigned', 'page'],
     ['Agent works, old verdict', { running: 2000, outlook: { task: 1, works: 2000 }, verdict: verdict('needs_user', true) }, 'Working', 'works', 'kitty'],
     ['Own agent and alert session at work at once', { running: 2000, outlook: { task: 1, works: 2000 }, alert: session('working', { agentBusy: true }) }, 'Your turn', 'fix', 'alert'],
     ['Alert session at work while a background job will wake the own agent', { running: 2000, outlook: { task: 1, works: 2000 }, alert: session('working') }, 'Your turn', 'fix', 'alert'],
@@ -108,7 +99,7 @@ test('a task has one status: who is next on it', () => {
     assert.equal(status(facts), expected, name); assert.equal(found?.situation, situation, name); assert.equal(found?.opens, opens, name);
     if (found) assert.ok(SITUATIONS[found.situation].opens.includes(found.opens), `Settings tell where a click goes: ${name}`);
   }
-  assert.equal(situationOf({ agent: 'needs_input', asked: 7, changed: 9 })!.since, 7); assert.equal(situationOf({ ...ended(), verdict: verdict('needs_user') })!.since, stopped + 10);
+  assert.equal(situationOf({ ...ended(), verdict: verdict('needs_user') })!.since, stopped + 10);
 });
 
 const url = 'https://github.com/a/b/pull/1', head = 'a'.repeat(40);

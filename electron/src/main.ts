@@ -36,8 +36,8 @@ import { allSeen, seenBefore, type ListedSetting } from './new-settings.ts';
 import { adoptStatusIcons } from './task-status.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
 import { ALERT_DEFAULTS, EXPIRED_TOKENS, JUDGE_ACTS, JUDGE_SENDS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, unconfirmedStart, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
-import type { TaskOutlook, ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import { dropAssignment, MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 /** Set by build.mjs from Git. */
 declare const PINOTE_VERSION: string;
@@ -349,6 +349,7 @@ async function boot() {
     if (old) { delete old.duplicateDetection; delete old.decisionModel; }
     // The judge suggests follow-up tasks to the user. Agents no longer save them on their own.
     if (old) { delete old.judgeFollowUps; delete old.judgeAcceptsTasks; }
+    if (dropAssignment(value)) log('Controls for assigning tasks to agents were removed from the saved layouts.');
     if (!validState(value)) throw new Error('Invalid state');
     // Entries that held only removed options.
     for (const [id, own] of Object.entries(value.taskLaunch ?? {})) if (!Object.keys(own.options).length) delete value.taskLaunch![id];
@@ -497,7 +498,6 @@ async function boot() {
   window.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
-  let managerWork: ReturnType<Backend['call']> | undefined;
   window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
     if (exiting) return;
     activeMenu?.closePopup(window);
@@ -506,7 +506,7 @@ async function boot() {
     void (async () => {
       // Revoke Pi's database access before recovery can block on tasks or a draft prompt.
       await stopPhone();
-      await tasks; await managerWork;
+      await tasks;
       await phoneWrites.catch(() => {});
       if (!readonly) for (;;) {
         try { await persist(); break; }
@@ -651,19 +651,18 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask?: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
-  /** The global launch options with its tag's in their place, then the task's own; null in either means none. `created` tells tasks of different databases apart.
-   * An agent's task follows only the global ones: `task` is undefined. */
-  const launchSelection = (task: number | undefined, created: string, tag: string | null | undefined, saved = state): LaunchSelection & { ownStartCommand?: true } => {
-    const { kittyStartCommand, launchModel, launchThinking, launchJudge } = saved, own = task === undefined ? undefined : saved.taskLaunch?.[task];
-    const merged = { kittyStartCommand, launchModel, launchThinking, launchJudge, ...(task !== undefined && tagLaunch(saved, tag)), ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
+  let actionSaving = false; const actionFolders = new Map<number, { created: string; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
+  /** The global launch options with its tag's in their place, then the task's own; null in either means none. `created` tells tasks of different databases apart. */
+  const launchSelection = (task: number, created: string, tag: string | null | undefined, saved = state): LaunchSelection & { ownStartCommand?: true } => {
+    const { kittyStartCommand, launchModel, launchThinking, launchJudge } = saved, own = saved.taskLaunch?.[task];
+    const merged = { kittyStartCommand, launchModel, launchThinking, launchJudge, ...tagLaunch(saved, tag), ...(own?.created === created && { ...own.options, ownStartCommand: !!own.options.kittyStartCommand }) };
     return Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
   };
   /** For the log: which options replace the global ones. */
-  const launchSources = (task: number | undefined, created: string, tag: string | null | undefined, saved = state) => {
-    const own = task === undefined ? undefined : saved.taskLaunch?.[task], keys = [
+  const launchSources = (task: number, created: string, tag: string | null | undefined, saved = state) => {
+    const own = saved.taskLaunch?.[task], keys = [
       ['its own options', own?.created === created ? Object.keys(own.options) : []],
-      ['its tag’s options', task === undefined ? [] : Object.keys(tagLaunch(saved, tag))]] as const;
+      ['its tag’s options', Object.keys(tagLaunch(saved, tag))]] as const;
     return keys.filter(([, names]) => names.length).map(([source, names]) => `${source}: ${names.join(', ')}`).join('; ');
   };
   // Expansion stays in the backend, with the checked task revision.
@@ -688,7 +687,7 @@ async function boot() {
     const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
-    return { created: note.created_at, launchTask: note.agent_status ? undefined : note.id, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
+    return { created: note.created_at, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
       sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
   };
@@ -763,7 +762,7 @@ async function boot() {
   });
   /** Logs what changed: it decides a task's status in the list. */
   const taskOutlook = () => {
-    const rows = [...judge.outlook(), ...chainNotes.startedTasks().flatMap(({ id, waiting_for_prs: reported }): TaskOutlook[] => reported ? [{ task: id, reported }] : [])], now = new Map(rows.map(({ task, ...row }) => [task, JSON.stringify(row)]));
+    const rows = judge.outlook(), now = new Map(rows.map(({ task, ...row }) => [task, JSON.stringify(row)]));
     for (const [task, row] of now) if (outlooks.get(task) !== row) log(`Outlook of task ${task}: ${row}`);
     outlooks = now; return rows;
   };
@@ -826,7 +825,7 @@ async function boot() {
         const waited = performance.now() - queued;
         if (grant && (liveTasks !== grant || closing || exiting)) throw new Error('Live tasks unavailable.');
         if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
-        if ((op === 'transition' || op === 'agent_action') && (params as { closePi?: true }).closePi && !supportsBackend(identity.version, 126)) {
+        if (op === 'transition' && (params as { closePi?: true }).closePi && !supportsBackend(identity.version, 126)) {
           const { closePi: _, ...rest } = params as Operations['transition']['params']; params = rest;
           log(`Pi stays open after accepting task ${rest.id}: this needs Pinote 0.126.0 or newer`);
         }
@@ -1089,17 +1088,6 @@ async function boot() {
         void alerts.route();
       } catch (error) { logFailure('Alert session settings did not reach the queue', error); }
     },
-    // Only the profile's backend chooses the session and how to launch it. The backend owns
-    // manager recovery; an unacknowledged request is reconciled with status, not the draft journal.
-    manager: async (_event, params: unknown) => {
-      if (closing || !validManagerParams(params)) return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid manager request.' } };
-      if ((readonly || state.warning) && mutating('manager', params)) return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Resolve the draft storage warning before changing the manager.' } };
-      // BrowserWindow.hide() need not change document.hidden on Linux.
-      if (params.action === 'status' && !window?.isVisible()) return { protocol: 1, ok: false, error: { code: 'busy', message: 'Window is hidden.' } };
-      if (managerWork) return { protocol: 1, ok: false, error: { code: 'busy', message: 'A manager request is already in progress.' } };
-      managerWork = backend.call('manager', { action: params.action });
-      try { return await managerWork; } finally { managerWork = undefined; }
-    },
     'request-changes': async (_event, request: unknown): Promise<Result<Operations['request_changes']['result']>> => {
       const refused = (message: string) => ({ protocol: 1 as const, ok: false as const, error: { code: 'invalid' as const, message } });
       if (!validChangesRequest(request)) return refused('Invalid operation.');
@@ -1126,7 +1114,7 @@ async function boot() {
       return response;
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'judge_done' || op === 'request_changes' || op === 'manager'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'judge_done' || op === 'request_changes'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -1222,8 +1210,8 @@ async function boot() {
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
-      const tabTitle = state.kittyTabTitle, launch = launchSelection(settled.launchTask, settled.created, tag), options = actionOptions(action, launch);
-      const sources = launchSources(settled.launchTask, settled.created, tag);
+      const tabTitle = state.kittyTabTitle, launch = launchSelection(task, settled.created, tag), options = actionOptions(action, launch);
+      const sources = launchSources(task, settled.created, tag);
       if (sources) log(`Task launch uses ${sources}`);
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
@@ -1240,7 +1228,7 @@ async function boot() {
       // A command is held to what could be saved.
       const preview = [{ ...KITTY_ACTION, id: startInKitty === true ? KITTY_ACTION.id : 'preview', command, handoff: false }];
       if (!validCustomActions(preview)) throw new Error('This command cannot be saved: check its length and characters.');
-      const { directory, created, launchTask, tag } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(launchTask, created, tag));
+      const { directory, created, tag } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(id, created, tag));
       if (!directory && options.command.some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       const params = { ...target as object, directory: directory ?? homedir(), handoff: false, ...options };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');
@@ -1453,7 +1441,7 @@ async function boot() {
       }
       // After a close that fails, the link stays off.
       await stopPhone();
-      await tasks; await managerWork; await stateWrites; await backups.idle(); await saveGeometry(); await phoneWrites.catch(() => {});
+      await tasks; await stateWrites; await backups.idle(); await saveGeometry(); await phoneWrites.catch(() => {});
       exiting = true; window?.destroy(); app.quit(); return true;
     },
   };

@@ -9,11 +9,10 @@ import { taskHover } from './task-hover';
 import { addedCommands } from './prompt-history';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, AgentRun, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
-import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, ROW_REASON, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
-import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
+import type { JudgeDetails, JudgeEntry, JudgeNow, JudgeStep, ModelChoice, FinishedByAgent, FollowUp, Task, Tag, Chain, ChainFinished, ChainStart, ChainTask, TagFolderStatus, ChildUsage, TaskRun, Snapshot, UIState, LaunchSelection, LaunchTargets, TaskLaunch, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction, TaskVerdict } from './protocol';
+import { ALERT_DEFAULTS, ALERT_LIMITS, EXPIRED_TOKENS, type ExpiredCache, JUDGE_ACTS, JUDGE_SENDS, rowIconDefault, CHANGES, toolbarIconSlot, judgeable, judgeSource, MAX_ADD_TAGS, LAUNCH_HISTORY_LIMIT, LAUNCH_ITEMS, UNREADABLE_STATE, ROW_STYLES, ROW_REASON, rowItemIn, showsRowItem, showRowItem, isRowItem, defaultStyle, bulkStyle, defaultArchiveLayout, normalizeArchiveLayout, TASK_LAUNCH_LIMIT, TAG_LAUNCH_KEYS, tagLaunch, actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, defaultBulkActions, defaultTaskActions, fieldIconUrl, initialState, summaryModel, unconfirmedTask, normalizeTaskActions, normalizeToolbar, presetSlot, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, MAX_NEXT_ACTIONS, addNextAction, isNextAction, removeNextAction, resetToolbar, setToolbarShow, toolbarShow } from './protocol';
+import type { IconChoices, LaunchItemId, ArchiveItemId, ArchiveLayout, BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, RowItemId, TaskRowCondition, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings, NextAction, NextActionId, ToolbarId, ToolbarShow } from './protocol';
 import type { PhoneStatus } from './phone-link';
-import { managerToolbar } from './manager-toolbar';
 import { el, fieldChips, fillFile, fillPreview, reportLines, updateReviewPRs, withFieldIcon } from './preview-content';
 import { findFolded, folded } from './search-text';
 import { moveAlike, moveBeside, strays } from './action-order';
@@ -54,7 +53,7 @@ const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => { document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`); placeMenus(); }).observe(notice);
 let state: UIState = initialState();
 let active: Snapshot | null = null;
-let agentFilter = 'all', assignNext = false;
+let statusFilter = 'all';
 /** The next-task action that is on, until the next task is added. */
 let nextAction: NextActionId | undefined;
 /** Judge or the cat set to Next only. Like the next action, one add uses them up and a restart forgets them. */
@@ -168,7 +167,7 @@ function endStart(id: number): void {
 }
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
-  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', failed: 'task-failed', more: 'more',
+  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', failed: 'task-failed', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'task-view', unread: 'task-view-unread', reveal: 'view-reveal', menu: 'open-menu', settings: 'settings',
@@ -228,7 +227,7 @@ function report(message: string, kind: NoticeKind = 'warning'): void {
     if (message !== state.warning) notice.append(el('span', state.warning));
     if (state.warning !== UNREADABLE_STATE) {
       const unlock = labelled(button('done', 'I checked, unlock Pinote', async () => {
-        if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; showLock(); notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
+        if (await api.acknowledgeWarning()) { readonly = false; state.warning = ''; composerEditor.readOnly = false; showLock(); notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
       }), 'I checked, unlock Pinote');
       const actions = el('div', undefined, 'notice-actions'), id = unconfirmedTask(state.warning);
       if (id) actions.append(labelled(button(actionChoices.focus.icon, 'Go to Kitty tab', () => focusKitty(id)), 'Go to Kitty tab'));
@@ -275,7 +274,7 @@ function message(error: unknown): string { return error instanceof Error ? error
 /** A main-process error without Electron's IPC prefix. */
 function ipcMessage(error: unknown): string { return message(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
 function recoveryWarning(text: string, preserveDrafts = false): void {
-  readonly = true; manager.draw(); state.warning = text; composerEditor.readOnly = true; showLock(); updateEditors(); report(text); renderTasks(); renderToolbar();
+  readonly = true; state.warning = text; composerEditor.readOnly = true; showLock(); updateEditors(); report(text); renderTasks(); renderToolbar();
   if (preserveDrafts) void track(persist({ recovery: true })).catch(() => undefined);
 }
 /** An application icon, or a custom action's own. */
@@ -527,7 +526,7 @@ function laterEvent(task: Task): string | null {
 }
 function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
-  return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
+  return task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
 const isPinned = (task: Task) => state.pins?.[task.id] === task.created_at;
 /** A chain is pinned as a whole, so its completed task follows the others. */
@@ -544,12 +543,8 @@ function checklistTagCounts() {
   }
   return counts;
 }
-function matchesAgent(task: Task | { agent_status: null }): boolean {
-  if (agentFilter === 'all') return true;
-  const agent = !!agentStatus(task);
-  return agentFilter === 'agent' ? agent : agentFilter === 'unassigned' ? !agent : 'id' in task && statusOf(task)?.status.id === agentFilter;
-}
-function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || starting.has(task.id) || matches(task)); }
+const matchesStatus = (task: Task) => statusFilter === 'all' || statusOf(task)?.status.id === statusFilter;
+function listed(task: Task): boolean { return matchesStatus(task) && !inLater(task) && (isProgress(task) || starting.has(task.id) || matches(task)); }
 // A search asks for each task several times per key. A refresh brings new objects; an edit in place drops its entry.
 const searchTexts = new WeakMap<Pick<Task, 'text' | 'tag'>, string>();
 function found(task: Pick<Task, 'text' | 'tag'>): boolean {
@@ -577,9 +572,8 @@ function indexWaiting(snapshot: Snapshot): void {
     const step = chain.steps[current], ready = step.filter(({ id, status }) => status === 'ready' && snapshot.notes.some(task => task.id === id && task.state === 'active' && !task.agent_status && !inLater(task)));
     if (ready.length) startable.set(chain.id, ready);
     const others = step.some(task => !ready.includes(task) && listedIds.has(task.id)), finished = snapshot.chainFinished?.[chain.id];
-    // An agent takes its task by itself: that does not start the others.
-    const begun = step.some(({ id, state, status }) => state !== 'done' && (status === 'started' || status === 'failed') && !snapshot.notes.some(task => task.id === id && task.agent_status));
-    const kept = finished && ready.length && !begun && matchesAgent({ agent_status: null });
+    const begun = step.some(({ state, status }) => state !== 'done' && (status === 'started' || status === 'failed'));
+    const kept = finished && ready.length && !begun && statusFilter === 'all';
     if (kept) finishedRows.set(finished.id, finished);
     if (kept || others) for (const task of ready) waitingIds.add(task.id);
     // Without a visible current task, the line cannot stand in for the waiting ones.
@@ -602,7 +596,7 @@ function exceptTags(): string[] {
 function filterName(): string {
   const names = (tags: string[]) => tags.map(tag => tag || 'No tag').join(', '), except = exceptTags();
   const tags = state.filters === null ? '' : except.length ? names(except) : names(state.filters) || 'In progress only';
-  return [tags, agentFilter === 'all' ? '' : filterOptions()[agentFilter]].filter(Boolean).join(' · ');
+  return [tags, statusFilter === 'all' ? '' : filterOptions()[statusFilter]].filter(Boolean).join(' · ');
 }
 /** Draws the usual order, even while the pointer holds the rows in place. */
 function settleTasks(): void {
@@ -617,7 +611,7 @@ function filterTags(tags: string[] | null): void {
   state.filters = allTags(tags) ? null : tags;
   saveSoon(); refilter();
 }
-function clearFilters(): void { agentFilter = 'all'; selectAll(); }
+function clearFilters(): void { statusFilter = 'all'; selectAll(); }
 function selectAll(): void { filterTags(null); }
 function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   scrollToId = id;
@@ -628,8 +622,8 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   if (!found(saved)) closeFind(false);
   if (task && tucked(task)) { report('The saved task waits in its chain. Expand the chain line to see it.', 'information'); return; }
   if (task ? !visible(task) : !matches(saved)) {
-    const status = task && !matchesAgent(task);
-    report(status ? 'Saved task is hidden by the agent filter.' : 'Saved task is hidden by the tag filter.', 'information');
+    const status = task && !matchesStatus(task);
+    report(status ? 'Saved task is hidden by the status filter.' : 'Saved task is hidden by the tag filter.', 'information');
     notice.querySelector('span')!.dataset.hiddenTask = String(id);
     addNoticeAction(button('reveal', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
   }
@@ -644,7 +638,7 @@ function setComposerDraft(text: string): void {
   fitWindow(); saveSoon();
 }
 /** Texts taken out of the composer whose add is not confirmed yet, or failed while others were under way. Saved drafts keep them. */
-let pendingAdds: { readonly text: string; assign: boolean; action?: NextActionId; judge: boolean; starts: boolean; launches: TaskLaunch[]; failed?: boolean }[] = [];
+let pendingAdds: { readonly text: string; action?: NextActionId; judge: boolean; starts: boolean; launches: TaskLaunch[]; failed?: boolean }[] = [];
 /** The end of the wait of each add for its pictures, so tasks keep their order. */
 let addTurn: Promise<unknown> = Promise.resolve();
 /** A text can be blank while its picture is stored, or once that failed. */
@@ -657,8 +651,6 @@ function blankDraft(text: string): boolean { return !text.trim() || (state.compo
 function restoreDrafts(): void {
   if (!pendingAdds.length || pendingAdds.some(add => !add.failed)) return;
   const text = joinDrafts(pendingAdds.map(add => add.text));
-  // A toolbar without the switch never assigns.
-  assignNext ||= toolbar.contains(assignControl) && pendingAdds.some(add => add.assign);
   // What was turned on since stays on.
   nextAction ??= pendingAdds.find(add => add.action && add.action !== state.pinnedPreset)?.action;
   judgeNext ||= !state.launchJudge && pendingAdds.some(add => add.judge);
@@ -680,17 +672,13 @@ const LOST_IMAGE = 'Not added: a picture could not be stored. Paste it again, or
 /** Adds the draft as a task, one per picked tag; then runs Start in Kitty on each while Enter starts tasks. */
 async function addTask(): Promise<void> {
   // Everything is taken when Enter is pressed. What is typed or picked while a pasted picture is still being stored is for the task after it.
-  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', chosen = chosenPreset();
+  const start = enterStarts(), action = nextAction, judge = judgeStep() === 'next', starts = startStep() === 'next', used = usedNextAction();
   if (blankDraft(composerEditor.value) && !composerEditor.imagesPending || readonly || closing) return;
   // Pressed again after this notice, Enter adds the text alone. A picture still being stored may be the lost one, pasted again.
   const told = toldLostImage, lostImage = (lost: number) => { if (lost <= told) return false; toldLostImage = Math.max(toldLostImage, lost); report(LOST_IMAGE); return true; };
   if (!composerEditor.imagesPending && lostImage(composerEditor.lostImage)) return;
   const linked = !!state.creationLinked;
-  // The queue manager would hand out every task at once.
-  if (linked && assignNext) { report('Not added: linked tasks wait for each other, but agents take assigned tasks in any order. Turn off Link for the new-task tags or Assign next task to agent.'); return; }
-  const picked = creationTags(), tags = newTaskTags(), assign = assignNext;
-  // An assigned task pauses the preset.
-  const used = assign ? undefined : chosen, own = nextOptions(used, judge);
+  const picked = creationTags(), tags = newTaskTags(), own = nextOptions(used, judge);
   const launch = Object.keys(own).length ? own : undefined, launches = launch ? tags.map(() => launch) : [];
   if (launch) {
     // Reserve room for overlapping adds, including those waiting for their first snapshot.
@@ -702,13 +690,12 @@ async function addTask(): Promise<void> {
     if (!launchFits({ ...state, taskLaunch: reserved })) return;
   }
   // The composer is free for the next task at once; the text stays in the saved draft until the add is confirmed.
-  const taken = composerEditor.take(), pending: typeof pendingAdds[number] = { get text() { return taken.text; }, assign, action, judge, starts, launches };
-  pendingAdds.push(pending); assignNext = judgeNext = startNext = false; nextAction = undefined;
+  const taken = composerEditor.take(), pending: typeof pendingAdds[number] = { get text() { return taken.text; }, action, judge, starts, launches };
+  pendingAdds.push(pending); judgeNext = startNext = false; nextAction = undefined;
   setComposerDraft(newComposerDraft()); renderToolbar();
   // Its pictures go into the text taken. Until they have, the toolbar is for the next task.
   await (addTurn = Promise.all([addTurn, taken.settled]).then(() => {}));
   const text = taken.text; adding++; renderToolbar();
-  const priorNotice = notice.querySelector('span');
   let result: Operations['add']['result'] | null = null;
   const added: Task[] = [], failures: string[] = [];
   let current: number[] = [];
@@ -717,7 +704,7 @@ async function addTask(): Promise<void> {
       // Not added, the text goes back above anything typed since.
       if (lostImage(taken.lostImage)) return;
       if (blankDraft(text) || readonly || closing) return;
-      result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }), ...(assign && { assign: true }) });
+      result = await call('add', { text, ...(picked.length > 1 ? { tags: picked, ...(linked && { link: true }) } : { tag: tags[0] }) });
     } finally {
       if (result) pendingAdds = pendingAdds.filter(add => add !== pending);
       else pending.failed = true;
@@ -751,7 +738,6 @@ async function addTask(): Promise<void> {
   } finally {
     for (const id of current) if (!added.some(task => task.id === id)) endStart(id);
     adding--; renderToolbar();
-    handleManagerWake(result?.managerWake, priorNotice);
     if (composing() && !closing && ![toolbar, draftOptions, ...layers.map(page => page.panel)].some(part => part.contains(document.activeElement))) composerEditor.view.focus();
   }
   // In turn, so the first can open the Kitty window the others join.
@@ -896,7 +882,7 @@ $('composer').addEventListener('keydown', e => {
   e.preventDefault(); (tabStops(page.panel).at(e.shiftKey ? -1 : 0) ?? page.panel).focus();
 });
 function layer(title: string, kind = '', taskId?: number): Layer {
-  manager.close(); closeTaskActions();
+  closeTaskActions();
   const prior = document.activeElement as HTMLElement | null;
   const overlay = el('div', undefined, 'overlay');
   const panel = el('section', undefined, 'panel'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', title); panel.tabIndex = -1;
@@ -1148,15 +1134,9 @@ const summaryButtons = LAUNCH_ITEMS.map(() => {
   for (const event of ['pointerenter', 'focus']) summary.addEventListener(event, () => draftOptions.classList.remove('dismissed'));
   return summary;
 });
-const assignIcon = slotted('toolbar-assign', { src: customIconUrl('bot') }), managerIcon = { src: 'icons/lucide-network.svg' };
-const assignControl = button(assignIcon, 'Assign next task to agent', () => {
-  assignNext = !assignNext; renderToolbar(); composer.focus();
-});
-assignControl.id = 'assign-agent';
 const addStartIcon = slotted('toolbar-addStart', { src: customIconUrl('kitty') }), enterIcon = { src: 'icons/lucide-corner-down-left.svg' };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
 const startBlocked = () => {
-  if (assignNext) return 'turn off Assign next task to agent first';
   const blocked = newTaskTags().filter(tag => !actionForTag(customAction('kitty')!, tag));
   return blocked.length ? `Start in Kitty is not available for ${creationTags().length > 1 ? blocked.join(', ') : 'this tag'}` : '';
 };
@@ -1213,7 +1193,6 @@ async function switchPhone(on: boolean): Promise<void> {
 phoneControl.id = 'phone-connection';
 function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enabled; phoneProblem = status.problem ?? ''; renderToolbar(); }
 api.onPhoneStatus(showPhoneStatus);
-const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const usageIcon = { src: 'icons/claude-usage-symbolic.svg' };
 const usage = usageDashboard({ request: api.usage, button,
   selector: segmented('Usage provider', 'usage-provider', [['Claude', 'Claude'], ['Codex', 'Codex']] as const), resized: fitWindow, enabled: () => stateLoaded && !closing,
@@ -1253,11 +1232,9 @@ rowItemsControl.addEventListener('contextmenu', async e => { e.preventDefault();
 const laterIcon = { src: 'icons/lucide-bookmark.svg' }, historyIcon = { src: 'icons/command-history-symbolic.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
-  assign: { icon: assignIcon, label: 'Assign next task to agent', node: assignControl },
   ...launchPickers,
   addStart: { icon: addStartIcon, label: 'Enter adds and starts in Kitty', node: addStartControl },
   launch: { icon: launchIcon, label: 'Launch options', node: launchDrop },
-  manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   usage: { icon: usageIcon, label: 'Usage', node: usage.control },
   recentTags: { icon: 'tag', label: 'Recent tags', node: recentTags },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
@@ -1317,7 +1294,7 @@ const nextActionName = ({ name, kittyStartCommand: command, launchModel: model, 
     thinking === 'off' ? 'no thinking' : thinking ? model ? thinking : thinking + ' thinking' : thinking === null ? 'Model default' : ''].filter(Boolean).join(' ') || (startInKitty ? 'Start in Kitty' : 'New preset');
 const presetById = (id?: NextActionId) => id && state.toolbar?.next?.find(action => action.id === id && nextActionWorks(action));
 function cyclePreset(id: NextActionId): void {
-  if (readonly || assignNext || closing) return;
+  if (readonly || closing) return;
   const step = afterStep[presetStep(id)];
   if (step === 'next') nextAction = id;
   else {
@@ -1345,7 +1322,7 @@ function cyclePreset(id: NextActionId): void {
 function presetButton(action: NextAction, toolbar: boolean): HTMLButtonElement {
   const { id } = action;
   const b = button({ src: customIconUrl(action.icon) }, '', event => {
-    if (readonly || assignNext || closing) return;
+    if (readonly || closing) return;
     cyclePreset(id);
     if (toolbar && event.detail) composer.focus();
   });
@@ -1370,11 +1347,11 @@ function nextActionButton(settings: ToolbarSettings, id: NextActionId, preview?:
   return b;
 }
 function showNextAction(b: HTMLButtonElement, action: NextAction): void {
-  const step = assignNext ? 'off' : presetStep(action.id);
+  const step = presetStep(action.id);
   b.title = [nextActionName(action), ...launchSummary(action), ...action.startInKitty ? ['Start in Kitty: On'] : [],
-    ...assignNext ? ['Paused · Assigned to agent'] : stepTips[step], ...step === 'off' ? ['Right-click to edit'] : []].join(' · ');
+    ...stepTips[step], ...step === 'off' ? ['Right-click to edit'] : []].join(' · ');
   b.setAttribute('aria-label', b.title); pressStep(b, step);
-  b.setAttribute('aria-disabled', String(readonly || assignNext));
+  b.setAttribute('aria-disabled', String(readonly));
 }
 // Keep three shortcuts in a narrow window. Each additional compact icon
 // takes 28px plus a 2px gap. Leave room for the other toolbar controls.
@@ -1392,24 +1369,23 @@ function currentCorner(settings: ToolbarSettings): ToolbarId[] {
   const next = nextLaunch();
   return shownItems(settings, enterMode()).filter(id => settings.corner.includes(id) && (isNextAction(id) || launchPickers[id as LaunchItemId].set(next)));
 }
-/** The items the toolbar shows now. A collapsed checklist always offers its way back, Assign stays while it is on, and presets that do not fit stay reachable in Launch options. */
+/** The items the toolbar shows now. A collapsed checklist always offers its way back, and presets that do not fit stay reachable in Launch options. */
 function currentItems(settings: ToolbarSettings) {
   const shown = shownItems(settings, enterMode());
   const limit = shortcutLimit(), overflow = Math.max(0, shown.filter(id => isNextAction(id) && !settings.corner.includes(id)).length - limit);
   let shortcuts = 0;
-  const items = settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || assignNext && id === 'assign' || overflow && id === 'launch') &&
+  const items = settings.order.filter(id => !settings.corner.includes(id) && (shown.includes(id) || collapsed && id === 'collapse' || overflow && id === 'launch') &&
     !(finding && (['template', 'recentTags', 'space', 'find'].includes(id) || id === 'tag' && innerWidth < 700)) && !(isNextAction(id) && ++shortcuts > limit));
   // Changing Enter mode can change only overflow, not the visible shortcuts.
   return { items, overflow };
 }
 /** What the next tasks start with in place of Default: a preset, then options of the `tags` it leaves some to. The tags can disagree. */
 function nextLaunch(): { options?: TaskLaunch; differs: (key: LaunchKey) => boolean; tags: string[] } {
-  const used = usedNextAction(), preset = nextOptions(used, judgeStep() === 'next'), all = assignNext ? [] : newTaskTags();
+  const used = usedNextAction(), preset = nextOptions(used, judgeStep() === 'next'), all = newTaskTags();
   const tags = all.filter(tag => tag !== null).filter(tag => Object.keys(tagLaunch(state, tag)).some(key => !(key in preset)));
   return { options: used || judgeStep() === 'next' || tags.length ? { ...tagDefaults(all), ...preset } : undefined, differs: key => !(key in preset) && !!tagDefault(all, key).differs, tags };
 }
-const chosenPreset = () => presetById(nextAction) || presetById(state.pinnedPreset) || undefined;
-const usedNextAction = (): NextAction | undefined => assignNext ? undefined : chosenPreset();
+const usedNextAction = (): NextAction | undefined => presetById(nextAction) || presetById(state.pinnedPreset) || undefined;
 /** What the next task saves as its own launch options: the preset's, and Judge when it is on for that task only. */
 function nextOptions(used: NextAction | undefined, judge: boolean): TaskLaunch {
   return { ...used && presetOptions(used), ...judge && { launchJudge: true } };
@@ -1457,7 +1433,7 @@ function toolbarNodes(settings: ToolbarSettings, preview?: EnterMode): HTMLEleme
   return nodes;
 }
 /** A preset in use that is not among the shown items. The arrow to Launch options takes its colour. */
-const hiddenPreset = (shown: ToolbarId[], id?: NextActionId) => !assignNext && id && !shown.includes(id) && presetById(id);
+const hiddenPreset = (shown: ToolbarId[], id?: NextActionId) => id && !shown.includes(id) && presetById(id);
 function showArrow(arrow: HTMLElement, shown: ToolbarId[]): void { arrow.dataset.step = hiddenPreset(shown, nextAction) ? 'next' : hiddenPreset(shown, state.pinnedPreset) ? 'on' : 'off'; }
 let placedItems: string | undefined;
 const itemsKey = (settings = normalizeToolbar(state.toolbar)) => JSON.stringify([currentCorner(settings), currentItems(settings), !!usedNextAction()]);
@@ -1470,7 +1446,6 @@ function placeCorner(settings: ToolbarSettings): void {
 }
 function placeToolbar(fit = true): void {
   const focused = document.activeElement, settings = normalizeToolbar(state.toolbar);
-  if (settings.hidden.includes('assign')) assignNext = false;
   if (!presetById(nextAction)) nextAction = undefined;
   if (!presetById(state.pinnedPreset)) delete state.pinnedPreset;
   placedItems = itemsKey(settings);
@@ -1479,9 +1454,8 @@ function placeToolbar(fit = true): void {
   // Shown only when needed, so it is not one of the items Settings arranges.
   if (!resumeAllControl.hidden) nodes.splice(nodes.indexOf(toolbarItems.space.node) + 1, 0, resumeAllControl);
   if (finding) nodes.splice(nodes.indexOf(tagControl) + 1, 0, findField); // First without the tag.
-  if (!nodes.includes(manager.control)) manager.close();
   if (!nodes.includes(rowItemsControl)) closeRowItems(false);
-  toolbar.replaceChildren(...nodes); manager.sync(); usage.sync();
+  toolbar.replaceChildren(...nodes); usage.sync();
   if (focused instanceof HTMLElement && (toolbar.contains(focused) || draftOptions.contains(focused))) focused.focus({ preventScroll: true });
   renderNextActions();
   if (fit) fitWindow();
@@ -1514,9 +1488,9 @@ const drawUnchecked = () => showUnchecked(toolbarItems.archive.node as HTMLButto
 function drawToolbar(): void {
   const pickers = Object.values(launchPickers), used = usedNextAction(), next = nextLaunch(), pin = presetById(state.pinnedPreset);
   for (const picker of pickers) picker.render(next);
-  const scope = assignNext ? 'Agent' : nextAction ? enterStarts() ? 'Next only' : 'Add only · Next' : pin ? enterStarts() ? 'On' : 'Add only · On' : enterStarts() ? 'Default' : 'Add only';
+  const scope = nextAction ? enterStarts() ? 'Next only' : 'Add only · Next' : pin ? enterStarts() ? 'On' : 'Add only · On' : enterStarts() ? 'Default' : 'Add only';
   // Icons say what Enter does; words only name a preset. Redrawn on a change only, as new images show late.
-  const scopeIcons = [enterIcon, assignNext ? assignIcon : enterStarts() ? addStartIcon : 'add' as const, ...next.tags.length ? ['tag' as const] : [], ...used ? [{ src: customIconUrl(used.icon) }] : []];
+  const scopeIcons = [enterIcon, enterStarts() ? addStartIcon : 'add' as const, ...next.tags.length ? ['tag' as const] : [], ...used ? [{ src: customIconUrl(used.icon) }] : []];
   const scopeWords = used ? [`${nextAction ? 'Next only' : 'On'}: `, nextActionName(used)] : [], scopeKey = JSON.stringify([scopeIcons, scopeWords]);
   if (launchScope.dataset.key !== scopeKey) {
     launchScope.dataset.key = scopeKey;
@@ -1524,7 +1498,7 @@ function drawToolbar(): void {
     if (used) launchScope.append(el('span', scopeWords[0]), el('b', scopeWords[1]));
   }
   launchScope.classList.toggle('once', !!used && !!nextAction);
-  const details = ['Launch options', scope + (used ? ': ' + nextActionName(used) : '') + (next.tags.length ? ` · ${tagWords(next.tags)}` : ''), assignNext ? 'Enter adds and assigns to agent' : enterStarts() ? `Enter adds and starts in Kitty${startStep() === 'next' && !used?.startInKitty ? ', for the next task only' : ''}` : 'Enter only adds',
+  const details = ['Launch options', scope + (used ? ': ' + nextActionName(used) : '') + (next.tags.length ? ` · ${tagWords(next.tags)}` : ''), enterStarts() ? `Enter adds and starts in Kitty${startStep() === 'next' && !used?.startInKitty ? ', for the next task only' : ''}` : 'Enter only adds',
     ...pickers.map(picker => picker.summary(next))];
   if (used && nextAction) details.push('Then: ' + (pin ? nextActionName(pin) : 'Default'));
   for (const summary of summaryButtons) summary.setAttribute('aria-label', details.join(' · '));
@@ -1535,8 +1509,6 @@ function drawToolbar(): void {
   resumeAllControl.disabled = readonly || resumingAll;
   resumeAllControl.title = `Resume ${closedCount} closed Pi sessions in Kitty`; resumeAllControl.setAttribute('aria-label', resumeAllControl.title);
   drawRowItems();
-  assignControl.disabled = readonly || !!adding;
-  assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
   addStartControl.disabled = readonly || !!adding;
   // Blocked, it still opens Launch options.
@@ -1568,9 +1540,9 @@ function drawToolbar(): void {
     filterText.title = filterText.textContent!;
   }
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} of ${current.length} tasks shown, including in-progress)`;
-  if (agentFilter !== 'all') filterControl.title += ' · ' + filterOptions()[agentFilter];
+  if (statusFilter !== 'all') filterControl.title += ' · ' + filterOptions()[statusFilter];
   filterControl.setAttribute('aria-label', filterControl.title);
-  filterControl.classList.toggle('filter-active', state.filters !== null || agentFilter !== 'all');
+  filterControl.classList.toggle('filter-active', state.filters !== null || statusFilter !== 'all');
   if (finding && active) findCount.textContent = findQuery ? `${active.notes.filter(visible).length + [...finishedRows.values()].filter(found).length} of ${count + finishedRows.size}` : '';
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
   showIcon(collapseControl.querySelector('img')!, collapsed ? expandIcon : toolbarItems.collapse.icon);
@@ -2249,8 +2221,8 @@ function configurePi(modal: Pane, select?: string): void {
     settingRow('Link follow-ups', linksFollowUps, 'When a finished task creates several of the follow-up tasks the judge suggests, they become a chain, in the order the judge wants them done. Counts for verdicts from now on. Off: they are separate tasks.'),
     settingRow('Send agent back', sendsBack, 'When something is left that the agent can do alone, Pinote sends the reason to its Pi session, and it goes on. This costs money. Counts for verdicts from now on. Off: you decide.'), ...sendRows, expiredRow, cacheRow),
   settingSection('Permissions', el('p', 'What agents may do with the pinote command in a Pi session. What you do yourself, in Pi or here, and the judge are not affected.', 'tag-hint'),
-    settingRow('Start tasks', agentStart, 'Also selecting and assigning them. Agents can always create tasks without starting them, and dispatch tasks you assigned.'),
-    settingRow('Mark tasks Done', agentDone, 'Never a managed task: you accept those.'),
+    settingRow('Start tasks', agentStart, 'Also selecting them. Agents can always create tasks without starting them.'),
+    settingRow('Mark tasks Done', agentDone),
     settingRow('Remove tasks', agentRemove, 'Archives a task: as failed if it is in progress, otherwise as deleted. You can restore it.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
@@ -2835,18 +2807,17 @@ function taskRowLabel(task: Task, id: LayoutFieldId | 'task-tag', preferences: {
   if (style === 'icon') iconOnly(label);
   return label;
 }
-/** What the judge found finished in a task of your own, which waits for your review. */
-function judgedComplete({ id, agent_status }: Pick<Task, 'agent_status'> & { id?: number }): FinishedByAgent | undefined { return agent_status || id === undefined ? undefined : active?.finishedTasks?.[id]; }
+/** What the judge found finished in a task, which waits for your review. */
+function judgedComplete({ id }: Pick<Task, 'id'>): FinishedByAgent | undefined { return active?.finishedTasks?.[id]; }
 /** Ticks of suggested follow-ups changed here: until a list read since has them, and by task, whether all of them were saved. */
 const tickChoices = new Map<number, { ticked: boolean }>(), tickSaves = new Map<number, Promise<boolean>>();
 /** What the judge suggests to create once such a task is done. */
-function followUps(task: Pick<Task, 'agent_status' | 'id'>): FollowUp[] { return (judgedComplete(task) && active?.suggested?.[task.id] || []).map(item => ({ ...item, ...tickChoices.get(item.id) })); }
+function followUps(task: Pick<Task, 'id'>): FollowUp[] { return (judgedComplete(task) && active?.suggested?.[task.id] || []).map(item => ({ ...item, ...tickChoices.get(item.id) })); }
 /** Accepting, with the tasks it creates. */
-function acceptLabel(task: Pick<Task, 'agent_status' | 'id'>): string {
+function acceptLabel(task: Pick<Task, 'id'>): string {
   const count = followUps(task).filter(({ ticked }) => ticked).length;
   return 'Accept & mark Done' + (count ? ` + ${count} task${count === 1 ? '' : 's'}` : '');
 }
-function agentStatus(task: Pick<Task, 'agent_status'> & { id?: number }): Task['agent_status'] { return task.agent_status ?? (judgedComplete(task) ? 'complete' : null); }
 type ShownStatus = Situated & { status: TaskStatus };
 let listedStatuses: { saved?: TaskStatus[]; list: TaskStatus[] } | undefined;
 /** The statuses as set in Settings → Actions → Status, in their order there. */
@@ -2856,35 +2827,31 @@ function statusList(): readonly TaskStatus[] {
 }
 /** Who is next on a task: the only mark for that in its row and on its page. */
 function statusOf(task: Task): ShownStatus | undefined {
-  const run = active?.taskRuns?.[task.id], progress = isProgress(task), agent = task.agent_status, complete = !!judgedComplete(task), outlook = progress ? outlooks?.get(task.id) : undefined;
-  const found = !progress && !agent ? undefined : situationOf({ agent, changed: Date.parse(task.updated_at), asked: active?.questions?.[task.id], complete, outlook,
-    ...(run?.running.length && { running: Math.min(...run.running) }), finished: (agent && active?.agentRuns?.[task.id]?.finished) ?? run?.finished ?? undefined,
-    picked: active?.agentRuns?.[task.id]?.started,
-    verdict: active?.verdicts?.[task.id], alert: progress ? watcherAlerts.get(task.id) : undefined, closed: !!active?.lostSessions?.[task.id] });
+  if (!isProgress(task)) return;
+  const run = active?.taskRuns?.[task.id], complete = !!judgedComplete(task);
+  const found = situationOf({ complete, outlook: outlooks?.get(task.id), ...(run?.running.length && { running: Math.min(...run.running) }), finished: run?.finished ?? undefined,
+    verdict: active?.verdicts?.[task.id], alert: watcherAlerts.get(task.id), closed: !!active?.lostSessions?.[task.id] });
   return found && { ...found, status: statusFor(found.situation, statusList()) };
 }
 /** Why a task has its status, in words that follow the status name. */
 function statusReason(task: Task, { situation }: Situated): string {
   const alert = watcherAlerts.get(task.id), outlook = outlooks?.get(task.id);
   switch (situation) {
-    case 'asks': return alert?.session?.state === 'needs_you' ? alertLook(alert).text : 'its agent needs your answer';
-    case 'fix': if (alert!.session?.state === 'working') return 'the alert session and its own agent both work on it, stop one in Kitty'; // Falls through.
-    case 'fixing': return alertLook(alert!).text;
+        case 'fix': if (alert!.session?.state === 'working') return 'the alert session and its own agent both work on it, stop one in Kitty'; // Falls through.
+    case 'asks': case 'fixing': return alertLook(alert!).text;
     case 'needs-you': return !outlook?.left ? 'the judge leaves it to you' : active?.verdicts?.[task.id]?.verdict === 'needs_user' ? outlook.left : `Pinote does not act on the verdict: ${outlook.left}`;
     case 'closed': return active!.liveSessions?.includes(active!.lostSessions![task.id]) ? 'its Pi session is open without this task' : 'its Pi session is closed';
     case 'stopped': return 'its agent stopped';
-    case 'complete': return task.agent_status ? 'its agent reports it as finished' : 'the judge found it finished';
+    case 'complete': return 'the judge found it finished';
     case 'ci': return (outlook!.checks === 'running' ? 'the checks of its PRs run' : 'its PRs are checked next') + (outlook!.reads ? ', then the judge reads it' : '');
     case 'judge': return outlook!.next!.why + (outlook!.next!.until ? `, until ${new Date(outlook!.next!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
     case 'fix-queued': return alert ? alertLook(alert).text : 'the alert session reported a fix, and the next check tells if it worked';
-    case 'assigned': return outlook?.reported ? 'its agent has reported, and the report comes once its PRs are merged' : 'it waits for the Manager';
     case 'works': return 'its agent works on it';
   }
 }
 /** The same in a word or two, for {reason} in the text of a status. */
 function shortReason(task: Task, { situation }: Situated): string {
   const verdict = active?.verdicts?.[task.id];
-  if (situation === 'assigned' && outlooks?.get(task.id)?.reported) return 'merge';
   return situation !== 'judge' || !verdict || verdict.outdated ? SITUATIONS[situation].reason : verdict.verdict === 'send_back' ? 'send back' : 'finishing';
 }
 /** Why a task needs the user, for the line below its title. Nothing where there is no more to say than its status does. */
@@ -2964,9 +2931,9 @@ function drawStatusText(badge: HTMLElement, { status, situation, since }: Pick<S
     if (index === 1) node.replaceChildren(...open ? [el('span', open, 'status-separator')] : [], time, ...close ? [el('span', close, 'status-separator')] : []); else node.textContent = text;
   });
 }
-/** The status of a sample row: an assigned task, or one whose agent stopped. */
-function drawSampleStatus(badge: HTMLElement, task: Task, list: readonly TaskStatus[]): void {
-  const situation: Situation = task.agent_status ? 'assigned' : 'stopped', status = statusFor(situation, list);
+/** The status of a sample row: its agent stopped. */
+function drawSampleStatus(badge: HTMLElement, list: readonly TaskStatus[]): void {
+  const situation: Situation = 'stopped', status = statusFor(situation, list);
   badge.dataset.status = status.id; dressStatus(badge, status); drawStatusText(badge, { status, situation, since: Date.now() - 12 * 60000 }, SITUATIONS[situation].reason);
   badge.title = status.name; badge.setAttribute('aria-label', status.name);
 }
@@ -2991,7 +2958,7 @@ function verdictBadge({ verdict, reason, outdated }: TaskVerdict): HTMLElement {
 }
 /** Whether Judge is on for a task, in words. */
 function judgeOn(task: Task): string | undefined {
-  const source = !marked.has(task.id) && judgeable(task) && judgeSource(state, task);
+  const source = !marked.has(task.id) && !task.agent_status && judgeable(task) && judgeSource(state, task);
   return source ? `Judge: On${source === 'default' ? ' (default)' : ''}` : undefined;
 }
 /** The same while it has yet to read what the agent does. */
@@ -3063,7 +3030,7 @@ function rowInfo(task: Task, id: TaskRowElementId, preferences: TaskActionPrefer
     if (live) badge.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, badge); });
     drawStatus(badge, task, found); return badge;
   }
-  if (id === 'origin') return sample || task.agent_origin && !agentStatus(task) ? originBadge(task, live, style) : undefined;
+  if (id === 'origin') return sample || task.agent_origin && !judgedComplete(task) ? originBadge(task, live, style) : undefined;
   if (id === 'slash') return slashCommand(task, style);
   if (id === 'progress') {
     if (!task.tag) return;
@@ -3092,7 +3059,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
   const mark = marked.has(task.id);
   const title = foundTitle(task, !sample);
   title.title = [taskHover(task.text), dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
-  // A click or Enter opens the task: its agent review, or the editor.
+  // A click or Enter opens the task.
   const openTask = () => openReview(task, '.task-title');
   if (!sample) {
     title.setAttribute('role', 'button');
@@ -3127,7 +3094,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       node = count;
     }
     else if (id === 'preset') {
-      if (!rowShows(preferences, id) || task.agent_status || mark) continue;
+      if (!rowShows(preferences, id) || mark) continue;
       const look = sample ? { icon: ownLaunchIcon, label: '', name: 'Opus Max' } : launchLook(task);
       // It stands close to an icon right before it, but not to the count, which comes and goes without a new row.
       // Tasks on Default keep its place there, so titles line up.
@@ -3157,12 +3124,12 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       if (!sample && (unavailable(task, id) || !rowConditionMet(task, id, preferences))) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Open task')
-        : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
+        : `Task ${task.id}: ${action.label}; right-click ${id === 'kitty' ? 'for launch options' : mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const pinnedCheck = id === 'pin' && (sample ? preferences.when?.pin === 'active' : isPinned(task));
       const b = withText(button(id === 'preview' && unread(task) ? actionIcons.unread : pinnedCheck ? actionIcons.pinned : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id)),
         actionText((sample ? actionChoice(id, taskActionState(task)) : action).label), style);
       b.classList.add('row-action'); b.classList.toggle('pinned-check', pinnedCheck); if (id === 'launch') showOwnLaunch(b, taskLaunch(task)); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
-      if (id !== 'preview' && !task.agent_status) {
+      if (id !== 'preview') {
         b.classList.add('checkbox');
         if (!mark) b.classList.add(isProgress(task) ? 'in-progress-check' : 'empty-check');
         if (id === (isProgress(task) ? 'done' : 'start') && !mark) {
@@ -3201,8 +3168,8 @@ function lineUpTitles(): void {
   if (!contents.some(content => content.querySelector('.preset')?.getClientRects().length)) for (const content of contents) { const gap = content.querySelector<HTMLElement>('.preset-gap'); if (gap) gap.hidden = true; }
   if (contents.length < 2) return;
   for (const content of contents) content.classList.add('lined');
-  // Assigned and marked tasks have layouts of their own. Where they have the same order, they share the columns too.
-  const settings = checklistActions(), front = (state: TaskActionState) => { const { row } = settings[state]; return row.slice(0, row.indexOf('task-text')).filter(id => rowSupports(state, id)).map(id => id === 'unmark' ? 'done' : id); };
+  // Marked tasks have a layout of their own. Where it has the same order, they share the columns too.
+  const settings = actionSettings(), front = (state: TaskActionState) => { const { row } = settings[state]; return row.slice(0, row.indexOf('task-text')).filter(id => rowSupports(state, id)).map(id => id === 'unmark' ? 'done' : id); };
   const main = front('in_progress'), orders = new Map<string, TaskRowElementId[]>();
   for (const state of TASK_ACTION_STATES) { const own = front(state); orders.set(state, main.filter(id => own.includes(id)).join() === own.join() ? main : own); }
   type Column = { id: string; node: HTMLElement; left: number; margin: number };
@@ -3546,8 +3513,8 @@ function selectionMode(on: boolean, id?: number, linking = false): void {
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on;
-  if (on) { manager.close(); closeRowItems(false); }
-  manager.sync(); usage.sync();
+  if (on) closeRowItems(false);
+  usage.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
 }
@@ -3562,10 +3529,9 @@ function syncSelection(): void {
   countSelected.title = search ? `Selecting from tasks matching “${search}”` : '';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
   if (n < 2) bulkButtons.link.disabled = true;
+  // The backend refuses these for a task the CLI assigned, after the others have changed.
+  if (active?.notes.some(task => task.agent_status && selectedTasks.has(task.id))) bulkButtons.edit.disabled = bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
   fitBars();
-  const selected = active?.notes.filter(t => selectedTasks.has(t.id)) ?? [];
-  if (selected.some(t => t.agent_status)) bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
-  if (selected.some(t => t.agent_status === 'complete')) bulkButtons.edit.disabled = true;
   if ([...selectedTasks].some(id => busyTasks.has(id))) bulkButtons.later.disabled = true;
 }
 selectVisible.addEventListener('change', () => {
@@ -3720,8 +3686,7 @@ function bulkEdit(): void {
   update(); fitWindow();
 }
 
-const filterOptions = (): Record<string, string> => ({ all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...Object.fromEntries(statusList().map(({ id, name }) => [id, name])) });
-type ReviewAction = Operations['agent_action']['params']['action'];
+const filterOptions = (): Record<string, string> => ({ all: 'All tasks', ...Object.fromEntries(statusList().map(({ id, name }) => [id, name])) });
 
 function costAmount(usd?: number | null, partial = false, total = false) {
   if (usd == null) return '—';
@@ -3730,52 +3695,9 @@ function costAmount(usd?: number | null, partial = false, total = false) {
   return partial ? '≥$' + (Math.floor(usd * 1000) / 1000).toFixed(3) : (total ? '≈$' : '$') + usd.toFixed(3);
 }
 
-function taskTotal(panel: HTMLElement) {
-  const box = el('div', undefined, 'task-total'), chip = el('span'), value = el('strong');
-  const tip = el('div', undefined, 'cost-breakdown'), card = el('div');
-  tip.id = 'task-cost-breakdown'; tip.setAttribute('role', 'tooltip');
-  chip.tabIndex = 0;
-  chip.setAttribute('aria-describedby', tip.id);
-  chip.append('Task total ', value);
-  const heading = el('div');
-  heading.append(el('strong', 'Estimated task cost'), el('span', 'All runs · USD'));
-  const lines = el('dl');
-  function line(label: string) {
-    const amount = el('dd');
-    lines.append(el('dt', label), amount);
-    return amount;
-  }
-  const manager = line('Manager'), earlier = line('Earlier workers'), latest = line('Latest worker');
-  const child = line('Pi Child'), total = line('Task total');
-  card.append(heading, lines); tip.append(card); box.append(chip, tip);
-  const reveal = () => box.classList.remove('dismissed');
-  box.addEventListener('pointerenter', reveal);
-  chip.addEventListener('focus', reveal);
-  panel.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || !tip.getClientRects().length) return;
-    e.preventDefault(); e.stopPropagation();
-    box.classList.add('dismissed');
-  });
-  function update(id: number) {
-    const costs = active?.taskCosts?.[id], worker = active?.workerCosts?.[id];
-    // Older bridges do not send the Pi Child cost of active tasks.
-    const children = active?.taskChildren?.[id] ?? { usd: null, partial: true };
-    manager.textContent = costAmount(costs?.manager.usd, costs?.manager.partial);
-    earlier.textContent = costAmount(costs?.earlier.usd, costs?.earlier.partial);
-    latest.textContent = costAmount(worker);
-    child.textContent = costAmount(children.usd, children.partial);
-    // Older bridges know only the current worker. Never call it the whole task.
-    const agents = costs?.total ?? { usd: worker, partial: true };
-    const usd = agents.usd == null ? children.usd : agents.usd + (children.usd ?? 0);
-    value.textContent = total.textContent = costAmount(usd, agents.partial || children.partial, true);
-    box.hidden = value.textContent === '—';
-  }
-  return { box, update };
-}
-
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':'); };
-/** Agent time on an ordinary task, without the time it waited for the user. */
+/** Agent time on a task, without the time it waited for the user. */
 function workTime(run: TaskRun): { text: string; description: string } {
   const time = duration(agentTime(run));
   if (run.running.length || run.finished === null) return { text: time, description: 'Agent working: ' + time };
@@ -3802,7 +3724,7 @@ async function summarizeTask(id: number, finished: number, retry = false): Promi
     const reply = skipped ? { ok: true as const, result: { changed: false } } : await api.summarize(id).catch(() => undefined);
     if (model && reply && !reply.ok && reply.error.reason) summaryOutage = { model, reason: reply.error.reason, until: Date.now() + SUMMARY_PAUSE };
     else if (reply?.ok && reply.result.changed) summaryOutage = undefined;
-    // Skipped, for example while assigned: the work may still need its summary later.
+    // Skipped, for example as it changed meanwhile: the work may still need its summary later.
     if (reply?.ok && !reply.result.changed) summaryTried.delete(id);
     return reply;
   });
@@ -3824,47 +3746,20 @@ function summaryStatus(id: number, run: TaskRun | undefined): HTMLElement | unde
   return line;
 }
 
-function reviewMetrics(panel: HTMLElement) {
-  const row = el('div', undefined, 'review-metrics');
-  const metric = (name: string) => {
-    const node = el('span', undefined, name);
-    node.setAttribute('role', 'img');
-    row.append(node);
-    // A metric without a value is left out.
-    return (value: string | undefined, description = '', state = '') => {
-      node.hidden = value === undefined;
-      if (value === undefined || node.title === description) return;
-      node.textContent = value;
-      node.title = description;
-      node.setAttribute('aria-label', description);
-      node.className = state ? name + ' ' + state : name;
-    };
+/** How long the agent of a task worked, and what that cost. */
+function reviewMetrics() {
+  const row = el('div', undefined, 'review-metrics'), clock = el('span', undefined, 'run-time'), spent = el('span', undefined, 'run-cost');
+  for (const node of [clock, spent]) { node.setAttribute('role', 'img'); row.append(node); }
+  const show = (node: HTMLElement, text: string, description: string) => {
+    if (node.title === description) return;
+    node.textContent = text; node.title = description; node.setAttribute('aria-label', description);
   };
-  const clock = metric('run-time'), children = metric('children');
-  const spent = metric('run-cost'), review = metric('review-round'), price = taskTotal(panel);
-  row.append(price.box);
-  function update(id: number, run?: AgentRun, work?: TaskRun) {
-    price.update(id);
-    row.classList.toggle('no-run', !run && !work); row.hidden = !run && !work && price.box.hidden;
-    const cost = !run && work && work.usd !== null ? costAmount(work.usd, work.partial, true) : undefined;
-    spent(cost, 'Estimated agent cost: ' + cost);
-    if (!run) {
-      if (!work) return;
-      const { text, description } = workTime(work);
-      clock(text, description, work.running.length ? 'live' : 'final');
-      for (const metric of [children, review]) metric(undefined);
-      return;
-    }
-    const { started, finished, usage } = run;
-    const time = duration((finished ?? Date.now()) - started);
-    clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
-    const used = active?.taskChildren?.[id]?.count;
-    children(used ? String(used) : undefined, 'Pi Child tasks: ' + used);
-    if (!usage || usage.review === 'none') return review(undefined);
-    const { review: state, rounds } = usage;
-    if (state === 'running') return review('R' + rounds, 'Review in progress · Round ' + rounds, state);
-    const result = { clean: 'clean', changes_required: 'changes required', incomplete: 'incomplete', failed: 'failed', cancelled: 'cancelled' };
-    review('×' + rounds, `Review ${result[state]} · ${rounds} round${rounds === 1 ? '' : 's'}`, state);
+  function update(run?: TaskRun) {
+    row.hidden = !run; if (!run) return;
+    const { text, description } = workTime(run);
+    show(clock, text, description); clock.className = `run-time ${run.running.length ? 'live' : 'final'}`;
+    spent.hidden = run.usd === null;
+    if (run.usd !== null) { const cost = costAmount(run.usd, run.partial, true); show(spent, cost, 'Estimated agent cost: ' + cost); }
   }
   return { row, update };
 }
@@ -3882,7 +3777,6 @@ function lineTops(block: HTMLElement): number[] {
 type EditMount = { open: () => boolean; begin: () => Layer; signal: () => AbortSignal; tag: HTMLElement; bar: HTMLElement; place: (editor: MarkdownEditor, warning: HTMLElement, host: HTMLElement, fields: HTMLElement) => void };
 /** Edits the task on its page. With a row's Edit icon, leaving returns to the list. */
 function editTask(task: Task, trigger: string, afterClose?: () => void): void {
-  if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
   openReview(task, trigger, { edit: true, afterClose });
 }
 function openReview(initial: Task, trigger: string, options: { edit?: boolean; afterClose?: () => void; height?: number } = {}): void {
@@ -3931,7 +3825,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
   const name = (control: HTMLButtonElement, label: string) => { control.title = label; control.setAttribute('aria-label', label); };
   page.panel.addEventListener('keydown', e => { leaving = false; if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); void track(Promise.resolve(startEditing())); } }, true);
   page.panel.addEventListener('pointerdown', () => { leaving = false; }, true);
-  const metrics = reviewMetrics(page.panel);
+  const metrics = reviewMetrics();
   header.replaceChildren(back, el('span', '#' + id), title, tagSlot, judgeSlot, tools, metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), progress = el('div'), verdict = el('div'), alertSlot = el('div'), taskText = el('div');
@@ -4033,7 +3927,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     // The regular snapshot tick advances the clock without replacing the
     // report, its text selection, scroll position or focused controls.
     const work = active?.taskRuns?.[id];
-    metrics.update(id, active?.agentRuns?.[id], work);
+    metrics.update(work);
     const status = summaryStatus(id, work);
     if (status?.textContent !== (progress.textContent || undefined)) progress.replaceChildren(...(status ? [status] : []));
     const judged = active?.verdicts?.[id], complete = judgedComplete(task), tasks = followUps(task), judgedKey = JSON.stringify([judged, complete, tasks.map(({ ticked, ...rest }) => rest)]);
@@ -4044,7 +3938,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
     const plan = !judged && judgeOn(task) || '';
     if ((judgeSlot.dataset.plan ?? '') !== plan) { judgeSlot.dataset.plan = plan; judgeSlot.replaceChildren(...(plan ? [judgeBadge(plan)] : [])); }
     const kept = !!state.edits[id] && !closedEdits.has(id);
-    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion(), managerShown()]);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, kept, closedEdits.has(id), !!complete, actionsVersion()]);
     // Busy controls stay mounted, so a failed action keeps focus on its button.
     bar.setAttribute('aria-busy', String(busyTasks.has(id))); reply.update(task);
     const shown = bar.querySelector('.agent-status'), next = pageStatus(task); if (shown && shown.outerHTML !== next.outerHTML) { const focused = shown === document.activeElement; shown.replaceWith(next); if (focused) next.focus(); }
@@ -4055,8 +3949,8 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       title.textContent = title.title = compactTitle(task.text);
       const untagged = button(actionChoices.tag.icon, 'Change tag: No tag', () => tagsMenu('task', task), actionBlocked(task, 'tag')); untagged.setAttribute('aria-haspopup', 'dialog');
       tagSlot.replaceChildren(task.tag ? taskTagButton(task, task.tag) : untagged);
-      editText.disabled = readonly || task.agent_status === 'complete';
-      name(editText, task.agent_status === 'complete' ? 'Edit text: request changes first' : readonly ? 'Edit text: not available while Pinote is read-only' : 'Edit text (Ctrl+E)');
+      editText.disabled = readonly;
+      name(editText, readonly ? 'Edit text: not available while Pinote is read-only' : 'Edit text (Ctrl+E)');
       strip.hidden = !kept; recover.hidden = !kept || !editText.disabled && state.edits[id].revision === task.updated_at; resume.hidden = !recover.hidden;
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink, openFile,
@@ -4066,7 +3960,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       drawControls(task);
       fitTitle();
       for (const [node, top] of scrolled) node.scrollTop = top;
-      if (!stay && layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
+      if (!stay && layers.at(-1) === page && !page.panel.contains(document.activeElement)) (bar.contains(lastFocus) ? bar.querySelector<HTMLElement>('.primary:enabled') ?? reportBody : reportBody).focus({ preventScroll: true });
     }
     put(tagSlot.querySelector('button')!, { disabled: actionBlocked(task, 'tag') });
     // A tick changes only what Accept says.
@@ -4083,7 +3977,7 @@ function openReview(initial: Task, trigger: string, options: { edit?: boolean; a
       if (revision !== painted) { updateReviewPRs(content, checks); painted = revision; }
     });
   };
-  page.update(); if (!reply.focus()) reportBody.focus({ preventScroll: true }); fitWindow();
+  page.update(); reportBody.focus({ preventScroll: true }); fitWindow();
   if (options.edit) void track(Promise.resolve(startEditing()));
   // Without a report to read first, an unread update is in the fields below the text.
   if (wasUnread && !initial.agent_report && trigger.includes('preview')) sidebar.querySelector('.agent')?.scrollIntoView({ block: 'start' });
@@ -4100,36 +3994,6 @@ async function openCreated(id: number): Promise<unknown> {
   const scheduled = active?.notes.some(note => note.id === id) ? undefined : await call('snapshot', { view: 'scheduled' });
   return openById(id, scheduled?.notes.some(note => note.id === id) ? 'scheduled' : 'done');
 }
-function handleManagerWake(wake: Mutation['managerWake'], priorNotice: HTMLElement | null) {
-  if (!wake) return;
-  void manager.refresh();
-  if (wake === 'started') return;
-  const warning = wake === 'failed'
-    ? 'Task assigned, but the queue manager could not reconnect. Start it from the toolbar.'
-    : 'Task assigned. The queue manager may have opened. Check Kitty before retrying.';
-  // Keep any filter or field-write notice and its recovery controls.
-  const current = notice.querySelector('span');
-  if (notice.hidden || !current || current === priorNotice) report(warning);
-  else { current.prepend(warning + '\n'); setNoticeKind('warning'); fitWindow(); }
-}
-
-async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
-  if (busyTasks.has(task.id)) return false;
-  const review = layers.find(l => l.kind === 'review' && l.taskId === task.id), restoreFocus = holdRowFocus(task.id);
-  setBusy([task.id], true);
-  try {
-    const priorNotice = notice.querySelector('span');
-    const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }), ...(action === 'accept' && state.acceptClosesPi && { closePi: true }) });
-    if (!result) return false;
-    marked.delete(task.id);
-    review?.close();
-    if (action === 'accept' || action === 'force_done') offerUndo(task, action, result.revision);
-    await refreshAfterWrite();
-    if (action !== 'accept' && action !== 'force_done') showSaved(task.id);
-    handleManagerWake(result.managerWake, priorNotice);
-    return true;
-  } finally { setBusy([task.id], false); restoreFocus(); }
-}
 /** Sends what should change to the Pi session of a task the judge found finished. */
 async function requestChanges(task: Task, { run }: FinishedByAgent, message: string): Promise<boolean> {
   if (busyTasks.has(task.id)) return false;
@@ -4143,64 +4007,42 @@ async function requestChanges(task: Task, { run }: FinishedByAgent, message: str
     return true;
   } finally { setBusy([task.id], false); restoreFocus(); }
 }
-async function delegate(task: Task): Promise<void> {
-  if (task.agent_status) {
-    await reviewAction(task, 'unassign');
-    return;
-  }
-  const assign = async () => { await reviewAction(task, 'assign'); };
-  const handoff = task.agent_report || task.agent_feedback;
-  if (!isProgress(task) && !handoff) return assign();
-  const warning = handoff ? 'Clear the agent report and feedback. ' : '';
-  const effect = isProgress(task) ? 'Move this in-progress task back to the active list and queue it for an agent.' : 'Queue this task for an agent.';
-  confirmAction('Assign to agent?', warning + effect, 'Assign to agent', assign, { danger: !!handoff });
-}
-
-function requeue(task: Task): void {
-  confirmAction('Reset to Assigned?', 'Clear the current report and feedback and queue this task again.', 'Reset to Assigned', async () => { await reviewAction(task, 'requeue'); }, { danger: true });
-}
-
-/** The answer to an agent's question or the changes a report needs, written under it. Unsent text stays in the state. */
+/** The changes a finished task needs, written under its report. Unsent text stays in the state. */
 function reviewReply(id: number, redraw: (task: Task) => void) {
   const box = el('div', undefined, 'review-reply'), text = el('textarea');
   const hint = el('p', undefined, 'tag-hint'); hint.setAttribute('role', 'status');
   // The saved draft holds twice the text a task takes.
-  text.rows = 3; text.maxLength = 65536; box.hidden = true;
+  text.rows = 3; text.maxLength = 65536; text.setAttribute('aria-label', 'Requested changes'); box.hidden = true;
   box.append(text, hint);
   // `opened` is undefined until Request changes or Cancel is used: a kept draft then shows itself.
-  let task: Task, action: ReplyDraft['action'] | undefined, opened: boolean | undefined, control: HTMLButtonElement | undefined;
+  let task: Task, shown = false, opened: boolean | undefined, control: HTMLButtonElement | undefined;
+  const draft = () => { const kept = state.replies?.[id]; return kept?.action === 'changes' ? kept : undefined; };
   const forget = () => { if (state.replies?.[id]) { delete state.replies[id]; saveSoon(); } };
-  // Text for an earlier question or report stays, but is sent only after an edit.
+  // Text for an earlier report stays, but is sent only after an edit.
   let changed = false;
-  const report = () => { const found = judgedComplete(task); return found ? found.run + found.reason : task.agent_report ?? ''; };
-  const about = () => Array.from(report()).reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0);
+  const about = () => { const found = judgedComplete(task); return Array.from(found ? found.run + found.reason : '').reduce((sum, character) => Math.imul(sum, 31) + character.codePointAt(0)! | 0, 0); };
   const blocked = () => {
-    const kept = state.replies?.[id];
+    const kept = draft();
     return readonly || busyTasks.has(id) || closedEdits.has(id) || !text.value.trim() || Array.from(text.value).length > 32768 || !!kept && kept.about !== about();
   };
   const sync = () => {
     text.readOnly = readonly || busyTasks.has(id);
     if (control) control.disabled = blocked();
     const note = Array.from(text.value).length > 32768 ? 'Too long: at most 32,768 characters'
-      : changed ? `The ${action === 'changes' ? 'report' : 'question'} changed since you began writing · edit before sending` : 'Ctrl+Enter sends · draft is kept if you leave';
+      : changed ? 'The report changed since you began writing · edit before sending' : 'Ctrl+Enter sends · draft is kept if you leave';
     if (hint.textContent !== note) hint.textContent = note;
   };
   function update(next: Task) {
     task = next;
-    const kept = state.replies?.[id], status = agentStatus(task);
-    const shown = status === 'needs_input' ? 'reply' : status === 'complete' && (opened ?? kept?.action === 'changes') ? 'changes' : undefined;
-    if (shown !== action) {
-      action = shown; box.hidden = !shown;
-      text.value = kept && kept.action === shown ? kept.text : '';
-      text.setAttribute('aria-label', shown === 'changes' ? 'Requested changes' : 'Your answer');
-      changed = false;
-    }
-    if (shown && kept?.action === shown && kept.about !== about()) changed = true;
+    const kept = draft(), show = !!judgedComplete(task) && (opened ?? !!kept);
+    if (show !== shown) { shown = show; box.hidden = !show; text.value = show && kept ? kept.text : ''; changed = false; }
+    if (shown && kept && kept.about !== about()) changed = true;
     sync();
   }
   async function send() {
-    if (!action || blocked()) return;
-    const complete = judgedComplete(task), sending = complete ? requestChanges(task, complete, text.value) : reviewAction(task, action, text.value); sync();
+    const complete = judgedComplete(task);
+    if (!shown || !complete || blocked()) return;
+    const sending = requestChanges(task, complete, text.value); sync();
     if (await sending) forget(); else sync();
   }
   function toggle(open: boolean) {
@@ -4208,7 +4050,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (open) text.focus();
   }
   text.addEventListener('input', () => {
-    if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value, about: about() }; saveSoon(); } else forget();
+    if (shown && text.value) { (state.replies ??= {})[id] = { action: 'changes', text: text.value, about: about() }; saveSoon(); } else forget();
     changed = false;
     sync();
   });
@@ -4216,9 +4058,7 @@ function reviewReply(id: number, redraw: (task: Task) => void) {
     if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault(); void track(send());
   });
-  return { box, update, send, toggle, active: () => action, attach: (button: HTMLButtonElement) => { control = button; sync(); },
-    // The question stays in view: the box may be below it.
-    focus: () => { if (action !== 'reply' || readonly) return false; text.focus({ preventScroll: true }); return true; } };
+  return { box, update, send, toggle, active: () => shown, attach: (button: HTMLButtonElement) => { control = button; sync(); } };
 }
 
 /** The task's status as its row has it, or else whether it was started. */
@@ -4228,36 +4068,24 @@ function pageStatus(task: Task): HTMLElement {
   // The page has the rest of what a click in the row opens, but nothing else to resume a closed session.
   const badge = statusBadge(found.status, 'both', found.opens === 'resume' ? () => openStatus(task) : undefined, actionBlocked(task, 'resume') || closedEdits.has(task.id)); drawStatus(badge, task, found); return badge;
 }
-/** Whether the toolbar has anything of the queue manager: it is in use. */
-const managerShown = () => { const { hidden } = normalizeToolbar(state.toolbar); return !hidden.includes('assign') || !hidden.includes('manager'); };
 function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
-  const managed = agentStatus(task);
   bar.replaceChildren(pageStatus(task));
   const add = (icon: IconSource, label: string, run: () => unknown) => {
     const control = labelled(button(icon, label, () => busyTasks.has(task.id) ? undefined : whileBusy(control, run), readonly || closedEdits.has(task.id)), label);
     bar.append(control); return control;
   };
-  const addSend = (label: string) => { const send = add({ src: customIconUrl('send') }, label, reply.send); send.classList.add('primary'); reply.attach(send); };
-  if (managed === 'complete') {
-    if (reply.active()) {
-      add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector('button')?.focus(); });
-      addSend('Send changes');
-    } else {
-      add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
-      add('done', acceptLabel(task), () => task.agent_status ? reviewAction(task, 'accept') : transition(task, 'done')).classList.add('primary', 'accept');
-    }
+  if (!judgedComplete(task)) {
+    const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch);
+    // Does what the first start button of its row does.
+    const first = actionSettings().active.row.find(id => id === 'start' || id === 'kitty' && actionForTag(customAction(id)!, task.tag));
+    const next = isProgress(task) ? 'done' : first === 'kitty' ? first : 'start', { icon, label } = taskAction(task, next);
+    add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next)).classList.add('primary');
+  } else if (reply.active()) {
+    add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector('button')?.focus(); });
+    const send = add({ src: customIconUrl('send') }, 'Send changes', reply.send); send.classList.add('primary'); reply.attach(send);
   } else {
-    if (!task.agent_status) { const launch = button(actionChoices.launch.icon, 'Launch options', event => runTaskAction(task, 'launch', event), readonly || closedEdits.has(task.id)); launch.classList.add('bar-launch'); showOwnLaunch(launch, taskLaunch(task)); bar.append(launch); }
-    // Without the manager in the toolbar, only a task it already has keeps its button here.
-    if (task.agent_status || managerShown()) add(actionChoices.delegate.icon, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
-    if (!task.agent_status) {
-      // Does what the first start button of its row does.
-      const first = actionSettings().active.row.find(id => id === 'start' || id === 'kitty' && actionForTag(customAction(id)!, task.tag));
-      const next = isProgress(task) ? 'done' : first === 'kitty' ? first : 'start', { icon, label } = taskAction(task, next);
-      add(icon, actionText(label), () => next === 'kitty' ? startAction(task, next) : transition(task, next)).classList.add('primary');
-    }
-    if (task.agent_status === 'needs_input') addSend('Send reply');
-    if (task.agent_status === 'working') add(actionIcons.reset, 'Reset to Assigned', () => requeue(task));
+    add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
+    add('done', acceptLabel(task), () => transition(task, 'done')).classList.add('primary', 'accept');
   }
 }
 
@@ -4438,7 +4266,7 @@ async function undoFinished(task: ChainFinished): Promise<void> {
   if (busyTasks.has(task.id)) return;
   const restoreFocus = holdRowFocus(task.id);
   busyTasks.add(task.id);
-  try { await restoreArchived({ id: task.id, state: task.progress ? 'in_progress' : 'active' }, task.updated_at, task.accepted ? 'accept' : 'done'); }
+  try { await restoreArchived({ id: task.id, state: task.progress ? 'in_progress' : 'active' }, task.updated_at, 'done'); }
   finally { busyTasks.delete(task.id); renderTasks(); restoreFocus(); }
 }
 function progressSort(): ProgressSort { return state.progressSort ?? state.taskSort ?? 'oldest'; }
@@ -4447,7 +4275,7 @@ function drawTasks(): void {
   if (!active) return;
   indexWaiting(active);
   const tagCounts = checklistTagCounts();
-  const opened = taskActions, settings = checklistActions(), version = actionsVersion();
+  const opened = taskActions, settings = actionSettings(), version = actionsVersion();
   const statuses = new Map<number, ReturnType<typeof statusOf>>(), shown = (task: Task) => { if (!statuses.has(task.id)) statuses.set(task.id, statusOf(task)); return statuses.get(task.id); };
   const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), shown(task)?.situation, shown(task)?.opens, !!judgedComplete(task), followUps(task), taskLaunch(task), rowShows(settings[taskActionState(task)], 'preset') && launchLook(task), judgePlanned(task), !!chainOf(task.id), findQuery, isPinned(task), prStates.get(task.id)]);
   const keyOf = (task: Task | ChainFinished) => isFinished(task) ? JSON.stringify([task, readonly, bulkBar.hidden, chainPinned(task.id)]) : rowKey(task);
@@ -4477,7 +4305,7 @@ function drawTasks(): void {
       if (id && id !== released && (parent === pinned || !starting.has(id))) placement.set(id, { parent, index });
     });
   }
-  const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
+  const keptRows: HTMLElement[] = [], ordinaryRows: HTMLElement[] = [], startedRows: HTMLElement[] = [];
   for (const task of sortTasks(listing, state.taskSort, state.groupByTag)) {
     const finished = isFinished(task);
     wanted.add(task.id);
@@ -4497,14 +4325,11 @@ function drawTasks(): void {
     const parent = !finished && starting.has(task.id) ? pinned : placement.get(task.id)?.parent ?? (finished ? undoable.has(task.id) && row.parentElement || (chainPinned(task.id) ? kept : pinned) : isPinned(task) ? kept : isProgress(task) ? pinned : ordinary);
     if (parent === kept) keptRows.push(row);
     else if (parent === ordinary) ordinaryRows.push(row);
-    else if (!finished && task.agent_status) managedRows.push(row);
-    else manualRows.push(row);
+    else startedRows.push(row);
   }
   const turn = (task: Task | ChainFinished) => { const found = isFinished(task) ? undefined : shown(task); return found && { rank: statusList().indexOf(found.status), since: found.since ?? 0 }; };
-  const progressOrder = progressSort(), at = new Map(sortTasks(listing, progressOrder, state.groupByTag, { starts: active.starts, turn }).map(({ id }, index) => [String(id), index]));
-  const inOrder = (rows: HTMLElement[]) => rows.sort((a, b) => at.get(a.dataset.id!)! - at.get(b.dataset.id!)!);
-  // Only the order by status mixes an assigned agent's tasks with those you started.
-  const progressRows = progressOrder === 'turn' ? inOrder(manualRows.concat(managedRows)) : inOrder(manualRows).concat(inOrder(managedRows));
+  const at = new Map(sortTasks(listing, progressSort(), state.groupByTag, { starts: active.starts, turn }).map(({ id }, index) => [String(id), index]));
+  const progressRows = startedRows.sort((a, b) => at.get(a.dataset.id!)! - at.get(b.dataset.id!)!);
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
   }
@@ -4533,7 +4358,7 @@ function drawTasks(): void {
     }
     for (const empty of parent.querySelectorAll('.empty')) empty.remove();
   }
-  if (pointerInside) for (const [rows, sort] of [[keptRows, state.taskSort], [ordinaryRows, state.taskSort], [progressRows, progressOrder]] as const) {
+  if (pointerInside) for (const [rows, sort] of [[keptRows, state.taskSort], [ordinaryRows, state.taskSort], [progressRows, progressSort()]] as const) {
     const heldAt = (row: HTMLElement) => placement.get(Number(row.dataset.id))?.index ?? Infinity, sorted = [...rows];
     rows.sort((a, b) => heldAt(a) - heldAt(b));
     // A new row goes last; in an order other than oldest first, or while it starts, it joins where it belongs.
@@ -4588,7 +4413,7 @@ function leaveRow(id: number, row: HTMLElement, style: 'completed' | 'leaving'):
 // A task completed or archived in this window keeps its row for UNDO_MS, with Undo, before the row leaves.
 const UNDO_MS = 5000;
 const undoable = new Map<number, { undo: () => void; cancel: () => void }>();
-type UndoAction = 'done' | 'rm' | 'accept' | 'force_done';
+type UndoAction = 'done' | 'rm';
 function offerUndo(task: Task, action: UndoAction, revision: string): void {
   // Multi-select has asked first, and a hidden list has no row to keep.
   if (exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action !== 'rm') animateDone(task.id); return; }
@@ -4615,20 +4440,16 @@ function offerUndo(task: Task, action: UndoAction, revision: string): void {
     if (!await restoreArchived(task, revision, action)) leave();
   }), 'Undo');
   content.append(undo);
-  row.className = `task-row undoable${style}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', label); row.replaceChildren(content);
+  row.className = `task-row undoable${style}`; row.setAttribute('aria-label', label); row.replaceChildren(content);
   if (!kept) row.scrollIntoView({ block: 'nearest' });
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
 async function restoreArchived(task: Pick<Task, 'id' | 'state'>, revision: string, action: UndoAction): Promise<boolean> {
   // Never undo a later completion that happened between two polls.
   const id = task.id;
-  if (action === 'accept') {
-    if (!await call('agent_action', { id, revision, action: 'undo_accept' })) return false;
-  } else {
-    const restored = await call('transition', { id, revision, state: action === 'rm' ? 'removed' : 'done', action: 'restore' });
-    if (!restored) return false;
-    if (isProgress(task) && restored.revision) await call('transition', { id, revision: restored.revision, state: 'active', action: 'start' });
-  }
+  const restored = await call('transition', { id, revision, state: action === 'rm' ? 'removed' : 'done', action: 'restore' });
+  if (!restored) return false;
+  if (isProgress(task) && restored.revision) await call('transition', { id, revision: restored.revision, state: 'active', action: 'start' });
   await refreshAfterWrite();
   return true;
 }
@@ -4706,7 +4527,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   const row = rowNodes.get(task.id);
   if (!row) return;
   const overflow = new Map<HTMLElement, HTMLButtonElement>(), items: HTMLButtonElement[] = [];
-  const settings = checklistActions()[taskActionState(task)];
+  const settings = actionSettings()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
     if (unavailable(task, id) || limited && !actionForTag(limited, task.tag)) continue;
@@ -4719,7 +4540,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
     if (inline) overflow.set(inline, b);
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
     if (id === 'launch') showOwnLaunch(b, taskLaunch(task));
-    if (id === 'kitty' && !task.agent_status) {
+    if (id === 'kitty') {
       b.setAttribute('aria-description', 'Right-click for launch options');
       b.addEventListener('contextmenu', () => void track(kittyLaunchMenu(task)));
     }
@@ -4777,18 +4598,11 @@ function showTaskActions(task: Pick<Task, 'id' | 'text'>, source: HTMLElement, i
   row.classList.add('acting'); row.append(bar); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
   row.scrollIntoView({ block: 'nearest' });
 }
-type TaskAction = TaskActionId | 'reset' | 'force_done';
+type TaskAction = TaskActionId | 'reset';
 // Background actions still running, as "<placement id>:<task id>": their buttons wait for the command to end.
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = (settings = state.taskActions) => normalizeTaskActions(settings, state.customActions, [...rowFields.keys()], [...rowFields].filter(([, field]) => !fieldIconUrl(field)).map(([id]) => id));
-function checklistActions() {
-  const settings = actionSettings();
-  // Reset to Assigned and Force complete are menu-only, regardless of inherited placements.
-  settings.assigned.row = settings.assigned.row.filter(id => id !== 'start' && id !== 'done');
-  settings.assigned.hidden = settings.assigned.hidden.filter(id => id !== 'start' && id !== 'done');
-  return settings;
-}
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
 let actionsSeen = '', actionsCount = 0;
 function actionsVersion(): number {
@@ -4802,7 +4616,6 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
   focus: { icon: { src: customIconUrl('square-terminal') }, label: 'Go to Kitty tab' },
   launch: { icon: launchIcon, label: 'Launch options…' }, link: { icon: linkIcon, label: 'Link tasks…' },
-  delegate: { icon: { src: customIconUrl('bot') }, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
@@ -4813,7 +4626,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
 for (const [id, choice] of Object.entries(actionChoices)) choice.icon = slotted(`action-${id}`, choice.icon);
 /** Icons an action shows in some states only. CSS shows `started` and `unpin` in a row; their slots are named there too. */
 const actionIcons = {
-  reset: slotted('action-reset', 'reset'), started: slotted('action-started', { src: 'icons/task-ring-symbolic.svg' }), force_done: slotted('action-force_done', 'force_done'), failed: slotted('action-failed', 'failed'),
+  reset: slotted('action-reset', 'reset'), started: slotted('action-started', { src: 'icons/task-ring-symbolic.svg' }), failed: slotted('action-failed', 'failed'),
   unread: slotted('action-unread', 'unread'), pinned: slotted('action-pinned', { src: 'icons/pin-filled.svg' }), unpin: slotted('action-unpin', { src: 'icons/lucide-pin-off.svg' }), actions: slotted('action-actions', 'more'),
 };
 /** Row badges, drawn by CSS as masks. */
@@ -4828,11 +4641,10 @@ const archiveIcons = {
   duplicate: slotted('archive-duplicate', 'duplicate'), summary: slotted('archive-summary', 'summary'), time: slotted('archive-time', { src: customIconUrl('timer') }), children: slotted('archive-children', { src: 'icons/pi-child.svg' }),
 };
 function taskActionState(task: Task): TaskActionState {
-  return marked.has(task.id) ? 'marked' : task.agent_status ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
+  return marked.has(task.id) ? 'marked' : isProgress(task) ? 'in_progress' : 'active';
 }
-const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
+const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
-  if (id === 'delegate' && shown === 'assigned') return { icon: actionChoices.delegate.icon, label: 'Unassign' };
   if (id === 'start' && shown === 'in_progress') return { icon: actionIcons.reset, label: 'Reset progress' };
   if (id === 'archive' && shown === 'in_progress') return { icon: actionIcons.failed, label: 'Mark as failed' };
   const custom = customAction(id);
@@ -4840,10 +4652,7 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'pin' && isPinned(task)) return { id, icon: actionIcons.unpin, label: 'Unpin from top' };
-  if (id === 'done' && task.agent_status) return { id: 'force_done', icon: actionIcons.force_done, label: 'Force complete' };
   if (id === 'done' && judgedComplete(task)) return { id, icon: actionChoices.done.icon, label: acceptLabel(task) };
-  if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: actionIcons.reset, label: 'Reset to Assigned' };
-  if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   if (id === 'launch') return { id, icon: actionChoices.launch.icon, label: ['Launch options…', ...launchSummary(taskLaunch(task))].join(' · ') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
@@ -4851,8 +4660,7 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
 const actionText = (label: string) => label.replace(/^(Launch options)… · .*$|…$/, '$1');
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
-  if (id === 'focus') return !isProgress(task);
-  return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
+  return id === 'focus' && !isProgress(task);
 }
 /** What makes a row icon active, or undefined for an action that is never active. */
 function activeMeaning(id: TaskActionId): string | undefined {
@@ -4939,7 +4747,7 @@ function focusHandle(container: HTMLElement, id?: string): void {
 }
 /** Whether rows and menus in a state can have the item or action. Only in-progress tasks have a tab to go to. */
 const rowSupports = (shown: TaskActionState, id: TaskRowElementId) => isRowItem(id) ? rowItemIn(shown, id) && (!isLayoutField(id) || rowFields.has(id)) : id === 'unmark' ? shown === 'marked'
-  : !(id === 'focus' && shown === 'active') && (shown !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
+  : id !== 'focus' || shown !== 'active';
 const showInRow = (preferences: TaskActionPreferences, id: RowItemId, shown: boolean) => showRowItem(preferences, id, shown, isLayoutField(id) && !!rowFields.get(id)?.taskList);
 const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolean) => {
   if (shown === row.includes(id)) return;
@@ -4977,7 +4785,7 @@ function listHeading(...columns: (HTMLElement | string)[]): HTMLElement {
 function previewHeading(name: string, more = ''): HTMLElement {
   const heading = el('p', `${name} · preview`, 'settings-heading'); heading.append(el('span', `Drag or use ← / → to reorder.${more}`, 'settings-hint')); return heading;
 }
-const actionStateNames: Record<TaskActionState, string> = { ...actionStateLabels, assigned: 'Assigned', marked: 'Marked' };
+const actionStateNames: Record<TaskActionState, string> = { ...actionStateLabels, marked: 'Marked' };
 /** One page: the row and menu of every state at once or of one, and beside or over them the editor of a custom action. */
 function configureTaskActions(modal: Pane, select?: string): void {
   modal.panel.classList.add('action-settings');
@@ -5037,7 +4845,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
     `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`, 'Apply to all states',
-    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); selectState('all'); }), readonly);
+    async () => { if (locked()) return; applyTaskActions(draft, selected); selectState('all'); }), readonly);
   // Tasks chosen again keeps the state being edited.
   const placeTabs = tabButtons(places, place => { if (place !== 'tasks' || archived || multi || ofStatus) selectState(place); }, [rowItemsIcon, { src: customIconUrl('flag') }, 'remove', 'all']);
   const tabLine = el('div', undefined, 'section-tabs'); tabLine.append(...placeTabs);
@@ -5078,13 +4886,13 @@ function configureTaskActions(modal: Pane, select?: string): void {
   page.append(tabLine, wideHeading, scope, panel, createLine, status);
   modal.panel.append(page);
   const choice = (id: TaskRowElementId, shown = selected) => isRowItem(id) ? rowItemChoice(id) : actionChoice(id, shown);
-  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'archive' ? 'Delete / Mark as failed' : every && id === 'delegate' ? 'Assign to agent / Unassign' : choice(id).label;
+  const title = (id: TaskRowElementId) => every && id === 'start' ? 'Start / Reset progress' : every && id === 'archive' ? 'Delete / Mark as failed' : choice(id).label;
   /** A name after its icon, and before the icons it has in other cases. Each icon is a button that changes it. */
   const named = (text: string, first: HTMLElement, ...others: [IconSource, string][]) => {
     const label = el('span', undefined, 'action-name'); label.append(first, el('span', text), ...others.map(([icon, name]) => icons.control(icon, name))); return label;
   };
   const otherIcons = (id: TaskRowElementId): [IconSource, string][] => id === 'start' && every ? [[actionIcons.reset, 'Reset progress']] : id === 'archive' && every ? [[actionIcons.failed, 'Mark as failed']]
-    : id === 'done' && (every || selected === 'in_progress') ? [[actionIcons.started, 'Started task'], ...every ? [[actionIcons.force_done, 'Force complete'] as [IconSource, string]] : []]
+    : id === 'done' && (every || selected === 'in_progress') ? [[actionIcons.started, 'Started task']]
     : id === 'preview' ? [[actionIcons.unread, 'Unread agent update']] : id === 'pin' ? [[actionIcons.pinned, 'Pinned task'], [actionIcons.unpin, 'Unpin from top']]
     : id === 'preset' ? [[tagLaunchIcon, 'Launch options from the tag']]
     : id === 'judge' ? [[badgeIcons.finished, verdictLabels.finished], [badgeIcons.send_back, verdictLabels.send_back], [badgeIcons.needs_user, verdictLabels.needs_user]] : [];
@@ -5163,8 +4971,8 @@ function configureTaskActions(modal: Pane, select?: string): void {
     };
   }
   const itemHints: Partial<Record<TaskRowElementId, string>> = {
-    preset: 'The icon of the task’s launch preset. A click opens its launch options.', progress: 'How many tasks with the same tag are in progress.', slash: 'The slash command on the last line of the task.', origin: 'A robot on agent-created tasks without an assignment.',
-    'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started or assigned: you, Pinote or an agent. Hover it for the reason. Names, icons and colours are in the Status tab.',
+    preset: 'The icon of the task’s launch preset. A click opens its launch options.', progress: 'How many tasks with the same tag are in progress.', slash: 'The slash command on the last line of the task.', origin: 'A robot on tasks an agent created.',
+    'more-lines': 'How many characters are below the title.', status: 'Who is next on a task you started: you, Pinote or an agent. Hover it for the reason. Names, icons and colours are in the Status tab.',
     reason: 'Why a started task waits for you, in a line below its title. It has no place of its own to move. Windows narrower than 560 px leave it out.',
     judge: 'A gavel on tasks the judge will check once their agent stops. The task page shows it too, and the verdict.',
   };
@@ -5227,9 +5035,9 @@ function configureTaskActions(modal: Pane, select?: string): void {
     const node = el('div', undefined, `task-row layout-preview${shown === 'in_progress' ? ' progress' : shown === 'marked' ? ' marked' : ''}`);
     node.dataset.state = shown; node.setAttribute('role', 'group'); node.setAttribute('aria-label', `Row order · ${actionStateLabels[shown]}`); node.inert = locked() || !every && shown !== selected;
     const preferences = draft[shown], row = preferences.row.filter(id => previewed(shown, id)), before = [...row];
-    const sample: Task = { id: 0, text: 'Configure the task row\n/review src/main.ts', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: shown === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\n/review src/main.ts', tag: 'pinote', state: shown === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
     const content = taskContent(sample, { ...preferences, row }, true), nodes = Array.from(content.querySelectorAll<HTMLElement>('[data-row-element]'), (item): [TaskRowElementId, HTMLElement] => [item.dataset.rowElement as TaskRowElementId, item]);
-    const badge = content.querySelector<HTMLElement>('.task-status'); if (badge) drawSampleStatus(badge, sample, statuses);
+    const badge = content.querySelector<HTMLElement>('.task-status'); if (badge) drawSampleStatus(badge, statuses);
     if (shown === 'in_progress' && rowShows(preferences, ROW_REASON)) content.querySelector('.task-title')!.append(el('span', 'PR #12 checks failed', `task-reason${saysReason(statusFor('stopped', statuses), preferences) ? ' in-status' : ''}`));
     movable(nodes, row, id => choice(id, shown).label, 'row', (id, to) => {
       moveAll('row', shown, id, before, row, (item, state) => previewed(state, item)); drawPreview(id, shown); drawItems(); position(id, to, row.length);
@@ -5397,7 +5205,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
   const ruleNotes = el('p', 'Pinote takes the first of these that is true, whatever you set above: in another order, a status could be false. Two agents at work on one task are an alert that needs your choice, and only a question comes before that. Once you typed after an agent stopped, what comes by itself no longer counts. A click on a status goes where you can act.', 'settings-hint');
   statusBox.append(statusHeading, statusItems, addLine, statusNotes, ruleHeading, ruleNotes, rules);
   const drawRules = () => rules.replaceChildren(...SITUATION_IDS.map(id => {
-    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}${SITUATIONS[id].note ? ` · ${SITUATIONS[id].note}` : ''}`, el('span', ` · a click ${SITUATIONS[id].opens.map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
+    const line = el('li'), status = statusFor(id, statuses); line.append(el('strong', SITUATIONS[id].label), ` → ${status.name.trim() || 'unnamed'}${status.hidden ? ' (not shown)' : ''}`, el('span', ` · a click ${SITUATIONS[id].opens.map(opens => opensText[opens]).join(' or ')}`, 'settings-hint')); return line;
   }));
   /** Puts a situation into the status the user picks. */
   function moveSituation(id: Situation): void {
@@ -5533,7 +5341,7 @@ function configureTaskActions(modal: Pane, select?: string): void {
     try {
       await persist(); closeTaskActions(false);
       // The tasks of a deleted status cannot stay filtered by it.
-      if (!Object.hasOwn(filterOptions(), agentFilter)) agentFilter = 'all';
+      if (!Object.hasOwn(filterOptions(), statusFilter)) statusFilter = 'all';
       renderTasks(); if (restyled) renderToolbar(); for (const layer of [...layers]) if (layer.kind === 'archive' || restyled && layer.kind === 'review') layer.update?.();
     } catch (error) {
       if (previousArchive) state.archiveLayout = previousArchive; else delete state.archiveLayout;
@@ -5599,9 +5407,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   prompt.className = 'action-prompt'; prompt.rows = 2; prompt.spellcheck = false; prompt.value = from?.prompt ?? ''; prompt.disabled = readonly; promptLabel.append(prompt);
   const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
   const check = () => {
-    const blocked = start.input.checked || handoff.input.checked;
-    assigned.input.disabled = readonly || blocked; syncAll();
-    assigned.label.title = blocked ? 'Queued tasks cannot run actions that start a task or pass it to Pi.' : '';
+    syncAll();
     const lines = commandLines(command.value), parts = splitArguments(lines[0] ?? '');
     spaces.hidden = !lines.length || parts.length === 1 && parts[0] === lines[0];
     spacesText.textContent = parts.length > 1 ? 'Line 1 has spaces: it would run as one program name.' : 'Line 1 starts or ends with spaces: they would be part of the program name.';
@@ -5677,15 +5483,14 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     const row = { state, placed: () => !!existing && inRow(state), touched: !existing && inRow(state), ...checkbox(actionStateLabels[state], inRow(state)) };
     row.input.addEventListener('input', () => { row.touched = true; }); return row;
   }), rowLine = el('div', undefined, 'action-rows');
-  const assigned = rows.find(row => row.state === 'assigned')!;
-  const rowChanges = () => rows.filter(row => !row.input.disabled && row.touched && row.input.checked !== row.placed());
+  const rowChanges = () => rows.filter(row => row.touched && row.input.checked !== row.placed());
   // One tick for every state; the ones below it still set a single state.
-  const allRows = checkbox('All supported states', false), usable = () => rows.filter(row => !row.input.disabled);
+  const allRows = checkbox('All states', false);
   const syncAll = () => {
-    const open = usable(), on = open.filter(row => row.input.checked).length;
-    allRows.input.checked = !!on && on === open.length; allRows.input.indeterminate = on > 0 && on < open.length;
+    const on = rows.filter(row => row.input.checked).length;
+    allRows.input.checked = on === rows.length; allRows.input.indeterminate = on > 0 && on < rows.length;
   };
-  allRows.input.addEventListener('input', () => { const on = allRows.input.checked; for (const row of usable()) { row.input.checked = on; row.input.dispatchEvent(new Event('input', { bubbles: true })); } });
+  allRows.input.addEventListener('input', () => { const on = allRows.input.checked; for (const row of rows) { row.input.checked = on; row.input.dispatchEvent(new Event('input', { bubbles: true })); } });
   allRows.label.classList.add('all-rows'); rowLine.append(allRows.label, ...rows.map(row => row.label));
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
@@ -5697,7 +5502,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     el('p', 'Placed in Pi\'s empty editor when not autostarting, but not sent. Leave empty to use Pi → Start in Kitty → Draft prompt.', 'settings-hint'), unknown, status);
   const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode: modes.chosen()!, start: start.input.checked, handoff: handoff.input.checked,
     ...(prompt.value ? { prompt: prompt.value } : {}), ...(tags.length ? { tags: [...tags] } : {}) });
-  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.filter(row => !row.input.disabled).map(row => [row.state, row.input.checked])); };
+  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.map(row => [row.state, row.input.checked])); };
   const store = async (list: CustomAction[], placed?: TaskActionId) => {
     if (readonly || stopped() || busy) return;
     const problem = customActionProblem(list);
@@ -5813,20 +5618,9 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'launch': await closedEdits.get(task.id); launchMenu([task]); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
     case 'export': await exportNote(task); break;
-    case 'delegate': await delegate(task); break;
-    case 'force_done': {
-      const title = Array.from(compactTitle(task.text)).slice(0, 100).join('');
-      const warning = task.agent_status === 'complete'
-        ? 'This marks the task Done without accepting the report. Enabled cleanup runs and Pi stays open.'
-        : 'This frees any reserved worker slot and runs enabled cleanup. Pi stays open. A running worker can still change files.';
-      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — ${warning}`, 'Force complete',
-        async () => { await reviewAction(task, 'force_done'); });
-      break;
-    }
     case 'preview': openReview(task, `[data-row-element="${source.closest('.task-actions') ? 'actions' : 'preview'}"]`); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
-    case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;
-    case 'start': case 'done': await transition(task, action); break;
+    case 'reset': case 'start': case 'done': await transition(task, action); break;
     case 'archive': await transition(task, 'rm'); break;
     case 'edit': editTask(task, `[data-row-element="${source.closest('.task-actions') ? 'actions' : 'edit'}"]`); break;
     case 'tag': tagsMenu('task', task); break;
@@ -5860,7 +5654,7 @@ async function kittyLaunchMenu(task: Task): Promise<void> {
 /** The latest version of a task, unless it is no longer the one a launch dialog was opened for. Its folder follows the tag. */
 function sameTask(task: Task): Task | undefined {
   const now = active?.notes.find(note => note.id === task.id && note.created_at === task.created_at);
-  return now && now.text === task.text && now.tag === task.tag && now.state === task.state && now.agent_status === task.agent_status ? now : undefined;
+  return now && now.text === task.text && now.tag === task.tag && now.state === task.state ? now : undefined;
 }
 // A resumed Pi takes a moment to select its task. Until then its session still counts as closed, so
 // Resume all would open it again.
@@ -6196,7 +5990,6 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
 }
 
 async function edit(task: Task, afterClose: (() => void) | undefined, mount: EditMount): Promise<void> {
-  if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
   // A detached editor still owns its pending save; never open a second writer.
   if (closedEdits.has(task.id)) {
     await closedEdits.get(task.id);
@@ -6384,7 +6177,7 @@ async function edit(task: Task, afterClose: (() => void) | undefined, mount: Edi
     if (autosave() && !paused) void track(save());
     return true;
   } }));
-  launchButton.setAttribute('aria-haspopup', 'dialog'); launchButton.hidden = !!task.agent_status;
+  launchButton.setAttribute('aria-haspopup', 'dialog');
   mount.tag.replaceChildren(tagControl); launchButton.classList.add('bar-launch');
   const footer = el('div', undefined, 'edit-footer');
   const feedback = el('div', undefined, 'edit-feedback');
@@ -6836,9 +6629,9 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   if (mode === 'filter') {
     const status = el('select'); status.id = 'agent-filter';
     for (const [key, label] of Object.entries(filterOptions())) status.append(new Option(label, key));
-    status.value = agentFilter;
+    status.value = statusFilter;
     status.addEventListener('change', () => {
-      agentFilter = status.value;
+      statusFilter = status.value;
       if (!readonly && notice.querySelector('[data-hidden-task]')) notice.hidden = true;
       refilter();
     });
@@ -6908,7 +6701,7 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
         const typed = name.input.value, chosen = follow ? null : folder;
         const folderIfNew = follow && state.tagBaseFolder !== undefined ? tagFolderPath(state.tagBaseFolder, typed) ?? undefined : undefined;
         if (create) {
-          // The editor journals and serializes creation plus assignment as one
+          // The editor journals and serializes creation plus tagging as one
           // revision-bound operation, including when the app starts closing.
           if (await create(typed, chosen, folderIfNew)) { await refresh(); modal.close(); await after?.(typed.trim()); }
           return;
@@ -7091,7 +6884,7 @@ function laterLaunchTasks(task: Task): Task[] {
   if (!active || !chain) return [];
   const step = chain.steps.findIndex(group => group.some(member => member.id === task.id));
   const later = new Set(chain.steps.slice(step + 1).flat().map(member => member.id));
-  return active.notes.filter(note => later.has(note.id) && !note.agent_status);
+  return active.notes.filter(note => later.has(note.id));
 }
 function taskLaunch(task: Task): TaskLaunch {
   const own = state.taskLaunch?.[task.id];
@@ -7208,7 +7001,7 @@ function launchPreset(own: TaskLaunch, tag: string | null): NextAction | undefin
  * Without a preset the name is the model and thinking level. */
 function launchLook(task: Task): { icon: IconSource; label: string; name: string } | undefined {
   const own = taskLaunch(task);
-  const fromTag = !Object.keys(own).length && !task.agent_status ? tagLaunch(state, task.tag) : {}, tagged = !!Object.keys(fromTag).length;
+  const fromTag = !Object.keys(own).length ? tagLaunch(state, task.tag) : {}, tagged = !!Object.keys(fromTag).length;
   if (!Object.keys(own).length && !tagged) return;
   const preset = launchPreset(own, task.tag), { launchModel = null, launchThinking } = { ...state, ...tagLaunch(state, task.tag), ...own };
   const name = nextActionName(preset ?? { id: 'next:', icon: '', launchModel, launchThinking });
@@ -7517,7 +7310,7 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
     const step = startBlocked() ? 'off' : startStep(), used = usedNextAction(), starter = step === 'off' && !startBlocked() && used?.startInKitty;
     cat.disabled = !canToggleStarts(); putLabel(cat, addStartControl.title); cat.classList.toggle('chosen', enterStarts());
     starts.textContent = stepWords[step] + (starter ? ` · ${nextActionName(used)} starts` : '');
-    badge.textContent = assignNext ? 'Agent' : usedNextAction() ? '' : enterStarts() ? 'In use' : 'Add only';
+    badge.textContent = usedNextAction() ? '' : enterStarts() ? 'In use' : 'Add only';
     badge.classList.toggle('active', enterStarts());
     const { tags } = nextLaunch(), wins = 'Presets and a task’s own launch options take priority.';
     priority.textContent = usedNextAction() || !tags.length ? 'Tags, presets and a task’s own launch options take priority.' :
@@ -7525,8 +7318,7 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
       `${tagWords(tags)} uses ${Object.values(launchPickers).flatMap(picker => picker.compact(tagLaunch(state, tags[0]))).join(' · ')} instead. ${wins}`;
     const full = actions.length >= MAX_NEXT_ACTIONS;
     add.disabled = readonly || full;
-    help.textContent = [assignNext ? 'Presets pause while Assign next task to agent is on.' :
-      actions.length ? 'Click a preset for the next task only, again to keep it on, again to turn it off. Right-click to edit.' :
+    help.textContent = [actions.length ? 'Click a preset for the next task only, again to keep it on, again to turn it off. Right-click to edit.' :
       'Create a preset to override the default for new tasks.', full ? `${MAX_NEXT_ACTIONS} presets saved. Remove one to create another.` : ''].join(' ').trim();
     // Update in place: the next click must land on the same button.
     const key = JSON.stringify([actions, layout.order]);
@@ -7543,7 +7335,7 @@ function presetList(panel: HTMLElement, defaults: HTMLElement[]): () => void {
         rows.push(() => {
           showNextAction(use, action);
           row.dataset.step = use.dataset.step; shown.textContent = stepWords[use.dataset.step as Step];
-          use.disabled = readonly || assignNext || !nextActionWorks(action);
+          use.disabled = readonly || !nextActionWorks(action);
           edit.disabled = readonly;
         });
       }
@@ -8545,17 +8337,15 @@ function archiveMatch(task: Task, query: string): { from: string; text: string; 
   if (task.agent_report && summaryLines(task.agent_report).some(line => line.search.includes(query))) return { from: 'Agent summary', text: summaryLine(task.agent_report, query), report: true };
   for (const [name, value] of Object.entries(task.agent_notes)) for (const part of fieldSearchTexts(name, value)) { const text = line(part); if (text) return { from: name, text }; }
 }
-const archiveTime = (run?: TaskRun, workerTime = 0) => duration((run ? agentTime(run) : 0) + workerTime) + (run?.running.length ? ' · working' : '');
-const archiveTimeTitle = (run?: TaskRun, workerTime?: number) => [run && workTime(run).description, workerTime !== undefined && workerTimeLabel(workerTime)].filter(Boolean).join('\n');
-const workerTimeLabel = (time: number) => 'Assigned agent, from start to report: ' + duration(time);
+const archiveTime = (run: TaskRun) => duration(agentTime(run)) + (run.running.length ? ' · working' : '');
 /** The row item showing what the Archive is sorted by, so the order can be read from the rows. */
 const ARCHIVE_SORT_ITEMS: Partial<Record<ArchiveSort, ArchiveItemId>> = { tag: 'task-tag', time: 'work-time', cost: 'cost' };
 const childrenText = (children: ChildUsage) => children.count + (children.usd === null ? '' : ' · ' + costAmount(children.usd, children.partial, true));
 const childrenLabel = (children: ChildUsage) => 'Pi Child tasks: ' + childrenText(children) + (children.usd === null ? ', cost unknown' : ', not in the agent cost');
-type ArchiveRowData = { finished?: FinishedByAgent; query?: string; run?: TaskRun; children?: ChildUsage; workerCost?: number | null; workerTime?: number; generated?: boolean; outdated?: boolean; failed?: boolean; worker?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
+type ArchiveRowData = { finished?: FinishedByAgent; query?: string; run?: TaskRun; children?: ChildUsage; generated?: boolean; outdated?: boolean; failed?: boolean; expanded?: boolean; dated?: boolean; disabled?: boolean; sample?: boolean; toggle?: () => void; duplicate?: () => unknown };
 /** One row of the Archive, by the layout; the settings preview draws a sample with it too. */
 function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HTMLElement {
-  const { query = '', run, children, workerCost, workerTime, generated = false, outdated = false, failed = false, worker = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
+  const { query = '', run, children, generated = false, outdated = false, failed = false, sample = false } = data, at = task.archived_at ? new Date(task.archived_at) : null;
   const [icon, outcome] = task.state === 'done' ? [archiveIcons.done, 'Completed'] as const : failed ? [archiveIcons.failed, 'Failed'] as const : [archiveIcons.deleted, 'Deleted'] as const;
   const { finished } = data, status = `${finished ? `Finished by agent, ${finished.checked ? '' : 'not '}checked` : outcome}${at ? ' · ' + at.toLocaleString() : ''}`, fields = archiveFields();
   const item = (id: ArchiveItemId): HTMLElement | undefined => {
@@ -8590,7 +8380,7 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       const text = note || (task.agent_report ? summaryLine(task.agent_report, query) : '');
       if (!text) return;
       const line = el('span', undefined, 'archive-summary');
-      // A task completed by force keeps the agent's last question as its report, so this does not promise an outcome.
+      // A report can be the agent's last question, so this does not promise an outcome.
       const from = note ? '' : age ? age + ', from the agent: ' : 'From the agent: ';
       line.title = from + text;
       if (style !== 'text') line.append(iconImage(archiveIcons.summary));
@@ -8600,17 +8390,14 @@ function archiveRow(task: Task, layout: ArchiveLayout, data: ArchiveRowData): HT
       line.append(matched(text, query, 'archive-summary-text')); return line;
     }
     if (id === 'work-time') {
-      if (!run && workerTime === undefined) return;
-      return metric(archiveIcons.time, archiveTime(run, workerTime), archiveTimeTitle(run, workerTime));
+      return run && metric(archiveIcons.time, archiveTime(run), workTime(run).description);
     }
     if (id === 'children') {
       if (!children) return;
       return metric(archiveIcons.children, childrenText(children), childrenLabel(children));
     }
-    // A worker's price is its last session only, or unknown, so any sum with one is a lower bound.
-    if (run?.usd == null && workerCost == null) return;
-    const partial = !!run && (run.partial || run.running.length > 0) || workerCost !== undefined || workerTime !== undefined || worker;
-    const cost = costAmount((run?.usd ?? 0) + (workerCost ?? 0), partial, true);
+    if (run?.usd == null) return;
+    const cost = costAmount(run.usd, run.partial || run.running.length > 0, true);
     return metric(archiveIcons.cost, cost, 'Estimated agent cost: ' + cost);
   };
   const shown = (ids: ArchiveItemId[]) => ids.filter(id => !layout.hidden.includes(id)).flatMap(id => { const node = item(id); if (node) node.dataset.item = id; return node ?? []; });
@@ -8862,7 +8649,7 @@ function commandHistory(): void {
     }
     const before = history.since === null ? 'before recording started' : 'before ' + new Date(history.since).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
     for (const note of [shown.some(({ run }) => run.kind !== 'run') && `~ May not have run: estimated from the text of a task started ${before}, or queued while Pi was working.`,
-      `Not listed: Start command runs ${before}, commands of assigned agents and commands run without a selected task.`,
+      `Not listed: Start command runs ${before} and commands run without a selected task.`,
       shown.some(({ run }) => run.usd !== null) && 'Cost leaves out Pi Child tasks.']) if (note) list.append(el('p', note, 'tag-hint history-note'));
     list.scrollTop = top;
     if (focused >= 0) (list.querySelectorAll('button')[focused] ?? modal.panel).focus({ preventScroll: true });
@@ -9294,19 +9081,18 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
       all.textContent = all.title = query ? 'Search all' : 'Show all'; all.setAttribute('aria-label', all.title);
     }
     const markdown = active?.config.markdownPreview !== false;
-    const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
     const runs = (view === 'later' ? active : snapshot)?.taskRuns;
     // Only what is listed may start a summary, not a row opened before a search, or before its task left.
     if (view === 'archive') for (const id of [...expanded]) if (!source.some(t => t.id === id)) expanded.delete(id);
     if (reply && !expanded.has(reply.id)) reply = undefined;
     const statuses = new Map(notes.filter(t => expanded.has(t.id)).map(({ id }) => [id, summaryStatus(id, runs?.[id])]));
-    const nextKey = JSON.stringify([view, notes, more, workerCosts, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
-      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.workerTimes, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, snapshot?.workerTasks, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), snapshot?.followUps?.[t.id], busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id) && summaryFailure(t.id)])]]);
+    const nextKey = JSON.stringify([view, notes, more, [...expanded].map(id => [runs?.[id], statuses.get(id)?.textContent]), [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null,
+      view === 'archive' && [layout, sort, fieldRevision, new Date().toDateString(), runs, snapshot?.taskChildren, snapshot?.generated, snapshot?.outdated, snapshot?.failed, onlyFinished, waiting, reply?.id, notes.map(t => [finishedOf(t), snapshot?.followUps?.[t.id], busyTasks.has(t.id)]), !!summaryModel(state), notes.map(t => [summarizing.has(t.id), summaryFailed.has(t.id) && summaryFailure(t.id)])]]);
     if (signature === nextKey) {
       // A clock still running moves on without a redraw.
       if (view === 'archive') for (const [id, run] of Object.entries(runs ?? {})) if (run.running.length) {
-        const time = list.querySelector<HTMLElement>(`[data-task="${id}"] [data-item="work-time"]`), worker = snapshot?.workerTimes?.[Number(id)];
-        if (time) { const text = time.querySelector('span'); if (text) text.textContent = archiveTime(run, worker); time.title = archiveTimeTitle(run, worker); if (!text) time.setAttribute('aria-label', time.title); }
+        const time = list.querySelector<HTMLElement>(`[data-task="${id}"] [data-item="work-time"]`);
+        if (time) { const text = time.querySelector('span'); if (text) text.textContent = archiveTime(run); time.title = workTime(run).description; if (!text) time.setAttribute('aria-label', time.title); }
       }
       return;
     }
@@ -9326,7 +9112,7 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
         const at = sort === 'created' ? task.created_at : task.archived_at, day = at ? archiveDay(new Date(at)) : 'Unknown date';
         if (day !== lastDay) { lastDay = day; list.append(el('h3', day, 'archive-day')); }
       }
-      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], workerCost: workerCosts?.[task.id], workerTime: snapshot?.workerTimes?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), failed: snapshot?.failed?.includes(task.id), worker: snapshot?.workerTasks?.includes(task.id) ?? true, expanded: expanded.has(task.id), dated: onlyFinished || sort !== 'archived', finished: finishedOf(task), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
+      const row = view === 'archive' ? archiveRow(task, layout, { query, run: runs?.[task.id], children: snapshot?.taskChildren?.[task.id], generated: snapshot?.generated?.includes(task.id), outdated: snapshot?.outdated?.includes(task.id), failed: snapshot?.failed?.includes(task.id), expanded: expanded.has(task.id), dated: onlyFinished || sort !== 'archived', finished: finishedOf(task), disabled: readonly, toggle, duplicate: async () => { if (await duplicate(task)) modal.close(); } }) : el('article', undefined, 'aux-row');
       row.dataset.task = String(task.id);
       if (view !== 'archive') {
         const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', toggle));
@@ -9341,14 +9127,12 @@ async function auxiliary(view: 'archive' | 'later' | 'scheduled', show?: number,
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
         row.append(metadata);
       }
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink, openFile });
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, fields: fieldDisplays(), openLink, openFile });
         const done = finishedOf(task), followed = snapshot?.followUps?.[task.id]; if (done) body.prepend(finishedCard(task, done)); else if (followed) body.prepend(followUpsCard(followed, showTask));
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         const age = view === 'archive' && task.agent_report ? reportAge(run, !!snapshot?.generated?.includes(task.id), !!snapshot?.outdated?.includes(task.id)) : undefined;
         if (age && !status) body.append(el('p', age === 'Earlier' ? 'The agent summary is from before the latest work.' : 'The agent summary may be from before the latest work.', 'summary-status'));
-        const workerTime = view === 'archive' ? snapshot?.workerTimes?.[task.id] : undefined;
-        if (workerTime !== undefined) body.append(el('p', workerTimeLabel(workerTime), 'worker-cost'));
         const children = view === 'archive' ? snapshot?.taskChildren?.[task.id] : undefined;
         if (children) body.append(el('p', childrenLabel(children), 'worker-cost'));
         if (status) body.append(status);
@@ -9466,7 +9250,6 @@ async function poll(): Promise<void> {
     readEpoch = epoch;
     const old = active;
     if (old) {
-      manager.tasksUpdated(old.notes, next.notes);
       const oldTags = new Set(old.tags.map(t => t.name)), nextTags = new Set(next.tags.map(t => t.name));
       if (state.filters !== null) {
         const deletedSelection = state.filters.some(name => oldTags.has(name) && !nextTags.has(name));
@@ -9543,7 +9326,6 @@ document.addEventListener('keydown', e => {
   }
   if (nativeMenuOpen || e.isComposing || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
-  if (manager.close(true)) return;
   // What was opened last from the list closes before the task above it.
   if (docked() && !covered()) { if (taskActions) { closeTaskActions(); return; } if (rowItemsBar) { closeRowItems(); return; } }
   if (layers.length) { layers[layers.length - 1].close(); return; }
@@ -9694,8 +9476,7 @@ function updateEditors(): void {
 }
 function setClosing(value: boolean): void {
   closing = value;
-  if (value) manager.close();
-  manager.sync(); usage.sync();
+  usage.sync();
   document.body.inert = value;
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();

@@ -190,19 +190,11 @@ try {
   };
   const editing = page.getByRole('region',{name:'Edit Fail loudly',exact:true});
   await editAction();
-  const queued = editing.getByRole('checkbox',{name:'Assigned to manager',exact:true});
-  const handoff = editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/});
-  await queued.check();
-  await handoff.check();
-  assert.ok(await queued.isDisabled());
-  await handoff.uncheck();
-  assert.ok(await queued.isEnabled());
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
-  assert.ok(await queued.isDisabled());
-  await editing.getByRole('checkbox',{name:'All supported states',exact:true}).check();
+  await editing.getByRole('checkbox',{name:'All states',exact:true}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   await editing.waitFor({state:'detached'});
-  await until(async()=>{ const placed = (await saved()).taskActions; return ['active','assigned','in_progress','marked'].filter(state=>placed[state].row.includes(id)).join()==='active,in_progress,marked'; },'The row placements are saved in every supported state');
+  await until(async()=>{ const placed = (await saved()).taskActions; return ['active','in_progress','marked'].every(state=>placed[state].row.includes(id)); },'The row placements are saved in every state');
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await retagDuringStart();
@@ -362,11 +354,8 @@ try {
   await turnOn(addStart);
   await page.keyboard.press('Enter');
   await draft.fill('Straight from the editor');
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  assert.ok(await addStart.isDisabled(),'Assigning and starting exclude each other');
   await addStart.click({button:'right',force:true}); await launchDialog.waitFor();
   await page.keyboard.press('Escape'); await launchDialog.waitFor({state:'detached'});
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   await shot('add-and-start');
   await draft.press('Enter');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab from the editor');
@@ -388,7 +377,7 @@ try {
   const enter = async text => {
     await draft.fill(text); await page.keyboard.press('Enter');
     await until(async()=>tasks().some(note=>note.text===text),`Enter adds ${text}`);
-    await until(async()=>await draft.textContent()==='Add a task…' && !await page.getByRole('button',{name:'Assign next task to agent',exact:true}).isDisabled(),'The add is finished');
+    await until(async()=>await draft.textContent()==='Add a task…' && !await page.locator('#toolbar #add-start:disabled').count(),'The add is finished');
     return tasks().find(note=>note.text===text);
   };
   const beforeToggle = tasks().length;
@@ -413,12 +402,6 @@ try {
   const entered = await enter('Started with Enter');
   await until(async()=>await launches()===1,'Enter asked Kitty for a tab');
   await until(async()=>tasks().find(note=>note.id===entered.id).state==='in_progress','Enter started the task');
-  // While the button is off, Enter only adds.
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
-  assert.deepEqual(await editorColours(),normal,'The editor is not green while Enter only adds');
-  await enter('Assigned with Enter');
-  assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
   await addStart.click();
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   // Double-clicking blank editor space switches the mode; on text it selects the word.
@@ -548,9 +531,6 @@ try {
   assert.equal((await saved()).modelHistory[0].model,'other/mini','A cancelled edit did not reorder the models');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('.task-row').first().waitFor();
   assert.match(await nextSummary.textContent(),/On: Max/);
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
-  assert.equal(await max.count(),0,'Assigning means Enter only adds');
-  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   await page.locator('#toolbar .launch-drop').click();
   await launchDialog.getByRole('button',{name:'New preset',exact:true}).click();
   await card.getByLabel('Name',{exact:true}).fill('Check');
@@ -645,7 +625,7 @@ try {
     return await ownButton.evaluate(node=>getComputedStyle(node).backgroundColor,undefined,{timeout:1000}).catch(()=>'')==='rgb(53, 76, 107)';
   },'Options of its own highlight the button');
   await shot('task-launch-action');
-  // Commands with the placeholders take the task's own options too, except on a task assigned to an agent.
+  // Commands with the placeholders take the task's own options too.
   const expanded = id => page.evaluate(async target=>(await window.pinote.previewAction(['pi','{launch:model}','{launch:thinking}'],target)).command,{id,revision:tasks().find(note=>note.id===id).updated_at});
   assert.deepEqual(await expanded(task.id),['pi','example/org/astra','high']);
   // The row can show an icon only while its action is active, or only while it is not.
@@ -710,11 +690,6 @@ try {
   assert.equal(await presetIcon.getAttribute('src'),launchIconSrc);
   await showPreset(); await presetButton.waitFor({state:'detached'});
   assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
-  const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
-  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
-  // Seen assigned first: otherwise the row from before `assign` passes for the unassigned one.
-  const startOther = page.locator(`.task-row[data-id="${other.id}"] [data-row-element="start"]`);
-  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
   // A duplicate gets a copy.
   const known = new Set(tasks().map(note=>note.id));
   await selectTaskAction(page,other.id,'Duplicate task');
@@ -759,8 +734,6 @@ try {
   await setLevel('minimal'); await until(async()=>/tag-play/.test(await presetIcon.getAttribute('src')),'Without a match the row shows the tag icon');
   assert.match(await presetButton.getAttribute('title'),new RegExp(` · From tag ${tag} · Launch model: other/mini · Launch thinking: minimal$`)); await shot('tag-launch-row');
   await setLevel(level);
-  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
-  await startOther.waitFor({state:'detached'}); assign('unassign'); await startOther.waitFor();
   await renameTag(tag,'renamed'); await until(async()=>!!(await tagLaunch())?.renamed && !(await tagLaunch())[tag],'A renamed tag keeps its launch options');
   assert.deepEqual(await expanded(other.id),['pi','other/mini',level]); await renameTag('renamed',tag);
   await openTag(tag); for (const row of ['model','thinking']) await settings.getByRole('button',{name:new RegExp(`^Launch ${row}:`)}).click({button:'right'});
@@ -1149,9 +1122,6 @@ try {
     // Linked tasks follow each other in the checked order: only the first starts.
     await openPicker(); await picker.getByRole('checkbox',{name:'Link the new tasks',exact:true}).check(); await shot('new-task-tags-linked');
     await page.keyboard.press('Escape'); await page.getByRole('button',{name:'New-task tags, linked: work → misc',exact:true}).waitFor();
-    const assign = page.getByRole('button',{name:'Assign next task to agent',exact:true});
-    await assign.click(); await draft.fill('Linked tasks'); await page.keyboard.press('Enter');
-    await page.locator('#notice').getByText(/^Not added: linked tasks wait for each other/).waitFor(); await assign.click();
     await writeFile(kittyLog,''); await enter('Linked tasks');
     const links = tasks().filter(note=>note.text==='Linked tasks').sort((a,b)=>a.id-b.id);
     assert.deepEqual(links.map(note=>note.tag),['work','misc']);
