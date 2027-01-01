@@ -458,7 +458,8 @@ try {
       await selectTaskAction(page,item.id,'Resume in Kitty…');
       await first.click();
     }
-    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Resume in Kitty asked for a tab');
+    // Focusing follows the launch: wait for it too, or it lands in the log cleared for the next task.
+    await until(async()=>/"launch"[^]*"focus-window"/.test(await readFile(kittyLog,'utf8')),'Resume in Kitty asked for a tab and focused it');
     const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
     assert.equal(launches.length,1);
     assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+session]);
