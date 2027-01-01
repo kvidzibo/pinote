@@ -161,6 +161,20 @@ test('the archive tells how long workers took and which reports a model wrote', 
   assert.deepEqual([active.workerTimes, active.generated, active.workerTasks], [undefined, undefined, undefined]);
 });
 
+test('the active snapshot says when each task in progress was started last', async () => {
+  const store = new Store(paths.database), [started, open, unrecorded] = ['Started', 'Not started', 'No start recorded'].map(text => store.add(text)); store.close();
+  const starts = async () => (await call('snapshot', { view: 'active' })).starts;
+  assert.deepEqual(await starts(), {});
+  const start = async () => call('transition', { ...target(started), state: 'active', action: 'start' });
+  await start(); const [first] = Object.values<string>(await starts());
+  await call('transition', { ...target(started), state: 'in_progress', action: 'reset' }); assert.deepEqual(await starts(), {});
+  await start(); const db = new DatabaseSync(paths.database); db.prepare("UPDATE notes SET state='in_progress' WHERE id=?").run(unrecorded); db.close();
+  const last = await starts();
+  assert.deepEqual(Object.keys(last), [String(started), String(unrecorded)]); assert.ok(last[String(started)] > first); assert.equal(last[String(unrecorded)], '');
+  await call('edit', { ...target(started), text: 'Edited' }); assert.deepEqual(await starts(), last, 'An edit does not count');
+  assert.equal(last[String(open)], undefined); assert.equal((await call('snapshot', { view: 'archive' })).starts, undefined);
+});
+
 test('the archive lists a removed task as failed only if its last removal interrupted it', async () => {
   const store = new Store(paths.database), [failed, deleted, again] = ['Failed', 'Deleted', 'Failed, then deleted'].map(text => store.add(text)); store.close();
   const move = async (id: bigint, action: string, state: string) => assert.equal((await call('transition', { ...target(id), action, state })).changed, true);
@@ -194,7 +208,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.127.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.128.0', protocol: 1, database: paths.database } });
   process.env.PINOTE_TIMING = '42';
   const timed = processRequest(JSON.stringify(request('handshake')));
   delete process.env.PINOTE_TIMING;
@@ -823,7 +837,11 @@ test('review metrics follow the current launch, not edits, historical sessions o
   const second = Date.parse(rev());
   store.agentAction(id, 'needs_input', rev(), 'Which target?');
   assert.deepEqual(await run(), { started: second, finished: null, usage: null });
+  const asked = Date.parse(rev()), questions = async () => (await call('snapshot', { view: 'active' })).questions;
+  store.edit(id, 'Measure the build twice', { expected_updated_at: rev() }); assert.notEqual(Date.parse(rev()), asked);
+  assert.deepEqual(await questions(), { [String(id)]: asked }, 'A later change does not move the question');
   store.agentAction(id, 'reply', rev(), 'Linux');
+  assert.deepEqual(await questions(), {});
   store.agentAction(id, 'complete', rev(), 'New report');
   assert.deepEqual(await run(), { started: second, finished: Date.parse(rev()), usage: null });
 });
@@ -1111,6 +1129,9 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
   for (const view of Object.values(expected) as any[]) view.result.config.kittyStartPrompt = 'is task clear?';
   // Later also carries the latest scheduling/completion/removal event (event 6 for note 3).
   for (const task of expected.active.result.notes) task.reminder_event_at = null;
+  // Since then the list also says when its task in progress was started.
+  expected.active.result.questions = {};
+  expected.active.result.starts = { 1: '2026-11-22T00:28:57.235337+00:00' };
   expected.scheduled.result.notes[0].reminder_event_at = '2026-11-22T00:28:57.236337+00:00';
   for (const view of ['active', 'archive', 'scheduled']) {
     const actual = JSON.parse(jsonStringify(await respond(request('snapshot', { view }), paths)));

@@ -10,8 +10,8 @@ import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-w
 import { watcherPullRequests, reviewLinks } from './pull-requests.js';
 import { FAILURE_CAUSES, recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
-import { LocalStore } from './extension/local-store.ts';
-import { ACTIVE, AlertQueue, AUTO_ATTEMPTS, type AlertConflict, type AlertModel, type AlertOutcome } from './alert-queue.ts';
+import { LocalStore, TAKE_MS } from './extension/local-store.ts';
+import { ACTIVE, AlertQueue, AUTO_ATTEMPTS, type AlertConflict, type AlertModel, type AlertOutcome, type OwnAlert } from './alert-queue.ts';
 import { prRepository, prsOverlap, type ComparedPR } from './pr-overlap.ts';
 import { getStateDir } from './config-path.js';
 import { describeFailure } from './failure-cause.ts';
@@ -210,15 +210,18 @@ function exited(owner: string | null): boolean {
 /** Durable watcher state. start() runs the scheduler; a SQLite lease fences competing processes.
  * Without start() this is a reader of the results another process saves. */
 export type FieldAlert = { taskId: number; ids: string[]; messages: string[]; waiting: boolean; released: boolean;
-  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved'; position?: number; note?: string }; returned?: 'closed' | 'missing' | 'removed' | 'earlier';
+  session?: { state: 'queued' | 'working' | 'needs_you' | 'unsolved' | 'own'; position?: number; note?: string; why?: 'own' | 'limit';
+    /** For 'own', until it takes them: when they were left for it last, and whether the user did. */ since?: number; asked?: boolean }; returned?: 'closed' | 'missing' | 'removed' | 'earlier';
   /** Numbers of the PRs whose merge its conflicts wait for. */ waitsFor?: string[] };
 /** 'auto': the setting sends it; 'all': the user sent all. Both hold overlapping conflicts back. */
 export type SendMode = 'auto' | 'all';
+/** `due`: from dueConflicts. The user may have decided otherwise about them since. `own`: to the task's own agent instead. `tries`: how often a task may be sent in a day without the user. */
+export type SendOptions = { due?: boolean; own?: boolean; tries?: number };
 type OpenPR = ComparedPR & { taskId: number; id: string; state?: string };
 const prNumber = (url: string) => url.split('/').at(-1)!;
 export type SessionJob = AlertModel & { taskId: number; messages: string[]; folder?: string };
 const FIX_CHECK_MS = 45_000;
-const alertMessages = (notices: { message: string }[]) => [...new Set(notices.map(({ message }) => message.replace(/^(PR #\d+) \S+: (?:PR )?/, '$1 ')))];
+const alertMessages = (notices: readonly { message: string }[]) => [...new Set(notices.map(({ message }) => message.replace(/^(PR #\d+) \S+: (?:PR )?/, '$1 ')))];
 export class FieldAutomation {
   private db: DatabaseSync;
   private owner = `${process.pid}:${randomUUID()}`;
@@ -287,6 +290,7 @@ export class FieldAutomation {
       CREATE TABLE IF NOT EXISTS fw_releases (task_id INTEGER NOT NULL, id TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id,id));
       INSERT OR IGNORE INTO fw_scheduler(id) VALUES (1);${AlertQueue.schema}`);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('fw_watchers') WHERE name='config'").get()) db.exec("ALTER TABLE fw_watchers ADD COLUMN config TEXT NOT NULL DEFAULT ''");
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('fw_alert_jobs') WHERE name='why'").get()) db.exec('ALTER TABLE fw_alert_jobs ADD COLUMN why TEXT');
       if (adopt) this.queue.adoptConflicts();
       if (migrate) {
         const builtins = new Map(configuration().watchers.filter(builtinPR).map((watcher) => [watcher.id, watcher]));
@@ -619,7 +623,7 @@ export class FieldAutomation {
       .map(({ id, delivered }) => [id, !!delivered]));
   }
   /** Started tasks with a current alert that no agent has received. 'waiting': the user released all of them; 'released': at least one.
-   * 'session': the alert session has it. 'returned': it had it, and the user decides what happens next. */
+   * 'session': the alert session has it, or the task's own agent ('own'). 'returned': it had it, and the user decides what happens next. */
   alerts(): FieldAlert[] {
     this.reconcile();
     if (this.notes.read() === undefined) return [];
@@ -629,6 +633,7 @@ export class FieldAutomation {
     const jobs = new Map(this.queue.jobs().map((job) => [job.taskId, job])), shown: FieldAlert[] = [];
     const held = new Map(this.queue.conflicts().flatMap(({ id, waits }) => waits ? [[id, waits] as const] : []));
     for (const task of tasks.filter(({ id }) => checked.has(id) || jobs.has(id))) {
+      const own = this.queue.own(task.id).length ? this.queue.transaction(() => this.ownAlerts(task)) : [];
       const released = this.releases(task.id); let job = jobs.get(task.id);
       let open = this.openNotices(task, (id) => released.get(id) !== true);
       const queued = [...jobs.values()].filter(({ state }) => state === 'queued');
@@ -642,10 +647,18 @@ export class FieldAutomation {
         if (job.ids.some((id) => this.hidden(task, id))) { shown.push({ taskId: task.id, ids: job.ids, waiting: false, released: false, messages: job.messages, session: { state: 'queued', position: position(job.seq) } }); continue; }
         this.queue.drop(task.id); jobs.delete(task.id); job = undefined;
       }
+      // Newer alerts of the task wait until those are decided.
+      const had = own.filter(({ inHand }) => inHand), notices = had.flatMap(({ notice }) => notice ?? []);
+      if (had.length && job?.state !== 'queued') {
+        const left = had.filter(({ waiting }) => waiting);
+        shown.push({ taskId: task.id, ids: had.map(({ id }) => id), waiting: left.length > 0, released: true, messages: notices.length ? alertMessages(notices) : ['A check of its PR failed'],
+          session: { state: 'own', ...(left.length ? { since: Math.max(...left.map(({ given }) => given)), asked: left.some(({ asked }) => asked) } : {}) } });
+        continue;
+      }
       if (job?.state === 'fixed') {
         // GitHub needs a moment after a push. Until a later check, the reported fix counts.
-        const { ids, changed } = job, later = this.savedStatuses(task).filter(({ checkedAt }) => checkedAt && Date.parse(checkedAt) > changed + FIX_CHECK_MS);
-        if (open.some(({ id, field }) => ids.includes(id) && later.some((status) => status.field === field && status.watcherId === this.noticeRow(id)?.watcher_id))) {
+        const { ids, changed } = job;
+        if (open.some((notice) => ids.includes(notice.id) && this.checkedSince(task, notice, changed))) {
           job = { ...job, state: 'unsolved', note: 'The alert session reported a fix, but the problem is still there.' };
           this.queue.move(task.id, ['fixed'], 'unsolved', job.note);
         } else open = open.filter(({ id }) => !ids.includes(id));
@@ -657,7 +670,8 @@ export class FieldAutomation {
       // A finished job says nothing about an alert that arrived later.
       const current = job && (job.state === 'queued' || open.every(({ id }) => job!.ids.includes(id))) ? job : undefined;
       if (current?.state === 'queued') alert.session = { state: 'queued', position: position(current.seq) };
-      else if (current?.state === 'unsolved') alert.session = { state: 'unsolved', ...(current.note ? { note: current.note } : {}) };
+      else if (current?.state === 'unsolved') alert.session = { state: 'unsolved', ...(current.note ? { note: current.note } : {}), ...(current.why ? { why: current.why } : {}) };
+      else if (fresh.length && fresh.every(({ id }) => own.some((row) => row.failed && row.id === id))) alert.session = { state: 'unsolved', why: 'own', note: 'The task’s own agent stopped, but the problem is still there.' };
       else if (current) alert.returned = current.state as 'closed' | 'missing' | 'removed';
       else if (fresh.length && fresh.every(({ id }) => sent.has(id))) alert.returned = 'earlier';
       const waits = fresh.flatMap(({ id }) => held.get(id) ?? []);
@@ -669,6 +683,64 @@ export class FieldAutomation {
     const ages = new Map(tasks.filter(({ id }) => shown.some(({ taskId }) => taskId === id)).map((task) => [task.id, this.conflicts(task).map(({ id }) => id)]));
     const age = ({ taskId, ids }: FieldAlert) => { const found = ages.get(taskId)!.filter((id) => ids.includes(id)); return found.length ? Math.min(...found.map((id) => since.get(id)!)) : -1; };
     return shown.sort((a, b) => age(a) - age(b));
+  }
+  /** Whether its watcher found this alert again in a check well after that time. */
+  private checkedSince(task: Task, { id, field }: Pick<FieldNotice, 'id' | 'field'>, at: number): boolean {
+    return this.savedStatuses(task).some((status) => status.field === field && status.watcherId === this.noticeRow(id)?.watcher_id && !!status.checkedAt && Date.parse(status.checkedAt) > at + FIX_CHECK_MS);
+  }
+  /** When the task's own agent stopped after it took an alert it was given at `given`. Undefined while it works or that is unknown. */
+  private ownEnded(taskId: number, given: number): number | undefined {
+    try {
+      const stop = LocalStore.lastStop(this.notes.database, taskId);
+      // Without a run since, its Pi took it but never began.
+      return stop?.working ? undefined : stop && stop.at > given ? stop.at : given + TAKE_MS;
+    } catch { return; }
+  }
+  /** What the task's own agent was given and is still followed, as the last checks say. `notice`: the alert is there; `waiting`: the agent has yet to take it;
+   * `inHand`: nobody else gets it, as the agent has it or a check has yet to tell how that ended. Run in a transaction. */
+  private ownAlerts(task: Task): (OwnAlert & { notice?: FieldNotice; waiting: boolean; inHand: boolean })[] {
+    const rows = this.queue.own(task.id);
+    if (!rows.length) return [];
+    const current = this.db.prepare('SELECT url,id,message FROM fw_pr_notices WHERE task_id=?').all(task.id) as { url: string; id: string; message: string }[];
+    return rows.flatMap((row) => {
+      const { url, head } = row, pr = url ? this.pullRequest(task, url, row.id) : undefined, waits = this.releases(task.id).get(row.id) === false;
+      const found = current.filter((notice) => notice.url === url), there = found.some(({ id }) => id === row.id), next = there ? undefined : found.find(({ id }) => !rows.some((other) => other.id === id));
+      // Other failed checks give a PR's alert a new ID. On a commit the agent had, it is the same problem. A conflict after failed checks is another.
+      const over = !!pr && (['merged', 'closed'].includes(pr.state ?? '') || !!head && !!pr.head && pr.head !== head || !!next && (!head || next.message !== row.problem) || waits && !found.length && pr.state === 'passing');
+      if (over) { this.queue.withdraw(task.id, row.id); return []; }
+      if (next && pr?.head) row = this.reissue({ ...row, prior: row.id }, next.id);
+      const notice = this.openNotices(task, (id) => id === row.id)[0], released = this.releases(task.id).get(row.id), waiting = released === false;
+      // Only PR alerts clear by themselves, so others end once the agent took them.
+      if (!pr && !(notice && waiting)) { this.queue.withdraw(task.id, row.id); return []; }
+      const ended = row.failed || waiting || !notice ? undefined : this.ownEnded(task.id, row.given);
+      if (ended !== undefined && this.checkedSince(task, notice, ended)) {
+        // Sessions never take an alert twice. A new ID lets the user choose the same agent again.
+        row = this.reissue({ ...row, failed: true }, randomUUID());
+        this.db.prepare('DELETE FROM fw_releases WHERE task_id=? AND id=?').run(task.id, row.id);
+        this.decided(`task ${task.id} PR ${prNumber(url!)} waits for the user: its own agent stopped, and a later check found the same problem`);
+        return [{ ...row, notice: { ...notice, id: row.id }, waiting: false, inHand: false }];
+      }
+      return [{ ...row, notice, waiting, inHand: !row.failed && (!!notice || this.hidden(task, row.id)) }];
+    });
+  }
+  /** The same alert under another ID, wherever it is known. */
+  private reissue(row: OwnAlert, id: string): OwnAlert {
+    for (const table of ['fw_pr_notices', 'fw_alert_conflicts', 'fw_releases']) this.db.prepare(`UPDATE OR REPLACE ${table} SET id=? WHERE task_id=? AND id=?`).run(id, row.taskId, row.id);
+    this.queue.unfollow(row.taskId, row.id); this.queue.give({ ...row, id }); // Under its old ID, no Pi can take it any more.
+    return { ...row, id };
+  }
+  /** Leaves these alerts for the task's own agent, and follows what becomes of them. */
+  private giveOwn(task: Task, notices: readonly FieldNotice[], asked: boolean): void {
+    for (const { id } of notices) {
+      const url = this.noticeRow(id)?.url, problem = url && String(this.db.prepare('SELECT message FROM fw_pr_notices WHERE id=?').get(id)?.message);
+      for (const row of this.queue.own(task.id)) if (url && row.url === url) this.queue.unfollow(task.id, row.id);
+      this.queue.give({ taskId: task.id, id, url, head: url && this.pullRequest(task, url, id).head, problem, given: Date.now(), asked, failed: false });
+    }
+  }
+  /** Whether an agent has alerts of this task, or a check has yet to tell how that ended. Run in a transaction. */
+  private inHand(task: Task): boolean {
+    const job = this.queue.job(task.id);
+    return !!job && ACTIVE.includes(job.state) || this.ownAlerts(task).some((row) => row.inHand);
   }
   private noticeRow(id: string): { watcher_id: string; url?: string; field?: string } | undefined {
     return (this.db.prepare('SELECT watcher_id,url FROM fw_pr_notices WHERE id=?').get(id) ?? this.db.prepare('SELECT watcher_id,field FROM fw_notices WHERE id=?').get(id)) as { watcher_id: string; url?: string; field?: string } | undefined;
@@ -688,11 +760,11 @@ export class FieldAutomation {
     return (this.db.prepare('SELECT url,id FROM fw_pr_notices WHERE task_id=? ORDER BY rowid').all(task.id) as { url: string; id: string }[])
       .map(({ url, id }) => this.pullRequest(task, url, id)).filter(({ state }) => state === 'conflict');
   }
-  /** Drops what no longer waits, or is no longer waited for. `manual`: 'send all' is off, so only what the user sent waits. */
-  private settleConflicts(tasks: ReadonlyMap<number, Task>, manual = false): void {
+  /** Drops what no longer waits, or is no longer waited for. `automatic`: whether a task's alerts are sent without the user; if not, only what the user sent waits. */
+  private settleConflicts(tasks: ReadonlyMap<number, Task>, automatic: (task: number) => boolean = () => true): void {
     // Those waited for come first: they may give back what waits for them.
     for (const held of [false, true]) for (const entry of this.queue.conflicts().filter((found) => !!found.waits === held)) {
-      const { taskId, url, id, waits } = entry, task = tasks.get(taskId), pr = task && this.pullRequest(task, url, id), job = this.queue.job(taskId);
+      const { taskId, url, id, waits } = entry, manual = !automatic(taskId), task = tasks.get(taskId), pr = task && this.pullRequest(task, url, id), job = this.queue.job(taskId);
       const current = task && this.conflicts(task).find((open) => open.url === url), had = job?.ids.includes(id) ? job.state : undefined;
       const alert = task && this.openNotices(task, (open) => open === id)[0]; // Of several PRs in one turn, some may be fixed.
       // After an earlier turn, a later alert that is gone by itself leaves the PR on its way to the merge.
@@ -707,8 +779,9 @@ export class FieldAutomation {
         // Pending or failed checks can hide that a new commit still has the conflict.
         else if (pr!.state === 'passing') reason = 'it has no conflict';
         else if (manual && !entry.asked) reason = 'send all is off';
-      } else if (givenUp) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
-      else if (alert && entry.fixed && this.savedStatuses(task).some(({ watcherId, field, checkedAt }) => field === alert.field && watcherId === this.noticeRow(id)?.watcher_id && checkedAt && Date.parse(checkedAt) > entry.fixed! + FIX_CHECK_MS)) reason = 'its fix is unsolved';
+      } else if (this.queue.own(taskId).some((row) => row.failed && row.id === id)) reason = 'its fix is unsolved';
+      else if (givenUp) reason = `its fix is ${had === 'unsolved' ? 'unsolved' : 'not in work'}`;
+      else if (alert && entry.fixed && this.checkedSince(task, alert, entry.fixed)) reason = 'its fix is unsolved';
       if (!reason) continue;
       this.queue.forget(entry);
       if (!waits) this.overlaps.clear();
@@ -758,19 +831,19 @@ export class FieldAutomation {
       if (!blocked && !(auto && this.queue.sent(pr.taskId).has(pr.id) && !this.queue.conflicts().some(({ id, waits }) => id === pr.id && waits))) before.push(pr);
     }
   }
-  /** The held conflicts that wait for nothing any more, by task. `auto`: whether the setting still sends alerts by itself. */
-  async dueConflicts(auto: boolean): Promise<Map<number, string[]>> {
+  /** The held conflicts that wait for nothing any more, by task. `automatic`: whether a task's alerts are still sent without the user. */
+  async dueConflicts(automatic: (task: number) => boolean): Promise<Map<number, string[]>> {
     this.reconcile();
     if (!this.queue.conflicts().length || this.notes.read() === undefined) return new Map();
     const started = () => new Map(this.notes.startedTasks().map((task) => [task.id, task]));
     const held = () => { const since = this.noticeAges(); return this.queue.conflicts().filter(({ waits }) => waits).sort((a, b) => since.get(a.id)! - since.get(b.id)!); };
-    this.queue.transaction(() => { this.queue.settle(); this.settleConflicts(started(), !auto); });
+    this.queue.transaction(() => { this.queue.settle(); this.settleConflicts(started(), automatic); });
     await this.compareConflicts(held().map(({ id }) => id));
     if (this.lifetime.signal.aborted) return new Map();
     const tasks = started(), due = new Map<number, string[]>();
     for (const entry of held()) {
-      const task = tasks.get(entry.taskId), pr = task && this.conflicts(task).find(({ id }) => id === entry.id), job = this.queue.job(entry.taskId);
-      if (!pr || job && ACTIVE.includes(job.state)) continue;
+      const task = tasks.get(entry.taskId), pr = task && this.conflicts(task).find(({ id }) => id === entry.id);
+      if (!pr || this.queue.transaction(() => this.inHand(task!))) continue;
       const by = this.ahead(pr, tasks).find(({ known }) => known?.overlap !== false);
       if (by) { this.hold(pr, by, entry.asked); continue; }
       if (this.ownAgentBusy(entry.taskId)) continue; // It may be fixing the conflict already. Others go first, as in the session's queue.
@@ -812,9 +885,8 @@ export class FieldAutomation {
     this.putJob({ taskId, state, ids: [...(job?.state === state ? job.ids : []), ...ids], messages: [] });
   }
   /** Queues a task's alerts for the alert session. Without a mode the user chose it for this alert, which is never held back.
-   * 'held': tried too often. 'waits': all of them wait for another PR's merge.
-   * `due`: from dueConflicts. The user may have decided otherwise about them since. */
-  sendToSession(taskId: number, ids: readonly string[], mode?: SendMode, due = false): 'queued' | 'held' | 'waits' | undefined {
+   * 'own': left for the task's own agent. 'held': tried too often. 'waits': all of them wait for another PR's merge. */
+  sendToSession(taskId: number, ids: readonly string[], mode?: SendMode, { due = false, own = false, tries = AUTO_ATTEMPTS }: SendOptions = {}): 'queued' | 'own' | 'held' | 'waits' | undefined {
     const auto = mode === 'auto';
     this.reconcile();
     if (this.notes.read() === undefined) return;
@@ -823,7 +895,7 @@ export class FieldAutomation {
     const result = this.queue.transaction(() => {
       this.settleConflicts(tasks); // Before the job that tells how the last fix ended is replaced.
       const before = this.queue.job(taskId);
-      if (before && ACTIVE.includes(before.state)) return;
+      if (mode ? this.inHand(task) : before && ACTIVE.includes(before.state)) return;
       // 'Send all' sends none that the user gave to the own agent, and by itself each once. More than fit into one prompt wait for the next.
       const released = this.releases(taskId), sent = auto ? this.queue.sent(taskId) : undefined;
       const held = new Set(this.queue.conflicts().flatMap((entry) => entry.taskId === taskId && entry.waits ? [entry.id] : []));
@@ -835,7 +907,7 @@ export class FieldAutomation {
         if (open.length === 19) break;
         const pr = conflicts.find(({ id }) => id === notice.id), by = pr && mode && this.ahead(pr, tasks).find(({ known }) => known?.overlap !== false);
         if (by) { this.hold(pr, by, mode === 'all'); continue; }
-        if (!open.length && auto && !this.queue.allowAuto(taskId)) { stopped = true; break; }
+        if (!open.length && auto && !this.queue.allowAuto(taskId, tries)) { stopped = true; break; }
         open.push(notice); this.conflictSent(taskId, notice.id, pr?.url);
       }
       if (stopped) { // All of them wait for the user, and nothing for them.
@@ -844,13 +916,31 @@ export class FieldAutomation {
         for (const entry of this.queue.conflicts()) if (entry.taskId === taskId && urls.includes(entry.url)) this.queue.forget(entry);
       }
       if (!open.length) return found.length ? 'waits' as const : undefined;
-      for (const { id } of open) this.db.prepare('DELETE FROM fw_releases WHERE task_id=? AND id=? AND delivered=0').run(taskId, id);
+      if (own && !stopped) {
+        for (const { id } of open) this.db.prepare('INSERT INTO fw_releases(task_id,id) VALUES (?,?)').run(taskId, id);
+        this.giveOwn(task, open, false); return 'own' as const;
+      }
+      for (const { id } of open) { this.db.prepare('DELETE FROM fw_releases WHERE task_id=? AND id=? AND delivered=0').run(taskId, id); this.queue.unfollow(taskId, id); }
       this.putJob({ taskId, state: stopped ? 'unsolved' : 'queued', ids: open.map(({ id }) => id), messages: alertMessages(open),
-        ...(stopped ? { note: `The alert session worked on this task ${AUTO_ATTEMPTS} times today. This was not sent by itself.` } : {}) });
+        ...(stopped ? { why: 'limit' as const, note: `This task was sent to an agent ${tries} times today. This was not sent by itself.` } : {}) });
       return stopped ? 'held' as const : 'queued' as const;
     });
     if (result) this.changed();
     return result;
+  }
+  /** The task's own agent did not take its alerts: the alert session gets them instead. What it took is followed further. False when nothing is left, or the user chose that agent. */
+  handOver(taskId: number): boolean {
+    this.reconcile();
+    const task = this.notes.startedTasks().find(({ id }) => id === taskId);
+    const moved = !!task && this.queue.transaction(() => {
+      const job = this.queue.job(taskId), left = this.ownAlerts(task).flatMap(({ notice, waiting, asked }) => notice && waiting && !asked ? [notice] : []);
+      if (!left.length || job && ACTIVE.includes(job.state)) return false;
+      for (const { id } of left) { this.db.prepare('DELETE FROM fw_releases WHERE task_id=? AND id=?').run(taskId, id); this.queue.unfollow(taskId, id); }
+      this.putJob({ taskId, state: 'queued', ids: left.map(({ id }) => id), messages: alertMessages(left) });
+      return true;
+    });
+    if (moved) this.changed();
+    return moved;
   }
   /** An agent has this alert now: others that overlap with its PR wait until that is merged. */
   private conflictSent(taskId: number, id: string, conflict?: string): void {
@@ -902,8 +992,8 @@ export class FieldAutomation {
     this.changed(); // The own agent may have alerts waiting.
   }
   /** The user asked the agent to act on these alerts. Any that are gone, or arrived since they were shown, are left out.
-   * Returns how many were newly released. */
-  wake(taskId: number, ids: readonly string[]): number {
+   * Returns how many were newly released. `follow`: their alert stays until a check tells whether that helped. */
+  wake(taskId: number, ids: readonly string[], follow = false): number {
     this.reconcile();
     if (this.notes.read() === undefined) return 0;
     const task = this.notes.startedTasks().find(({ id }) => id === taskId);
@@ -912,12 +1002,15 @@ export class FieldAutomation {
     // At once with the check: the alert session may take the job or go on with it at any time.
     const count = this.queue.transaction(() => {
       if (this.queue.job(taskId)?.state === 'working') throw new Error('The alert session works on this task.');
-      const released = this.releases(taskId), open = this.openNotices(task, (id) => ids.includes(id) && !released.has(id)).map(({ id }) => id);
+      const released = this.releases(taskId), found = this.openNotices(task, (id) => ids.includes(id) && !released.has(id)), open = found.map(({ id }) => id);
       // Others may have been queued since these were shown.
       const question = this.queue.job(taskId)?.state === 'needs_you'; // Handed back as a whole, though part of it is gone.
       if (open.length || question) this.queue.release(taskId, question ? ids : open);
       const conflicts = this.conflicts(task);
       for (const id of open) this.conflictSent(taskId, id, conflicts.find((pr) => pr.id === id)?.url);
+if (follow) this.giveOwn(task, found, true);
+      // Also one left for it before: nobody else gets that now.
+      for (const row of this.queue.own(taskId)) if (ids.includes(row.id) && !row.asked && !row.failed) this.queue.give({ ...row, asked: true });
       return open.reduce((sum, id) => sum + Number(add.run(taskId, id).changes), 0);
     });
     if (count) this.changed();
@@ -928,6 +1021,8 @@ export class FieldAutomation {
     const take = this.db.prepare('UPDATE fw_releases SET delivered=? WHERE task_id=? AND id=? AND delivered=?');
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      // Followed under another ID since it was taken.
+      if (undo) { const own = this.queue.own(taskId); ids = ids.map((id) => own.find(({ prior }) => prior === id)?.id ?? id); }
       const taken = (undo || this.queue.job(taskId)?.state !== 'working') && ids.every((id) => take.run(undo ? 0 : 1, taskId, id, undo ? 1 : 0).changes > 0);
       this.db.exec(taken ? 'COMMIT' : 'ROLLBACK');
       return taken;

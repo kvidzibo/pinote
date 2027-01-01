@@ -628,6 +628,8 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .window-fields { display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .panel .window-fields label { flex-direction: row; align-items: center; gap: 5px; }
 .window-fields span { color: #b6bfce; }
+.setting-row .window-fields, .setting-row .window-fields label { min-width: 0; }
+.setting-row .window-fields select { padding-block: 4px; }
 /* A page covers the list without losing its scroll position, and ends beside the new-task editor, which stays usable. */
 #composer { anchor-name: --composer; }
 body:has(.overlay.page:not(.docked, .file-page)) #checklist { visibility: hidden; }
@@ -850,7 +852,7 @@ button.model-level:hover { background: #354c6b; border-color: #89b4fa; }
 .lost-session { min-width: 25px; min-height: 25px; margin-inline: 3px; }
 .lost-session, .resume-all { background: #50402d; }
 /* Who has a watcher alert: amber is nobody, blue the alert session, solid amber a question, red not fixed. */
-.watcher-alert[data-state="working"] { background: #2f4a72; border-color: #89b4fa; }
+.watcher-alert:is([data-state="working"], [data-state="own"]) { background: #2f4a72; border-color: #89b4fa; }
 .watcher-alert:is([data-state="queued"], [data-state="held"]) { background: none; border-color: #55739f; }
 .watcher-alert[data-state="needs_you"] { background: #ffd399; border-color: #ffd399; }
 .watcher-alert[data-state="unsolved"] { background: #4d2b37; border-color: #f38ba8; }

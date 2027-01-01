@@ -131,10 +131,20 @@ try {
 
   // Editor at top: menus open below their control.
   const state = JSON.parse(await readFile(join(saved,'state.json'),'utf8'));
-  await writeFile(join(saved,'state.json'),JSON.stringify({...state,composerAtTop:true}));
+  await writeFile(join(saved,'state.json'),JSON.stringify({...state,composerAtTop:true,progressSort:'turn'}));
   await launch(); await resize(880,700);
   await tagButton().click(); await beside(menu('New-task tag'),tagButton(),'below',420); await shot('top-tags'); await page.keyboard.press('Escape');
   await row(plain).getByRole('button',{name:/^Change tag:/}).click(); await beside(menu('Task tag'),row(plain),'below',420); await shot('top-row'); await page.keyboard.press('Escape');
+  // Your turn first: stopped agents, working ones, then the rest. An assigned agent's task is among them.
+  const assigned = add('Import rates from a second bank','ledger'), revision = () => call('snapshot',{view:'active'}).notes.find(note=>note.id===assigned).updated_at;
+  call('agent_action',{id:assigned,revision:revision(),action:'assign'});
+  const worker = (command, ...message) => cli('agent',command,String(assigned),'--expected-updated-at',revision(),...message);
+  const taskOrder = async () => { const ids = await page.locator('#pinned .task-row').evaluateAll(rows=>rows.map(row=>Number(row.dataset.id))); return ids.filter(id=>[waiting,working,assigned,plain].includes(id)).join(); };
+  const pointer = type => page.evaluate(type=>{ document.documentElement.dispatchEvent(new PointerEvent(type)); },type);
+  await pointer('pointerleave'); worker('work'); await until(async()=>await taskOrder()===[working,waiting,assigned,plain].join(),'An assigned agent works');
+  await pointer('pointerenter'); worker('complete','--message','Imported'); await row(assigned).locator('.agent-status.complete').waitFor();
+  assert.equal(await taskOrder(),[working,waiting,assigned,plain].join(),'The pointer holds the rows');
+  await pointer('pointerleave'); await until(async()=>await taskOrder()===[assigned,working,waiting,plain].join(),'Its report counts as your turn');
   // Settings can hide the badge, for tasks in progress only.
   await resize(880,800); await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-actions').click();
   const pane = page.locator('#settings-pane-actions'), shown = pane.getByRole('checkbox',{name:'Show Your turn in row',exact:true});

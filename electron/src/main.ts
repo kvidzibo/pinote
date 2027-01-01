@@ -16,7 +16,7 @@ import { countRepeats, describeFailure } from '../../pi/failure-cause.ts';
 import { notesVersion } from '../../pi/notes-version.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
-import { ACTIVE } from '../../pi/alert-queue.ts';
+import { alertRouter } from './alert-route.ts';
 import type { SendMode } from '../../pi/field-events.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
@@ -32,7 +32,7 @@ import type { MergeResult } from '../../backend/src/pull-request.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
 import { MARKDOWN } from '../../backend/src/images.ts';
-import { DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
+import { ALERT_DEFAULTS, DATA_FILES, UNREADABLE_STATE, IMAGE_VIEWS, PIN_PLACES, LIMIT_STRIPS, DEFAULT_LIMIT_CONTENT, limitContent, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, judgeable, judgeSource, LAUNCH_HISTORY_LIMIT, PROMPT_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, tagLaunch, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validTaskAdditions, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, LimitContent, LimitStrip, MenuAction, MenuRequest, ChainStart, Operations, PinPlace, ReviewPR, TaskPRs, TaskPRStates, Result, Snapshot, TagFolderStatus, Task, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, OPERATIONS, mutating, safeLink, validChangesRequest, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -686,47 +686,16 @@ async function boot() {
   const releaseAlerts = async (id: number, alerts: string[]) => {
     const host = await watchers;
     if (watchersStop || !host) throw new Error('Field watchers are not running.');
-    try { log(`Watcher alerts released to the agent of task ${id}: ${host.wake(id, alerts)}`); }
+    try { log(`Watcher alerts released to the agent of task ${id}: ${host.wake(id, alerts, durableState.alertSession?.auto === 'judge')}`); }
     catch (error) { logFailure(`Watcher alerts of task ${id} were not released`, error); throw new Error('Could not wake the agent. Try again.'); }
   };
-  // The alert session: its queue is in the watchers' database, its tab in Kitty. One request at a time, or two could open two tabs.
-  let alertWork: Promise<unknown> = Promise.resolve();
-  const alertTurn = <T>(run: (host: NonNullable<typeof watching>) => Promise<T>): Promise<T> => {
-    const work = alertWork.then(() => {
-      if (watchersStop || closing || !watching) throw new Error('Field watchers are not running.');
-      return run(watching);
-    });
-    alertWork = work.catch(() => {}); return work;
-  };
-  const startAlertSession = async (host: NonNullable<typeof watching>, session?: string) => {
+  // The alert session: its queue is in the watchers' database, its tab in Kitty.
+  const startAlertSession = async (host: Pick<NonNullable<typeof watching>, 'alertQueue'>, session?: string) => {
     const { model, thinking, tabTitle } = durableState.alertSession ?? {};
     const named = tabTitle && supportsBackend(identity.version, 122);
     const started = await backend.call('alert_session', { action: 'start', ...(session && { session }), ...(model && { launchModel: model }), ...(thinking && { launchThinking: thinking }), ...(named && { tabTitle }) });
     log(`Alert session ${session ? 'reopened' : 'opened'} in Kitty with ${model ?? 'the Pi default model'}${thinking ? `, thinking ${thinking}` : ''}${tabTitle ? named ? ', own tab name' : ', default tab name: the backend is too old' : ''}: ${started.ok ? 'ok' : started.error.code}`);
     if (!started.ok) { host.alertQueue.notStarted(); throw new Error(started.error.message); }
-  };
-  /** Differs once the user or the session did something about a task's alerts. */
-  const placeInQueue = (id: number) => watching?.alertQueue.job(id)?.changed ?? null;
-  /** Without a mode the user chose the alert session for this alert: it is sent though its conflict overlaps with one sent before. */
-  const sendAlerts = async (id: number, ids: string[], mode?: SendMode, due = false, before = placeInQueue(id)) => {
-    const auto = mode === 'auto';
-    if (mode) await watching?.compareConflicts(ids, auto); // Git may take a while: a click on another alert need not wait for it.
-    await alertTurn(async host => {
-      if (auto && !durableState.alertSession?.auto) return; // Turned off while this waited for its turn.
-      if (mode && placeInQueue(id) !== before) return log(`Watcher alerts of task ${id} not sent: the task's place in the alert queue changed meanwhile`);
-      const { model, thinking } = durableState.alertSession ?? {};
-      if (!model) throw new Error('Choose a model for the alert session first.');
-      const queue = host.alertQueue;
-      queue.use({ model, thinking });
-      // Before queueing, or the new alert would go back to the user with those of the closed session.
-      const closed = queue.starting();
-      let result: ReturnType<typeof host.sendToSession>;
-      try { result = host.sendToSession(id, ids, mode, due); } catch (error) { if (closed) queue.notStarted(); throw error; }
-      log(`Watcher alerts of task ${id} ${auto ? 'sent automatically' : mode ? 'sent with send all' : 'sent by the user'} to the alert session: ${result ?? 'nothing to send'}`);
-      judge.withdraw(); // Its own agent must not take up the judge's reason beside it.
-      if (!closed) return;
-      if (result === 'queued') await startAlertSession(host); else queue.notStarted();
-    });
   };
   const judgeSettings: JudgeRunner['settings'] = () => {
     const { judgeModel: model, judgeThinking: launchThinking, judgeMergesSince: mergesSince, judgeMarksDone: marksDone } = durableState;
@@ -735,23 +704,26 @@ async function boot() {
   };
   const stillJudged = (task: { id: number; created_at: string }) => () => !!judgeSettings()?.on(task);
   const ownTasks = () => chainNotes.read() === undefined ? [] : chainNotes.ownTasks();
-  let routing = false;
-  /** 'Send all alerts': new ones go to the alert session. Those it gave back wait for the user. Conflicts held back by
-   * that or by 'send all' go once the PR they wait for is merged. */
-  const routeAlerts = async () => {
-    if (routing || !watching || watchersStop || closing || exiting || readonly || state.warning || !durableState.alertSession?.model) return;
-    routing = true;
-    try {
-      const auto = !!durableState.alertSession.auto, due = await watching.dueConflicts(auto);
-      // One order for both: an older alert goes before what a merge released.
-      if (auto || due.size) for (const alert of watching.alerts()) {
-        const { taskId } = alert, ids = due.get(taskId);
-        if (!auto && ids) await sendAlerts(taskId, ids, 'all', true);
-        else if (auto && durableState.alertSession?.auto && (ids || !alert.session && !alert.waiting && !alert.waitsFor && !alert.returned)) await sendAlerts(taskId, alert.ids, 'auto');
-      }
-    } catch (error) { logFailure('Watcher alerts were not sent to the alert session', error); }
-    finally { routing = false; }
+  /** Opens the closed Pi session of a task in a background tab, for what was left there. */
+  const resumeOwn = async ({ id, updated_at: revision }: { id: number; updated_at: string }, session: string, allowed: () => boolean): Promise<{ failed?: string; retry?: boolean }> => {
+    const settled = await tagFolder(id).catch(() => undefined);
+    if (!settled) return { retry: true, failed: 'the task could not be read' };
+    const { tag, folder, directory } = settled;
+    if (!directory) return { failed: 'its tag has no available folder' };
+    const response = await callBackend('kitty', { id, revision, tag, folder, directory, command: ['pi', '--session', session], handoff: true, resume: session, background: true,
+      ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }, undefined, allowed) as Result<Operations['kitty']['result']>;
+    if (response.ok || response.error.code === 'unknown') return {}; // It may be open: it then takes what was left, or the wait for it ends.
+    return response.error.code === 'invalid' ? { failed: response.error.message } : { retry: true, failed: response.error.message };
   };
+  const alerts = alertRouter({
+    database, log, failed: logFailure,
+    host: () => watchersStop || closing ? undefined : watching,
+    settings: () => durableState.alertSession ?? {},
+    ready: () => !exiting && !readonly && !state.warning,
+    judged: () => { const own = judgeSettings(); return new Map(own ? ownTasks().filter(task => own.on(task) && judgeable(task)).map(task => [task.id, task]) : []); },
+    open: host => startAlertSession(host), resume: (task, session, wanted) => resumeOwn(task, session, wanted),
+    sent: () => judge.withdraw(), note: (task, step) => judge.note(task, step),
+  });
   // The page follows a judgement in steps of a tenth of a second.
   let watched: ReturnType<typeof setTimeout> | undefined;
   const showJudging = () => { watched = undefined; if (window && !window.isDestroyed() && !closing) window.webContents.send('judge-live', judge.live() ?? null); };
@@ -773,19 +745,9 @@ async function boot() {
       return response.ok ? response.result : { failure: `backend error ${response.error.code}` };
     },
     start: async task => { const started = await startChain([task.id], stillJudged(task)); return started.ok && started.result.started.includes(task.id); },
-    resume: async (task, session, wanted) => {
-      const { id, updated_at: revision } = task;
-      const settled = await tagFolder(id).catch(() => undefined);
-      if (!settled) return { retry: true, failed: 'the task could not be read' };
-      const { tag, folder, directory } = settled;
-      if (!directory) return { failed: 'its tag has no available folder' };
-      const response = await callBackend('kitty', { id, revision, tag, folder, directory, command: ['pi', '--session', session], handoff: true, resume: session, background: true,
-        ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) }, undefined, () => stillJudged(task)() && wanted()) as Result<Operations['kitty']['result']>;
-      if (response.ok || response.error.code === 'unknown') return {}; // It may be open: it then takes the reason, or the wait for it ends.
-      return response.error.code === 'invalid' ? { failed: response.error.message } : { retry: true, failed: response.error.message };
-    },
+    resume: (task, session, wanted) => resumeOwn(task, session, () => stillJudged(task)() && wanted()),
     notify: () => watching?.refreshSessions(),
-    alerted: id => { const job = watching?.alertQueue.job(id); return !!job && ACTIVE.includes(job.state); },
+    alerted: id => alerts.busy(id),
   });
   // Text for the open session of a reopened task: it looks for it when told, at rest. By task, when it was sent.
   const changesSent = new Map<number, { at: number; asked: number; noticed?: true }>();
@@ -1073,7 +1035,7 @@ async function boot() {
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the task order, the toolbar, the export folder and the one-transfer choice take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); phoneOnce = !!next.phoneOnce; } catch (error) {
-        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'acceptClosesPi'] as const) {
+        if (state === next) for (const key of ['tagBaseFolder', 'composerAtTop', 'tasksAboveList', 'taskSort', 'progressSort', 'groupByTag', 'exportFolder', 'toolbar', 'bulkActions', 'icons', 'taskActions', 'rowToggles', 'archiveLayout', 'phoneOnce', 'alertSession', 'modelHistory', 'pinnedPreset', 'enterStarts', 'taskSummaries', 'summaryModel', 'summaryThinking', 'judgeModel', 'judgeThinking', 'judgeMergesSince', 'judgeMarksDone', 'acceptClosesPi'] as const) {
           if (previous[key] === undefined) delete next[key]; else Object.assign(next, { [key]: previous[key] });
         }
         throw error;
@@ -1081,11 +1043,11 @@ async function boot() {
       judge.withdraw();
       const own = next.alertSession;
       if (JSON.stringify(own) !== JSON.stringify(previous.alertSession)) try {
-        log(`Alert session settings: send all ${own?.auto ? 'on' : 'off'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}`);
+        log(`Alert session settings: alerts ${own?.auto === 'judge' ? 'as the judge decides' : own?.auto ? 'to the alert session' : 'only marked'}, model ${own?.model ?? 'none'}, thinking ${own?.thinking ?? 'default'}, own agent up to ${own?.ownTokens ?? ALERT_DEFAULTS.ownTokens} tokens, cache ${own?.cacheMinutes ?? ALERT_DEFAULTS.cacheMinutes} min, ${own?.tries ?? ALERT_DEFAULTS.tries} tries a day`);
         watching?.alertQueue.use({ model: own?.model, thinking: own?.thinking });
         // Turning it on also sends the alerts that wait for the user.
         if (own?.auto && !previous.alertSession?.auto) watching?.alertQueue.forgetReturned();
-        void routeAlerts();
+        void alerts.route();
       } catch (error) { logFailure('Alert session settings did not reach the queue', error); }
     },
     // Only the profile's backend chooses the session and how to launch it. The backend owns
@@ -1267,24 +1229,24 @@ async function boot() {
     // Never waits for the watchers to start, as the task list waits for this: a later tick shows their alerts.
     'watcher-alerts': () => {
       if (watchersStop || !watching) return [];
-      try { return watching.alerts(); }
+      try { return watching.alerts().map(alert => { const waits = alerts.waits(alert.taskId); return waits ? { ...alert, waits } : alert; }); }
       catch { throw new Error('Cannot read watcher alerts.'); }
     },
     'wake-agent': async (_event, id: unknown, alerts: unknown) => {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !validAlerts(alerts)) throw new Error('Invalid watcher alerts');
       await releaseAlerts(id, alerts);
     },
-    'send-alerts': async (_event, alerts: unknown, all: unknown) => {
-      if (closing || !Array.isArray(alerts) || alerts.length > 4096 || !alerts.every((alert): alert is { taskId: number; ids: string[] } => Number.isSafeInteger(alert?.taskId) && alert.taskId > 0 && validAlerts(alert.ids))) throw new Error('Invalid watcher alerts');
+    'send-alerts': async (_event, list: unknown, all: unknown) => {
+      if (closing || !Array.isArray(list) || list.length > 4096 || !list.every((alert): alert is { taskId: number; ids: string[] } => Number.isSafeInteger(alert?.taskId) && alert.taskId > 0 && validAlerts(alert.ids))) throw new Error('Invalid watcher alerts');
       // Comparing takes a while: what the user decides about a later one meanwhile stands.
-      const chosen = alerts.map(alert => ({ ...alert, before: placeInQueue(alert.taskId) }));
-      for (const { taskId, ids, before } of chosen) await sendAlerts(taskId, ids, all === true ? 'all' : undefined, false, before);
+      const chosen = list.map(alert => ({ ...alert, before: alerts.place(alert.taskId) }));
+      for (const { taskId, ids, before } of chosen) await alerts.send(taskId, ids, all === true ? 'all' : undefined, false, before);
     },
     'unqueue-alert': (_event, id: unknown) => {
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !watching) throw new Error('Invalid watcher alerts');
       log(`Watcher alerts of task ${id} taken out of the alert session's queue: ${watching.takeOut(id)}`);
     },
-    'open-alert-session': () => alertTurn(async host => {
+    'open-alert-session': () => alerts.turn(async host => {
       const { state: now, pid, file } = host.alertQueue.session();
       if (now === 'starting') return;
       if (now === 'open') {
@@ -1464,7 +1426,7 @@ async function boot() {
   await loaded;
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
-  setInterval(() => { void routeAlerts(); followChanges(); judge.withdraw(); void judge.tick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
+  setInterval(() => { void alerts.route(); followChanges(); judge.withdraw(); void judge.tick().catch(error => logFailure('Stopped agents were not judged', error)); }, 5000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 let quitFlushed = false, quitting: Promise<void> | undefined;

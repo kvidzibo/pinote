@@ -118,7 +118,7 @@ try {
   await dialog.getByRole('button',{name:'Open Pi footer layout',exact:true}).click();
   const pi = page.locator('#settings-pane-kitty'), maxFields = pi.getByRole('spinbutton',{name:'Max fields',exact:true});
   const piSave = pi.getByRole('button',{name:'Save Pi settings',exact:true}), savePi = async () => { await piSave.click(); await settingsSaved(page,'Kitty'); };
-  await pi.locator('input[type="number"]:enabled').first().waitFor();
+  await pi.locator('section[aria-label="Footer layout"] input[type="number"]:enabled').first().waitFor();
   await page.waitForFunction(() => {
     const pane = document.querySelector('#settings-pane-kitty').getBoundingClientRect(), box = document.querySelector('section[aria-label="Footer layout"]').getBoundingClientRect();
     return box.top >= pane.top && box.top < pane.bottom - 100;
