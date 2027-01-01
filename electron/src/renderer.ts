@@ -2669,7 +2669,7 @@ function rowStyle(preferences: Pick<TaskActionPreferences, 'styles'>, id: TaskRo
 /** Every linked PR once, from PRs and the older PR field. */
 const linkedPRs = (task: Task) => [...new Map(['PRs', 'PR'].flatMap(name => watcherPullRequests(fieldText(task.agent_notes[name] ?? ''))).map(pr => [pr.url, pr])).values()];
 // The most urgent one colors the row. Without a state, no watcher has checked the PR.
-const PR_URGENCY = [['failed', 'error'], ['conflict', 'error'], ['pending', 'warning'], ['draft', 'warning'], [undefined, 'muted'], ['error', 'muted'], ['stale', 'muted'], ['passing', 'success'], ['merged', 'accent']] as const;
+const PR_URGENCY = [['failed', 'error'], ['conflict', 'error'], ['pending', 'warning'], ['draft', 'warning'], ['checking mergeability', 'warning'], [undefined, 'muted'], ['error', 'muted'], ['stale', 'muted'], ['passing', 'success'], ['merged', 'accent']] as const;
 /** How many linked PRs pass or are merged. Closed ones do not count. */
 function prRowLabel(prs: { name: string; state?: string }[], field: FieldDefinition, style: TaskRowStyle): HTMLElement {
   const open = prs.filter(pr => pr.state !== 'closed'), good = open.filter(pr => pr.state === 'passing' || pr.state === 'merged').length;
@@ -2763,7 +2763,7 @@ function runState(task: Task): RunState | undefined {
   const run = isProgress(task) && !agentStatus(task) ? active?.taskRuns?.[task.id] : undefined;
   if (run?.running.length) return { working: true, since: Math.min(...run.running) };
   if (!run?.finished) return;
-  const states = Object.values(prStates.get(task.id) ?? {});
+  const known = prStates.get(task.id), states = known ? linkedPRs(task).map(({ url }) => known[url]) : [];
   // A failure needs someone whatever the other checks find.
   return { working: false, since: run.finished, checks: states.includes('pending') && !states.some(state => state === 'failed' || state === 'conflict') };
 }

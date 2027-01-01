@@ -85,7 +85,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.deepEqual(run(merged, { reportMerge: true }).output.observation, { head: base.headRefOid, ...how });
   assert.deepEqual(run(merged, { reportMerge: true, field: 'PRs' }).output.items[0].observation, { head: base.headRefOid, ...how });
   assert.deepEqual(run({ ...passing, mergeCommit: null }, { reportMerge: true }).output.observation, { head: base.headRefOid });
-  assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.state, 'pending');
+  assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.summary, 'PR #42 checking mergeability', 'Its checks are done');
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };
   const failure = run(failed).output;
