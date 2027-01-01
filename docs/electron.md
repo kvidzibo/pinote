@@ -1282,6 +1282,7 @@ What Pinote does by itself:
   and its commits are on the main branch, or that it is gone. Otherwise the verdict changes to **Needs you**.
 - **Follow-ups:** an agent sent back saves the follow-up tasks it suggested without asking you again. They
   are chained at most to each other, never to this task or another one that already exists, and nothing starts them.
+  Pinote refuses other links until you write in that session.
   An agent that asks whether to save them **Needs you**, unless you turn on **Settings → Pi → Agent tasks →
   Accept suggested tasks**: then it is sent back to save them. Anything else it asks still waits for you, and so do
   tasks or drafts that are what you asked for.

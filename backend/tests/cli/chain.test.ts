@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { arguments_ } from '../../src/cli.ts';
 import { jsonStringify } from '../../src/runtime.ts';
 import { Store } from '../../src/store.ts';
+import { judgedContent, LocalStore } from '../../../pi/extension/local-store.ts';
 import { fixture } from './fixture.ts';
 
 function chains(t: TestContext, tasks: number) {
@@ -56,11 +57,27 @@ test('chain create, show, set and remove keep the given step order and start not
   for (const args of [[], ['reaction'], ['create'], ['create', '1', '2,'], ['show'], ['show', '1', '2'], ['set', '1']]) assert.throws(() => arguments_(['chain', ...args]));
 });
 
+test('an agent the judge sent back links new tasks only to each other, until the user writes', t => {
+  const { f: { database: db, env, root }, ok, json, rejects, store } = (f => ({ f, ...f }))(chains(t, 2)), file = join(root, 'session.jsonl'), run = { id: 'run', task: 1, file, started: 1, finished: 2, usd: null };
+  store.transition(1n, 'start'); ok('add', '--tag=Docs', 'Tagged'); env.PI_SESSION_ID = 'own';
+  LocalStore.openTask(db, 'own', file, 1); LocalStore.recordRun(db, run); LocalStore.recordStop(db, 1, 'run');
+  const { tag, text, agent_notes } = store.get(1n), verdict = { verdict: 'send_back' as const, reason: 'Save them.', model: null, thinking: null, usd: null, commits: {} };
+  ok('add', '--tag=Docs', '--after=2', '--checked', 'Before');
+  LocalStore.recordVerdict(db, 1, 'run', verdict, judgedContent({ started: store.last_start(1n), tag, text, agent_notes })); LocalStore.sendBack(db, 'run');
+  assert.ok(LocalStore.takeSentBack(db, 1, file));
+  rejects(/only be linked to each other, not to note 1/, 'add', '--tag=Docs', '--json', '--after=1', 'X');
+  rejects(/not to note 2/, 'agent', 'create', '--text=X', '--tag=Docs', '--after=2');
+  const { id } = json('add', '--tag=Docs', '--checked', 'First'); ok('add', '--tag=Docs', `--after=${id}`, '--checked', 'Second');
+  rejects(/not to note 1/, 'chain', 'create', '1', String(id + 1), '--json');
+  LocalStore.openTask(db, 'own', file, null); ok('add', '--tag=Docs', '--after=2', '--checked', 'Without the task'); LocalStore.openTask(db, 'own', file, 1);
+  LocalStore.recordInput(db, 1, Date.now() + 1, true); ok('add', '--tag=Docs', '--after=1', '--checked', 'The user asked');
+});
+
 test('--after creates the task in the step after the listed tasks, or creates nothing', t => {
   const f = chains(t, 5), { ok, json, steps, rejects } = f;
-  assert.equal(json('add', '--after', '2,1', 'After both').id, 6);
+  assert.equal(json('add', '--tag=Docs', '--after', '2,1', 'After both').id, 6);
   assert.deepEqual(steps(1), [['1 next', '2 next'], ['6 waiting']], 'Unlinked tasks become step 1 together');
-  ok('add', '--after=2', '--tag=Docs', '--no-notify', 'Parallel');
+  ok('add', '--tag=Docs', '--after=2', '--tag=Docs', '--no-notify', 'Parallel');
   ok('agent', 'create', '--text=Last', '--tag=Docs', '--after=1,7');
   assert.deepEqual(steps(1), [['1 next', '2 next'], ['6 waiting', '7 waiting'], ['8 waiting']]);
   json('chain', 'create', '3', '4');
