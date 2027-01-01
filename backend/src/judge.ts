@@ -34,6 +34,7 @@ Details:
 - Waiting for the person to merge a finished pull request is not open work: the app merges it. The same goes for cleaning up worktrees afterwards.
 - work is newer than the conversation. If its checks have passed, it does not matter that the agent was still waiting for them.
 - Known limits, untested platforms and tips such as restarting an app are not open work, unless the task asked for them.
+- A check, measurement or trial that only later use can settle is not open work, even if the task names it as an acceptance criterion.
 - If the task cannot be judged without a file that is too long, choose needs_user and name the file.
 - A diff shows only changed lines. That you cannot see other code is no sign that something is missing or wrong.
 - Style, wording, and tests or improvements that nobody asked for are no reason to send the agent back. Tests, docs, version numbers and small changes that the work needs belong to it.
@@ -42,9 +43,10 @@ Details:
 - If you doubt that the task is finished, do not choose finished.
 
 With finished, follow_ups lists what deserves a task of its own now. The app shows it to the person, who chooses what becomes a task. With the other verdicts it is empty.
-- Take it from the task, the conversation and the diffs: what the agent suggests, what the task wants done or checked later, and risks or defects that stay behind. Invent nothing. An empty list is normal, and ${MAX_FOLLOW_UPS} is the most.
+- Take it from the task, the conversation and the diffs: what the agent suggests, what the task wants done later, and defects or concrete risks that stay behind. Invent nothing. An empty list is normal, and ${MAX_FOLLOW_UPS} is the most.
+- Only list work that changes something. Never list checking, measuring, watching, trying out or restarting something later, even if the agent suggests it, the task names it as an acceptance criterion, or previous_follow_ups has it. That something is untested or unmeasured is not a risk. The only exceptions are a later check that the person asks for in the conversation or chose before, or that is the main purpose of the task.
 - What the task asks for and can be done now is no follow-up: that is send_back.
-- important is true for what the task itself asks for later, and for risks and defects left behind. It is false for ideas, improvements and extras.
+- important is true for what the task itself asks for later, and for defects and concrete risks left behind. It is false for ideas, improvements and extras.
 - Put them in the order in which they should be done: first what others need, then what matters most.
 - title says in a few words what to do. text says in one to three sentences why, and what is known about it. Both must make sense to someone who knows neither this conversation nor its abbreviations. Write in the language of the task.
 - Leave out what one of open_tasks or saved_follow_ups covers, also in other words, what the person turned down, and what the app does by itself, such as merging, removing worktrees or starting the next task.
