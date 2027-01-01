@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { addNextAction, removeNextAction, resetToolbar, actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import { addNextAction, removeNextAction, resetToolbar, actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultArchiveLayout, defaultTaskActions, defaultToolbar, initialState, summaryModel, normalizeArchiveLayout, normalizeTaskActions, normalizeToolbar, unconfirmedStart, unconfirmedTask, MAX_LAYOUT_FIELDS, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { ArchiveLayout, CustomAction, LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionId, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validState, validWindowStartup } from '../src/security.ts';
 import { ARCHIVE_SORTS } from '../src/task-order.ts';
@@ -852,4 +852,17 @@ test('Archive snapshots check who worked on tasks and for how long', () => {
   const accepts = (extra: object) => validEnvelope('snapshot', { protocol: 1, ok: true, result: { notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: true }, ...extra } });
   assert.ok(accepts({ workerTimes: { 1: 0, 2: 90_000 }, generated: [1], outdated: [1], workerTasks: [], failed: [1] }));
   for (const invalid of [{ workerTimes: { x: 1 } }, { workerTimes: { 1: -1 } }, { workerTimes: [1] }, { generated: ['1'] }, { generated: 1 }, { outdated: ['1'] }, { workerTasks: [0] }, { failed: ['1'] }]) assert.ok(!accepts(invalid), JSON.stringify(invalid));
+});
+
+test('a lock after an unconfirmed start names the task, and its number is read back from the saved text', () => {
+  const failed = { message: 'Kitty launch outcome is uncertain. Check the tab.', reason: 'launch failed' }, task = { title: 'Import “bank” statements', tag: 'ledger' };
+  const named = unconfirmedStart(98, task, failed);
+  assert.equal(named, '#98 “Import “bank” statements” in ledger may not have started. Kitty did not confirm its tab: launch failed. Look for the tab before you start it again.');
+  // Without a reason from Kitty, or from a backend that sends none, and for a task that cannot be read.
+  assert.match(unconfirmedStart(98, { ...task, tag: null }, { ...failed, reason: '' }), /statements” may not have started\. Kitty did not confirm its tab\. Look/);
+  const timeout = unconfirmedStart(98, undefined, { message: 'Backend response timed out.' }); assert.equal(timeout, '#98 may not have started. Backend response timed out.');
+  const long = unconfirmedStart(98, { title: 'x'.repeat(65536), tag: 'a'.repeat(128) }, { message: 'y'.repeat(16384) }); assert.ok(long.length <= 4096 && validState({ ...initialState(), warning: long }));
+  for (const text of [named, timeout, long]) assert.equal(unconfirmedTask(text), 98);
+  for (const text of ['', 'Task #98 did not start (no folder) and may still show as in progress.', 'A previous operation may have succeeded.']) assert.equal(unconfirmedTask(text), undefined);
+  assert.ok(validEnvelope('kitty', { protocol: 1, ok: false, error: { code: 'unknown', ...failed } })); assert.ok(!validEnvelope('kitty', { protocol: 1, ok: false, error: { code: 'unknown', ...failed, reason: 1 } }));
 });

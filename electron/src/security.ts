@@ -361,7 +361,7 @@ const validJudgeDetails = (v: unknown) => shaped(v, { id: v => typeof v === 'num
     prs: v => list(v, pr => shaped(pr, { ...judgedPR, title: maybe(judgeText), description: maybe(judgeText), diff: maybe(judgeText) })), worktrees: judgeFound.worktrees })) });
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;
-  if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
+  if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384) && (value.error.reason === undefined || str(value.error.reason,16384));
   const result = value.result;
   if (operation === 'completions') return Array.isArray(result) && result.every(id);
   if (operation === 'focus_kitty' || operation === 'alert_session') return exact(result, ['found']) && typeof result.found === 'boolean';

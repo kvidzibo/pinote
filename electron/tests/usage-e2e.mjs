@@ -20,7 +20,7 @@ const HOUR = 3_600_000;
 const reading = (used, shares, runsOut = null) => {
   const now = Date.now(), limit = { used, reset: now + 2 * HOUR, seen: now, start: now - 3 * HOUR, full: false, stale: false, forecast: { likely: used + 20, low: used, high: used + 30, pace: 10, safe: 25, runsOut }, points: [[now - 3 * HOUR, 0], [now, used]] };
   return { protocol: 1, ok: true, result: { now, five: limit, seven: { ...limit, start: now - 160 * HOUR, reset: now + 8 * HOUR }, week: null, recent: { minutes: 30, models: [{ name: 'claude-opus-5-6', share: 80 }, { name: 'claude-sonnet-5', share: 15 }, { name: 'claude-haiku-4-5', share: 5 }] },
-    agents: shares.map(([task, share]) => ({ task, title: 'Task ' + task, state: 'working', model: 'claude-opus-5-6', context: 1000, share })) } };
+    agents: shares.map(([task, share, state = 'working']) => ({ task, title: '## Task ' + task, state, model: 'claude-opus-5-6', context: 1000, share })) } };
 };
 const app = await launchApp({ env });
 let passed = false;
@@ -80,6 +80,10 @@ try {
   // Old limits must not pass for current ones.
   await answer({ protocol: 1, ok: false, error: { code: 'internal', message: 'Injected failure' } }); await page.clock.fastForward(61_000); await says('unavailable');
   await dialog.getByText('Could not read Claude usage.').waitFor();
+  // Only agents at work are active. Idle ones are listed for their share, and the line below counts the others.
+  await answer(reading(45, [[second, 50], [first, 30, 'idle'], [null, 0, 'idle'], [null, 0, 'idle']])); await page.clock.fastForward(61_000); await dialog.getByText(/^1 agent active/).waitFor();
+  assert.deepEqual(await dialog.locator('.usage-agent[data-state]').evaluateAll(nodes => nodes.map(node => node.dataset.state)), ['working', 'idle']); assert.match(await dialog.locator('.usage-agent .usage-task').first().innerText(), /^Task /);
+  await dialog.getByText('2 more open sessions idle', { exact: true }).waitFor();
   await answer(reading(50, [[first, 90]])); await page.clock.fastForward(61_000); await says('5h 50%');
 
   // The 5h limit at the top of the window: only when red by default, and it opens the same page.
@@ -88,7 +92,7 @@ try {
     const choice = page.getByRole('radiogroup', { name: 'Usage limit at the top of the window', exact: true }).getByRole('radio', { name, exact: true }); await choice.check(); };
   const back = async () => { await page.keyboard.press('Escape'); await page.locator('.settings-page').waitFor({ state: 'detached' }); };
   await dialog.getByRole('button', { name: 'Back to tasks' }).click(); assert.equal(await strip.isVisible(), false); const before = await height();
-  await answer(reading(60, [[first, 90]], Date.now() + HOUR)); await page.clock.fastForward(61_000); await strip.waitFor();
+  await answer(reading(60, [[first, 90], [second, 10, 'idle']], Date.now() + HOUR)); await page.clock.fastForward(61_000); await strip.waitFor();
   assert.match(await strip.getAttribute('aria-label'), /^Claude 5h 60% used · pace 10%\/h · safe 25%\/h · 1 active · Opus 5\.6 ~80% · Sonnet 5 ~15%, runs out ~\d\d:\d\d · resets \d\d:\d\d\. Open Claude usage$/);
   for (const end = Date.now() + 5000; await height() <= before;) { assert.ok(Date.now() < end, 'The window grows by the row'); await new Promise(done => setTimeout(done, 50)); }
   await strip.click(); await dialog.waitFor();

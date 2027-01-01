@@ -2,8 +2,9 @@
 import type { UsageAgent, UsageLimit, UsageShare } from '../../backend/src/usage.ts';
 import { DEFAULT_LIMIT_CONTENT, type LimitContent, type LimitStrip, type PinoteApi } from './protocol.ts';
 import { el } from './preview-content';
+import { compactTitle } from './image-refs';
 import { shortAge } from './reminder-times.ts';
-import { activeAgents, clock, expected, limitStatus, limitWords, modelName, outcome, percent, share, span, usageSummary, usageVerdict, windows, paceText, type Dashboard, type Status } from './usage-text.ts';
+import { activeAgents, listedAgents, clock, expected, limitStatus, limitWords, modelName, outcome, percent, share, span, usageSummary, usageVerdict, windows, paceText, type Dashboard, type Status } from './usage-text.ts';
 
 const POLL = 60_000;
 const colors = { used: '#89b4fa', tight: '#ffd399', out: '#e0707a', quiet: '#b6bfce', other: '#8f9bb0' };
@@ -147,7 +148,7 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
   let stripWhen: LimitStrip = 'never', content = DEFAULT_LIMIT_CONTENT;
 
   function agentRow(agent: UsageAgent): HTMLElement {
-    const title = agent.title ?? 'Session without a task', state = agent.state === 'needs_input' ? 'Needs input' : agent.state === 'working' ? 'Working' : 'Idle';
+    const title = agent.title === null ? 'Session without a task' : compactTitle(agent.title), state = agent.state === 'needs_input' ? 'Needs input' : agent.state === 'working' ? 'Working' : 'Idle';
     const row = agent.task === null ? el('div') : button(null, '', () => openTask(agent.task!)); row.className = 'usage-agent'; row.dataset.state = agent.state;
     const size = agent.context ? Math.round(agent.context / 1000) + 'k' : '—';
     const model = el('span', modelName(agent.model).split(' ')[0] + ' · ', 'usage-model'), context = el('span', size);
@@ -160,14 +161,14 @@ export function usageDashboard({ request, selector, button, resized, enabled, pa
     return row;
   }
   function agents(usage: Dashboard): Node[] {
-    const active = activeAgents(usage), idle = usage.agents.length - active.length;
-    const other = 100 - active.reduce((sum, agent) => sum + agent.share, 0), used = !!usage.week && active.some(agent => agent.share > 0) || other < 100;
-    const nodes: Node[] = [heading(active.length ? `${active.length} agent${active.length === 1 ? '' : 's'} active` : 'No agents active', `est. share, last ${recentMinutes(usage)} min`), ...active.map(agentRow)];
+    const active = activeAgents(usage).length, listed = listedAgents(usage), idle = usage.agents.length - listed.length;
+    const other = 100 - listed.reduce((sum, agent) => sum + agent.share, 0), used = !!usage.week && listed.some(agent => agent.share > 0) || other < 100;
+    const nodes: Node[] = [heading(active ? `${active} agent${active === 1 ? '' : 's'} active` : 'No agents active', `est. share, last ${recentMinutes(usage)} min`), ...listed.map(agentRow)];
     if (used && other >= .5) {
       const row = el('div', undefined, 'usage-agent usage-rest'); row.title = 'Local activity outside the agents listed here.';
       row.append(el('span'), el('span', `Other ${provider} use on this computer`, 'usage-task'), el('span', undefined, 'usage-model'), bar([[other]], colors.other), el('span', share(other), 'usage-share')); nodes.push(row);
     }
-    if (idle) nodes.push(el('p', `${idle} open session${idle === 1 ? '' : 's'} idle`, 'usage-quiet usage-idle'));
+    if (idle) nodes.push(el('p', `${idle} ${listed.length > active ? 'more ' : ''}open session${idle === 1 ? '' : 's'} idle`, 'usage-quiet usage-idle'));
     return nodes;
   }
   function week(usage: Dashboard, width: number): Node[] {

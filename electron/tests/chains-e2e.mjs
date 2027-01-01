@@ -25,7 +25,7 @@ for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','X
 await mkdir(bin); await mkdir(project);
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true}); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:480,height:520}));
 // Kitty only records what it was asked to do.
-await writeFile(join(bin,'kitty'), '#!' + process.execPath + "\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write('[]');\n",{mode:0o700});
+await writeFile(join(bin,'kitty'), '#!' + process.execPath + "\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch')&&require('node:fs').existsSync(process.env.TEST_KITTY_LOG+'.refuse')){process.stderr.write('Error: launch failed\\n');process.exit(1);}if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write('[]');\n",{mode:0o700});
 await writeFile(join(bin,'pi'),'#!/bin/sh\n',{mode:0o700});
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const cli = (...args) => execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'});
@@ -156,6 +156,13 @@ try {
   assert.deepEqual([kept.launchModel,kept.launchThinking,kept.clearedLaunch,kept.edits[left].pendingLaunch],['example/global','low',{launchModel:'example/cleared'},{launchThinking:'low'}]);
   assert.deepEqual(Object.fromEntries(Object.entries(kept.taskLaunch).map(([id,entry])=>[id,entry.options])),{[last]:{launchThinking:'high'},[old]:{launchThinking:'off'}});
   for (const id of [last,old,childOnly]) cli('done',String(id));
+  // A step Kitty does not confirm locks Pinote, with the name of its task.
+  const before = add('Before',null), refused = add('# Refused','work'); call('save_chain',{steps:[[before],[refused]]}); await writeFile(kittyLog + '.refuse',''); cli('done',String(before));
+  await page.getByRole('button',{name:'Start next in Kitty: Refused (work)'}).click();
+  await page.locator('#notice').getByText(`#${refused} “Refused” in work may not have started. Kitty did not confirm its tab: launch failed. Look for the tab before you start it again.`,{exact:true}).waitFor();
+  assert.equal(await page.locator('#notice > span').count(),1); assert.equal(state(refused),'in_progress'); await rm(kittyLog + '.refuse');
+  await page.getByRole('button',{name:'Go to Kitty tab',exact:true}).waitFor(); await page.getByRole('button',{name:'I checked, unlock Pinote',exact:true}).click(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  cli('done',String(refused));
 
   // Link tasks from one of them.
   const migrate = add('Migrate the schema',null), staging = add('Deploy to staging','work'), client = add('Update the API client','work'), announce = add('Announce the release','work'), other = add('Fix the redirect','work');

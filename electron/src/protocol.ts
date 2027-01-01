@@ -134,7 +134,14 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 /** A timing measured by the page, for perf.log. `time` is when it ended. */
 export type PerfRecord = { event: 'first-list' | 'refresh' | 'draw' | 'longtask' | 'input'; time: number; name?: string; fields: Record<string, number | boolean | undefined> };
-export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
+export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string; /** What Kitty said of a start it did not confirm, '' for nothing. */ reason?: string } };
+/** Locks Pinote after a start that may not have happened: names the task, and why as far as known. */
+export function unconfirmedStart(id: number, task: { title: string; tag: string | null } | undefined, { message, reason }: { message: string; reason?: string }): string {
+  const title = Array.from(task?.title ?? ''), name = `#${id}${task ? ` “${title.length > 80 ? title.slice(0, 79).join('').trimEnd() + '…' : title.join('')}”${task.tag ? ` in ${task.tag}` : ''}` : ''}`;
+  return `${name} may not have started. ${reason === undefined ? message : `Kitty did not confirm its tab${reason && `: ${reason.replace(/\.$/, '')}`}. Look for the tab before you start it again.`}`.slice(0, 4096);
+}
+/** The task such a warning names. Read from the text, which is all that is saved: older builds refuse a state file with a key they do not know. */
+export const unconfirmedTask = (warning: string): number | undefined => Number(/^#(\d+)(?: “.*)? may not have started\. /.exec(warning)?.[1]) || undefined;
 // The default menu order: edit, run and copy actions, then Archive.
 export const TASK_ACTION_IDS = ['edit','tag','schedule','pin','start','done','kitty','focus','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
