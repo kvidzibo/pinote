@@ -110,6 +110,21 @@ temperature 0, so repeats are nearly identical.
 Pinote always uses `low` thinking for summaries. Other levels work only with
 commits that include this eval.
 
+## Results
+
+26 cases, 3 runs each at `low`, 2027-01-01. Higher `clean` is better. **GPT-6.1 Terra
+at low is the recommended summary model.**
+
+| Model | Clean | Bad checks | Format | Median / slowest | Cost per summary |
+|---|---:|---:|---:|---:|---:|
+| **GPT-6.1 Terra** | **78/78** | **0** | **0** | **5.3 / 8.0 s** | **$0.0009** |
+| Sonnet 5.6 | 72/78 | 0 | 6 | 3.9 / 9.2 s | $0.0040 |
+| Haiku 5.5 | 58/78 | 8 | 12 | 4.8 / 10.3 s | $0.0003 |
+
+None had a wrong outcome or a missing fact. Reading the failures, 5 of Haiku's bad
+checks are real, such as old test results given as current. These made-up cases
+cannot show small differences.
+
 ## Cases
 
 `summary-cases.ts` has made-up sessions with the truth decided beforehand. Both
