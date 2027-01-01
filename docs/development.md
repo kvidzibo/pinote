@@ -592,13 +592,16 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
   `pending_edits` row per edited task holds its pre-autosave values until
   the next checkpoint. Only published events advance watcher cursors.
 - Writers are serialized by an exclusive transaction on the empty SQLite file
-  `display.lock`, which the OS releases on close or process death. CLI/bridge work
-  runs in a worker thread so signals stay responsive during SQLite waits and
-  large imports. A cancellation flag is checked before work and commit; no
-  uncertain mutation is replayed.
+  `display.lock`, which the OS releases on close or process death. CLI/bridge
+  writes run in a worker thread so signals stay responsive during SQLite waits
+  and large imports. A cancellation flag is checked before work and commit; no
+  uncertain mutation is replayed. The frequent reads (`READS` in `launcher.ts`)
+  run in the main thread, which starts faster. They have no signal handlers, so
+  a signal ends the process at once and SQLite undoes an open transaction.
 - Every call starts a new process, so little may load at startup. The launcher
-  (`cli.mjs`, `bridge.mjs`) imports no command code; its worker
-  (`cli-worker.mjs`, `bridge-worker.mjs`) has it all. The Temporal polyfill
+  (`cli.mjs`, `bridge.mjs`) has no command code; `cli-worker.mjs` and
+  `bridge-worker.mjs` have it all, and run as its worker or, for reads, in the
+  main thread. The Temporal polyfill
   (`temporal.cjs`) loads only for reminder times and unusual revision times.
 - Electron bundles the Node bridge outside ASAR and uses a separately installed
   Node runtime.
